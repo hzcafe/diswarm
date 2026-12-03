@@ -1,6 +1,6 @@
 # Automatic file sharing
 
-Discordex attaches documents and media referenced in a Codex final reply. This is enabled by default. It reads the files on the bridge's host and uploads a saved copy to the linked Discord thread. It does not prompt Codex or modify the source files.
+Diswarm attaches documents and media referenced in a Codex final reply. This is enabled by default. It reads the files on the bridge's host and uploads a saved copy to the linked Discord thread. It does not prompt Codex or modify the source files.
 
 | Reference | Discord presentation |
 | --- | --- |
@@ -9,13 +9,13 @@ Discordex attaches documents and media referenced in a Codex final reply. This i
 | `[Demo](output/demo.mp4)` | Media gallery; playback depends on Discord and the video's format |
 | `[Report](output/report.pdf)` | Downloadable PDF |
 
-Document contents stay in the downloadable file. Discordex does not insert text excerpts into the message, preserving its character budget for the reply and brief delivery notices.
+Document contents stay in the downloadable file. Diswarm does not insert text excerpts into the message, preserving its character budget for the reply and brief delivery notices.
 
 ## Media sent from Discord
 
-Discordex downloads files explicitly uploaded to a linked thread. Discord supplies these in the message’s attachment collection, with an attachment ID, filename, size, and URL. Pasted URLs reach Codex as written, including direct links to Discord files and links with GIF or video previews. Codex can open a link when the conversation calls for it.
+Diswarm downloads files explicitly uploaded to a linked thread. Discord supplies these in the message’s attachment collection, with an attachment ID, filename, size, and URL. Pasted URLs reach Codex as written, including direct links to Discord files and links with GIF or video previews. Codex can open a link when the conversation calls for it.
 
-Supported uploads are PNG, JPEG, WebP, GIF, AVIF, MP4, MOV, and WebM. Discordex saves their original bytes under `stateDir/inbound-media`. Codex receives the local path, format, size, source URL, and retention date. Retries use the message ID and attachment ID to find an existing original even if a signed URL changes.
+Supported uploads are PNG, JPEG, WebP, GIF, AVIF, MP4, MOV, and WebM. Diswarm saves their original bytes under `stateDir/inbound-media`. Codex receives the local path, format, size, source URL, and retention date. Retries use the message ID and attachment ID to find an existing original even if a signed URL changes.
 
 For an image, Codex also receives a still prepared from the uploaded file, oriented and resized to fit 2048 × 2048 pixels. Animated images supply the first frame, labelled as a still. Video uploads supply the original file for tools such as frame extractors. A failed image preview or a full preview inbox still allows a saved original to reach Codex.
 
@@ -23,13 +23,15 @@ Originals use a separate bounded cache. Defaults allow four files, 32 MiB per or
 
 Add an optional `inbound` object to configuration to change `maxFiles`, `maxFileBytes`, `maxTotalBytes`, `cacheBytes`, `maxCachedFiles`, `retentionDays`, or `concurrency`. The default concurrency is two media preparations; resource slots pass directly between waiting jobs. Text without media bypasses this work. These settings are independent of outgoing `artifacts` settings.
 
-Decoded previews have an 8 MiB per-image limit, a 16 MiB per-message limit, and a 40-million-pixel input limit. Attachment downloads use HTTPS on Discord’s media hosts, reject redirects, and have a 15-second network deadline. Unsupported files and voice attachments retain their links and a format notice. Temporary download failures retry through history recovery. Custom emoji markup stays as text.
+Decoded previews have an 8 MiB per-image limit, a 16 MiB per-message limit, and a 40-million-pixel input limit. Attachment downloads use HTTPS on Discord’s media hosts, reject redirects, and have a 15-second network deadline. Unsupported files and voice attachments retain their links and a format notice. Custom emoji markup stays as text.
+
+A temporary download failure gives the message a two-minute retry window and posts one status card. Diswarm retries during inbox recovery, normally every 30 seconds. The message keeps its place across restarts. On the next attempt after expiry, Codex receives the original caption, any available files, and the names of missing attachments. A permanent failure such as a deleted upload takes this path immediately. The same card shows the outcome, and later messages in the thread follow in order.
 
 Preview data URLs are persisted with the input until consumption. Original files remain in their own cache for subsequent tool use. Cache limits do not bound transcripts, SQLite free pages or journal files. Shutdown awaits in-flight work; previously forwarded messages are not replayed to add old attachments.
 
 ## Reference presentation
 
-Before sending or editing a message, Discordex replaces references to files actually included as attachments with a filename and any useful label, for example `Plan — plan.md`. This covers Markdown links, image links, and inline code containing the file path, including line suffixes. Native file cards provide the download action and size. Filenames follow collision renaming and duplicate-content handling.
+Before sending or editing a message, Diswarm replaces references to files actually included as attachments with a filename and any useful label, for example `Plan — plan.md`. This covers Markdown links, image links, and inline code containing the file path, including line suffixes. Native file cards provide the download action and size. Filenames follow collision renaming and duplicate-content handling.
 
 All other paths and links remain as authored, including source-code references, folders, commands, working directories, and web or local-service URLs. References also remain intact when a file is unavailable, excluded by upload limits, or rejected by Discord. A verified attachment retained on an edited message still qualifies for replacement.
 
@@ -39,7 +41,7 @@ Approval and input requests preserve their command, working directory, file targ
 
 Supported documents include Markdown, text, reStructuredText, CSV, PDF, HTML, SVG, DOCX, XLSX, PPTX, and OpenDocument files. HTML and SVG are downloads; the bridge does not execute or convert them. Supported media includes PNG, JPEG, GIF, WebP, AVIF, MP4, MOV, and WebM. Files without a recognized media signature are shown as downloads.
 
-Use a Markdown link, image link, or inline code span containing a path. Relative paths resolve against that session's working directory. Absolute paths, local `file:` URLs, and `:line`, `:line:column`, or `#Lline` suffixes are understood. Paths with spaces work in inline code or angle-bracket Markdown links: `[Plan](<docs/my plan.md>)`. `sandbox:` links work only if their path actually exists on this host and is allowed; Discordex cannot access files held by a separate remote sandbox.
+Use a Markdown link, image link, or inline code span containing a path. Relative paths resolve against that session's working directory. Absolute paths, local `file:` URLs, and `:line`, `:line:column`, or `#Lline` suffixes are understood. Paths with spaces work in inline code or angle-bracket Markdown links: `[Plan](<docs/my plan.md>)`. `sandbox:` links work only if their path actually exists on this host and is allowed; Diswarm cannot access files held by a separate remote sandbox.
 
 Progress messages, command output, code examples, unreferenced files, source-code files, and external web URLs are not uploaded automatically. Moderated assistant messages are excluded before references are extracted.
 
@@ -53,7 +55,7 @@ Files uploaded to a thread are visible to everyone who can read it. The Discord 
 
 ## Configuration
 
-Add this optional object to `discordex.config.json`, then restart the bridge:
+Add this optional object to `diswarm.config.json`, then restart the bridge:
 
 ```json
 "artifacts": {

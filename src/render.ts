@@ -23,13 +23,13 @@ export function card(content: string, presentation: NonNullable<Delivery['card']
   return { content: `${preview}\n\nFull text below.`, card: presentation, buttons, file: { name, content } };
 }
 export function sessionCard(binding: Binding): Delivery {
-  return card('Messages here queue work for Codex. Use `/codex steer` to guide an active turn, or `/codex stop` to interrupt it.', {
+  return card('Messages here queue work for this agent. Use `/diswarm steer` to guide an active turn, or `/diswarm stop` to interrupt it.', {
     title: binding.label, subtitle: `Connected · ${basename(binding.cwd)}${binding.parentThreadId ? ' · Subagent' : ''}`, tone: 'success',
   });
 }
-const visibleMessage = (item: Item) => item.type === 'agentMessage' && !item.moderation?.moderated && !item.moderation?.display
+export const visibleMessage = (item: Item) => item.type === 'agentMessage' && !item.moderation?.moderated && !item.moderation?.display
   && typeof item.text === 'string' && Boolean(item.text.trim());
-const inline = (value: string) => `\`${compact(value.replace(/[\r\n]+/g, ' ').replace(/`/g, 'ˋ'), 220)}\``;
+export const inline = (value: string) => `\`${compact(value.replace(/[\r\n]+/g, ' ').replace(/`/g, 'ˋ'), 220)}\``;
 
 function activity(item: Item | undefined, completed: boolean): string {
   if (!item) return 'Working…';

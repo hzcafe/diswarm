@@ -1,5 +1,5 @@
 [Unit]
-Description=Discordex Discord bridge for the local Codex daemon
+Description=Diswarm — Discord task board and session bridge for coding agents
 After=network-online.target
 Wants=network-online.target
 

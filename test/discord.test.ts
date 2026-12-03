@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { Collection, ComponentType, ContainerComponent, Events, MessageFlags } from 'discord.js';
 import { DiscordAdapter } from '../src/discord.js';
 import { Bridge } from '../src/bridge.js';
+import { RpcError } from '../src/codex.js';
 import { Store } from '../src/store.js';
 import { MissingMessageError, MissingThreadError } from '../src/chat.js';
 import type { Config } from '../src/config.js';
@@ -13,7 +14,105 @@ import type { Binding, CodexPort, Delivery, ThreadGoal } from '../src/types.js';
 import { defaultArtifacts } from '../src/config.js';
 import { approvalDelivery } from '../src/render.js';
 
-test('goal slash command, create modal, budget modal, and clear button operate one shared card with private acknowledgments', async () => {
+test('steer and stop show acceptance, rejection, and idle state on the original public card', async () => {
+  const store = new Store(':memory:');
+  const config: Config = { guildId: 'guild', channelId: 'parent', allowedUserIds: ['alice'], approverUserIds: [],
+    autoDiscover: false, projectRoots: ['/work'], socketPath: '/unused', stateDir: '/unused' };
+  store.saveBinding({ threadId: 'session', channelId: 'thread', cwd: '/work', label: 'Project', parentThreadId: null, checkpoint: null, initialTurnId: null });
+  const calls: any[] = [];
+  let active = true;
+  const codex = Object.assign(new EventEmitter(), { connected: true, epoch: 'one', request: async (method: string, params: any) => {
+    if (method === 'thread/turns/list') return { data: [{ id: 'turn', status: active ? 'inProgress' : 'completed' }] };
+    if (method === 'turn/interrupt') { calls.push(params); return {}; }
+    if (method !== 'turn/steer') throw new Error(`Unexpected method ${method}`);
+    calls.push(params);
+    if (params.clientUserMessageId === 'rejected') throw new RpcError(-32602, 'Turn already ended');
+    if (params.clientUserMessageId === 'lost') throw new Error('Connection lost');
+    return { turnId: 'turn' };
+  }, respond: async () => {} }) as CodexPort;
+  const adapter = new DiscordAdapter(config, store);
+  const bridge = new Bridge(config, codex, store, adapter, () => {});
+  (adapter as any).bridge = bridge;
+  const posts: any[] = [];
+  const repairs: { id: string; payload: any }[] = [];
+  const lostReceiptWrites: string[] = [];
+  adapter.client.channels.fetch = (async () => ({ isThread: () => true, guildId: 'guild', parentId: 'parent',
+    messages: { edit: async (id: string, payload: any) => { repairs.push({ id, payload }); lostReceiptWrites.push('repair'); } },
+    send: async (payload: any) => { posts.push(payload); return { id: 'record', attachments: new Collection() }; } })) as any;
+  const instruction = 'Keep the draft.\nReview `notes.md` with @everyone.';
+  async function invoke(id: string, action = 'steer', userId = 'alice', beforeEdit?: () => Promise<void>) {
+    const responses: { deferred?: any; reply?: any; followUp?: any; edits: any[] } = { edits: [] };
+    const interaction = { id, commandName: 'diswarm', guildId: 'guild', channelId: 'thread', user: { id: userId, username: 'Alice' },
+      deferred: false, isChatInputCommand: () => true, isButton: () => false,
+      options: { getSubcommand: () => action, getString: () => instruction },
+      deferReply: async (payload: any) => { responses.deferred = payload; interaction.deferred = true;
+        return { interaction: { responseMessageId: id === 'accepted' ? null : `response-${id}` } }; },
+      fetchReply: async () => ({ id: `response-${id}` }),
+      reply: async (payload: any) => { responses.reply = payload; },
+      followUp: async (payload: any) => { responses.followUp = payload; },
+      editReply: async (payload: any) => {
+        await beforeEdit?.();
+        responses.edits.push(payload);
+        if (id === 'lost') lostReceiptWrites.push('initial reply');
+      } };
+    await (adapter as any).interact(interaction);
+    await bridge.flush();
+    return responses;
+  }
+  function expectPublicCard(response: Awaited<ReturnType<typeof invoke>>, content: string) {
+    expect(response.deferred.flags).toBeUndefined();
+    expect(response.edits).toHaveLength(1);
+    const payload = response.edits[0];
+    expect(payload.flags).toBe(MessageFlags.IsComponentsV2);
+    expect(payload.components[0].toJSON()).toMatchObject({
+      type: ComponentType.Container, components: [{ type: ComponentType.TextDisplay, content }],
+    });
+    expect(response.followUp).toBeUndefined();
+  }
+  try {
+    const denied = await invoke('denied', 'steer', 'someone-else');
+    expect(denied.reply.flags).toBe(MessageFlags.Ephemeral);
+    expect(denied.reply.content).toContain('not configured');
+    expect(denied.deferred).toBeUndefined();
+    expectPublicCard(await invoke('rejected'), 'Turn already ended');
+    for (const [id, action] of [['accepted', 'steer'], ['accepted', 'steer'], ['stop', 'stop']] as const) {
+      expectPublicCard(await invoke(id, action), 'Accepted');
+    }
+    active = false;
+    for (const action of ['steer', 'stop']) expectPublicCard(await invoke('idle-' + action, action), 'This session has no active turn');
+    expectPublicCard(await invoke('accepted'), 'Accepted');
+    expect(calls).toHaveLength(3);
+    expect(calls[0].clientUserMessageId).toBe('rejected');
+    expect(calls[1]).toMatchObject({ threadId: 'session', expectedTurnId: 'turn', input: [{ type: 'text', text: `[Discord: Alice; user ID: alice]\n${instruction}` }] });
+    expect(calls[2]).toEqual({ threadId: 'session', turnId: 'turn' });
+    active = true;
+    let started!: () => void, release!: () => void;
+    const writing = new Promise<void>(resolve => { started = resolve; });
+    const canFinish = new Promise<void>(resolve => { release = resolve; });
+    const lost = invoke('lost', 'steer', 'alice', async () => { started(); await canFinish; });
+    await writing;
+    expect(posts).toHaveLength(0);
+    await bridge.serial(() => bridge.notification({ method: 'item/completed', params: {
+      threadId: 'session', turnId: 'turn', item: { type: 'userMessage', id: 'input', clientId: 'lost' },
+    } }));
+    const recovery = bridge.flush();
+    expect(store.steerStatus('lost')).toBe('Accepted');
+    expect(repairs).toHaveLength(0);
+    release();
+    expectPublicCard(await lost, 'Unconfirmed');
+    await recovery;
+    expect(lostReceiptWrites).toEqual(['initial reply', 'repair']);
+    expect(repairs).toHaveLength(1);
+    expect(repairs[0]!.id).toBe('response-lost');
+    expect(repairs[0]!.payload.flags).toBe(MessageFlags.IsComponentsV2);
+    expect(repairs[0]!.payload.content).toBeNull();
+    expect(repairs[0]!.payload.components[0].toJSON().components[0].content).toBe('Accepted');
+    expect(posts).toHaveLength(1);
+    expect(posts[0].components[0].toJSON().components[0].content).toBe('Working…');
+  } finally { await adapter.close(); await bridge.stop(); store.close(); }
+});
+
+test('goal setup is private, creation posts a fresh public card, and the command links to the current goal', async () => {
   const store = new Store(':memory:');
   const config: Config = { guildId: 'guild', channelId: 'parent', allowedUserIds: ['alice'], approverUserIds: ['alice'],
     autoDiscover: false, projectRoots: [], socketPath: '/unused', stateDir: '/unused' };
@@ -31,17 +130,24 @@ test('goal slash command, create modal, budget modal, and clear button operate o
   }, respond: async () => {} }) as CodexPort;
   const adapter = new DiscordAdapter(config, store);
   const sent: Delivery[] = []; const edits: { id: string; delivery: Delivery }[] = [];
-  const chat = { checkThread: async () => {}, createThread: async () => 'thread', send: async (_channel: string, delivery: Delivery) => { sent.push(delivery); return 'goal-message'; },
+  const chat = { checkThread: async () => {}, createThread: async () => 'thread', send: async (_channel: string, delivery: Delivery) => { sent.push(delivery); return `goal-${sent.length}`; },
     edit: async (_channel: string, id: string, delivery: Delivery) => { edits.push({ id, delivery }); } };
   const bridge = new Bridge(config, codex, store, chat, () => {});
   (adapter as any).bridge = bridge;
-  const interaction = (kind: 'command' | 'button' | 'modal', customId = '', values: Record<string, string> = {}) => {
-    const responses: { deferred?: any; edited?: any; modal?: any; reply?: any } = {};
+  let recent = ['goal-2'];
+  adapter.client.channels.fetch = (async () => ({ isThread: () => true, guildId: 'guild', parentId: 'parent',
+    messages: { fetch: async ({ limit }: { limit: number }) => new Set(recent.slice(0, limit)) } })) as any;
+  const interaction = (kind: 'command' | 'button' | 'modal', customId = '', values: Record<string, string> = {}, privateSource = false) => {
+    const responses: { deferred?: any; updated?: boolean; edited?: any; deleted?: boolean; modal?: any; reply?: any; followUp?: any } = {};
     const event = { isChatInputCommand: () => kind === 'command', isButton: () => kind === 'button', isModalSubmit: () => kind === 'modal',
-      commandName: 'codex', guildId: 'guild', channelId: 'thread', user: { id: 'alice' }, customId,
+      commandName: 'diswarm', guildId: 'guild', channelId: 'thread', user: { id: 'alice' }, customId,
+      message: { flags: { has: (flag: number) => privateSource && flag === MessageFlags.Ephemeral } },
       options: { getSubcommand: () => 'goal' }, fields: { getTextInputValue: (key: string) => values[key] },
       deferred: false, replied: false,
       deferReply: async (payload: any) => { event.deferred = true; responses.deferred = payload; },
+      deferUpdate: async () => { event.deferred = true; responses.updated = true; },
+      followUp: async (payload: any) => { responses.followUp = payload; },
+      deleteReply: async () => { responses.deleted = true; },
       editReply: async (payload: any) => { responses.edited = payload; },
       showModal: async (modal: any) => { event.replied = true; responses.modal = modal.toJSON(); },
       reply: async (payload: any) => { responses.reply = payload; },
@@ -52,30 +158,53 @@ test('goal slash command, create modal, budget modal, and clear button operate o
   try {
     const command = interaction('command'); await (adapter as any).interact(command.event);
     expect(command.responses.deferred.flags).toBe(MessageFlags.Ephemeral);
-    expect(sent).toHaveLength(1); expect(mutations).toHaveLength(0);
-    expect(JSON.stringify(command.responses.edited)).toContain('https://discord.com/channels/guild/thread/goal-message');
+    expect(sent).toHaveLength(0); expect(mutations).toHaveLength(0);
+    expect(JSON.stringify(command.responses.edited)).toContain('Create goal');
     const createId = control('create');
     const button = interaction('button', createId); await (adapter as any).interact(button.event);
     expect(button.responses.deferred).toBeUndefined();
     expect(button.responses.modal.custom_id).toBe(createId);
     expect(button.responses.modal.components).toHaveLength(2);
     expect(mutations).toHaveLength(0);
-    const submit = interaction('modal', createId, { objective: 'Ship it', budget: '10000' });
+    const submit = interaction('modal', createId, { objective: 'Ship it', budget: '10000' }, true);
     await (adapter as any).interact(submit.event);
-    expect(submit.responses.deferred.flags).toBe(MessageFlags.Ephemeral);
+    expect(submit.responses).toEqual({ updated: true, deleted: true });
     expect(mutations[0]).toEqual({ method: 'thread/goal/set', params: { threadId: 't1', origin: 'user', objective: 'Ship it', tokenBudget: 10000, status: 'active' } });
     const budgetId = control('budget');
     const edit = interaction('button', budgetId); await (adapter as any).interact(edit.event);
     expect(edit.responses.modal.components).toHaveLength(1);
     expect(edit.responses.modal.components[0].components[0].value).toBe('10000');
     const removeBudget = interaction('modal', budgetId, { budget: '' }); await (adapter as any).interact(removeBudget.event);
+    expect(removeBudget.responses).toEqual({ updated: true });
     expect(mutations.at(-1).params).toEqual({ threadId: 't1', origin: 'user', tokenBudget: null });
     const clear = interaction('button', control('clear')); await (adapter as any).interact(clear.event);
     expect(mutations.at(-1)).toEqual({ method: 'thread/goal/clear', params: { threadId: 't1', origin: 'user' } });
     store.db.query('UPDATE outbox SET nextAttempt = 0').run(); await bridge.flush();
     expect(sent).toHaveLength(1);
-    expect(edits.at(-1)!.id).toBe('goal-message');
-    expect(edits.at(-1)!.delivery.content).toContain('No goal set');
+    expect(edits.at(-1)!.id).toBe('goal-1');
+    expect(edits.at(-1)!.delivery.card?.subtitle).toBe('Cleared');
+    expect(edits.at(-1)!.delivery.buttons).toEqual([]);
+    expect(clear.responses).toEqual({ updated: true });
+    const stale = interaction('modal', budgetId, { budget: '100' }); await (adapter as any).interact(stale.event);
+    expect(stale.responses.followUp.flags).toBe(MessageFlags.IsComponentsV2);
+    expect(JSON.stringify(stale.responses.followUp.components)).toContain('The goal changed');
+    expect(stale.responses.edited).toBeUndefined();
+    const privateStale = interaction('modal', budgetId, { budget: '100' }, true); await (adapter as any).interact(privateStale.event);
+    expect(privateStale.responses.followUp.flags & MessageFlags.Ephemeral).toBe(MessageFlags.Ephemeral);
+    const next = interaction('modal', control('create'), { objective: 'Second goal', budget: '' });
+    await (adapter as any).interact(next.event);
+    const reopen = interaction('command'); await (adapter as any).interact(reopen.event);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.content).toContain('Second goal');
+    expect(JSON.stringify(reopen.responses.edited)).toContain('https://discord.com/channels/guild/thread/goal-2');
+    recent = ['friend-5', 'friend-4', 'friend-3', 'friend-2', 'friend-1', 'goal-2'];
+    const moved = interaction('command'); await (adapter as any).interact(moved.event);
+    expect(sent).toHaveLength(3);
+    expect(moved.responses.deleted).toBe(true);
+    expect(sent[2]!.buttons!.some(b => b.id === control('pause'))).toBe(true);
+    recent.unshift('goal-3');
+    await (adapter as any).interact(interaction('command').event);
+    expect(sent).toHaveLength(3);
   } finally { await adapter.close(); await bridge.stop(); store.close(); }
 });
 
@@ -93,7 +222,7 @@ test('usage is an ephemeral Components V2 card and an account read never occupie
   (adapter as any).bridge = bridge;
   let deferred: any; let edited: any;
   const interaction = {
-    isChatInputCommand: () => true, isButton: () => false, commandName: 'codex',
+    isChatInputCommand: () => true, isButton: () => false, commandName: 'diswarm',
     guildId: 'guild', channelId: 'parent', user: { id: 'alice' }, options: { getSubcommand: () => 'usage' },
     deferReply: async (payload: any) => { deferred = payload; },
     editReply: async (payload: any) => { edited = payload; },
@@ -226,7 +355,7 @@ test('shutdown waits for live non-text replies and ignores late inputs after the
     store.saveBinding({ threadId: 't1', parentThreadId: null, channelId: '100', label: 'Project', cwd: '/work',
       since: 0, initialTurnId: null, checkpoint: null });
     const adapter = new DiscordAdapter({ guildId: 'guild', channelId: 'parent', allowedUserIds: ['alice'] } as Config, store);
-    (adapter as any).bridge = {};
+    (adapter as any).bridge = { eligible: () => true };
     let release!: () => void;
     let replies = 0;
     const message = { id: '101', guildId: 'guild', channelId: '100', content: '', author: { id: 'alice', bot: false },
@@ -268,13 +397,13 @@ test('commands acknowledged during shutdown cannot start work after the store cl
     const acknowledged = new Promise<void>(resolve => { release = resolve; });
     let edited: any;
     const interaction = { isChatInputCommand: () => true, isButton: () => false, isModalSubmit: () => false,
-      commandName: 'codex', guildId: 'guild', channelId: 'thread', user: { id: 'alice' },
+      commandName: 'diswarm', guildId: 'guild', channelId: 'thread', user: { id: 'alice' },
       options: { getSubcommand: () => subcommand }, deferred: true, replied: false,
       deferReply: () => acknowledged, editReply: async (payload: any) => { edited = payload; } };
     const handling = (adapter as any).interact(interaction);
     await adapter.close(); await bridge.stop(); store.close();
     release(); await handling;
-    expect(JSON.stringify(edited)).toContain('Discordex is shutting down');
+    expect(JSON.stringify(edited)).toContain('Diswarm is shutting down');
     expect(JSON.stringify(edited)).not.toContain('closed database');
     expect(requests).toBe(0);
   }
@@ -314,7 +443,7 @@ test('restart reuses an existing Discord thread when its channel is not cached',
     id: 'saved-starter', hasThread: true, thread: null, startThread: async () => { starts++; },
   }) } };
   try {
-    expect(await adapter.createThread({ id: 't1', cwd: '/work', status: { type: 'idle' } })).toBe('saved-starter');
+    expect(await adapter.createThread({ id: 't1', cwd: '/work' })).toBe('saved-starter');
     expect(starts).toBe(0);
   } finally { await adapter.close(); store.close(); }
 });
@@ -621,7 +750,7 @@ test.each(['size limit', 'Discord rejection'])('approval controls disappear when
     const sent = payloads.at(-1);
     expect(sent.files).toHaveLength(0);
     expect(JSON.stringify(sent.components)).not.toContain('dx:prompt:accept');
-    expect(JSON.stringify(sent.components)).not.toContain('/codex retry');
+    expect(JSON.stringify(sent.components)).not.toContain('/diswarm retry');
     expect(JSON.stringify(sent.components)).toContain('Open this session in Codex on the host to review and respond');
     expect(JSON.stringify(sent.components)).toContain(failure === 'size limit' ? 'exceed the attachment size limit' : 'Discord rejected the file');
   } finally { await f.adapter.close(); f.store.close(); }
@@ -657,7 +786,7 @@ test.each(['service', 'network'])('temporary %s upload failure recovers approval
     expect(a.reviewDelivery).toBe('unavailable');
     expect(JSON.stringify(payloads.at(-1).components)).not.toContain(`dx:${a.token}:accept`);
     expect(JSON.stringify(payloads.at(-1).components)).toContain('retrying automatically');
-    expect(JSON.stringify(payloads.at(-1).components)).not.toContain('/codex retry');
+    expect(JSON.stringify(payloads.at(-1).components)).not.toContain('/diswarm retry');
     await expect(bridge.decide(a.token, 'accept', 'thread', 'alice')).rejects.toThrow('not been delivered');
     const partial = f.store.db.query<{ pending: number; partial: number; attempts: number; nextAttempt: number }, []>('SELECT pending, partial, attempts, nextAttempt FROM outbox').get()!;
     expect(partial).toMatchObject({ pending: 1, partial: 1, attempts: 1 });
@@ -675,7 +804,19 @@ test.each(['service', 'network'])('temporary %s upload failure recovers approval
     expect(f.store.approval(a.token)!.reviewDelivery).toBe('ready');
     expect(JSON.stringify(payloads.at(-1).components)).toContain(`dx:${a.token}:accept`);
     expect(f.store.db.query<{ partial: number; pending: number }, [string]>('SELECT partial, pending FROM outbox WHERE key = ?').get(`approval:${a.token}`)).toEqual({ partial: 0, pending: 0 });
-    await bridge.decide(a.token, 'accept', 'thread', 'alice');
+    const acknowledgments: string[] = [];
+    const click = { guildId: 'guild', channelId: 'thread', user: { id: 'alice' }, customId: `dx:${a.token}:accept`,
+      isChatInputCommand: () => false, isButton: () => true, isModalSubmit: () => false,
+      deferUpdate: async () => { acknowledgments.push('update'); } };
+    await (f.adapter as any).interact(click);
+    await bridge.flush();
+    expect(acknowledgments).toEqual(['update']);
+    let failure: any;
+    const stale = { ...click, deferred: false, message: { flags: { has: () => false } },
+      deferUpdate: async () => { stale.deferred = true; }, followUp: async (payload: any) => { failure = payload; } };
+    await (f.adapter as any).interact(stale);
+    expect(failure.flags).toBe(MessageFlags.IsComponentsV2);
+    expect(JSON.stringify(failure.components)).toContain('This prompt is no longer active');
     expect(responses).toEqual([{ decision: 'accept' }]);
   } finally { await bridge.stop(); await f.adapter.close(); f.store.close(); }
 });

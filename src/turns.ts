@@ -2,6 +2,10 @@ import { Store } from './store.js';
 import { turnDelivery } from './render.js';
 import type { Binding, Item, Packet, Turn, TurnState } from './types.js';
 
+export function fullTurnItems(turn: Turn): Item[] | undefined {
+  return turn.itemsView === undefined || turn.itemsView === 'full' ? turn.items : undefined;
+}
+
 /** One durable presentation per agent turn; lifecycle events never reopen a final card. */
 export class TurnCards {
   constructor(private store: Store) {}
@@ -46,14 +50,15 @@ export class TurnCards {
   reconcile(binding: Binding, turn: Turn): void {
     const state = this.store.turnState(binding.threadId, turn.id) ?? this.initial(turn.id);
     if (state.turn.status !== 'inProgress' && turn.status === 'inProgress') return;
+    const snapshot = fullTurnItems(turn);
     if (turn.status !== 'inProgress') {
-      state.turn = { ...state.turn, ...turn, items: turn.items ?? state.turn.items };
-      state.completedItemIds = state.turn.items!.map(i => i.id);
+      state.turn = { ...state.turn, ...turn, items: snapshot ?? state.turn.items };
+      if (snapshot) state.completedItemIds = snapshot.map(i => i.id);
     } else {
       // A live snapshot may contain unfinished assistant text. Only completion
       // events (or a completed turn) authorize showing it, including moderation.
       const items = state.turn.items!;
-      for (const item of turn.items ?? []) {
+      for (const item of snapshot ?? []) {
         const index = items.findIndex(i => i.id === item.id);
         if (index < 0) {
           items.push(item);
@@ -71,7 +76,7 @@ export class TurnCards {
     const state = this.store.turnState(binding.threadId, turn.id) ?? this.initial(turn.id);
     // Completion notifications can omit items or contain an empty list. Keep
     // the authoritative history/items already collected before finalizing.
-    if (turn.items?.length) this.reconcile(binding, turn);
+    if (turn.itemsView === 'full' || fullTurnItems(turn)?.length) this.reconcile(binding, turn);
     else {
       state.turn = { ...state.turn, ...turn, items: state.turn.items };
       this.publish(binding, state);

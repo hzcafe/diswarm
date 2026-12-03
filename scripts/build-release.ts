@@ -1,4 +1,4 @@
-import { copyFile, cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, cp, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -10,8 +10,8 @@ if (process.argv[2] && process.argv[2] !== target) {
   throw new Error(`Expected a ${process.argv[2]} runner, got ${target}`);
 }
 
-const name = `discordex-${target}`;
-const temp = await mkdtemp(join(tmpdir(), 'discordex-release-'));
+const name = `diswarm-${target}`;
+const temp = await mkdtemp(join(tmpdir(), 'diswarm-release-'));
 const directory = join(temp, name);
 const outputDir = resolve('dist/releases');
 try {
@@ -36,8 +36,9 @@ try {
       },
     }],
   });
-  await copyFile(binary, join(directory, 'discordex'));
-  for (const file of ['README.md', 'docs', '.env.example', 'discordex.config.example.json']) {
+  await copyFile(binary, join(directory, 'diswarm'));
+  await symlink('diswarm', join(directory, 'discordex'));
+  for (const file of ['README.md', 'docs', '.env.example', 'diswarm.config.example.json']) {
     await cp(file, join(directory, file), { recursive: true });
   }
   const archive = join(outputDir, name + '.tar.gz');

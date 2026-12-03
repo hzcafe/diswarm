@@ -1,4 +1,4 @@
-// The subset of the Codex 0.169.0 app-server protocol used by Discordex.
+// The subset of the Codex 0.169.0 app-server protocol used by Diswarm.
 // Keep wire names aligned with `codex app-server generate-ts --experimental`.
 export type RequestId = string | number;
 // Images are snapshotted as data URLs before a Discord message enters the queue.
@@ -12,6 +12,7 @@ export interface Packet {
   error?: { code: number; message: string; data?: unknown };
 }
 export interface Thread {
+  threadSource?: string | null;
   ephemeral?: boolean;
   id: string;
   sessionId?: string;
@@ -35,6 +36,7 @@ export interface Turn {
   startedAt?: number | null;
   completedAt?: number | null;
   items?: Item[];
+  itemsView?: 'notLoaded' | 'summary' | 'full';
   error?: { message: string } | null;
 }
 export interface TurnState {
@@ -79,6 +81,8 @@ export interface ThreadGoal {
 }
 export interface GoalCardState {
   goal: ThreadGoal | null;
+  deliveryKey: string | null;
+  move?: { key: string; version: string };
   version: string;
   epoch: string;
   unavailable?: string;
@@ -105,6 +109,24 @@ export interface Button {
 }
 export interface Delivery {
   content: string;
+  swarmRun?: {id:string;forum:string};
+  boardTask?: {
+    forum: string;
+    id: string;
+    state: string;
+    entry?: number;
+    scopedNonce?: true;
+    replyTo?: string;
+    audit?: {member:string;recordAfter:string;marker:string};
+    contributor?: { member: string; recordAfter: string; marker: string;
+      correction?: { ticket?: string; message: string; previous: number; previousFooter: string; previousFiles: UploadedFile[] } };
+    managedReply?: {origin:string;native:string;recordAfter:string;marker:string};
+    publication?: { origin: string; native: string; recordAfter: string; adoption: number; marker?: string; revision?: number; previousFooter?: string };
+    decision?: { id: number; owner: string; marker?: string };
+    plan?: { owner: string; recordAfter: string; marker?: string };
+    assigned?: { actor: string; scope: {task:string;channel:string;recordAfter:string}; recordAfter: string; marker?: string };
+  };
+  interactionReceipt?: true;
   approvalReview?: { token: string; state: 'ready' | 'unavailable' };
   file?: { name: string; content: string; requiredForActions?: boolean };
   artifactRequest?: { cwd: string; references: string[] };
@@ -122,6 +144,8 @@ export interface Delivery {
   };
 }
 export interface Artifact {
+  /** Original Discord attachment on a recorded Board contributor message. */
+  discordId?: string;
   hash: string;
   name: string;
   kind: 'file' | 'image' | 'video';
@@ -134,10 +158,12 @@ export interface DeliveryReceipt {
   approvalReview?: Delivery['approvalReview'];
   retryAttachments?: boolean;
 }
+export type ThreadDescriptor = Pick<Thread, 'id' | 'name' | 'cwd'>;
 export interface ChatPort {
-  createThread(thread: Thread, replacingChannelId?: string): Promise<string>;
+  boardMessageDelivered?(channel:string,message:string):void;
+  createThread(thread: ThreadDescriptor, replacingChannelId?: string): Promise<string>;
   checkThread(channelId: string): Promise<void>;
-  send(channelId: string, delivery: Delivery, nonce: string, revisedWithoutReceipt?: boolean): Promise<string | (DeliveryReceipt & { id: string; needsEdit?: true })>;
+  send(channelId: string, delivery: Delivery, nonce: string, revisedWithoutReceipt?: boolean, unconfirmedSend?: boolean): Promise<string | (DeliveryReceipt & { id: string; needsEdit?: true })>;
   edit(channelId: string, messageId: string, delivery: Delivery): Promise<void | DeliveryReceipt>;
 }
 export interface CodexPort {

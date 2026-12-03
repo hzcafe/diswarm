@@ -7,7 +7,7 @@ export function bridgeRunner(
   codex: Pick<CodexClient, 'start' | 'stop'>,
   discord: { login(token: string): Promise<void>; close(): Promise<void> },
   bridge: Pick<Bridge, 'start' | 'stop'>,
-  store: Pick<Store, 'release' | 'close'>,
+  store: Pick<Store, 'close'>,
   prepare: () => Promise<void>,
   connect: () => void,
 ) {
@@ -35,7 +35,7 @@ export function bridgeRunner(
         // Login must settle before close, so it cannot resurrect a destroyed client.
         await login?.catch(() => {});
         const errors: unknown[] = [];
-        for (const close of [() => codex.stop(), () => discord.close(), () => bridge.stop(), () => store.release(), () => store.close()]) {
+        for (const close of [() => codex.stop(), () => discord.close(), () => bridge.stop(), () => store.close()]) {
           try { await close(); } catch (error) { errors.push(error); }
         }
         if (errors.length) throw new AggregateError(errors, 'Bridge shutdown failed');

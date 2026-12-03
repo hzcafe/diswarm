@@ -12,7 +12,7 @@ if (!libraries.length) throw new Error('The executable is missing its embedded l
 
 // The OS loader needs real files in the relative layout recorded in sharp's
 // native addon. Once mapped, both Linux and macOS can unlink the files.
-const directory = mkdtempSync(join(tmpdir(), 'discordex-sharp-'));
+const directory = mkdtempSync(join(tmpdir(), 'diswarm-sharp-'));
 try {
   for (const file of [addon, ...libraries.map(name => join(vipsDir, name))]) {
     const path = join(directory, file);

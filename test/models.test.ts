@@ -238,7 +238,7 @@ test('Discord slash and select interactions edit one private model picker and Ap
   cleanup.push(() => adapter.close());
   const interaction = (kind: 'command' | 'select' | 'button', customId = '', value = '') => {
     const responses: any = {};
-    const event = { commandName: 'codex', guildId: 'guild', channelId: 'c1', user: { id: 'alice' }, customId, values: [value],
+    const event = { commandName: 'diswarm', guildId: 'guild', channelId: 'c1', user: { id: 'alice' }, customId, values: [value],
       options: { getSubcommand: () => 'model' }, isChatInputCommand: () => kind === 'command', isButton: () => kind === 'button',
       isStringSelectMenu: () => kind === 'select', isModalSubmit: () => false, deferred: false, replied: false,
       deferReply: async (p: any) => { responses.defer = p; event.deferred = true; },
@@ -261,7 +261,8 @@ test('Discord slash and select interactions edit one private model picker and Ap
   expect(JSON.stringify(apply.responses.edit)).toContain('Saved for subsequent turns');
   expect(codex.writes()[0]!.params).toEqual({ threadId: 't1', model: 'model-b', effort: 'low' });
   const forged = interaction('select', control(apply.responses, 'apply'), '0'); await (adapter as any).interact(forged.event);
-  expect(forged.responses.reply.content).toContain('Unknown model control');
+  expect(forged.responses.reply.flags & MessageFlags.Ephemeral).toBe(MessageFlags.Ephemeral);
+  expect(JSON.stringify(forged.responses.reply.components)).toContain('Unknown model control');
   expect(codex.writes()).toHaveLength(1);
   expect(() => parseModelControl('dx:model:token:1:apply:extra')).toThrow();
 });

@@ -112,7 +112,7 @@ test('documents and media stay visible without injecting file text, and notices 
   expect(texts.reduce((n, text) => n + text.length, 0)).toBeLessThanOrEqual(4000);
   expect(payload.allowedMentions.parse).toEqual([]);
   expect(flatten(wire(discordPayload({ content: 'Done' }, files)))
-    .filter(c => c.type === ComponentType.TextDisplay).map(c => c.content)).toEqual(['**Codex**\nDone']);
+    .filter(c => c.type === ComponentType.TextDisplay).map(c => c.content)).toEqual(['**Diswarm**\nDone']);
 });
 
 test('editing retains identical attachments and uploads only new or changed files', () => {

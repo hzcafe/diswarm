@@ -13,9 +13,8 @@ import type { CodexPort } from '../src/types.js';
 
 const mockDownload = (handler: (...args: Parameters<typeof fetch>) => Promise<Response>) => spyOn(globalThis, 'fetch').mockImplementation(Object.assign(handler, { preconnect: fetch.preconnect }));
 
-function fixture(connected = false) {
-  const dir = mkdtempSync(join(tmpdir(), 'discordex-input-'));
-  const store = new Store(':memory:');
+function fixture(connected = false, dir = mkdtempSync(join(tmpdir(), 'discordex-input-'))) {
+  const store = new Store(join(dir, 'state.sqlite'));
   const config: Config = { guildId: 'guild', channelId: 'parent', allowedUserIds: ['alice'], approverUserIds: ['alice'],
     autoDiscover: false, projectRoots: ['/work'], socketPath: '/unused', stateDir: dir };
   store.saveBinding({ threadId: 't1', channelId: '100', parentThreadId: null, cwd: '/work', label: 'Project', since: 0, initialTurnId: null, checkpoint: null });
@@ -31,9 +30,27 @@ function fixture(connected = false) {
   adapter.client.channels.fetch = (async () => ({ isThread: () => true, guildId: 'guild', parentId: 'parent', archived: false,
     messages: { fetch: async ({ after }: { after: string }) => new Map(after === '100' ? [['101', msg]] : []) } })) as any;
   const receive = (value = msg) => (adapter as any).receive(value) as Promise<void>;
-  return { store, adapter, bridge, codex, msg, replies, reactions, receive, close: async () => { await adapter.close(); await bridge.stop(); store.close(); rmSync(dir, { recursive: true, force: true }); } };
+  return { store, adapter, bridge, codex, msg, replies, reactions, receive, dir, close: async (keepFiles = false) => {
+    await adapter.close(); await bridge.stop(); store.close();
+    if (!keepFiles) rmSync(dir, { recursive: true, force: true });
+  } };
 }
 const imageBytes = () => sharp({ create: { width: 10, height: 10, channels: 3, background: '#ff0000' } }).png().toBuffer();
+
+function recordQueue(codex: CodexPort) {
+  const submissions: { threadId: string; clientUserMessageId: string }[] = [];
+  codex.request = (async (method: string, { threadId, clientUserMessageId }: { threadId: string; clientUserMessageId: string }) => {
+    if (method === 'thread/read') return { thread: { id: threadId, cwd: '/work', status: { type: 'active' } } };
+    if (method === 'thread/queue/list') return { data: submissions.filter(item => item.threadId === threadId)
+      .map(item => ({ id: item.clientUserMessageId, clientUserMessageId: item.clientUserMessageId })) };
+    if (method === 'thread/queue/add') {
+      submissions.push({ threadId, clientUserMessageId });
+      return { queuedSubmission: { id: clientUserMessageId } };
+    }
+    throw new Error(`Unexpected method ${method}`);
+  }) as CodexPort['request'];
+  return submissions;
+}
 
 test('image-only messages preserve ordering, deduplicate downloads, and never hold the approval queue', async () => {
   const f = fixture(); const bytes = await imageBytes();
@@ -47,31 +64,91 @@ test('image-only messages preserve ordering, deduplicate downloads, and never ho
     const first = f.receive(); const duplicate = f.receive(); const recovery = f.adapter.catchUp();
     const text = f.receive({ ...f.msg, id: '102', content: 'Look at that image', attachments: new Map() });
     expect(await f.bridge.serial(async () => 'approval can proceed')).toBe('approval can proceed');
-    expect(f.store.inputs()).toHaveLength(0);
+    expect(f.store.inputs().map(row => [row.id, row.state])).toEqual([['101', 'preparing'], ['102', 'preparing']]);
     release(); await Promise.all([first, duplicate, recovery, text]);
     expect(download).toHaveBeenCalledTimes(1); expect(f.replies).toHaveLength(0);
     expect(f.store.inputs().map(i => i.id)).toEqual(['101', '102']);
     expect(JSON.parse(f.store.inputs()[0]!.images)[0].url).toStartWith('data:image/png;base64,');
     expect(f.store.inputs()[0]!.text).toContain('Image 1: "image.png"');
     expect(f.reactions).toEqual(['📥', '📥']);
-    // Simulate a crash after inbox insertion but before repairing the status.
-    f.store.enqueue('input-media-retry:101', '100', { content: 'Waiting for images' });
     await f.receive(); expect(download).toHaveBeenCalledTimes(1);
-    expect(f.store.outgoing()[0]!.payload).toContain('message is saved for Codex');
+    expect(f.store.outgoing()).toHaveLength(0);
   } finally { release(); await f.close(); download.mockRestore(); }
 });
 
-test('temporary media failure keeps the history cursor retryable and repairs one status notice after recovery', async () => {
-  const f = fixture(); const bytes = await imageBytes(); let unavailable = true;
+test('a delayed upload holds only its own thread and recovery edits the original status notice', async () => {
+  const f = fixture(true); const bytes = await imageBytes(); let unavailable = true;
+  const submissions = recordQueue(f.codex);
   const download = mockDownload(async () => new Response(unavailable ? '' : new Uint8Array(bytes), { status: unavailable ? 503 : 200 }));
   try {
-    await f.adapter.catchUp(); await f.adapter.catchUp();
-    expect(f.store.getMeta('inbox-cursor:100')).toBeNull(); expect(f.store.inputs()).toEqual([]);
+    await f.adapter.catchUp();
+    const deadline = f.store.input('101')!.retryUntil;
+    expect(deadline).toBeGreaterThan(Date.now());
+    await f.adapter.catchUp();
+    expect(f.store.input('101')!.retryUntil).toBe(deadline);
+    expect(f.store.getMeta('inbox-cursor:100')).toBe('101');
+    expect(f.store.input('101')!.state).toBe('preparing');
     expect(f.store.outgoing()).toHaveLength(1);
     expect(f.store.outgoing()[0]!.payload).toContain('retry automatically'); expect(f.replies).toHaveLength(0);
+    f.store.delivered(f.store.outgoing()[0]!, 'status-message');
+    const text = { ...f.msg, id: '102', content: 'Continue', attachments: new Map() };
+    await f.receive(text);
+    expect(f.store.input('102')!.state).toBe('new');
+    expect(submissions).toEqual([]);
+    f.store.saveBinding({ ...f.store.binding('t1')!, threadId: 't2', channelId: '200' });
+    await f.receive({ ...text, id: '201', channelId: '200' });
+    expect(submissions.map(item => item.clientUserMessageId)).toEqual(['201']);
     unavailable = false; await f.adapter.catchUp();
-    expect(f.store.getMeta('inbox-cursor:100')).toBe('101'); expect(f.store.inputs()).toHaveLength(1);
+    await f.receive(); await f.adapter.catchUp();
+    expect(submissions.map(item => item.clientUserMessageId)).toEqual(['201', '101', '102']);
+    expect(f.store.input('101')!.source).toBeNull();
     expect(f.store.outgoing()).toHaveLength(1); expect(f.store.outgoing()[0]!.payload).toContain('message is saved for Codex');
+    expect(f.store.outgoing()[0]!.message).toBe('status-message');
+  } finally { await f.close(); download.mockRestore(); }
+});
+
+test('an expired upload survives restart without history, forwards its caption and cached sibling, and releases later input', async () => {
+  let f = fixture(true);
+  const image = { ...f.msg.attachments.get('image')! };
+  f.msg.content = 'Compare these';
+  f.msg.attachments.set('second', { ...image, name: 'second.png', url: image.url.replace('image.png', 'second.png') });
+  const bytes = await imageBytes();
+  const download = mockDownload(async url => String(url).endsWith('second.png')
+    ? new Response(new Uint8Array(bytes)) : new Response('', { status: 503 }));
+  try {
+    await f.adapter.catchUp();
+    await f.receive({ ...f.msg, id: '102', content: 'Later', attachments: new Map() });
+    expect(download).toHaveBeenCalledTimes(2);
+    f.store.delivered(f.store.outgoing()[0]!, 'status-message');
+    f.store.db.query('UPDATE inputs SET retryUntil = ? WHERE id = ?').run(Date.now() - 1, '101');
+    const dir = f.dir;
+    await f.close(true);
+    f = fixture(true, dir);
+    const submissions = recordQueue(f.codex);
+    await f.adapter.catchUp(); await f.adapter.catchUp();
+    expect(submissions.map(item => item.clientUserMessageId)).toEqual(['101', '102']);
+    expect(download).toHaveBeenCalledTimes(2);
+    const first = f.store.input('101')!;
+    expect(first.text).toContain('Compare these');
+    expect(first.text).toContain('"image.png": attachment unavailable');
+    expect(first.text).toContain('Original "second.png"');
+    expect(JSON.parse(first.images)).toHaveLength(1);
+    expect(f.store.outgoing()).toHaveLength(1);
+    expect(f.store.outgoing()[0]!.message).toBe('status-message');
+    expect(f.store.outgoing()[0]!.payload).toContain('download retry window');
+  } finally { await f.close(); download.mockRestore(); }
+});
+
+test('a permanent rejection forwards the filename immediately, including for a captionless upload', async () => {
+  const f = fixture(true); const submissions = recordQueue(f.codex);
+  const download = mockDownload(async () => new Response('', { status: 404 }));
+  try {
+    await f.receive();
+    expect(submissions.map(item => item.clientUserMessageId)).toEqual(['101']);
+    expect(f.store.input('101')!.text).toContain('"image.png": download unavailable (HTTP 404)');
+    expect(f.store.input('101')!.retryUntil).toBeNull();
+    expect(f.store.outgoing()).toHaveLength(1);
+    expect(f.store.outgoing()[0]!.payload).toContain('HTTP 404');
   } finally { await f.close(); download.mockRestore(); }
 });
 

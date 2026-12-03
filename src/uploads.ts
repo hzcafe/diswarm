@@ -6,7 +6,7 @@ import { unavailableReview } from './approvals.js';
 
 export const localReviewNotice = 'The full approval details exceed the attachment size limit, so approval buttons are unavailable here. Open this session in Codex on the host to review and respond.';
 export const rejectedReviewNotice = 'Discord rejected the file containing the full approval details. This request is still waiting. Open this session in Codex on the host to review and respond.';
-export const retryingReviewNotice = 'The full approval details are temporarily unavailable. Discordex is retrying automatically. Approval buttons will appear when the details arrive.';
+export const retryingReviewNotice = 'The full approval details are temporarily unavailable. Diswarm is retrying automatically. Approval buttons will appear when the details arrive.';
 
 /** Remove only the notice added by our long-response renderer. */
 export function withoutGeneratedFile(delivery: Delivery): Delivery {
@@ -33,7 +33,7 @@ export function prepareUploads(delivery: Delivery, artifacts: UploadFile[] = [],
   for (;;) {
     let presented = presentDelivery(delivery, selected);
     if (presented.content.length > 3400) {
-      let bounded = card(presented.content, presented.card ?? { title: 'Codex' });
+      let bounded = card(presented.content, presented.card ?? { title: 'Diswarm' });
       if (omitGenerated) bounded = withoutGeneratedFile(bounded);
       presented = { ...presented, content: bounded.content, file: presented.file ?? bounded.file };
     }

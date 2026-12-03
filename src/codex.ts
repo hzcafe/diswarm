@@ -44,7 +44,7 @@ export class CodexClient extends EventEmitter {
     ws.on('open', () => {
       if (this.socket !== ws || this.stopped) return;
       void (async () => {
-        await this.request('initialize', { clientInfo: { name: 'discordex', title: 'Discordex', version: '0.1.0' },
+        await this.request('initialize', { clientInfo: { name: 'diswarm', title: 'Diswarm', version: '0.1.0' },
           capabilities: { experimentalApi: true, requestAttestation: false, requiredHumanApproval: true,
             optOutNotificationMethods: ['item/reasoning/textDelta', 'item/reasoning/summaryTextDelta', 'item/reasoning/summaryPartAdded',
               'rawResponse/completed', 'rawResponseItem/completed', 'item/agentMessage/delta', 'item/commandExecution/outputDelta',

@@ -9,7 +9,7 @@ import { artifactUploads } from '../src/artifacts.js';
 import { MissingMessageError, MissingThreadError } from '../src/chat.js';
 import { Store } from '../src/store.js';
 import type { Config } from '../src/config.js';
-import type { Binding, ChatPort, CodexPort, Delivery, Packet, Thread, Turn } from '../src/types.js';
+import type { Binding, ChatPort, CodexPort, Delivery, Packet, Thread, ThreadDescriptor, Turn } from '../src/types.js';
 import { approvalDelivery, message, turnDelivery } from '../src/render.js';
 import type { AccountRateLimits } from '../src/types.js';
 
@@ -55,9 +55,9 @@ class FakeChat implements ChatPort {
   edits: { channel: string; id: string; delivery: Delivery }[] = [];
   fail = false;
   missing = new Set<string>();
-  created: { thread: Thread; replacing?: string }[] = [];
+  created: { thread: ThreadDescriptor; replacing?: string }[] = [];
   async checkThread(channel: string): Promise<void> { if (this.missing.has(channel)) throw new MissingThreadError(channel); }
-  async createThread(thread: Thread, replacing?: string): Promise<string> {
+  async createThread(thread: ThreadDescriptor, replacing?: string): Promise<string> {
     this.created.push({ thread, replacing }); return `created-${this.created.length}`;
   }
   async send(channel: string, delivery: Delivery, nonce: string): Promise<string> {
@@ -163,7 +163,7 @@ test('an uncertain decision is not retried without fresh daemon evidence, and te
   const prompt = store.pendingApprovals()[0]!;
   const respond = codex.respond.bind(codex);
   codex.respond = async () => { throw new Error('Write outcome unknown'); };
-  await expect(bridge.decide(prompt.token, 'accept', 'c1', 'alice')).rejects.toThrow('Write outcome unknown');
+  await expect(bridge.decide(prompt.token, 'accept', 'c1', 'alice', undefined, 'old-click')).rejects.toThrow('Write outcome unknown');
   expect(store.approval(prompt.token)!.state).toBe('uncertain');
   codex.respond = respond;
   await expect(bridge.decide(prompt.token, 'accept', 'c1', 'alice')).rejects.toThrow('no longer active');
@@ -172,11 +172,46 @@ test('an uncertain decision is not retried without fresh daemon evidence, and te
   await bridge.serverRequest(approval());
   await Bun.sleep(0); await bridge.flush();
   expect(store.approval(prompt.token)!.state).toBe('pending');
-  await bridge.decide(prompt.token, 'decline', 'c1', 'alice');
+  await expect(bridge.decide(prompt.token, 'accept', 'c1', 'alice', undefined, 'old-click')).rejects.toThrow('already handled');
+  expect(store.approval(prompt.token)!.state).toBe('pending');
+  await bridge.decide(prompt.token, 'decline', 'c1', 'alice', undefined, 'fresh-click');
   expect(codex.responses).toEqual([{ id: 9, result: { decision: 'decline' } }]);
+  expect(store.db.query('SELECT interaction,actor,action FROM discord_approval_decisions WHERE token=? ORDER BY rowid').all(prompt.token))
+    .toEqual([{ interaction: 'old-click', actor: 'alice', action: 'accept' }, { interaction: 'fresh-click', actor: 'alice', action: 'decline' }]);
   await bridge.notification({ method: 'serverRequest/resolved', params: { requestId: 9 } });
   await bridge.serverRequest(approval());
   expect(store.approval(prompt.token)!.state).toBe('resolved');
+});
+
+test('terminal history without an item list preserves individual completion evidence', async () => {
+  const { bridge, codex, store, chat } = fixture();
+  for (const [method, id] of [['item/completed', 'published'], ['item/started', 'draft']] as const) {
+    await bridge.notification({ method, params: {
+      threadId: 't1', turnId: 'turn', item: { type: 'agentMessage', id, text: id },
+    } });
+  }
+  codex.turns = [{ id: 'turn', status: 'completed' }];
+  await bridge.reconcile(store.binding('t1')!);
+  await bridge.flush();
+  expect(chat.sent.at(-1)!.delivery.content).toBe('published');
+  expect(store.turnState('t1', 'turn')?.completedItemIds).toEqual(['published']);
+  expect(store.binding('t1')!.checkpoint).toBeNull();
+  for (const itemsView of ['notLoaded', 'summary'] as const) {
+    const snapshot: Turn = { id: 'turn', status: 'completed', itemsView, items: itemsView === 'notLoaded' ? [] : [
+      { id: 'summary', type: 'agentMessage', text: 'summary text' },
+    ] };
+    codex.turns = [snapshot];
+    await bridge.notification({ method: 'turn/completed', params: { threadId: 't1', turn: snapshot } });
+    expect(store.turnState('t1', 'turn')?.completedItemIds).toEqual(['published']);
+    expect(store.binding('t1')!.checkpoint).toBeNull();
+  }
+  codex.turns.push({ id: 'newer', status: 'completed', items: [] });
+  await bridge.reconcile(store.binding('t1')!);
+  expect(store.binding('t1')!.checkpoint).toBeNull();
+  codex.turns[0] = { id: 'turn', status: 'completed', itemsView: 'full', items: [{ id: 'final', type: 'agentMessage', text: 'final answer' }] };
+  await bridge.reconcile(store.binding('t1')!);
+  expect(store.turnState('t1', 'turn')?.completedItemIds).toEqual(['final']);
+  expect(store.binding('t1')!.checkpoint).toBe('newer');
 });
 
 test('invalid output is quarantined without blocking approvals and resumes when its content changes', async () => {
@@ -194,7 +229,7 @@ test('invalid output is quarantined without blocking approvals and resumes when 
   expect(store.blockedDeliveries('c1').map(r => r.key)).toEqual(['bad']);
   expect(store.pendingApprovals()[0]!.reviewDelivery).toBe('ready');
   expect(chat.sent.some(s => s.delivery.content.includes('rejected the message format'))).toBe(true);
-  expect(chat.sent.some(s => s.delivery.content.includes('/codex retry'))).toBe(false);
+  expect(chat.sent.some(s => s.delivery.content.includes('/diswarm retry'))).toBe(false);
   await bridge.flush(); expect(attempts).toBe(1);
   chat.send = send;
   store.revise('bad', { content: 'Corrected output' });
@@ -275,7 +310,9 @@ test('deleted threads move all agents, queued output and live controls without r
   store.publishTurn(binding, done, { content: 'Old delivered history' });
   const active = { turn: { id: 'active', status: 'inProgress' as const }, completedItemIds: [], lastItemId: null };
   store.publishTurn(child, active, { content: 'Reviewer working' });
-  store.publishGoal(binding, { goal: null, version: 'goal-version', epoch: codex.epoch }, { content: 'Current goal controls' });
+  const goal = { threadId: 't1', objective: 'Current goal', status: 'active' as const, tokensUsed: 0,
+    timeUsedSeconds: 0, tokenBudget: null, createdAt: 1, updatedAt: 1 };
+  store.publishGoal(binding, { goal, deliveryKey: 'goal:t1:current', version: 'goal-version', epoch: codex.epoch }, { content: 'Current goal controls' });
   const prompt = store.addApproval(codex.epoch, approval(), 'c1');
   store.enqueue(`approval:${prompt.token}`, 'c1', approvalDelivery(prompt, binding));
   for (const row of store.outgoing()) store.delivered(row, `old:${row.key}`);
@@ -574,6 +611,43 @@ test('concurrent friends are queued in order with attribution and duplicate Disc
   expect(codex.calls.some(c => c.method === 'turn/steer')).toBe(false);
 });
 
+test('lost steering receipts recover once from matching history after restart without resending to Codex', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'discordex-steer-'));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'state.sqlite');
+  const firstStore = new Store(path); firstStore.saveBinding(binding);
+  const firstCodex = new FakeCodex();
+  const before = new Bridge(config, firstCodex, firstStore, new FakeChat(), () => {});
+  const longText = 'Keep the complete instruction. '.repeat(150);
+  firstCodex.turns = [{ id: 'active', status: 'inProgress' }];
+  const request = firstCodex.request.bind(firstCodex);
+  firstCodex.request = async <T>(method: string, params?: any): Promise<T> => {
+    if (method === 'turn/steer') throw new Error('Response lost');
+    return request<T>(method, params);
+  };
+  try {
+    expect(await before.control('c1', 'steer', longText, 'alice', 'Alice', 'interaction', 'original-response')).toBe('Unconfirmed');
+    expect(firstStore.outgoing()).toHaveLength(0);
+  } finally { await before.stop(); firstStore.close(); }
+  const { codex, bridge, store, chat } = fixture(new Store(path));
+  await expect(bridge.control('c1', 'steer', 'ignored', 'alice', 'Alice', 'no-turn')).rejects.toThrow('no active turn');
+  store.saveBinding({ ...binding, channelId: 'elsewhere', threadId: 'other' });
+  const item = { type: 'userMessage', id: 'u', clientId: 'interaction' };
+  for (const [threadId, turnId] of [['other', 'active'], ['t1', 'different']]) {
+    await bridge.notification({ method: 'item/completed', params: { threadId, turnId, item } });
+  }
+  expect(store.outgoing().some(row => row.key === 'steer-reply:interaction')).toBe(false);
+  codex.turns = [{ id: 'active', status: 'completed', items: [item, { ...item, id: 'old', clientId: 'older-private-steer' }] }];
+  await bridge.reconcile(binding); await bridge.flush();
+  await bridge.notification({ method: 'item/completed', params: { threadId: 't1', turnId: 'active', item } });
+  await bridge.flush();
+  expect(chat.edits.filter(edit => edit.delivery.interactionReceipt)).toEqual([{
+    channel: 'c1', id: 'original-response', delivery: { content: 'Accepted', interactionReceipt: true },
+  }]);
+  expect(chat.sent.some(post => post.delivery.interactionReceipt || post.delivery.content.includes(longText))).toBe(false);
+  expect(codex.calls.some(call => call.method === 'turn/steer' || call.method === 'thread/queue/add')).toBe(false);
+});
+
 test('queued images use the native protocol and uncertain acceptance retains the snapshot without duplicate submission', async () => {
   const { bridge, codex, store } = fixture();
   const images = [{ type: 'image' as const, url: 'data:image/png;base64,c25hcHNob3Q=' }];
@@ -590,13 +664,13 @@ test('queued images use the native protocol and uncertain acceptance retains the
   expect(JSON.parse(store.inputs()[0]!.images)).toEqual(images);
   await bridge.notification({ method: 'item/started', params: { threadId: 't1', turnId: 'turn1', item: { id: 'u1', type: 'userMessage', clientId: 'image1' } } });
   expect(store.inputs()[0]!.state).toBe('delivered'); expect(store.inputs()[0]!.images).toBe('[]');
-  expect(await bridge.submit('c1', 'image1', 'alice', 'Alice', '', images)).toBe('Already received');
+  expect(await bridge.submit('c1', 'image1', 'alice', 'Alice', '', images)).toBe('duplicate');
 });
 
 test('uncertain submission is reconciled by client ID instead of duplicated', async () => {
   const { bridge, codex, store } = fixture();
   codex.thread.status = { type: 'active' }; codex.failAdd = true;
-  expect(await bridge.submit('c1', 'm1', 'alice', 'Alice', 'Hello')).toContain('uncertain');
+  expect(await bridge.submit('c1', 'm1', 'alice', 'Alice', 'Hello')).toBe('unknown');
   codex.failAdd = false;
   await bridge.sync();
   expect(store.inputs()[0]!.state).toBe('queued');

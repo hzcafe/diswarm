@@ -1,15 +1,18 @@
 #!/usr/bin/env bun
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { configPath, discordToken, registryPath } from './install.js';
 import { readConfig, defaultSocket } from './config.js';
 import { CodexClient } from './codex.js';
 import { Store } from './store.js';
 import { Bridge } from './bridge.js';
 import { DiscordAdapter } from './discord.js';
 import { bridgeRunner } from './runner.js';
+import { connectUsage, runBoardConnection } from './board-connect.js';
+import { boardCli, boardUsage } from './board-service.js';
+import { boardRunUsage, runBoardWorker } from './board-worker.js';
 
 async function doctor(): Promise<void> {
-  const path = Bun.env.DISCORDEX_CONFIG || 'discordex.config.json';
+  const path = configPath();
   const config = existsSync(path) ? await readConfig(path) : undefined;
   const codex = new CodexClient(config?.socketPath ?? defaultSocket(), 5000);
   const ready = new Promise<void>((resolve, reject) => {
@@ -20,16 +23,15 @@ async function doctor(): Promise<void> {
     codex.start(); await ready;
     const result = await codex.request('thread/loaded/list', {});
     console.log(JSON.stringify({ bun: Bun.version, socket: codex.socketPath, codex: 'connected',
-      loadedSessions: result.data.length, moreSessions: Boolean(result.nextCursor), config: Boolean(config), discordTokenConfigured: Boolean(Bun.env.DISCORDEX_DISCORD_TOKEN) }, null, 2));
+      loadedSessions: result.data.length, moreSessions: Boolean(result.nextCursor), config: Boolean(config), discordTokenConfigured: Boolean(discordToken()) }, null, 2));
   } finally { codex.stop(); }
 }
 
 async function start(): Promise<void> {
   const config = await readConfig();
-  const token = Bun.env.DISCORDEX_DISCORD_TOKEN;
-  if (!token) throw new Error('Set DISCORDEX_DISCORD_TOKEN in .env or the environment');
-  const store = new Store(join(config.stateDir, 'discordex.sqlite'));
-  store.claim(JSON.stringify([config.guildId, config.channelId, config.socketPath]));
+  const token = discordToken();
+  if (!token) throw new Error('Set DISWARM_DISCORD_TOKEN in .env or the environment');
+  const store = new Store(registryPath(config.stateDir), JSON.stringify([config.guildId, config.channelId, config.socketPath]));
   const codex = new CodexClient(config.socketPath);
   const discord = new DiscordAdapter(config, store);
   const bridge = new Bridge(config, codex, store, discord);
@@ -45,7 +47,7 @@ async function start(): Promise<void> {
   try {
     await runner.start(token);
     codex.on('diagnostic', text => console.error(`Codex: ${text}`));
-    codex.on('ready', () => console.log('Discordex connected to Discord and the shared Codex daemon'));
+    codex.on('ready', () => console.log('Diswarm connected to Discord and the shared Codex daemon'));
   } catch (error) {
     try { await runner.stop(); } catch (cleanupError) { console.error(cleanupError); }
     throw error;
@@ -56,7 +58,54 @@ const command = Bun.argv[2] ?? 'help';
 try {
   if (command === 'doctor') await doctor();
   else if (command === 'start') await start();
-  else console.log('discordex start   Run the Discord bridge\ndiscordex doctor  Check the local Codex connection without sending messages\n\nCopy discordex.config.example.json and .env.example to configure. See README.md.');
+  else if (command === 'board') {
+    if (Bun.argv.length === 3) console.log(boardUsage + '\n' + boardRunUsage + '\n' + connectUsage);
+    else if (Bun.argv[3]==='stage-tasks') {
+      if (Bun.argv.length!==7) throw new Error('Use diswarm board stage-tasks BACKUP_STATE_DIRECTORY FORUM_ID OUTPUT_DIRECTORY.');
+      const {stageBoardTasks}=await import('./board-task-stage.js');
+      console.log(JSON.stringify(await stageBoardTasks(Bun.argv[4]!,Bun.argv[5]!,Bun.argv[6]!),null,2));
+    } else if (Bun.argv[3]==='recover-task-delta') {
+      if(![8,9].includes(Bun.argv.length)) throw new Error('Use diswarm board recover-task-delta STOPPED_BRIDGE_STATE PARKED_STAGE STOPPED_NATIVE_DIRECTORY OUTPUT_DIRECTORY [PUBLICATION_RECEIPTS].');
+      const {recoverBoardTasks}=await import('./board-task-recovery.js');
+      console.log(JSON.stringify(await recoverBoardTasks(Bun.argv[4]!,Bun.argv[5]!,Bun.argv[6]!,Bun.argv[7]!,Bun.argv[8]),null,2));
+    } else if (Bun.argv[3]==='verify-notes-backup') {
+      if (Bun.argv.length!==5) throw new Error('Use diswarm board verify-notes-backup BACKUP_STATE_DIRECTORY.');
+      const {verifyNotesBackup}=await import('./board-notes-backup.js');
+      console.log(JSON.stringify(await verifyNotesBackup(Bun.argv[4]!),null,2));
+    } else {
+      const config = await readConfig();
+      if (!config.boardForumId) throw new Error('Configure boardForumId to enable the task board');
+      if (['stage-current', 'cutover-check', 'park-source', 'unpark-source', 'activate-native'].includes(Bun.argv[3]!)) {
+        const [action, target, generation] = Bun.argv.slice(3);
+        if (!target || Bun.argv.length !== (action === 'park-source' || action === 'activate-native' ? 6 : 5))
+          throw new Error('Use board stage-current OUTPUT | cutover-check PARKED_STAGE | park-source PARKED_STAGE GENERATION | unpark-source TICKET | activate-native PARKED_STAGE TICKET.');
+        if (action === 'stage-current') {
+          const { stageBoardTasks } = await import('./board-task-stage.js');
+          console.log(JSON.stringify(await stageBoardTasks(config.stateDir, config.boardForumId, target, 'live'), null, 2));
+        } else if (action === 'activate-native') {
+          const { activateTaskWriter } = await import('./board-task-cutover.js');
+          console.log(JSON.stringify(await activateTaskWriter(config.stateDir, config.boardForumId, target, generation!), null, 2));
+        } else if (action === 'unpark-source') {
+          const { Database } = await import('bun:sqlite');
+          const { releaseWriter } = await import('./board-writer-park.js');
+          const db = new Database(registryPath(config.stateDir), { readwrite: true, strict: true });
+          try {
+            db.exec('PRAGMA busy_timeout=5000');
+            console.log(JSON.stringify(releaseWriter(db, config.boardForumId, target), null, 2));
+          }
+          finally { db.close(); }
+        } else {
+          const { checkTaskCutover } = await import('./board-task-cutover.js');
+          if (generation !== undefined && !/^\d+$/.test(generation)) throw new Error('Supply the displayed writer generation.');
+          const result = await checkTaskCutover(config.stateDir, config.boardForumId, target, generation === undefined ? undefined : Number(generation));
+          console.log(JSON.stringify(result, null, 2));
+          if (action === 'park-source' ? !result.parked : !result.ready) process.exitCode = 2;
+        }
+      } else if (Bun.argv[3] === 'run') process.exitCode = await runBoardWorker(config.stateDir, Bun.argv.slice(4));
+      else if (Bun.argv[3] === 'connect') process.exitCode = await runBoardConnection(config.stateDir, Bun.argv.slice(4));
+      else console.log(await boardCli(config.stateDir, Bun.argv.slice(3)));
+    }
+  } else console.log('Diswarm · run coding agent swarms on Discord\n\ndiswarm start   Run the Discord bridge\ndiswarm doctor  Check the local Codex connection without sending messages\ndiswarm board   Work with board tasks\n\nCopy diswarm.config.example.json and .env.example to configure. See README.md.');
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1;
 }

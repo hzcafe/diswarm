@@ -1,0 +1,18 @@
+[Unit]
+Description=Diswarm — Discord task board and session bridge for coding agents
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Adjust these paths to the checkout and Bun installation on this host.
+WorkingDirectory=%h/dev/diswarm
+ExecStart=%h/.bun/bin/bun src/cli.ts start
+Environment=PATH=%h/.bun/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0077
+
+[Install]
+WantedBy=default.target

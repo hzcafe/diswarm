@@ -1,19 +1,21 @@
 import { relative, isAbsolute, basename } from 'node:path';
 import type { Config } from './config.js';
 import { RpcError } from './codex.js';
-import { invalidDelivery, MissingMessageError, MissingThreadError } from './chat.js';
+import { InactiveBoardPost, invalidDelivery, MissingMessageError, MissingThreadError } from './chat.js';
 import { Artifacts } from './artifacts.js';
-import { Store, type Approval, type ApprovalState } from './store.js';
+import { Store, type Approval, type ApprovalState, type DiscordDecision, type InputState, type SteerStatus } from './store.js';
 import { approvalActions, approvalControls, enrichApproval } from './approvals.js';
 import { prepareUploads } from './uploads.js';
 import { approvalDelivery, deliveryNonce, message, sessionCard } from './render.js';
-import { TurnCards } from './turns.js';
+import { fullTurnItems, TurnCards } from './turns.js';
 import { tokenUsageSnapshot, usageCard } from './usage.js';
 import { Goals, type GoalAction, type GoalInput } from './goals.js';
 import { Models, type ModelAction } from './models.js';
+import { isSwarmWorker } from './swarm-provider.js';
 import type { AccountRateLimits, Binding, ChatPort, CodexPort, Delivery, InputImage, Packet, Thread, Turn } from './types.js';
 
 export class Bridge {
+  workerApprovalStopped?: (threadId: string, turnId?: string) => boolean;
   private chain: Promise<unknown> = Promise.resolve();
   private activeFlush?: Promise<void>;
   private timer?: ReturnType<typeof setInterval>;
@@ -76,7 +78,7 @@ export class Bridge {
     await this.chain;
     await this.activeFlush;
   }
-  eligible(thread: Thread): boolean {
+  eligible(thread: Pick<Thread, 'cwd'>): boolean {
     return !this.config.projectRoots.length || this.config.projectRoots.some(root => {
       const path = relative(root, thread.cwd);
       return path === '' || (path !== '..' && !path.startsWith('../') && !isAbsolute(path));
@@ -84,7 +86,7 @@ export class Bridge {
   }
   private invalidateGoals(): void {
     for (const binding of this.store.bindings()) {
-      if (!binding.parentThreadId && this.eligible({ ...binding, id: binding.threadId, status: { type: '' } })) this.goals.unavailable(binding);
+      if (!binding.parentThreadId && this.eligible(binding)) this.goals.unavailable(binding);
     }
   }
   private goalBinding(channelId: string, userId: string, threadId?: string): Binding {
@@ -93,8 +95,19 @@ export class Bridge {
     if (threadId && threadId !== binding.threadId) throw new Error('This goal control belongs to a different session');
     return binding;
   }
-  async showGoal(channelId: string, userId: string): Promise<void> {
-    await this.goals.read(this.goalBinding(channelId, userId), true);
+  async showGoal(channelId: string, userId: string, isRecent?: (id: string) => Promise<boolean>): Promise<void> {
+    const binding = this.goalBinding(channelId, userId);
+    const state = await this.goals.read(binding, true);
+    if (!isRecent || !state?.deliveryKey || !state.goal || state.goal.status === 'complete' || state.move) return;
+    const messageId = this.store.messageId(state.deliveryKey);
+    if (!messageId) return;
+    try {
+      if (await isRecent(messageId)) return;
+    } catch (error) {
+      this.log(`Could not check recent goal messages in ${channelId}: ${error}`);
+      return;
+    }
+    this.goals.bringForward(binding, state.deliveryKey);
   }
   goalForm(channelId: string, userId: string, threadId: string, version: string, action: 'create' | 'budget') {
     return this.goals.form(this.goalBinding(channelId, userId, threadId), version, action);
@@ -103,7 +116,7 @@ export class Bridge {
     return this.goals.act(this.goalBinding(channelId, userId, threadId), version, action, input);
   }
   private modelBinding(channelId: string, userId: string): Binding {
-    if (this.stopped) throw new Error('Discordex is shutting down. Try again after it reconnects.');
+    if (this.stopped) throw new Error('Diswarm is shutting down. Try again after it reconnects.');
     if (!this.config.allowedUserIds.includes(userId)) throw new Error('You are not configured to control Codex');
     return this.requireBinding(channelId);
   }
@@ -125,11 +138,11 @@ export class Bridge {
     if (!this.config.allowedUserIds.includes(userId)) throw new Error('You are not configured to control this bot');
     const binding = this.store.byChannel(channelId);
     if (channelId !== this.config.channelId && !binding) throw new Error('Use the configured Codex channel or a linked thread');
-    if (binding && !this.eligible({ ...binding, id: binding.threadId, status: { type: '' } })) throw new Error('This project is outside the configured projectRoots');
+    if (binding && !this.eligible(binding)) throw new Error('This project is outside the configured projectRoots');
     const session = binding ? this.store.tokenUsage(binding.threadId) : undefined;
     let limits: AccountRateLimits | null = null;
     let unavailable: string | undefined;
-    if (!this.codex.connected) unavailable = 'Codex is reconnecting. Run `/codex usage` again shortly.';
+    if (!this.codex.connected) unavailable = 'Codex is reconnecting. Run `/diswarm usage` again shortly.';
     else {
       const epoch = this.codex.epoch;
       try {
@@ -140,25 +153,42 @@ export class Bridge {
         this.log(`Cannot read account limits: ${error}`);
         unavailable = error instanceof RpcError && error.code === -32601
           ? 'Account limits are not available from this Codex daemon.'
-          : 'Account limits are unavailable for this connection. Try `/codex usage` again shortly.';
+          : 'Account limits are unavailable for this connection. Try `/diswarm usage` again shortly.';
       }
     }
     return usageCard(limits, session, unavailable);
   }
   async sessions(): Promise<Thread[]> {
-    const result: Thread[] = [];
+    const loaded = new Map<string, Thread>();
     let cursor: string | null = null;
     do {
       const page: { data: string[]; nextCursor?: string | null } = await this.codex.request('thread/loaded/list', { cursor, limit: 100 });
       for (const threadId of page.data) {
         try {
           const { thread } = await this.codex.request<{ thread: Thread }>('thread/read', { threadId });
-          if (!thread.ephemeral && this.eligible(thread)) result.push(thread);
+          loaded.set(thread.id, thread);
         } catch (error) { this.log(`Cannot inspect ${threadId}: ${error}`); }
       }
       cursor = page.nextCursor ?? null;
     } while (cursor);
+    const result: Thread[] = [];
+    for (const thread of [...loaded.values()]) {
+      if (thread.ephemeral || !this.eligible(thread)) continue;
+      try { if (await this.canDiscover(thread, loaded)) result.push(thread); }
+      catch (error) { this.log(`Cannot inspect ancestry for ${thread.id}: ${error}`); }
+    }
     return result;
+  }
+  private async canDiscover(thread: Thread, loaded: Map<string, Thread>): Promise<boolean> {
+    const seen = new Set<string>();
+    while (thread.parentThreadId && !isSwarmWorker(thread)) {
+      if (seen.has(thread.id)) return false;
+      seen.add(thread.id);
+      const parentId = thread.parentThreadId;
+      thread = loaded.get(parentId) ?? (await this.codex.request<{ thread: Thread }>('thread/read', { threadId: parentId })).thread;
+      loaded.set(parentId, thread);
+    }
+    return !isSwarmWorker(thread) || Boolean(this.store.binding(thread.id));
   }
   async attach(threadId: string, ancestry = new Set<string>()): Promise<Binding> {
     if (ancestry.has(threadId)) throw new Error('Cyclic Codex parent relationship');
@@ -167,33 +197,44 @@ export class Bridge {
     if (!this.eligible(thread)) throw new Error('This project is outside the configured projectRoots');
     if (thread.ephemeral) throw new Error('This Codex session is ephemeral. Linking requires a session with persistent turn history.');
     let binding = this.store.binding(threadId);
+    if (!binding && isSwarmWorker(thread)) throw new Error('The launching board links this worker to its session thread');
     if (binding && !binding.parentThreadId) {
       await this.recoverChannel(binding.channelId);
       binding = this.store.binding(threadId)!;
     }
     if (!binding) {
+      const parent = thread.parentThreadId ? await this.attach(thread.parentThreadId, ancestry) : undefined;
       const page = await this.codex.request<{ data: Turn[] }>('thread/turns/list', { threadId, limit: 1, itemsView: 'notLoaded', sortDirection: 'desc' });
       const active = page.data.find(t => t.status === 'inProgress');
-      const parent = thread.parentThreadId ? await this.attach(thread.parentThreadId, ancestry) : undefined;
-      const channelId = parent?.channelId ?? await this.chat.createThread(thread);
-      binding = { threadId, channelId, parentThreadId: thread.parentThreadId ?? null,
-        label: thread.agentNickname || thread.name || basename(thread.cwd) || 'Codex', cwd: thread.cwd,
-        initialTurnId: active?.id ?? null, checkpoint: page.data.find(t => t.status !== 'inProgress')?.id ?? null };
-      this.store.saveBinding(binding);
-      this.store.enqueue(`attached:${threadId}`, channelId, sessionCard(binding));
+      binding = await this.createBinding(thread, parent?.channelId, active?.id, page.data.find(t => t.status !== 'inProgress')?.id);
     }
     this.saveModelSettings(binding, thread.model, thread.reasoningEffort);
     await this.subscribe(binding);
     return binding;
   }
+  private async createBinding(thread: Thread, parentChannel?: string, active?: string, checkpoint?: string): Promise<Binding> {
+    const channelId = parentChannel ?? await this.chat.createThread(thread);
+    const binding = { threadId: thread.id, channelId, parentThreadId: thread.parentThreadId ?? null,
+      label: thread.agentNickname || thread.name || basename(thread.cwd) || 'Codex', cwd: thread.cwd,
+      initialTurnId: active ?? null, checkpoint: checkpoint ?? null };
+    this.store.saveBinding(binding);
+    this.store.enqueue(`attached:${thread.id}`, channelId, sessionCard(binding));
+    return binding;
+  }
+  async bindWorkerSession(thread: Thread, epoch: string): Promise<Binding> {
+    if (!isSwarmWorker(thread) || thread.ephemeral || thread.parentThreadId || !this.eligible(thread)) throw new Error('Worker cannot open a session thread in this bridge');
+    if (!this.codex.connected || this.codex.epoch !== epoch) throw new Error('Worker connection changed before session binding');
+    const binding = this.store.binding(thread.id) ?? await this.createBinding(thread);
+    if (this.codex.connected && this.codex.epoch === epoch) this.subscribed.add(thread.id);
+    return binding;
+  }
   /** Run on the bridge's serial queue, so input, controls, and all agents move together. */
   async recoverChannel(channelId: string): Promise<void> {
     const binding = this.store.byChannel(channelId);
-    if (this.stopped || !binding || !this.eligible({ ...binding, id: binding.threadId, status: { type: '' } })) return;
+    if (this.stopped || !binding || !this.eligible(binding)) return;
     try { await this.chat.checkThread(channelId); return; }
     catch (error) { if (!(error instanceof MissingThreadError) || error.channelId !== channelId) throw error; }
-    const replacement = await this.chat.createThread({ id: binding.threadId, name: binding.label, cwd: binding.cwd,
-      parentThreadId: null, status: { type: '' } }, channelId);
+    const replacement = await this.chat.createThread({ id: binding.threadId, name: binding.label, cwd: binding.cwd }, channelId);
     this.store.replaceChannel(channelId, replacement);
     this.log(`Recreated Discord thread ${channelId} as ${replacement} for ${binding.threadId}`);
   }
@@ -214,7 +255,7 @@ export class Bridge {
       try { await this.attach(thread.id); } catch (error) { this.log(`Attach ${thread.id}: ${error}`); }
     }
     for (const binding of this.store.bindings()) {
-      if (!this.eligible({ ...binding, id: binding.threadId, status: { type: '' } })) continue;
+      if (!this.eligible(binding)) continue;
       try {
         await this.subscribe(binding);
         await this.reconcile(binding);
@@ -248,27 +289,30 @@ export class Bridge {
       binding.checkpoint = turns.find(turn => turn.status !== 'inProgress')?.id ?? null;
       binding.initialTurnId = turns.find(turn => turn.status === 'inProgress')?.id ?? null;
       turns = turns.filter(turn => turn.status === 'inProgress' || this.store.turnState(binding.threadId, turn.id) ||
-        turn.items?.some(item => item.type === 'userMessage' && item.clientId && this.store.hasInput(item.clientId, binding.threadId)));
+        fullTurnItems(turn)?.some(item => item.type === 'userMessage' && item.clientId &&
+          (this.store.hasInput(item.clientId, binding.threadId) || this.store.pendingSteer(item.clientId, binding.threadId, turn.id))));
     }
+    let canAdvanceCheckpoint = !reanchored;
     for (const turn of turns.reverse()) {
-      for (const item of turn.items ?? []) {
+      const snapshot = fullTurnItems(turn);
+      for (const item of snapshot ?? []) {
         this.store.saveItem(binding.threadId, item);
-        if (item.type === 'userMessage' && item.clientId) this.confirmInput(binding.threadId, item.clientId, turn.id);
+        if (item.type === 'userMessage' && item.clientId) this.confirmInput(binding, item.clientId, turn.id);
       }
       this.refreshApprovals(binding);
       this.turns.reconcile(binding, turn);
       if (turn.status !== 'inProgress') {
-        this.completeTurn(binding, turn);
-        if (!reanchored) binding.checkpoint = turn.id;
+        this.resolveTurnApprovals(binding, turn.id);
+        if (!snapshot) canAdvanceCheckpoint = false;
+        if (canAdvanceCheckpoint) binding.checkpoint = turn.id;
       }
     }
     this.store.saveBinding(binding);
   }
-  private completeTurn(binding: Binding, turn: Turn): void {
-    this.turns.complete(binding, turn);
+  private resolveTurnApprovals(binding: Binding, turnId: string): void {
     for (const approval of this.store.pendingApprovals()) {
       const packet: Packet = JSON.parse(approval.packet);
-      if (approval.threadId === binding.threadId && packet.params?.turnId === turn.id) this.finishApproval(approval.token, 'resolved');
+      if (approval.threadId === binding.threadId && packet.params?.turnId === turnId) this.finishApproval(approval.token, 'resolved');
     }
   }
   async notification(packet: Packet): Promise<void> {
@@ -279,11 +323,11 @@ export class Bridge {
       return;
     }
     if (packet.method === 'thread/started' && this.config.autoDiscover && !p.thread.ephemeral && this.eligible(p.thread)) {
-      if (!this.store.binding(p.thread.id)) await this.attach(p.thread.id);
+      if (!isSwarmWorker(p.thread) && !this.store.binding(p.thread.id)) await this.attach(p.thread.id);
       return;
     }
     const binding = this.store.binding(p.threadId);
-    if (!binding || !this.eligible({ ...binding, id: binding.threadId, status: { type: '' } })) return;
+    if (!binding || !this.eligible(binding)) return;
     if (packet.method === 'thread/reverted') {
       await this.reconcile(binding);
     } else if (packet.method === 'thread/goal/updated' || packet.method === 'thread/goal/cleared') {
@@ -296,11 +340,12 @@ export class Bridge {
     } else if (packet.method === 'item/started' || packet.method === 'item/completed') {
       this.store.saveItem(binding.threadId, p.item);
       this.refreshApprovals(binding);
-      if (p.item.type === 'userMessage' && p.item.clientId) this.confirmInput(binding.threadId, p.item.clientId, p.turnId);
+      if (p.item.type === 'userMessage' && p.item.clientId) this.confirmInput(binding, p.item.clientId, p.turnId);
       this.turns.item(binding, p.turnId, p.item, packet.method === 'item/completed');
     } else if (packet.method === 'turn/completed') {
       // Terminal evidence takes effect immediately, even when optional history hydration fails.
-      this.completeTurn(binding, p.turn);
+      this.turns.complete(binding, p.turn);
+      this.resolveTurnApprovals(binding, p.turn.id);
       try { await this.reconcile(binding); }
       catch (error) { this.log(`Completion history ${binding.threadId}: ${error}`); }
       if (!binding.parentThreadId) {
@@ -328,7 +373,8 @@ export class Bridge {
   }
   async serverRequest(packet: Packet): Promise<void> {
     const binding = this.store.binding(packet.params?.threadId);
-    if (!binding || !this.eligible({ ...binding, id: binding.threadId, status: { type: '' } })) return;
+    if (!binding || !this.eligible(binding)) return;
+    if (this.workerApprovalStopped?.(binding.threadId, packet.params?.turnId)) return;
     packet = enrichApproval(packet, this.store.item(binding.threadId, packet.params!.itemId));
     const approval = this.store.addApproval(this.codex.epoch, packet, binding.channelId);
     this.publishApproval(approval);
@@ -348,21 +394,32 @@ export class Bridge {
       if (this.store.updateApprovalPacket(a.token, enriched)) this.publishApproval(this.store.approval(a.token)!);
     }
   }
-  private finishApproval(token: string, state: Exclude<ApprovalState, 'pending'>): void {
-    if (!this.store.approvalState(token, state)) return;
+  private finishApproval(token: string, state: Exclude<ApprovalState, 'pending'>, decision?: DiscordDecision): boolean {
+    if (!this.store.approvalState(token, state, decision)) return false;
     const approval = this.store.approval(token)!;
     const binding = this.store.binding(approval.threadId);
     this.store.revise(`approval:${token}`, approvalDelivery(approval, binding));
     const packet: Packet = JSON.parse(approval.packet);
     if (binding && packet.params?.turnId) this.turns.refresh(binding, packet.params.turnId);
+    return true;
   }
   private expireApprovals(): void { for (const a of this.store.pendingApprovals()) this.finishApproval(a.token, 'expired'); }
-  async decide(token: string, action: string, channelId: string, userId: string, answers?: Record<string, string>): Promise<void> {
+  expireStoppedWorkerApprovals(threadId: string): void {
+    for (const a of this.store.pendingApprovals()) {
+      if (a.threadId === threadId && a.state === 'pending' && this.workerApprovalStopped?.(threadId, JSON.parse(a.packet).params?.turnId))
+        this.finishApproval(a.token, 'expired');
+    }
+  }
+  async decide(token: string, action: string, channelId: string, userId: string, answers?: Record<string, string>, interactionId?: string): Promise<void> {
     if (!this.config.approverUserIds.includes(userId)) throw new Error('You are not configured as an approver');
     const a = this.store.approval(token);
     if (!a || a.channel !== channelId || a.state !== 'pending' || a.epoch !== this.codex.epoch || !this.codex.connected) throw new Error('This prompt is no longer active');
     this.requireBinding(channelId);
     const p: Packet = JSON.parse(a.packet);
+    if (this.workerApprovalStopped?.(a.threadId, p.params?.turnId)) {
+      this.finishApproval(token, 'expired');
+      throw new Error('This worker no longer holds an active task');
+    }
     if (!approvalActions(p).some(offered => offered === action)) throw new Error('This decision is not offered for this request');
     if (!approvalControls(a).some(offered => offered === action)) throw new Error('The full review has not been delivered here. The prompt card explains the delivery status; approval will be available when the details arrive.');
     let result: unknown;
@@ -377,25 +434,35 @@ export class Bridge {
       const permissions = action === 'accept' ? Object.fromEntries(Object.entries(p.params!.permissions).filter(([, v]) => v !== null)) : {};
       result = { permissions, scope: 'turn' };
     } else result = { decision: action };
-    this.finishApproval(token, 'submitted');
+    const decision = interactionId ? { interaction: interactionId, actor: userId, action } : undefined;
+    if (!this.finishApproval(token, 'submitted', decision)) throw new Error('This approval interaction was already handled');
     try { await this.codex.respond(p.id!, result); }
     catch (error) {
       this.finishApproval(token, a.epoch === this.codex.epoch && this.codex.connected ? 'uncertain' : 'expired');
       throw error;
     }
   }
-  async submit(channelId: string, id: string, userId: string, name: string, text: string, images: InputImage[] = []): Promise<string> {
+  async submit(channelId: string, id: string, userId: string, name: string, text: string, images: InputImage[] = [], mediaNotice?: Delivery): Promise<InputState | 'duplicate'> {
     if (!this.config.allowedUserIds.includes(userId)) throw new Error('You are not configured to send messages to Codex');
     const binding = this.requireBinding(channelId);
     if (!text.trim() && !images.length) throw new Error('The message is empty');
-    if (!this.store.addInput(id, binding.threadId, `[Discord: ${name.replace(/[\r\n]/g, ' ')}; user ID: ${userId}]\n${text}`, images)) return 'Already received';
+    const added = this.store.db.transaction(() => {
+      if (!this.store.addInput(id, binding.threadId, `[Discord: ${name.replace(/[\r\n]/g, ' ')}; user ID: ${userId}]\n${text}`, images)) return false;
+      const key = `input-media-retry:${id}`;
+      if (mediaNotice) this.store.enqueue(key, channelId, mediaNotice);
+      this.store.revise(key, mediaNotice ?? { content: 'The message is saved for Codex.', card: { title: 'Message received' } });
+      return true;
+    })();
+    if (!added) return 'duplicate';
     try { await this.drainInputs(binding); }
     catch (error) { this.log(`Submission saved for reconnect: ${error}`); }
-    const input = this.store.input(id)!;
-    return input.state === 'unknown' ? 'Submission outcome is uncertain. Check the session before resending.' : input.state === 'new' ? 'Saved locally; waiting for Codex to become available' : 'Queued for Codex';
+    return this.store.input(id)!.state;
   }
-  private confirmInput(threadId: string, id: string, turnId: string): void {
-    if (!this.store.hasInput(id, threadId)) return;
+  private confirmInput(binding: Binding, id: string, turnId: string): void {
+    if (!this.store.hasInput(id, binding.threadId)) {
+      this.store.confirmSteer(id, binding, turnId);
+      return;
+    }
     this.store.db.transaction(() => {
       this.store.inputState(id, 'delivered');
       this.store.bindInputMediaTurn(id, turnId);
@@ -413,7 +480,7 @@ export class Bridge {
   }
   private async drainInputs(binding: Binding): Promise<void> {
     if (!this.codex.connected) return;
-    const pending = this.store.pendingInputs(binding.threadId);
+    const pending = this.store.readyInputs(binding.threadId);
     if (!pending.length) return;
     const { thread } = await this.codex.request<{ thread: Thread }>('thread/read', { threadId: binding.threadId });
     if (thread.canAcceptDirectInput === false) return;
@@ -441,11 +508,11 @@ export class Bridge {
     const remaining = await this.queuedInputs(binding.threadId);
     const { thread: current } = await this.codex.request<{ thread: Thread }>('thread/read', { threadId: binding.threadId });
     if (current.status.type === 'idle') {
-      const first = this.store.pendingInputs(binding.threadId).find(i => i.state === 'queued' && remaining.some(q => q.id === i.queueId));
+      const first = this.store.readyInputs(binding.threadId).find(i => i.state === 'queued' && remaining.some(q => q.id === i.queueId));
       if (first) {
         try {
           const response = await this.codex.request<{ turn: { id: string } }>('thread/queue/start', { threadId: binding.threadId, queuedSubmissionId: first.queueId });
-          this.confirmInput(binding.threadId, first.id, response.turn.id);
+          this.confirmInput(binding, first.id, response.turn.id);
         }
         catch (error) {
           // Another client may still win between the fresh snapshots and this RPC.
@@ -455,23 +522,51 @@ export class Bridge {
       }
     }
   }
-  async control(channelId: string, action: 'steer' | 'stop', text?: string, userId?: string, name?: string, interactionId?: string): Promise<void> {
+  async control(channelId: string, action: 'steer' | 'stop', text: string | undefined, userId: string, name: string, interactionId: string, responseId?: string): Promise<SteerStatus> {
     if (!userId || !this.config.allowedUserIds.includes(userId)) throw new Error('You are not configured to control Codex');
     const binding = this.requireBinding(channelId);
+    if (action === 'steer') {
+      const prior = this.store.steerStatus(interactionId);
+      if (prior) return prior;
+    }
     const page = await this.codex.request<{ data: Turn[] }>('thread/turns/list', { threadId: binding.threadId, limit: 1, itemsView: 'notLoaded', sortDirection: 'desc' });
     const turn = page.data.find(t => t.status === 'inProgress');
     if (!turn) throw new Error('This session has no active turn');
-    if (action === 'stop') await this.codex.request('turn/interrupt', { threadId: binding.threadId, turnId: turn.id });
-    else {
-      if (!text?.trim()) throw new Error('Steering needs a message');
-      await this.codex.request('turn/steer', { threadId: binding.threadId, expectedTurnId: turn.id, clientUserMessageId: interactionId,
-        input: [{ type: 'text', text: `[Discord: ${name}; user ID: ${userId}]\n${text}`, text_elements: [] }] });
+    if (action === 'stop') {
+      await this.codex.request('turn/interrupt', { threadId: binding.threadId, turnId: turn.id });
+      return 'Accepted';
     }
+    if (!text?.trim()) throw new Error('Steering needs a message');
+    if (!responseId) throw new Error('Missing Discord interaction response');
+    if (!this.store.beginSteer(interactionId, binding, turn.id, responseId)) {
+      return this.store.steerStatus(interactionId)!;
+    }
+    try {
+      return await this.sendRecordedSteer(binding, turn.id, text, userId, name, interactionId);
+    } catch (error) {
+      if (error instanceof RpcError) this.store.rejectSteer(interactionId);
+      throw error;
+    }
+  }
+  // Both entry points persist the intended turn before dispatch. A transport error leaves the request open for echo recovery.
+  async sendRecordedSteer(binding: Binding, turnId: string, text: string, userId: string, name: string, interactionId: string): Promise<SteerStatus> {
+    try {
+      const receipt = await this.codex.request<{ turnId: string }>('turn/steer', { threadId: binding.threadId, expectedTurnId: turnId, clientUserMessageId: interactionId,
+        input: [{ type: 'text', text: `[Discord: ${name}; user ID: ${userId}]\n${text}`, text_elements: [] }] });
+      if (receipt?.turnId !== turnId) throw new Error('Unexpected steering receipt');
+    } catch (error) {
+      if (error instanceof RpcError) throw error;
+      // A matching userMessage can still confirm acceptance after a lost RPC response.
+      this.log(`Steering confirmation ${interactionId}: ${error}`);
+      return 'Unconfirmed';
+    }
+    this.store.confirmSteer(interactionId, binding, turnId);
+    return 'Accepted';
   }
   private requireBinding(channelId: string): Binding {
     const binding = this.store.byChannel(channelId);
     if (!binding) throw new Error('Use this command inside a linked Discord thread');
-    if (!this.eligible({ ...binding, id: binding.threadId, status: { type: '' } })) throw new Error('This project is outside the configured projectRoots');
+    if (!this.eligible(binding)) throw new Error('This project is outside the configured projectRoots');
     return binding;
   }
   flush(): Promise<void> {
@@ -499,32 +594,46 @@ export class Bridge {
           this.store.delivered(row, row.message, receipt?.approvalReview ?? delivery.approvalReview, receipt?.retryAttachments);
         }
         else {
-          const nonce = deliveryNonce(row.generation ? `${row.key}:${row.channel}:${row.generation}` : row.key);
+          const nonceKey = delivery.boardTask?.scopedNonce ? JSON.stringify([row.key,row.channel,delivery.boardTask.id,row.generation]) :
+            row.generation ? `${row.key}:${row.channel}:${row.generation}` : row.key;
+          const nonce = deliveryNonce(nonceKey);
           const firstSendRevision = this.store.beginSend(row);
           if (firstSendRevision === undefined) continue;
-          const sent = await this.chat.send(row.channel, delivery, nonce, firstSendRevision !== row.revision);
+          const sent = await this.chat.send(row.channel, delivery, nonce, firstSendRevision !== row.revision, row.firstSendRevision != null);
           if (typeof sent !== 'string' && sent.needsEdit) {
             this.store.rememberMessage(row, sent.id);
+            if (delivery.boardTask) this.chat.boardMessageDelivered?.(row.channel,sent.id);
             continue;
           }
           this.store.delivered(row, typeof sent === 'string' ? sent : sent.id,
             typeof sent === 'string' ? delivery.approvalReview : sent.approvalReview ?? delivery.approvalReview,
             typeof sent === 'string' ? false : sent.retryAttachments);
+          if (delivery.boardTask) this.chat.boardMessageDelivered?.(row.channel,typeof sent==='string' ? sent : sent.id);
         }
       } catch (error) {
+        if (error instanceof InactiveBoardPost) {
+          this.store.blockDelivery(row, InactiveBoardPost.code);
+          continue;
+        }
         if (invalidDelivery(error)) {
           if (this.store.blockDelivery(row, String(error)) && !row.key.startsWith('delivery-warning:')) {
-            this.store.enqueue(`delivery-warning:${row.key}:${row.generation}:${row.revision}`, row.channel,
-              message(row.key.startsWith('approval:')
+            const { boardTask,swarmRun } = JSON.parse(row.payload) as Delivery;
+            if (swarmRun || boardTask?.decision || boardTask?.plan || boardTask?.assigned || boardTask?.publication || boardTask?.contributor?.correction) { this.log(`Discord board receipt delivery blocked (${row.key}): ${error}`); continue; }
+            const warning = boardTask
+              ? { content: `Discord rejected the card for task ${boardTask.id}. Its current state is available in /diswarm task list.`, boardTask }
+              : message(row.key.startsWith('approval:')
                 ? 'Discord could not display an approval request because it rejected the message format. The request is still waiting. Open this session in Codex on the host to review and respond. Other messages can still arrive here.'
-                : 'Discord could not display a message because it rejected the message format. The full content is available in this session in Codex on the host. Other messages can still arrive here.'));
+                : 'Discord could not display a message because it rejected the message format. The full content is available in this session in Codex on the host. Other messages can still arrive here.');
+            this.store.enqueue(`delivery-warning:${row.key}:${row.generation}:${row.revision}`, row.channel, warning);
           }
           this.log(`Discord delivery blocked (${row.key}): ${error}`);
           continue;
         }
         if (!row.partial) failedChannels.add(row.channel);
         if (error instanceof MissingMessageError && error.channelId === row.channel && error.messageId === row.message) {
-          this.store.recreateMessage(row);
+          const delivery: Delivery=JSON.parse(row.payload);
+          if (delivery.boardTask?.publication || delivery.boardTask?.contributor?.correction) this.store.blockDelivery(row,'The published Discord message was removed.');
+          else this.store.recreateMessage(row);
         } else {
           this.store.retry(row);
           // Do not await the serial queue: callers may already hold it while flushing.

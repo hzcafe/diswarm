@@ -1,0 +1,190 @@
+diff --git a/dist/backend-local.d.mts b/dist/backend-local.d.mts
+index 9653b86f2790fe7e973b997b6631639c9ac8bf4a..fec3db92d9b038df2a16a64a4ca1fc07f94a5364 100644
+--- a/dist/backend-local.d.mts
++++ b/dist/backend-local.d.mts
+@@ -1,6 +1,13 @@
+ import { t as Backend } from "./backend-BuqwQbb4.mjs";
+ //#region src/server/local.d.ts
++type LocalTimerTask = { kind: 'append' | 'drain' | 'clear'; contract: string; sessionId: string; dueAt: number; id?: string };
+ type LocalOptions = {
++  /** Accept Discord evidence revisions. Only the host can reserve an upload ID for retry. */
++  discordEvidence?: { reservedUploadId(): string | undefined };
++  /** Re-arm the native pending schedule journal when this mount first opens. */
++  recoverSchedules?: boolean;
++  /** Return true once the host has durably accepted the complete timer envelope. */
++  enqueueTask?: (task: LocalTimerTask) => boolean;
+   /**
+    * Where it keeps its files: `.board` under the working directory by default. Each board is one
+    * SQLite file there, `local.db` for the default board and one named for the board otherwise,
+@@ -12,6 +19,8 @@ type LocalOptions = {
+ };
+ /** A board kept in this process. `close()` closes its file, once nothing uses it. */
+ type LocalBackend = Backend & {
++  /** Deliver an opaque timer envelope previously accepted by enqueueTask. */
++  deliverTask(task: LocalTimerTask): Promise<void>;
+   /** Stops its timers and closes the board's file. What was still to send doesn't, as after a restart. */
+   close(): Promise<void>;
+ };
+@@ -25,4 +34,4 @@ type LocalBackend = Backend & {
+  */
+ export declare function local(options?: LocalOptions): LocalBackend;
+ //#endregion
+-export type { LocalBackend, LocalOptions };
+\ No newline at end of file
++export type { LocalBackend, LocalOptions, LocalTimerTask };
+\ No newline at end of file
+diff --git a/dist/errors-BfMR39F0.mjs b/dist/errors-BfMR39F0.mjs
+index 032c8bc41c0034500114422436ff39feaab0e5e2..f9cc8326c034a4960359863d74ad1d7d2251c957 100644
+--- a/dist/errors-BfMR39F0.mjs
++++ b/dist/errors-BfMR39F0.mjs
+@@ -683,9 +683,13 @@ const UploadStartBody = z.object({
+ 	sha256: z.string().regex(/^[A-Za-z0-9+/]{43}=$/, "sha256 is the base64 SHA-256 of the bytes").optional()
+ });
+ const EditBody = z.object({
+-	text: SentText,
+-	revision: Revision.optional()
+-});
++	text: z.union([SentText, z.literal("")]),
++	revision: Revision.optional(),
++	discordEvidence: z.object({
++		attachments: z.array(AttachmentId).max(10),
++		observation: z.string().regex(/^[a-f0-9]{64}$/)
++	}).optional()
++}).refine((body) => body.discordEvidence ? body.revision !== void 0 : body.text.length > 0);
+ const DeleteBody = z.object({ revision: Revision.optional() }).optional();
+ /** `status`: what Slack shows in place of "Typing…" (other platforms ignore it). */
+ const TypingBody = z.object({ status: z.string().trim().min(1).max(50).optional() }).optional();
+diff --git a/dist/local-Bt1-jA9A.mjs b/dist/local-Bt1-jA9A.mjs
+index c7720489df9a2a9d879a360ccc2539a2f30f8d53..d4708745457adc344e28d5e4120fec71e32b6c06 100644
+--- a/dist/local-Bt1-jA9A.mjs
++++ b/dist/local-Bt1-jA9A.mjs
+@@ -138,7 +138,9 @@ const boardEvents = {
+ 	"message.edited": z.object({
+ 		id: MessageId,
+ 		thread: ThreadKey,
+-		text: MessageText,
++		text: z.union([MessageText, z.literal("")]),
++		attachments: z.array(Attachment).max(10).optional(),
++		discordObservation: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+ 		by: Author,
+ 		from: From
+ 	}),
+@@ -1931,6 +1933,7 @@ async function commitEdit(ctx, input, message) {
+ 		{
+ 			type: "message.edited",
+ 			payload: {
++				...(input.discordEvidence ? { attachments: input.discordEvidence.attachments, discordObservation: input.discordEvidence.observation } : {}),
+ 				id: message.id,
+ 				thread: message.thread,
+ 				text: input.text,
+@@ -2888,7 +2891,7 @@ async function writeUpload(blob, input, max = ATTACHMENT_BYTES_MAX) {
+ 	if (input.data.byteLength === 0) throw badRequest("the file is empty");
+ 	if (input.data.byteLength > max) throw new HttpError(413, "too_large", `attachments are at most ${max / 1024 / 1024} MB`);
+ 	const attachment = {
+-		id: attachmentId(),
++		id: input.reservedId === void 0 ? attachmentId() : Attachment.shape.id.parse(input.reservedId),
+ 		name: uploadName(input.name),
+ 		type: mediaType(input.type),
+ 		size: input.data.byteLength
+@@ -3545,7 +3548,14 @@ function createSchedules(options) {
+ 	* partway missed. Under the same names, arming one again adds nothing.
+ 	*/
+ 	async function takeOver() {
+-		if (deployment === null) return;
++		if (deployment === null) {
++			if (options.scheduler?.recoverSchedules) {
++				const { state } = await session.state(schedulesReducer, { through: "latest" });
++				for (const schedule of Object.values(state.byId))
++					if (schedule.next !== null) await arm("first", schedule.id, schedule.sent, schedule.next);
++			}
++			return;
++		}
+ 		const read = await session.state(schedulesReducer, { through: "latest" });
+ 		let { state, index } = read;
+ 		if (state.takeover?.deployment !== deployment) {
+@@ -5708,11 +5718,16 @@ function build(options, binding) {
+ 		async post(caller, parsed) {
+ 			return postNow(caller, await identityOf(caller), parsed);
+ 		},
+-		async edit(caller, { id, text, revision }) {
+-			withinLimits({ text });
++		async edit(caller, { id, text, revision, discordEvidence }) {
++			if (discordEvidence && !options.discordEvidence) throw badRequest("Discord evidence edits are disabled on this board");
++			withinLimits({ text, attachments: discordEvidence?.attachments });
+ 			const identity = await identityOf(caller);
+ 			const authorized = await authorizeOwn(writes, identity, messageAt(id), "edit");
+ 			await writeEdit(writes, {
++				...(discordEvidence ? { discordEvidence: {
++					observation: discordEvidence.observation,
++					attachments: await attachmentsFor(identity.principal, discordEvidence.attachments)
++				} } : {}),
+ 				identity,
+ 				authorized,
+ 				text,
+@@ -5957,6 +5972,7 @@ function build(options, binding) {
+ 			if (!principal.access.anywhere("post") && !principal.access.anywhere("sync")) throw forbidden("this token can't post anywhere, so it can't upload");
+ 			const max = ownSync(caller) ? IMPORT_BYTES_MAX : ATTACHMENT_BYTES_MAX;
+ 			return { attachment: await writeUpload(blob, {
++				reservedId: options.discordEvidence?.reservedUploadId(),
+ 				data,
+ 				name,
+ 				type,
+@@ -6764,7 +6780,7 @@ function a2(options) {
+ //#region src/scheduler/local.ts
+ /** The longest delay a timer takes: past it, `setTimeout` fires at once. */
+ const MAX_DELAY = 2 ** 31 - 1;
+-function localScheduler() {
++function localScheduler(enqueueTask) {
+ 	let servers = [];
+ 	const pending = /* @__PURE__ */ new Set();
+ 	const timers = /* @__PURE__ */ new Set();
+@@ -6778,8 +6794,9 @@ function localScheduler() {
+ 	}
+ 	return {
+ 		inProcess: true,
++		deliver: run,
+ 		async schedule(task) {
+-			if (stopped) return;
++			if (stopped || enqueueTask?.(task)) return;
+ 			const key = task.kind === "drain" ? `drain\u001f${task.contract}\u001f${task.sessionId}\u001f${task.dueAt}` : task.id;
+ 			if (pending.has(key)) return;
+ 			pending.add(key);
+diff --git a/dist/local-Gp8pqHSu.mjs b/dist/local-Gp8pqHSu.mjs
+index 5270915bce3d947164644a35cfe9e41b0e35fac5..a1fd88d264537de1df47d3618879a9d54daa9a83 100644
+--- a/dist/local-Gp8pqHSu.mjs
++++ b/dist/local-Gp8pqHSu.mjs
+@@ -60,8 +60,10 @@ function local(options = {}) {
+ 					throw new HttpError(500, "no_store", `can't open the board at ${path}: ${unwritable(error)}`);
+ 				}
+ 			}
+-			const scheduler = localScheduler();
++			const scheduler = localScheduler(options.enqueueTask);
++			scheduler.recoverSchedules = options.recoverSchedules;
+ 			const backend = a2({
++				discordEvidence: options.discordEvidence,
+ 				store,
+ 				scheduler,
+ 				blob: options.memory ? memoryBlob() : fsBlob(join(dir, file))
+@@ -85,6 +87,10 @@ function local(options = {}) {
+ 			if (binding) throw new Error("local: this backend already serves a board: create one local() per board()");
+ 			binding = given;
+ 		},
++		async deliverTask(task) {
++			const { scheduler } = await open();
++			await scheduler.deliver(task);
++		},
+ 		async close() {
+ 			const opened = opening;
+ 			opening = null;
+diff --git a/dist/sql-CvBbb5Ui.mjs b/dist/sql-CvBbb5Ui.mjs
+index 0a645b509e5b84eb2dc3b046e435f93f3c0eadf5..452e1d344c010f60db87ee99db1e71587adb8391 100644
+--- a/dist/sql-CvBbb5Ui.mjs
++++ b/dist/sql-CvBbb5Ui.mjs
+@@ -46,6 +46,7 @@ function foldMessage(state, event) {
+ 			const message = state.byId[event.payload.id];
+ 			if (!message || message.deleted) return void 0;
+ 			message.text = event.payload.text;
++			if (event.payload.attachments !== void 0) message.attachments = event.payload.attachments;
+ 			message.editedAt = iso(event.createdAt);
+ 			if (message.from === null && event.payload.from !== null) message.platformText = true;
+ 			else delete message.platformText;

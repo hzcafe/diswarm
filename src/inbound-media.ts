@@ -4,7 +4,8 @@ import { defaultInbound } from './config.js';
 import { InboundMediaCache, type OriginalMedia, type SavedMedia } from './inbound-cache.js';
 import type { InputImage } from './types.js';
 
-export type MessageAttachments = ReadonlyMap<string, Pick<Attachment, 'name' | 'url' | 'contentType' | 'size'>>;
+export type InputAttachment = Pick<Attachment, 'name' | 'url' | 'contentType' | 'size'>;
+export type MessageAttachments = ReadonlyMap<string, InputAttachment>;
 export interface IncomingMedia {
   previews: { image: InputImage; caption: string }[];
   notes: string[];
@@ -38,7 +39,7 @@ const sourceURL = (value: string) => {
     return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password && value.length <= 4096 ? url.href : '';
   } catch { return ''; }
 };
-function format(bytes: Buffer): (OriginalMedia & { video: boolean }) | undefined {
+export function detectMediaFormat(bytes: Buffer): (OriginalMedia & { video: boolean }) | undefined {
   const image = (extension: string, mimeType: string) => ({ extension, mimeType, video: false });
   if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return image('png', 'image/png');
   if (bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255]))) return image('jpg', 'image/jpeg');
@@ -81,13 +82,20 @@ async function download(url: string, maxBytes: number, fetcher: MediaFetch, spen
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
 
+export async function downloadBoardAttachment(file: InputAttachment, maxBytes: number): Promise<Buffer> {
+  const url = discordMediaURL(file.url);
+  if (!url || file.size > maxBytes || maxBytes < 0) throw new MediaRejected('Attachment outside the download policy');
+  return download(url, maxBytes, fetch, () => {});
+}
+
 /** Save original media before deriving optional native-image previews. */
 export async function prepareIncomingMedia(attachments: MessageAttachments, fetcher: MediaFetch = fetch,
-  context?: { cache: InboundMediaCache; inputId: string }): Promise<IncomingMedia> {
+  context?: { cache: InboundMediaCache; inputId: string; cacheOnly?: boolean }): Promise<IncomingMedia> {
   const limits = context?.cache.limits ?? { ...defaultInbound, maxFileBytes: inboundLimits.fileBytes, maxTotalBytes: inboundLimits.totalBytes };
   const previews: IncomingMedia['previews'] = [];
   const notes: string[] = []; const warnings: string[] = []; const originals: SavedMedia[] = [];
   let downloaded = 0, encoded = 0, attempted = 0;
+  let retry = false;
   for (const [attachmentId, file] of attachments) {
     const key = `attachment:${attachmentId}`;
     const name = label(file.name);
@@ -98,7 +106,7 @@ export async function prepareIncomingMedia(attachments: MessageAttachments, fetc
       /\.(png|jpe?g|webp|gif|avif|mp4|mov|webm)$/i.test(file.name);
     if (!supported) { warn('sent as a link only; this attachment format is not supported'); continue; }
     if (++attempted > limits.maxFiles) { warn(`only ${limits.maxFiles} media files per message are supported`); continue; }
-    let original: Buffer | undefined; let originalFormat: ReturnType<typeof format>; let saved: SavedMedia | undefined;
+    let original: Buffer | undefined; let originalFormat: ReturnType<typeof detectMediaFormat>; let saved: SavedMedia | undefined;
     try {
       const url = discordMediaURL(file.url);
       if (!url) throw new MediaRejected('no supported Discord attachment URL was supplied');
@@ -115,11 +123,12 @@ export async function prepareIncomingMedia(attachments: MessageAttachments, fetc
         original = retained.bytes; saved = retained.saved; downloaded += original.length;
       }
       else {
+        if (context?.cacheOnly) throw new MediaRejected('attachment unavailable after the download retry window');
         const budget = Math.min(limits.maxFileBytes, limits.maxTotalBytes - downloaded);
         if (budget <= 0 || file.size > budget) throw new MediaRejected(`exceeds the remaining byte limit (${Math.max(0, budget)} bytes)`);
         original = await download(url, budget, fetcher, count => { downloaded += count; });
       }
-      originalFormat = format(original);
+      originalFormat = detectMediaFormat(original);
       if (!originalFormat) {
         original = undefined; throw new MediaRejected('download was not the expected supported image or video');
       }
@@ -131,7 +140,7 @@ export async function prepareIncomingMedia(attachments: MessageAttachments, fetc
         } catch (error) { warn(error instanceof Error ? `original could not be saved: ${error.message}` : 'original could not be saved'); }
       }
     } catch (error) {
-      if (error instanceof MediaRetryError) throw error;
+      if (error instanceof MediaRetryError) { retry = true; continue; }
       if (!(error instanceof MediaRejected)) throw error;
       warn(error.message);
     }
@@ -156,5 +165,6 @@ export async function prepareIncomingMedia(attachments: MessageAttachments, fetc
       if (saved) notes.push(`${name}: ${metadata.width}×${metadata.height}, ${metadata.pages ?? 1} frame(s)${metadata.delay ? `, ${metadata.delay.reduce((sum, ms) => sum + ms, 0)} ms per animation cycle` : ''}.`);
     } catch (error) { warn(`preview unavailable${saved ? '; original is available locally' : ''}: ${error instanceof Error ? error.message : 'decoding failed'}`); }
   }
+  if (retry) throw new MediaRetryError();
   return { previews, notes, warnings, ...(originals.length ? { originals } : {}) };
 }

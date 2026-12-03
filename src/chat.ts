@@ -30,6 +30,10 @@ export class MissingThreadError extends Error {
   constructor(readonly channelId: string) { super(`Discord thread ${channelId} was deleted`); }
 }
 
+export class InactiveBoardPost extends Error {
+  static readonly code = 'board_post_inactive';
+}
+
 export class MissingMessageError extends Error {
   constructor(readonly channelId: string, readonly messageId: string) { super(`Discord message ${messageId} was deleted`); }
 }

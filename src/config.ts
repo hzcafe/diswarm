@@ -1,5 +1,10 @@
+import { factoryConfig, type FactoryConfig } from './factory-config.js';
+import { configPath, defaultStateDirectory } from './install.js';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { constants } from 'node:fs';
+import { access, realpath, stat } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export interface ArtifactConfig {
   enabled: boolean;
@@ -29,9 +34,63 @@ export const defaultInbound: InboundConfig = {
   cacheBytes: 512 * 1024 * 1024, retentionDays: 7, concurrency: 2, maxCachedFiles: 4096,
 };
 
+export interface SwarmConfig {
+  launcherUserIds: string[];
+  repository: string;
+  revision: string;
+  workspaceRoot: string;
+  permissionProfile?: string;
+  codexExecutable?: string;
+  maxWorkers: number;
+  timeoutMinutes: number;
+  pullRequests?: PullRequestConfig;
+}
+export interface PullRequestConfig {
+  repository: string;
+  repositoryId: number;
+  baseBranch: string;
+  appId: number;
+  installationId: number;
+  botUserId: number;
+  privateKeyFile: string;
+}
+export function pullRequestTarget(c: PullRequestConfig) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        c.repository,
+        c.repositoryId,
+        c.baseBranch,
+        c.appId,
+        c.installationId,
+        c.botUserId,
+        c.privateKeyFile
+      ])
+    )
+    .digest('hex')
+    .slice(0, 24);
+}
+async function resolvedDirectory(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    return join(await resolvedDirectory(dirname(path)), basename(path));
+  }
+}
+export function swarmLaunchVersion(config: SwarmConfig): string {
+  return createHash('sha256').update(JSON.stringify(['recorded-discussion-v1', config.repository, config.revision, config.workspaceRoot,
+    config.permissionProfile, config.maxWorkers, config.timeoutMinutes, ...(config.codexExecutable ? [config.codexExecutable] : [])])).digest('hex').slice(0, 20);
+}
 export interface Config {
   guildId: string;
   channelId: string;
+  boardForumId?: string;
+  boardNotes?: boolean;
+  boardSpaces?: boolean;
+  factory?: FactoryConfig;
+  boardOperatorUserIds?: string[];
+  swarm?: SwarmConfig;
   allowedUserIds: string[];
   approverUserIds: string[];
   autoDiscover: boolean;
@@ -44,17 +103,26 @@ export interface Config {
 export function defaultSocket(): string {
   return join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'app-server-control/app-server-control.sock');
 }
-export async function readConfig(path = process.env.DISCORDEX_CONFIG || 'discordex.config.json'): Promise<Config> {
+export async function readConfig(path = configPath()): Promise<Config> {
   const value = await Bun.file(path).json();
   const snowflake = (v: unknown) => typeof v === 'string' && /^\d{17,20}$/.test(v);
   for (const key of ['guildId', 'channelId']) {
     if (!snowflake(value[key])) throw new Error(`${key} must be a Discord ID string in ${path}`);
   }
+  if (value.boardSpaces !== undefined && typeof value.boardSpaces !== 'boolean') throw new Error('boardSpaces must be a boolean');
+  if (value.boardSpaces && !value.boardForumId) throw new Error('Named Boards require boardForumId');
+  if (value.boardNotes !== undefined && typeof value.boardNotes !== 'boolean') throw new Error('boardNotes must be a boolean');
+  if (value.boardForumId !== undefined && (!snowflake(value.boardForumId) || value.boardForumId === value.channelId))
+    throw new Error('boardForumId must be a separate Discord forum channel ID');
   for (const key of ['allowedUserIds', 'approverUserIds']) {
     if (!Array.isArray(value[key]) || !value[key].length || !value[key].every(snowflake)) {
       throw new Error(`${key} must contain at least one Discord user ID`);
     }
   }
+  if (value.boardOperatorUserIds!==undefined && (!value.boardForumId || !Array.isArray(value.boardOperatorUserIds) ||
+      !value.boardOperatorUserIds.every((id:unknown)=>snowflake(id) && value.allowedUserIds.includes(id))))
+    throw new Error('boardOperatorUserIds requires a boardForumId and permitted contributor IDs');
+  const factory = factoryConfig(value.factory, value.boardForumId, value.boardOperatorUserIds);
   if (!value.approverUserIds.every((id: string) => value.allowedUserIds.includes(id))) {
     throw new Error('Every approver must also appear in allowedUserIds');
   }
@@ -63,8 +131,47 @@ export async function readConfig(path = process.env.DISCORDEX_CONFIG || 'discord
     throw new Error('projectRoots must be an array of absolute paths (empty means all projects)');
   }
   if (value.autoDiscover !== undefined && typeof value.autoDiscover !== 'boolean') throw new Error('autoDiscover must be a boolean');
+  const swarm = value.swarm as SwarmConfig | undefined;
+  if (swarm !== undefined) {
+    if (!value.boardForumId || !swarm || !Array.isArray(swarm.launcherUserIds) || !swarm.launcherUserIds.length ||
+        !swarm.launcherUserIds.every(id => value.allowedUserIds.includes(id))) throw new Error('swarm requires a board forum and configured launcher user IDs');
+    if (typeof swarm.repository !== 'string' || !isAbsolute(swarm.repository) || typeof swarm.workspaceRoot !== 'string' || !isAbsolute(swarm.workspaceRoot))
+      throw new Error('swarm.repository and swarm.workspaceRoot must be absolute paths');
+    if (projectRoots.length && !projectRoots.some((root: string) => resolve(swarm.workspaceRoot) === resolve(root) ||
+      resolve(swarm.workspaceRoot).startsWith(join(resolve(root), '/')))) throw new Error('swarm.workspaceRoot must be in projectRoots');
+    if (typeof swarm.revision !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(swarm.revision) ||
+        (swarm.permissionProfile !== undefined && (typeof swarm.permissionProfile !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(swarm.permissionProfile))))
+      throw new Error('swarm requires a full Git commit ID and a valid permissionProfile when supplied');
+    if (swarm.pullRequests !== undefined) {
+      const p = swarm.pullRequests;
+      if (!p || typeof p.repository!=='string' || !/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(p.repository) ||
+          ['.','..'].includes(p.repository.split('/')[1]!) ||
+          ![p.appId,p.installationId,p.repositoryId,p.botUserId].every(n=>Number.isSafeInteger(n)&&n>0) ||
+          typeof p.baseBranch!=='string' || !/^[a-zA-Z0-9_][a-zA-Z0-9._/-]*$/.test(p.baseBranch) ||
+          p.baseBranch.includes('..') || p.baseBranch.split('/').some(s=>!s || s.startsWith('.') || s.endsWith('.lock')) ||
+          p.baseBranch.endsWith('.') || ['diswarm', 'discordex'].includes(p.baseBranch.split('/')[0]!) ||
+          typeof p.privateKeyFile!=='string' || !isAbsolute(p.privateKeyFile))
+        throw new Error('Configure a GitHub repository and numeric identity, base branch, App and installation IDs, bot user ID and absolute private key path.');
+      const path=resolve(p.privateKeyFile);
+      const directories = await Promise.all([swarm.repository,swarm.workspaceRoot].map(root=>resolvedDirectory(resolve(root))));
+      if (directories.some(root=>{const rel=relative(root,path); return rel!=='..' && !rel.startsWith('..'+sep) && !isAbsolute(rel);}))
+        throw new Error('Keep the GitHub App signing key outside the registered repository and worker checkouts.');
+    }
+    if (swarm.codexExecutable !== undefined) {
+      if (swarm.permissionProfile) throw new Error('Configure the Codex executable in the selected permissionProfile');
+      if (typeof swarm.codexExecutable !== 'string' || !isAbsolute(swarm.codexExecutable))
+        throw new Error('swarm.codexExecutable must be an absolute executable file path');
+      const executable = await realpath(swarm.codexExecutable);
+      if (/[*?\[\]{}\\]/.test(executable) || !(await stat(executable)).isFile())
+        throw new Error('swarm.codexExecutable must name a single regular executable file');
+      await access(executable, constants.X_OK);
+      swarm.codexExecutable = executable;
+    }
+    if (!Number.isSafeInteger(swarm.maxWorkers) || swarm.maxWorkers < 1 || !Number.isSafeInteger(swarm.timeoutMinutes) || swarm.timeoutMinutes < 1 ||
+        swarm.timeoutMinutes > Math.floor(0x7fffffff / 60000)) throw new Error('Supply positive swarm.maxWorkers and timeoutMinutes within the timer range');
+  }
   const socketPath = value.socketPath ?? defaultSocket();
-  const stateDir = value.stateDir ?? join(process.env.XDG_STATE_HOME || join(homedir(), '.local/state'), 'discordex');
+  const stateDir = value.stateDir ?? defaultStateDirectory();
   if (typeof socketPath !== 'string' || !isAbsolute(socketPath)) throw new Error('socketPath must be absolute');
   if (typeof stateDir !== 'string' || !isAbsolute(stateDir)) throw new Error('stateDir must be absolute');
   const supplied = value.artifacts ?? {};
@@ -95,7 +202,15 @@ export async function readConfig(path = process.env.DISCORDEX_CONFIG || 'discord
   if (inbound.maxFileBytes > inbound.maxTotalBytes || inbound.maxTotalBytes > inbound.cacheBytes) {
     throw new Error('Inbound limits must satisfy maxFileBytes <= maxTotalBytes <= cacheBytes');
   }
-  return { guildId: value.guildId, channelId: value.channelId, allowedUserIds: value.allowedUserIds,
+  if (factory && swarm) {
+    const roots=await Promise.all([swarm.repository,swarm.workspaceRoot].map(p=>resolvedDirectory(resolve(p))));
+    for(const repo of factory.repositories) {
+      const secretPath=await resolvedDirectory(resolve(repo.webhookSecretFile));
+      if(roots.some(root=>{const rel=relative(root,secretPath);return rel!=='..' && !rel.startsWith('..'+sep) && !isAbsolute(rel);}))
+        throw Error('Keep Factory webhook secrets outside the registered repository and worker checkouts.');
+    }
+  }
+  return { guildId: value.guildId, channelId: value.channelId, boardForumId: value.boardForumId, factory, boardNotes:value.boardNotes, boardSpaces:value.boardSpaces, boardOperatorUserIds:value.boardOperatorUserIds, swarm, allowedUserIds: value.allowedUserIds,
     approverUserIds: value.approverUserIds, autoDiscover: value.autoDiscover ?? true,
     projectRoots: projectRoots.map((p: string) => resolve(p)), socketPath, stateDir, artifacts, inbound };
 }

@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Bridge } from '../src/bridge.js';
+import { MissingMessageError } from '../src/chat.js';
 import { Store } from '../src/store.js';
 import { goalCard, parseGoalBudget, parseGoalControl } from '../src/goals.js';
 import { discordPayload } from '../src/components.js';
@@ -59,22 +60,20 @@ function fixture(path = ':memory:') {
   return { store, codex, bridge, chat, sent, edits, version, action, tick };
 }
 
-test('goal command opens one shared card; polling empty sessions does not create cards', async () => {
+test('checking an empty session privately never creates a public goal card', async () => {
   const f = fixture();
   await f.bridge.sync(); await f.bridge.flush();
   expect(f.sent).toHaveLength(0);
   await f.bridge.showGoal('channel', 'alice'); await f.tick();
-  expect(f.sent).toHaveLength(1);
-  expect(f.sent[0]!.content).toContain('No goal set');
-  expect(f.sent[0]!.buttons!.map(b => b.label)).toEqual(['Create goal', 'Refresh']);
+  expect(f.store.goalCard('root')!.deliveryKey).toBeNull();
   await f.bridge.showGoal('channel', 'bob'); await f.tick();
-  expect(f.sent).toHaveLength(1); expect(f.edits).toHaveLength(0);
-  expect(f.store.messageId('goal:root')).toBe('message-1');
+  expect(f.sent).toHaveLength(0); expect(f.edits).toHaveLength(0);
 });
 
 test('create, pause, resume, budget edits, and clear use explicit user RPCs and preserve accounting', async () => {
   const f = fixture(); await f.bridge.showGoal('channel', 'alice'); await f.tick();
   await f.action('create', { objective: 'Ship the feature', budget: '10000' });
+  await f.tick();
   expect(f.codex.calls.find(c => c.method === 'thread/goal/set')!.params).toEqual({ threadId: 'root', origin: 'user', objective: 'Ship the feature', tokenBudget: 10000, status: 'active' });
   f.codex.goal!.tokensUsed = 3500;
   await f.action('pause');
@@ -92,6 +91,9 @@ test('create, pause, resume, budget edits, and clear use explicit user RPCs and 
   expect(f.codex.goal).toBeNull();
   expect(f.sent).toHaveLength(1);
   expect(f.edits.at(-1)!.id).toBe('message-1');
+  expect(f.edits.at(-1)!.delivery.card?.subtitle).toBe('Cleared');
+  expect(f.edits.at(-1)!.delivery.content).toContain('Ship the feature');
+  expect(f.edits.at(-1)!.delivery.buttons).toEqual([]);
   expect(f.codex.calls.some(c => c.method === 'turn/start' || c.method === 'turn/interrupt')).toBe(false);
 });
 
@@ -162,6 +164,11 @@ test('live goal counters keep buttons valid and update the same card; stale noti
   await f.bridge.notification({ method: 'thread/goal/updated', params: { threadId: 'root', goal: sample() } });
   expect(f.version()).toBe(old);
   await f.tick(); expect(f.edits.at(-1)!.delivery.content).toContain('4,500 / 10,000');
+  f.codex.goal.objective = 'Finish the revised migration';
+  await f.bridge.showGoal('channel', 'alice'); await f.tick();
+  expect(f.edits.at(-1)!.id).toBe('message-1');
+  expect(f.edits.at(-1)!.delivery.content).toContain('revised migration');
+  expect(f.sent).toHaveLength(1);
   f.codex.goal = null;
   await f.bridge.notification({ method: 'thread/goal/updated', params: { threadId: 'root', goal: sample() } });
   expect(f.store.goalCard('root')!.goal).toBeNull();
@@ -169,8 +176,155 @@ test('live goal counters keep buttons valid and update the same card; stale noti
   await f.bridge.notification({ method: 'thread/goal/cleared', params: { threadId: 'root' } });
   await f.tick();
   expect(f.store.goalCard('root')!.goal!.objective).toBe('New goal');
-  expect(f.sent).toHaveLength(1);
+  expect(f.sent).toHaveLength(2);
+  expect(f.sent[1]!.content).toContain('New goal');
   expect(f.edits.every(e => e.id === 'message-1')).toBe(true);
+});
+
+test('only an explicit request moves a buried goal, and concurrent requests share the handoff', async () => {
+  const f = fixture(); f.codex.goal = sample();
+  await f.bridge.sync(); await f.tick();
+  const old = f.version();
+  const request = (user: string) => f.bridge.serial(() => f.bridge.showGoal('channel', user, async id => id !== 'message-1'));
+  f.codex.goal.tokensUsed = 4500;
+  await f.bridge.notification({ method: 'thread/goal/updated', params: { threadId: 'root' } });
+  await f.tick();
+  expect(f.sent).toHaveLength(1);
+  await Promise.all([request('alice'), request('bob')]); await f.tick(); await f.tick();
+  expect(f.sent).toHaveLength(2);
+  expect(f.sent[1]!.content).toContain('4,500 / 10,000');
+  expect(f.edits.at(-1)).toMatchObject({ id: 'message-1', delivery: { content: '↪ Goal card moved further down.' } });
+  expect(f.edits.at(-1)!.delivery.buttons ?? []).toEqual([]);
+  expect(f.version()).not.toBe(old);
+  await expect(f.action('clear', undefined, old)).rejects.toThrow('goal changed');
+  expect(() => f.bridge.goalForm('channel', 'alice', 'root', old, 'budget')).toThrow('out of date');
+  const pause = parseGoalControl(f.sent[1]!.buttons!.find(b => b.label === 'Pause')!.id);
+  await f.action('pause', undefined, pause.version); await f.tick();
+  expect(f.edits.at(-1)).toMatchObject({ id: 'message-2', delivery: { card: { subtitle: 'Paused' } } });
+  await request('alice'); await f.tick(); expect(f.sent).toHaveLength(2);
+});
+
+test('a failed move keeps the old controls live, and its retry picks up intervening goal edits', async () => {
+  const f = fixture(); f.codex.goal = sample();
+  await f.bridge.showGoal('channel', 'alice'); await f.tick();
+  const old = f.version();
+  const send = f.chat.send;
+  f.chat.send = async () => { throw new Error('Discord unavailable'); };
+  await f.bridge.showGoal('channel', 'alice', async () => false); await f.tick();
+  expect(f.version()).toBe(old);
+  expect(f.edits).toHaveLength(0);
+  await f.action('pause', undefined, old);
+  await f.tick(); expect(f.edits.at(-1)).toMatchObject({ id: 'message-1', delivery: { card: { subtitle: 'Paused' } } });
+  f.chat.send = send;
+  await f.tick(); await f.tick();
+  expect(f.sent[1]!.card?.subtitle).toBe('Paused');
+  expect(f.sent[1]!.buttons!.find(b => b.label === 'Resume')!.id).toContain(f.version());
+  expect(f.store.messageId(f.store.goalCard('root')!.deliveryKey!)).toBe('message-2');
+});
+
+test('clearing the goal before a move starts discards the queued copy', async () => {
+  const f = fixture(); f.codex.goal = sample();
+  await f.bridge.showGoal('channel', 'alice'); await f.tick();
+  await f.bridge.showGoal('channel', 'bob', async () => false);
+  await f.action('clear'); await f.tick();
+  expect(f.sent).toHaveLength(1);
+  expect(f.edits.at(-1)).toMatchObject({ id: 'message-1', delivery: { card: { subtitle: 'Cleared' } } });
+  expect(f.store.goalCard('root')!.move).toBeUndefined();
+});
+
+test('a requested move survives restart and rebind restores only one live card', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'discordex-move-'));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'state.sqlite');
+  const before = fixture(path); before.codex.goal = sample();
+  await before.bridge.showGoal('channel', 'alice'); await before.tick();
+  await before.bridge.showGoal('channel', 'bob', async () => false);
+  const pending = before.store.goalCard('root')!.move!;
+  await before.bridge.stop();
+  before.store.close();
+  const after = fixture(path); after.codex.goal = sample();
+  after.chat.send = async (_channel, delivery) => { after.sent.push(delivery); return 'recovered-message'; };
+  await after.bridge.sync(); await after.tick(); await after.tick();
+  expect(after.store.goalCard('root')!.deliveryKey).toBe(pending.key);
+  expect(after.sent).toHaveLength(1);
+  expect(after.edits.at(-1)).toMatchObject({ id: 'message-1', delivery: { content: '↪ Goal card moved further down.' } });
+  await after.bridge.showGoal('channel', 'bob', async () => false);
+  after.store.replaceChannel('channel', 'new-channel');
+  expect(after.store.goalCard('root')!.move).toBeUndefined();
+  expect(after.store.outgoing().filter(r => r.key.startsWith('goal:')).map(r => r.key)).toEqual([pending.key]);
+});
+
+test('a permanently rejected move leaves the old card available for another request', async () => {
+  const f = fixture(); f.codex.goal = sample();
+  await f.bridge.showGoal('channel', 'alice'); await f.tick();
+  const old = f.version();
+  const send = f.chat.send;
+  f.chat.send = async () => { throw Object.assign(new Error('Invalid payload'), { code: 50035 }); };
+  await f.bridge.showGoal('channel', 'alice', async () => false); await f.tick();
+  expect(f.store.goalCard('root')!.move).toBeUndefined();
+  expect(f.version()).toBe(old);
+  f.chat.send = send;
+  await f.bridge.showGoal('channel', 'alice', async () => false); await f.tick();
+  expect(f.version()).not.toBe(old);
+});
+
+test('a new goal follows intervening chat, even with the same objective and creation timestamp', async () => {
+  const f = fixture();
+  f.codex.goal = sample({ createdAt: 200 });
+  await f.bridge.showGoal('channel', 'alice'); await f.tick();
+  const oldKey = f.store.goalCard('root')!.deliveryKey!;
+  const oldPause = f.version();
+  f.codex.goal.status = 'complete'; f.codex.goal.tokensUsed = 7000;
+  await f.bridge.notification({ method: 'thread/goal/updated', params: { threadId: 'root' } });
+  await f.tick();
+  const final = f.edits.at(-1)!;
+  expect(final.id).toBe('message-1');
+  expect(final.delivery.card?.subtitle).toBe('Complete');
+  expect(final.delivery.content).toContain('7,000 / 10,000');
+  expect(final.delivery.buttons).toEqual([]);
+  f.store.enqueue('chat:later', 'channel', { content: 'Intervening message' }); await f.tick();
+  await f.action('create', { objective: 'Finish the migration' });
+  const newKey = f.store.goalCard('root')!.deliveryKey!;
+  expect(newKey).not.toBe(oldKey);
+  await f.tick();
+  expect(f.sent.map(d => d.card?.subtitle ?? d.content)).toEqual(['Active', 'Intervening message', 'Active']);
+  expect(f.store.messageId(oldKey)).toBe('message-1');
+  expect(f.store.messageId(newKey)).toBe('message-3');
+  await expect(f.action('pause', undefined, oldPause)).rejects.toThrow('goal changed');
+  await f.action('pause'); await f.tick();
+  expect(f.edits.at(-1)!.id).toBe('message-3');
+  await f.bridge.sync(); await f.bridge.showGoal('channel', 'bob'); await f.tick();
+  expect(f.sent).toHaveLength(3);
+});
+
+test('external replacement retires the old objective and thread recovery restores only the current goal', async () => {
+  const f = fixture(); f.codex.goal = sample();
+  await f.bridge.showGoal('channel', 'alice'); await f.tick();
+  f.codex.goal = sample({ objective: 'New objective', createdAt: 300 });
+  await f.bridge.sync(); await f.tick();
+  expect(f.sent).toHaveLength(2);
+  const retired = f.edits.find(e => e.id === 'message-1')!.delivery;
+  expect(retired.content).toContain('Finish the migration');
+  expect(retired.card?.subtitle).toBe('Replaced');
+  expect(retired.buttons).toEqual([]);
+  const currentKey = f.store.goalCard('root')!.deliveryKey!;
+  f.codex.goal = sample({ objective: 'Third objective', createdAt: 400 });
+  await f.bridge.showGoal('channel', 'bob');
+  f.store.replaceChannel('channel', 'replacement');
+  const pending = f.store.outgoing().filter(row => row.key.startsWith('goal:'));
+  expect(pending.map(row => row.key)).toEqual([f.store.goalCard('root')!.deliveryKey!]);
+  expect(pending[0]!.key).not.toBe(currentKey);
+  expect(pending[0]!.channel).toBe('replacement');
+});
+
+test('removing an old goal message during replacement never reposts it below the new goal', async () => {
+  const f = fixture(); f.codex.goal = sample();
+  await f.bridge.showGoal('channel', 'alice'); await f.tick();
+  f.chat.edit = async (channel, id) => { throw new MissingMessageError(channel, id); };
+  f.codex.goal = sample({ createdAt: 400, objective: 'Current objective' });
+  await f.bridge.showGoal('channel', 'alice'); await f.tick(); await f.tick();
+  expect(f.sent.map(d => d.content.split('\n')[0])).toEqual(['Finish the migration', 'Current objective']);
+  expect(f.store.messageId(f.store.goalCard('root')!.deliveryKey!)).toBe('message-2');
 });
 
 test('goal snapshots discovered during sync appear automatically and reconnects invalidate old controls', async () => {
@@ -205,8 +359,9 @@ test('goal cards retain their Discord message across a database reopen and prese
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, 'state.sqlite');
   const first = new Store(path); first.saveBinding(binding);
-  const state: GoalCardState = { goal: sample(), version: 'old-version', epoch: 'old-connection' };
-  first.publishGoal(binding, state, goalCard(binding, state));
+  const legacy = { goal: sample(), version: 'old-version', epoch: 'old-connection' };
+  first.setMeta('goal-card:root', JSON.stringify(legacy));
+  first.enqueue('goal:root', binding.channelId, goalCard(binding, { ...legacy, deliveryKey: 'goal:root' }));
   first.delivered(first.outgoing()[0]!, 'saved-message'); first.close();
   const f = fixture(path); f.codex.goal = sample({ tokensUsed: 4000 });
   await f.bridge.showGoal('channel', 'alice'); await f.tick();
@@ -233,7 +388,7 @@ test('invalid budgets and empty objectives never mutate goals, and completed goa
 
 test('goal cards label budget and time separately, preserve full long objectives, and keep Discord controls within limits', () => {
   for (const status of ['active', 'paused', 'blocked', 'usageLimited', 'budgetLimited', 'complete'] as const) {
-    const state: GoalCardState = { goal: sample({ status }), version: '12345678-123', epoch: 'connection' };
+    const state: GoalCardState = { goal: sample({ status }), deliveryKey: 'goal:root:one', version: '12345678-123', epoch: 'connection' };
     const delivery = goalCard(binding, state);
     expect(delivery.content).toContain('6,500 tokens left');
     expect(delivery.content).toContain('🟦🟦🟦🟦🟦🟦⬛⬛⬛⬛');
@@ -247,7 +402,7 @@ test('goal cards label budget and time separately, preserve full long objectives
     expect(() => discordPayload(delivery).components.map(c => c.toJSON())).not.toThrow();
   }
   const goal = sample({ objective: 'a'.repeat(4000), tokenBudget: null });
-  const delivery = goalCard(binding, { goal, version: 'v', epoch: 'e' });
+  const delivery = goalCard(binding, { goal, deliveryKey: 'goal:root:one', version: 'v', epoch: 'e' });
   expect(delivery.content.length).toBeLessThan(1500);
   expect(delivery.file!.content).toBe(goal.objective);
   expect(delivery.content).toContain('No token budget');

@@ -1,22 +1,30 @@
 {
-  "name": "discordex",
+  "name": "diswarm",
   "version": "0.1.0",
-  "description": "A self-hosted Discord client for the shared Codex daemon",
+  "description": "Self-hosted Discord task board for coordinating coding agents and swarms",
   "private": true,
   "type": "module",
-  "bin": { "discordex": "src/cli.ts" },
-  "engines": { "bun": ">=1.3.0" },
+  "bin": {
+    "diswarm": "src/cli.ts",
+    "discordex": "src/cli.ts"
+  },
+  "engines": {
+    "bun": ">=1.3.0"
+  },
   "packageManager": "bun@1.4.4",
   "scripts": {
     "build": "bun build src/cli.ts --target=bun --packages=external --outdir=dist",
     "build:release": "bun scripts/build-release.ts",
     "check": "tsc --noEmit",
     "test": "bun test",
+    "swarm:poc": "bun test test/swarm.test.ts",
+    "swarm:smoke": "bun scripts/smoke-swarm.ts",
     "dev": "bun --watch src/cli.ts start",
     "start": "bun src/cli.ts start",
     "doctor": "bun src/cli.ts doctor"
   },
   "dependencies": {
+    "@vercel/board": "0.57.0",
     "discord.js": "14.28.1",
     "mdast-util-from-markdown": "^2.1.0",
     "sharp": "0.34.5",
@@ -26,5 +34,8 @@
     "@types/bun": "^1.3.0",
     "@types/ws": "^8.18.1",
     "typescript": "~5.9.3"
+  },
+  "patchedDependencies": {
+    "@vercel/board@0.57.0": "patches/@vercel%2Fboard@0.57.0.patch"
   }
 }

@@ -54,7 +54,7 @@ test('web links and local service URLs remain exactly as authored', () => {
 });
 
 test('commands, code examples, plain paths and unrelated link labels stay exact even with an attachment', () => {
-  const text = 'Use `/codex usage` or </codex usage:123>.\n```sh\ncat docs/plan.md\nnode src/app.ts\n```\n'
+  const text = 'Use `/diswarm usage` or </diswarm usage:123>.\n```sh\ncat docs/plan.md\nnode src/app.ts\n```\n'
     + '`cat docs/plan.md` and docs/plan.md and [docs/plan.md](https://example.com/docs).';
   expect(displayReferences(text, [artifact])).toBe(text);
 });

@@ -3,27 +3,57 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Binding, Delivery, GoalCardState, InputImage, Item, Packet, TokenUsageSnapshot, TurnState } from './types.js';
 
-export interface Outgoing { key: string; channel: string; payload: string; message: string | null; attempts: number; revision: number; generation: number; partial: number }
+export interface Outgoing { key: string; channel: string; payload: string; message: string | null; attempts: number; revision: number; generation: number; partial: number; firstSendRevision: number | null }
+export const retryDelay = (attempts: number) => Math.min(300_000, 1000 * 2 ** Math.min(attempts, 8));
 export type ApprovalState = 'pending' | 'submitted' | 'uncertain' | 'resolved' | 'expired';
-export type InputState = 'new' | 'submitting' | 'unknown' | 'queued' | 'delivered';
+export interface DiscordDecision { interaction: string; actor: string; action: string }
+export type InputState = 'preparing' | 'new' | 'submitting' | 'unknown' | 'queued' | 'delivered';
+export type SteerStatus = 'Accepted' | 'Unconfirmed';
+type PendingSteerTarget = { channelId: string; responseId: string } | {runSteer:true} | Delivery;
 export interface Approval { token: string; epoch: string; rpcId: string; threadId: string; channel: string; packet: string; state: ApprovalState;
   reviewDelivery?: 'pending' | 'ready' | 'unavailable' }
-export interface Input { id: string; threadId: string; text: string; images: string; state: InputState; queueId: string | null }
+export interface Input { id: string; threadId: string; text: string; images: string; state: InputState; queueId: string | null;
+  source: string | null; retryUntil: number | null }
 
 export class InputCapacityError extends Error {
   constructor() { super('Pending image storage is full'); }
 }
 
+function lockStateDirectory(path: string): Database {
+  const lock = new Database(path, { create: true });
+  try {
+    chmodSync(path, 0o600);
+    lock.exec('PRAGMA busy_timeout = 0; BEGIN IMMEDIATE');
+    return lock;
+  } catch (error) {
+    lock.close();
+    if ((error as { code?: string }).code === 'SQLITE_BUSY') throw new Error('Diswarm is already running in this state directory.');
+    throw error;
+  }
+}
+
 export class Store {
   readonly db: Database;
-  constructor(path: string) {
+  private ownerLock?: Database;
+  constructor(path: string, bridgeContext?: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.db = new Database(path, { create: true, strict: true });
-    if (path !== ':memory:') chmodSync(path, 0o600);
+    try {
+      if (bridgeContext !== undefined && path !== ':memory:') this.ownerLock = lockStateDirectory(`${path}.owner.sqlite`);
+      if (path !== ':memory:') chmodSync(path, 0o600);
+      this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL');
+      this.db.transaction(() => {
+        this.db.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+        if (bridgeContext !== undefined) this.claimContext(bridgeContext);
+        this.migrate();
+      }).immediate();
+    } catch (error) {
+      try { this.db.close(); } finally { this.ownerLock?.close(); }
+      throw error;
+    }
+  }
+  private migrate(): void {
     this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA busy_timeout = 5000;
-      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS bindings (threadId TEXT PRIMARY KEY, channelId TEXT NOT NULL, json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS outbox (
         key TEXT PRIMARY KEY, channel TEXT NOT NULL, payload TEXT NOT NULL, message TEXT,
@@ -36,11 +66,19 @@ export class Store {
         channel TEXT NOT NULL, packet TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
         UNIQUE(epoch, rpcId)
       );
+      CREATE TABLE IF NOT EXISTS discord_approval_decisions (
+        interaction TEXT PRIMARY KEY, token TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS discord_decisions_by_prompt ON discord_approval_decisions(token);
       CREATE TABLE IF NOT EXISTS inputs (
         id TEXT PRIMARY KEY, threadId TEXT NOT NULL, text TEXT NOT NULL,
         state TEXT NOT NULL DEFAULT 'new', queueId TEXT
       );
       CREATE INDEX IF NOT EXISTS inputs_pending ON inputs(threadId) WHERE state != 'delivered';
+      CREATE INDEX IF NOT EXISTS inputs_preparing ON inputs(threadId) WHERE state = 'preparing';
+      CREATE TABLE IF NOT EXISTS pending_steers (
+        id TEXT PRIMARY KEY, threadId TEXT NOT NULL, turnId TEXT NOT NULL, payload TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS items (threadId TEXT, itemId TEXT, json TEXT, PRIMARY KEY(threadId, itemId));
       CREATE TABLE IF NOT EXISTS turn_cards (threadId TEXT, turnId TEXT, json TEXT NOT NULL, PRIMARY KEY(threadId, turnId));
       CREATE TABLE IF NOT EXISTS artifact_results (id TEXT PRIMARY KEY, deliveryKey TEXT NOT NULL, hash TEXT, json TEXT NOT NULL);
@@ -52,22 +90,27 @@ export class Store {
       CREATE INDEX IF NOT EXISTS inbound_media_retention ON inbound_media(retainedAt);
       CREATE INDEX IF NOT EXISTS inbound_media_refs_hash ON inbound_media_refs(hash);
     `);
-    this.db.transaction(() => {
-      const additions = [
-        ['outbox', 'generation', 'INTEGER NOT NULL DEFAULT 0'], ['outbox', 'blocked', 'INTEGER NOT NULL DEFAULT 0'],
-        ['outbox', 'failure', 'TEXT'], ['approvals', 'reviewDelivery', "TEXT NOT NULL DEFAULT 'pending'"],
-        ['outbox', 'partial', 'INTEGER NOT NULL DEFAULT 0'], ['outbox', 'firstSendRevision', 'INTEGER'],
-        ['inputs', 'images', "TEXT NOT NULL DEFAULT '[]'"],
-      ];
-      for (const [table, column, definition] of additions) {
-        if (!this.db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().some(c => c.name === column)) {
-          this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-          // Older databases did not record send attempts. Their nonce could have
-          // been used as early as revision 1, including before a lost response.
-          if (column === 'firstSendRevision') this.db.exec('UPDATE outbox SET firstSendRevision = 1 WHERE message IS NULL');
-        }
+    const additions = [
+      ['artifact_blobs', 'retainUntil', 'INTEGER NOT NULL DEFAULT 0'],
+      ['outbox', 'generation', 'INTEGER NOT NULL DEFAULT 0'], ['outbox', 'blocked', 'INTEGER NOT NULL DEFAULT 0'],
+      ['outbox', 'failure', 'TEXT'], ['approvals', 'reviewDelivery', "TEXT NOT NULL DEFAULT 'pending'"],
+      ['outbox', 'partial', 'INTEGER NOT NULL DEFAULT 0'], ['outbox', 'firstSendRevision', 'INTEGER'],
+      ['inputs', 'images', "TEXT NOT NULL DEFAULT '[]'"],
+      ['inputs', 'source', 'TEXT'], ['inputs', 'retryUntil', 'INTEGER'],
+    ];
+    for (const [table, column, definition] of additions) {
+      if (!this.db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().some(c => c.name === column)) {
+        this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+        if (table === 'inputs' && column === 'source') this.db.exec(`UPDATE outbox
+          SET payload = '{"content":"The message is saved for Codex.","card":{"title":"Message received"}}', pending = 1,
+            revision = revision + 1, attempts = 0, nextAttempt = 0, blocked = 0, partial = 0, failure = NULL
+          WHERE key LIKE 'input-media-retry:%' AND json_extract(payload, '$.card.title') = 'Media delayed'
+            AND EXISTS (SELECT 1 FROM inputs WHERE inputs.id = substr(outbox.key, length('input-media-retry:') + 1))`);
+        // Older databases did not record send attempts. Their nonce could have
+        // been used as early as revision 1, including before a lost response.
+        if (column === 'firstSendRevision') this.db.exec('UPDATE outbox SET firstSendRevision = 1 WHERE message IS NULL');
       }
-    })();
+    }
   }
   getMeta(key: string): string | null { return this.db.query<{ value: string }, [string]>('SELECT value FROM meta WHERE key = ?').get(key)?.value ?? null; }
   setMeta(key: string, value: string): void { this.db.query('INSERT OR REPLACE INTO meta VALUES (?, ?)').run(key, value); }
@@ -84,20 +127,20 @@ export class Store {
     return Buffer.from(row.content);
   }
   private evictArtifact(before: number): boolean {
-    const row = this.db.query<{ hash: string }, [number]>(`SELECT hash FROM artifact_blobs WHERE touchedAt < ?
+    const row = this.db.query<{ hash: string }, [number, number]>(`SELECT hash FROM artifact_blobs WHERE touchedAt < ? AND retainUntil <= ?
       AND hash NOT IN (SELECT r.hash FROM artifact_results r JOIN outbox o ON o.key = r.deliveryKey
-        WHERE o.pending = 1 AND r.hash IS NOT NULL) ORDER BY touchedAt LIMIT 1`).get(before);
+        WHERE o.pending = 1 AND r.hash IS NOT NULL) ORDER BY touchedAt LIMIT 1`).get(before, Date.now());
     if (!row) return false;
     this.db.query('DELETE FROM artifact_blobs WHERE hash = ?').run(row.hash); return true;
   }
   pruneArtifacts(before: number): void { while (this.evictArtifact(before)) { /* Pending uploads remain pinned. */ } }
-  saveArtifact(id: string, deliveryKey: string, json: string, hash: string, data: Buffer, maxBytes: number): boolean {
+  saveArtifact(id: string, deliveryKey: string, json: string, hash: string, data: Buffer, maxBytes: number, retainUntil = 0): boolean {
     return this.db.transaction(() => {
       if (!this.db.query('SELECT 1 FROM artifact_blobs WHERE hash = ?').get(hash)) {
         const used = () => this.db.query<{ bytes: number }, []>('SELECT COALESCE(SUM(length(content)), 0) AS bytes FROM artifact_blobs').get()!.bytes;
         while (used() + data.length > maxBytes) if (!this.evictArtifact(Number.MAX_SAFE_INTEGER)) return false;
-        this.db.query('INSERT INTO artifact_blobs VALUES (?, ?, ?)').run(hash, data, Date.now());
-      }
+        this.db.query('INSERT INTO artifact_blobs(hash,content,touchedAt,retainUntil) VALUES (?,?,?,?)').run(hash, data, Date.now(), retainUntil);
+      } else if (retainUntil) this.db.query('UPDATE artifact_blobs SET retainUntil=MAX(retainUntil,?) WHERE hash=?').run(retainUntil, hash);
       this.saveArtifactResult(id, deliveryKey, json, hash);
       return true;
     })();
@@ -109,30 +152,56 @@ export class Store {
   saveTokenUsage(threadId: string, usage: TokenUsageSnapshot): void { this.setMeta(`token-usage:${threadId}`, JSON.stringify(usage)); }
   goalCard(threadId: string): GoalCardState | null {
     const value = this.getMeta(`goal-card:${threadId}`);
-    return value ? JSON.parse(value) : null;
+    if (!value) return null;
+    const legacySessionGoalKey = `goal:${threadId}`;
+    return { deliveryKey: legacySessionGoalKey, ...JSON.parse(value) };
   }
   messageId(key: string): string | null {
     return this.db.query<{ message: string | null }, [string]>('SELECT message FROM outbox WHERE key = ?').get(key)?.message ?? null;
   }
-  publishGoal(binding: Binding, state: GoalCardState, delivery: Delivery): void {
+  publishGoal(binding: Binding, state: GoalCardState, delivery: Delivery | null,
+    retired?: { key: string; delivery: Delivery }, moving?: Delivery): void {
     this.db.transaction(() => {
+      if (retired) {
+        this.publishLatest(retired.key, binding.channelId, retired.delivery);
+        const move = this.goalCard(binding.threadId)?.move;
+        if (move) {
+          // A clear or replacement can arrive before the requested copy is sent.
+          const discarded = this.db.query('DELETE FROM outbox WHERE key = ? AND message IS NULL AND firstSendRevision IS NULL').run(move.key);
+          if (!discarded.changes) this.publishLatest(move.key, binding.channelId, retired.delivery);
+        }
+      }
       this.setMeta(`goal-card:${binding.threadId}`, JSON.stringify(state));
-      this.publishLatest(`goal:${binding.threadId}`, binding.channelId, delivery);
+      if (state.deliveryKey && delivery) this.publishLatest(state.deliveryKey, binding.channelId, delivery);
+      if (state.move && moving) this.publishLatest(state.move.key, binding.channelId, moving);
     })();
   }
-  claim(context: string): void {
-    this.db.transaction(() => {
-      const previous = this.getMeta('context');
-      if (previous && previous !== context) throw new Error('This state directory belongs to a different Discord channel or Codex socket. Use a separate stateDir.');
-      const pid = Number(this.getMeta('pid'));
-      if (pid) {
-        try { process.kill(pid, 0); throw new Error(`Discordex is already running (PID ${pid})`); }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
-      }
-      this.setMeta('context', context); this.setMeta('pid', String(process.pid));
-    }).immediate();
+  private finishGoalMove(row: Outgoing): void {
+    const threadId = row.key.split(':')[1]!;
+    const state = this.goalCard(threadId);
+    if (!state?.deliveryKey || state.move?.key !== row.key) return;
+    this.publishLatest(state.deliveryKey, row.channel, {
+      content: '↪ Goal card moved further down.', card: { title: 'Session goal', compact: true, hideHeader: true, tone: 'neutral' },
+    });
+    state.deliveryKey = row.key;
+    state.version = state.move.version;
+    delete state.move;
+    this.setMeta(`goal-card:${threadId}`, JSON.stringify(state));
   }
-  release(): void { if (this.getMeta('pid') === String(process.pid)) this.db.query("DELETE FROM meta WHERE key = 'pid'").run(); }
+  private claimContext(context: string): void {
+    const previous = this.getMeta('context');
+    if (previous && previous !== context) throw new Error('This state directory belongs to a different Discord channel or Codex socket. Use a separate stateDir.');
+    const legacyPid = !this.getMeta('pidUsesOwnerLock') && Number(this.getMeta('pid'));
+    if (legacyPid) {
+      try { process.kill(legacyPid, 0); throw new Error(`A legacy Discordex process may still own this state directory (PID ${legacyPid}). Stop the older bridge before upgrading.`); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
+    }
+    // Older binaries replace the PID row on startup. That write must invalidate the modern ownership marker.
+    this.db.exec(`CREATE TRIGGER IF NOT EXISTS legacy_pid_claim AFTER INSERT ON meta WHEN NEW.key = 'pid'
+      BEGIN DELETE FROM meta WHERE key = 'pidUsesOwnerLock'; END`);
+    this.setMeta('context', context); this.setMeta('pid', String(process.pid));
+    this.setMeta('pidUsesOwnerLock', '1');
+  }
   bindings(): Binding[] { return this.db.query<{ json: string }, []>('SELECT json FROM bindings').all().map(row => JSON.parse(row.json)); }
   binding(id: string): Binding | undefined {
     const row = this.db.query<{ json: string }, [string]>('SELECT json FROM bindings WHERE threadId = ?').get(id);
@@ -146,10 +215,19 @@ export class Store {
     this.db.transaction(() => {
       const bindings = this.bindings().filter(b => b.channelId === previous);
       const refresh = new Set<string>();
+      const pending = this.db.query<{ key: string }, [string]>('SELECT key FROM outbox WHERE channel = ? AND pending = 1').all(previous);
+      for (const { key } of pending) {
+        if (!this.canRecreateDelivery(key)) this.db.query('UPDATE outbox SET pending = 0 WHERE key = ?').run(key);
+      }
       for (const binding of bindings) {
         this.saveBinding({ ...binding, channelId: replacement });
         refresh.add(`attached:${binding.threadId}`);
-        refresh.add(`goal:${binding.threadId}`);
+        const goal = this.goalCard(binding.threadId);
+        if (goal?.deliveryKey) refresh.add(goal.deliveryKey);
+        if (goal?.move) {
+          delete goal.move;
+          this.setMeta(`goal-card:${binding.threadId}`, JSON.stringify(goal));
+        }
         const turns = this.db.query<{ turnId: string; json: string }, [string]>('SELECT turnId, json FROM turn_cards WHERE threadId = ?').all(binding.threadId);
         for (const turn of turns) if ((JSON.parse(turn.json) as TurnState).turn.status === 'inProgress') {
           refresh.add(`turn:${binding.threadId}:${turn.turnId}`);
@@ -167,13 +245,55 @@ export class Store {
   enqueue(key: string, channel: string, payload: Delivery): void {
     this.db.query('INSERT OR IGNORE INTO outbox (key, channel, payload) VALUES (?, ?, ?)').run(key, channel, JSON.stringify(payload));
   }
+  readonly runSteerChanged = new EventTarget();
+  beginSteer(id: string, binding: Binding, turnId: string, target: string | {runSteer:true}): boolean {
+    return Boolean(this.db.query(`INSERT OR IGNORE INTO pending_steers (id,threadId,turnId,payload)
+      SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM outbox WHERE key IN (?,?))`)
+      .run(id, binding.threadId, turnId, JSON.stringify(typeof target==='string' ? {channelId:binding.channelId,responseId:target} : target), `steer-reply:${id}`, `steer:${id}`).changes);
+  }
+  pendingSteer(id: string, threadId: string, turnId: string): boolean {
+    return Boolean(this.db.query('SELECT 1 FROM pending_steers WHERE id = ? AND threadId = ? AND turnId = ?').get(id, threadId, turnId));
+  }
+  steerStatus(id: string): SteerStatus | undefined {
+    const accepted = this.db.query('SELECT 1 FROM outbox WHERE key IN (?, ?)').get(`steer-reply:${id}`, `steer:${id}`);
+    if (accepted) return 'Accepted';
+    if (this.db.query('SELECT 1 FROM pending_steers WHERE id = ?').get(id)) return 'Unconfirmed';
+  }
+  confirmSteer(id: string, binding: Binding, turnId: string): void {
+    if (!this.pendingSteer(id, binding.threadId, turnId)) return;
+    const runChanged = this.db.transaction(() => {
+      const row = this.db.query<{ payload: string }, [string, string, string]>(
+        'DELETE FROM pending_steers WHERE id = ? AND threadId = ? AND turnId = ? RETURNING payload').get(id, binding.threadId, turnId);
+      if (!row) return;
+      const target: PendingSteerTarget = JSON.parse(row.payload);
+      if ('runSteer' in target) {
+        this.db.query("UPDATE board_run_steers SET outcome='Accepted', nextAttempt=0 WHERE id=? AND thread=? AND turn=? AND outcome='Unconfirmed'").run(id,binding.threadId,turnId);
+        return true;
+      }
+      if ('responseId' in target) {
+        this.db.query('INSERT OR IGNORE INTO outbox (key,channel,message,payload,pending) VALUES (?,?,?,?,?)')
+          .run(`steer-reply:${id}`, target.channelId, target.responseId, JSON.stringify({ content: 'Accepted', interactionReceipt: true }), Number(target.channelId === binding.channelId));
+      } else {
+        this.enqueue(`steer:${id}`, binding.channelId, target);
+      }
+    })();
+    if (runChanged) this.runSteerChanged.dispatchEvent(new Event('change'));
+  }
+  rejectSteer(id: string): void {
+    this.db.query('DELETE FROM pending_steers WHERE id = ?').run(id);
+  }
+  steerReplyDelivered(id: string, messageId: string): void {
+    this.db.query('UPDATE outbox SET pending = 0 WHERE key = ? AND message = ?').run(`steer-reply:${id}`, messageId);
+  }
   revise(key: string, payload: Delivery): void {
     const json = JSON.stringify(payload);
     this.db.query('UPDATE outbox SET payload = ?, pending = 1, nextAttempt = 0, attempts = 0, blocked = 0, failure = NULL, partial = 0, revision = revision + 1 WHERE key = ? AND payload != ?').run(json, key, json);
   }
   outgoing(): Outgoing[] {
     return this.db.query<Outgoing, [number, number]>(`SELECT * FROM outbox AS o WHERE pending = 1 AND blocked = 0 AND nextAttempt <= ?
-      AND NOT EXISTS (SELECT 1 FROM outbox AS prior WHERE prior.channel = o.channel AND prior.rowid < o.rowid AND prior.pending = 1 AND prior.blocked = 0 AND prior.partial = 0 AND prior.nextAttempt > ?)
+      AND NOT EXISTS (SELECT 1 FROM outbox AS prior WHERE prior.channel = o.channel AND prior.rowid < o.rowid
+        AND prior.pending = 1 AND prior.blocked = 0 AND prior.partial = 0 AND prior.nextAttempt > ?
+        AND (o.key NOT GLOB 'approval:*' OR prior.message IS NULL OR prior.attempts > 0))
       ORDER BY rowid LIMIT 50`).all(Date.now(), Date.now());
   }
   beginSend(row: Outgoing): number | undefined {
@@ -200,9 +320,10 @@ export class Store {
       this.db.query('UPDATE outbox SET pending = ?, partial = ?, attempts = ?, nextAttempt = ? WHERE key = ?')
         .run(retryAttachments ? 1 : 0, retryAttachments ? 1 : 0, retryAttachments ? row.attempts + 1 : 0,
           retryAttachments ? this.retryAt(row) : /^(turn|goal):/.test(row.key) ? Date.now() + 1000 : 0, row.key);
+      if (!retryAttachments && row.key.startsWith('goal:')) this.finishGoalMove(row);
     })();
   }
-  private retryAt(row: Outgoing): number { return Date.now() + Math.min(300_000, 1000 * 2 ** Math.min(row.attempts, 8)); }
+  private retryAt(row: Outgoing): number { return Date.now() + retryDelay(row.attempts); }
   retry(row: Outgoing): void {
     this.db.query('UPDATE outbox SET attempts = attempts + 1, nextAttempt = ? WHERE key = ? AND channel = ? AND generation = ? AND revision = ?')
       .run(this.retryAt(row), row.key, row.channel, row.generation, row.revision);
@@ -212,6 +333,16 @@ export class Store {
       if (!this.currentDelivery(row)) return false;
       this.db.query('UPDATE outbox SET blocked = 1, partial = 0, failure = ? WHERE key = ?').run(reason.slice(0, 1000), row.key);
       if (row.key.startsWith('approval:')) this.db.query("UPDATE approvals SET reviewDelivery = 'unavailable' WHERE token = ? AND state = 'pending'").run(row.key.slice('approval:'.length));
+      if (row.key.startsWith('goal:')) {
+        const threadId = row.key.split(':')[1]!;
+        const state = this.goalCard(threadId);
+        if (state?.move?.key === row.key) {
+          delete state.move;
+          this.setMeta(`goal-card:${threadId}`, JSON.stringify(state));
+          if (row.message) this.revise(row.key, { content: 'Move canceled. Use `/diswarm goal` for the current card.',
+            card: { title: 'Session goal', compact: true, hideHeader: true } });
+        }
+      }
       return true;
     })();
   }
@@ -220,11 +351,24 @@ export class Store {
       : this.db.query<Outgoing, []>('SELECT * FROM outbox WHERE blocked = 1').all();
   }
   currentDelivery(row: Outgoing): boolean {
-    return Boolean(this.db.query('SELECT 1 FROM outbox WHERE key = ? AND channel = ? AND generation = ? AND revision = ?')
+    return Boolean(this.db.query('SELECT 1 FROM outbox WHERE key = ? AND channel = ? AND generation = ? AND revision = ? AND pending = 1 AND blocked = 0')
       .get(row.key, row.channel, row.generation, row.revision));
+  }
+  private canRecreateDelivery(key: string): boolean {
+    // An interaction response belongs to its original Discord thread.
+    if (key.startsWith('steer-reply:')) return false;
+    if (!key.startsWith('goal:')) return true;
+    const threadId = key.split(':')[1]!;
+    return this.goalCard(threadId)?.deliveryKey === key;
   }
   recreateMessage(row: Outgoing): void {
     this.db.transaction(() => {
+      const moving = row.key.startsWith('goal:') && this.goalCard(row.key.split(':')[1]!)?.move?.key === row.key;
+      if (!moving && !this.canRecreateDelivery(row.key)) {
+        this.db.query('UPDATE outbox SET message = NULL, pending = 0, generation = generation + 1 WHERE key = ? AND channel = ? AND generation = ?')
+          .run(row.key, row.channel, row.generation);
+        return;
+      }
       const result = this.db.query(`UPDATE outbox SET message = NULL, pending = 1, attempts = 0, nextAttempt = 0,
         revision = revision + 1, generation = generation + 1, firstSendRevision = NULL, blocked = 0, failure = NULL, partial = 0 WHERE key = ? AND channel = ? AND generation = ?`)
         .run(row.key, row.channel, row.generation);
@@ -254,13 +398,22 @@ export class Store {
     const json = JSON.stringify(packet);
     return this.db.query("UPDATE approvals SET packet = ?, reviewDelivery = 'pending' WHERE token = ? AND state = 'pending' AND packet != ?").run(json, token, json).changes > 0;
   }
-  approvalState(token: string, state: Exclude<ApprovalState, 'pending'>): boolean {
+  approvalState(token: string, state: Exclude<ApprovalState, 'pending'>, decision?: DiscordDecision): boolean {
     const from: Record<Exclude<ApprovalState, 'pending'>, ApprovalState[]> = {
       submitted: ['pending'], uncertain: ['submitted'], resolved: ['pending', 'submitted', 'uncertain'], expired: ['pending', 'submitted', 'uncertain'],
     };
     const current = this.approval(token);
     if (!current || !from[state].includes(current.state)) return false;
-    return this.db.query('UPDATE approvals SET state = ? WHERE token = ? AND state = ?').run(state, token, current.state).changes > 0;
+    const update = this.db.query('UPDATE approvals SET state = ? WHERE token = ? AND state = ?');
+    if (!decision) return update.run(state, token, current.state).changes > 0;
+    if (state !== 'submitted') throw new Error('A Discord decision must submit a pending approval');
+    return this.db.transaction(() => {
+      if (this.db.query('SELECT 1 FROM discord_approval_decisions WHERE interaction=?').get(decision.interaction)) return false;
+      if (!update.run(state, token, current.state).changes) return false;
+      this.db.query('INSERT INTO discord_approval_decisions(interaction,token,actor,action,at) VALUES (?,?,?,?,?)')
+        .run(decision.interaction, token, decision.actor, decision.action, Date.now());
+      return true;
+    }).immediate();
   }
   resolveApproval(epoch: string, rpcId: unknown): Approval | undefined {
     return this.db.query<Approval, [string, string]>('SELECT * FROM approvals WHERE epoch = ? AND rpcId = ?').get(epoch, JSON.stringify(rpcId)) ?? undefined;
@@ -271,19 +424,51 @@ export class Store {
       : Boolean(this.db.query('SELECT 1 FROM inputs WHERE id = ? AND threadId = ?').get(id, threadId));
   }
   input(id: string): Input | undefined { return this.db.query<Input, [string]>('SELECT * FROM inputs WHERE id = ?').get(id) ?? undefined; }
+  inputPreparation(id: string) {
+    return this.db.query<Pick<Input, 'state' | 'source' | 'retryUntil' | 'threadId'>, [string]>(
+      'SELECT state, source, retryUntil, threadId FROM inputs WHERE id = ?').get(id);
+  }
   pendingInputs(threadId?: string): Input[] {
     return threadId
       ? this.db.query<Input, [string]>("SELECT * FROM inputs WHERE threadId = ? AND state != 'delivered' ORDER BY rowid").all(threadId)
       : this.db.query<Input, []>("SELECT * FROM inputs WHERE state != 'delivered' ORDER BY rowid").all();
   }
+  readyInputs(threadId: string): Input[] {
+    return this.db.query<Input, [string, string]>(`SELECT * FROM inputs WHERE threadId = ? AND state != 'delivered'
+      AND rowid < COALESCE((SELECT MIN(rowid) FROM inputs WHERE threadId = ? AND state = 'preparing'), 9223372036854775807)
+      ORDER BY rowid`).all(threadId, threadId);
+  }
+  reserveInput(id: string, threadId: string, source: string): void {
+    this.db.query("INSERT OR IGNORE INTO inputs (id,threadId,text,state,source) VALUES (?,?,'','preparing',?)").run(id, threadId, source);
+  }
+  preparingInputIds(threadId: string): string[] {
+    return this.db.query<{ id: string }, [string]>("SELECT id FROM inputs WHERE threadId = ? AND state = 'preparing' ORDER BY rowid")
+      .all(threadId).map(row => row.id);
+  }
+  dropPreparingInput(id: string): void {
+    this.db.transaction(() => {
+      if (this.db.query("DELETE FROM inputs WHERE id = ? AND state = 'preparing'").run(id).changes) {
+        this.revise(`input-media-retry:${id}`, { content: 'This message was skipped because the sender no longer has access.' });
+      }
+    })();
+  }
+  delayInput(id: string, channel: string, deadline: number, notice: Delivery): void {
+    this.db.transaction(() => {
+      const updated = this.db.query("UPDATE inputs SET retryUntil = ? WHERE id = ? AND state = 'preparing' AND retryUntil IS NULL").run(deadline, id);
+      if (updated.changes) this.enqueue(`input-media-retry:${id}`, channel, notice);
+    })();
+  }
   addInput(id: string, threadId: string, text: string, images: InputImage[] = []): boolean {
     return this.db.transaction(() => {
-      if (this.hasInput(id)) return false;
+      const prior = this.inputPreparation(id);
+      if (prior && (prior.state !== 'preparing' || prior.threadId !== threadId)) return false;
       const encoded = JSON.stringify(images);
       if (images.length) {
         const used = this.db.query<{ bytes: number }, []>('SELECT COALESCE(SUM(length(images)), 0) AS bytes FROM inputs WHERE images != \'[]\'').get()!.bytes;
         if (used + encoded.length > 128 * 1024 * 1024) throw new InputCapacityError();
       }
+      if (prior) return this.db.query("UPDATE inputs SET text = ?, images = ?, state = 'new', source = NULL, retryUntil = NULL WHERE id = ? AND state = 'preparing'")
+        .run(text, encoded, id).changes > 0;
       return this.db.query('INSERT INTO inputs (id, threadId, text, images) VALUES (?, ?, ?, ?)').run(id, threadId, text, encoded).changes > 0;
     })();
   }
@@ -328,5 +513,14 @@ export class Store {
       WHERE outbox.payload != excluded.payload`)
       .run(key, channelId, JSON.stringify(delivery));
   }
-  close(): void { this.db.close(); }
+  close(): void {
+    try {
+      if (this.ownerLock) this.db.exec("DELETE FROM meta WHERE key IN ('pid', 'pidUsesOwnerLock')");
+    } finally {
+      try { this.db.close(); } finally {
+        this.ownerLock?.close();
+        this.ownerLock = undefined;
+      }
+    }
+  }
 }

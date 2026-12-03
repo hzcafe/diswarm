@@ -1,0 +1,62 @@
+export type ScheduleDraft = {
+  text: string;
+  at: string;
+  every?: string;
+  times?: number;
+  until?: string;
+  for?: string;
+  noSync: boolean;
+};
+const units: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+const year = 366 * units.d!;
+function duration(input: string) {
+  const m = /^(\d+(?:\.\d+)?)([smhd])$/.exec(input);
+  return m ? Number(m[1]) * units[m[2]!]! : NaN;
+}
+function instant(input: string) {
+  if (!/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/i.test(input)) return NaN;
+  return Date.parse(input);
+}
+export function scheduleDraft(
+  text: string,
+  first: string,
+  repeat: string,
+  end: string,
+  delivery: string,
+  now = Date.now()
+): ScheduleDraft {
+  if (!text.trim() || text.length > 4000) throw Error('Enter a message of 1–4000 characters.');
+  const interval = duration(repeat),
+    delay = duration(first);
+  if (repeat && (!Number.isFinite(interval) || interval < 60_000 || interval > year))
+    throw Error('Use a repeat interval from 1m to 366d.');
+  const at = first ? (Number.isFinite(delay) ? now + delay : instant(first)) : now + interval;
+  if (!Number.isFinite(at) || at <= now || at > now + year)
+    throw Error('Enter a future time with a UTC offset or a delay such as 30m, within a year.');
+  if (!['', 'board', 'synced'].includes(delivery)) throw Error('Enter board or synced for delivery.');
+  const draft: ScheduleDraft = { text, at: new Date(at).toISOString(), noSync: delivery !== 'synced' };
+  if (repeat) draft.every = repeat;
+  if (!end) return draft;
+  if (!repeat) throw Error('Add a repeat interval before choosing an end.');
+  if (/^\d+\s+sends?$/i.test(end)) {
+    const count = Number(end.split(/\s/)[0]);
+    if (!Number.isSafeInteger(count) || count < 1) throw Error('Use a positive number of sends.');
+    draft.times = count;
+  } else if (end.startsWith('for ')) {
+    const time = end.slice(4);
+    if (!(duration(time) > 0) || at + duration(time) > now + year)
+      throw Error('Enter a repeat duration within a year.');
+    draft.for = time;
+  } else {
+    const until = instant(end.replace(/^until /, ''));
+    if (!Number.isFinite(until) || until < at || until > now + year)
+      throw Error('Use 3 sends, for 2d, or until a time with a UTC offset.');
+    draft.until = new Date(until).toISOString();
+  }
+  return draft;
+}
+
+export function repeatInterval(ms: number) {
+  for (const [unit, size] of Object.entries(units).reverse()) if (ms % size === 0) return String(ms / size) + unit;
+  return String(ms / 1000) + 's';
+}

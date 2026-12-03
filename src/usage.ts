@@ -40,7 +40,7 @@ function windowLines(window: RateLimitWindow, fallback: string, prefix: string, 
   const percent = left > 0 && left < 0.1 ? '<0.1' : number.format(left < 100 ? Math.min(left, 99.9) : left);
   let reset = 'Reset time unavailable';
   if (count(window.resetsAt) && window.resetsAt > 0) {
-    reset = window.resetsAt > now ? `Resets <t:${window.resetsAt}:R>` : 'Reset time passed · Run `/codex usage` to check again';
+    reset = window.resetsAt > now ? `Resets <t:${window.resetsAt}:R>` : 'Reset time passed · Run `/diswarm usage` to check again';
   }
   return `**${title} · ${percent}% left**\n${bar}\n-# ${reset}`;
 }

@@ -10,6 +10,10 @@ const icons = { neutral: '•', info: '◦', success: '✓', warning: '◼', dan
 const styles = { primary: ButtonStyle.Primary, secondary: ButtonStyle.Secondary, success: ButtonStyle.Success, danger: ButtonStyle.Danger };
 const heading = (value: string, limit: number) => compact(escapeMarkdown(value.replace(/[\r\n]+/g, ' ')), limit);
 
+export function renderedFooter(footer:string,tone:NonNullable<Delivery['card']>['tone']='info') {
+  return `-# ${icons[tone]} ${heading(footer,180)}`;
+}
+
 /** Serialize both new cards and persisted legacy deliveries using Components V2. */
 export function deliveryFiles(delivery: Delivery, artifacts: UploadFile[] = [], limits?: ArtifactConfig): UploadFile[] {
   return prepareUploads(delivery, artifacts, limits).files;
@@ -21,7 +25,7 @@ export function prepareDiscordPayload(delivery: Delivery, artifacts: UploadFile[
   const files = prepared.files;
   const meta = delivery.card;
   const tone = meta?.tone ?? 'info';
-  const title = heading(meta?.title ?? 'Codex', 180);
+  const title = heading(meta?.title ?? 'Diswarm', 180);
   let components: (ContainerBuilder | TextDisplayBuilder)[];
   if (meta?.compact && !meta.footer && !files.length && !delivery.artifactNotes?.length && !delivery.buttons?.length && delivery.content.length < 500) {
     components = [new TextDisplayBuilder().setContent(`-# ${icons[tone]} ${delivery.content}${meta.hideHeader ? '' : ` · ${title}`}`)];
@@ -31,7 +35,7 @@ export function prepareDiscordPayload(delivery: Delivery, artifacts: UploadFile[
     const header = meta?.hideHeader ? '' : `**${title}**${meta?.subtitle ? ` · ${heading(meta.subtitle, 220)}` : ''}`;
     const text = [header, delivery.content].filter(Boolean).join('\n');
     const container = new ContainerBuilder().setAccentColor(tones[tone])
-      .addTextDisplayComponents(new TextDisplayBuilder().setContent(text || 'Codex'));
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent(text || 'Diswarm'));
     const media = files.filter(f => f.kind === 'image' || f.kind === 'video');
     if (media.length) container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(media.map(f =>
       new MediaGalleryItemBuilder().setURL(`attachment://${f.name}`).setDescription(f.name))));
@@ -40,7 +44,7 @@ export function prepareDiscordPayload(delivery: Delivery, artifacts: UploadFile[
     const budget = Math.min(700, 3900 - text.length - (meta?.footer?.length ?? 0));
     if (notes.length && budget > 30) container.addTextDisplayComponents(new TextDisplayBuilder().setContent(compact(notes.join('\n'), budget)));
     if (meta?.footer) container.addTextDisplayComponents(new TextDisplayBuilder()
-      .setContent(`-# ${icons[tone]} ${heading(meta.footer, 180)}`));
+      .setContent(renderedFooter(meta.footer,tone)));
     if (delivery.buttons?.length) container.addActionRowComponents(new ActionRowBuilder<ButtonBuilder>().addComponents(delivery.buttons.map(button =>
         new ButtonBuilder().setCustomId(button.id).setLabel(button.label)
           .setStyle(styles[button.style ?? (button.danger ? 'danger' : 'primary')]))));

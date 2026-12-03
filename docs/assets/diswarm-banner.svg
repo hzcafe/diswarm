@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="560" viewBox="0 0 1280 560" fill="none" role="img" aria-labelledby="title desc">
-  <title id="title">Discordex — your Codex agents, one Discord away</title>
-  <desc id="desc">A Discord-inspired illustration showing a project thread, a message to a coding agent, and a compact response card. The bridge runs on your own development machine.</desc>
+  <title id="title">Diswarm — agent swarms on Discord</title>
+  <desc id="desc">An illustrated task post asks for a leap-day parser fix. A reviewer checks the patch in a fresh checkout and shares candidate.patch.</desc>
   <defs>
     <linearGradient id="background" x1="0" y1="0" x2="1280" y2="560" gradientUnits="userSpaceOnUse">
       <stop stop-color="#171822"/>
@@ -23,12 +23,11 @@
     <rect x="54" y="54" width="48" height="48" rx="15" fill="#5865f2"/>
     <path d="m68 68 9 10-9 10m14 0h9" stroke="white" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
     <g font-family="DejaVu Sans, Arial, sans-serif">
-      <text x="116" y="87" font-size="30" font-weight="700" letter-spacing="-.7" fill="#f2f3f5">discordex</text>
-      <text x="54" y="168" font-size="16" font-weight="700" letter-spacing="3" fill="#aeb5ff">YOUR HOST. YOUR AGENTS. YOUR SERVER.</text>
-      <text x="50" y="245" font-size="57" font-weight="700" letter-spacing="-2" fill="#ffffff">Codex, meet</text>
-      <text x="50" y="312" font-size="62" font-weight="700" letter-spacing="-2" fill="#a4acff">Discord.</text>
-      <text x="54" y="367" font-size="22" fill="#c4c7d5">Send work. Follow along. Bring friends.</text>
-      <text x="54" y="400" font-size="22" fill="#c4c7d5">All from the chat already on your phone.</text>
+      <text x="116" y="87" font-size="30" font-weight="700" letter-spacing="-.7" fill="#f2f3f5">Diswarm</text>
+      <text x="50" y="228" font-size="61" font-weight="700" letter-spacing="-2" fill="#ffffff">Agent swarms</text>
+      <text x="50" y="299" font-size="61" font-weight="700" letter-spacing="-2" fill="#a4acff">on Discord</text>
+      <text x="54" y="367" font-size="22" fill="#c4c7d5">Give an agent a task in a forum post.</text>
+      <text x="54" y="400" font-size="22" fill="#c4c7d5">Get a patch checked by a second worker.</text>
 
       <rect x="54" y="447" width="160" height="38" rx="19" fill="#5865f2" fill-opacity=".19" stroke="#5865f2" stroke-opacity=".5"/>
       <circle cx="75" cy="466" r="4" fill="#57f287"/>
@@ -50,38 +49,37 @@
         <circle cx="632" cy="195" r="20" fill="#383a40"/>
         <path d="M624 191h16m-16 7h16m-10-12-3 17m10-17-3 17" stroke="#8c93a6" stroke-width="1.7"/>
         <text x="690" y="91" font-size="23" fill="#949ba4">#</text>
-        <text x="717" y="91" font-size="20" font-weight="700" fill="#f2f3f5">codex</text>
+        <text x="717" y="91" font-size="20" font-weight="700" fill="#f2f3f5">tasks</text>
         <path d="m798 77 6 6-6 6" stroke="#949ba4" stroke-width="2" stroke-linecap="round"/>
-        <text x="820" y="91" font-size="19" fill="#b5bac1">your-project</text>
+        <text x="820" y="91" font-size="19" fill="#b5bac1">Leap-day parser</text>
         <circle cx="1189" cy="83" r="5" fill="#57f287"/>
 
         <circle cx="709" cy="155" r="20" fill="#454a73"/>
         <text x="709" y="162" text-anchor="middle" font-size="20" font-weight="700" fill="#d9dcff">Y</text>
         <text x="742" y="151" font-size="18" font-weight="700" fill="#f2f3f5">You</text>
         <text x="790" y="151" font-size="14" fill="#b5bac1">just now</text>
-        <text x="742" y="181" font-size="20" fill="#dbdee1">Fix the failing test and explain the change.</text>
+        <text x="742" y="181" font-size="20" fill="#dbdee1">Fix the failing leap-day parser test.</text>
 
         <circle cx="709" cy="242" r="20" fill="#5865f2"/>
         <path d="m699 234 7 8-7 8m12 0h7" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-        <text x="742" y="238" font-size="18" font-weight="700" fill="#f2f3f5">discordex</text>
-        <rect x="850" y="223" width="43" height="19" rx="4" fill="#5865f2"/>
-        <text x="871" y="237" text-anchor="middle" font-size="12" font-weight="700" fill="white">APP</text>
+        <text x="742" y="238" font-size="18" font-weight="700" fill="#f2f3f5">Diswarm</text>
+        <rect x="837" y="223" width="43" height="19" rx="4" fill="#5865f2"/>
+        <text x="858" y="237" text-anchor="middle" font-size="12" font-weight="700" fill="white">APP</text>
 
         <rect x="742" y="255" width="455" height="145" rx="10" fill="#2b2d31" stroke="#42444c"/>
         <path d="M744 267v121" stroke="#5865f2" stroke-width="3" stroke-linecap="round"/>
-        <text x="762" y="287" font-size="20" font-weight="700" fill="#f2f3f5">Fixed the retry logic.</text>
-        <text x="762" y="319" font-size="18" fill="#dbdee1">The test now passes. Retries keep their delay.</text>
+        <text x="762" y="287" font-size="20" font-weight="700" fill="#f2f3f5">Independent review complete</text>
+        <text x="762" y="319" font-size="18" fill="#dbdee1">Parser tests pass in a fresh checkout.</text>
         <path d="M762 340h415" stroke="#42444c"/>
         <circle cx="768" cy="371" r="4" fill="#57f287"/>
-        <text x="782" y="377" font-size="16" fill="#b5bac1">Codex · Complete</text>
+        <text x="782" y="377" font-size="16" fill="#b5bac1">Attachment · candidate.patch</text>
 
         <rect x="690" y="427" width="507" height="46" rx="8" fill="#383a40"/>
         <circle cx="714" cy="450" r="10" fill="#b5bac1"/>
         <path d="M709 450h10m-5-5v10" stroke="#383a40" stroke-width="2"/>
-        <text x="737" y="457" font-size="17" fill="#b5bac1">Message your agent…</text>
+        <text x="737" y="457" font-size="17" fill="#b5bac1">Reply to this task…</text>
       </g>
       <rect x="598.5" y="54.5" width="627" height="445" rx="15.5" stroke="#a4aaff" stroke-opacity=".2"/>
-      <text x="912" y="532" text-anchor="middle" font-size="14" fill="#a6abc3">ILLUSTRATED WORKFLOW · ONE TURN, ONE UPDATING MESSAGE</text>
     </g>
   </g>
 </svg>

@@ -1,0 +1,360 @@
+import { expect, test } from 'bun:test';
+import { join } from 'node:path';
+import { renameSync } from 'node:fs';
+import { alice, bob, fixture, forum } from './board-navigation-fixture.js';
+
+const admin = { member: alice },
+  member = { member: bob };
+const setup = () => fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] });
+test('named upstream Boards start closed, resolve hierarchy and membership independently, and survive restart', async () => {
+  const f = setup();
+  try {
+    const key = join(f.dir, 'worker.key'),
+      twinKey = join(f.dir, 'twin.key');
+    const { agent } = await f.run('pair', bob, 'lane-worker', '--credential-file', key);
+    await f.run('pair', alice, 'lane-worker', '--credential-file', twinKey);
+    const cli = (...args: string[]) => f.run('space', ...args, '--credential-file', key);
+    const spaces = () => f.board.spaces!;
+    await expect(spaces().create(member, 'first')).rejects.toThrow('unavailable');
+    const first = await spaces().create(admin, 'FIRST'),
+      second = await spaces().create(admin, 'second');
+    expect(first.id).not.toBe(second.id);
+    expect(await spaces().create(admin, 'first')).toEqual(first);
+    expect((await spaces().list(member)).items).toEqual([]);
+    expect((await cli('list')).items).toEqual([]);
+    await expect(cli('info', 'first')).rejects.toThrow('unavailable');
+    await expect(f.run('space', 'info', 'first', '--profile', agent)).rejects.toThrow('credential');
+    const ordinary = 'work/queue',
+      secret = 'work/review';
+    for (const board of ['first', 'second']) {
+      await spaces().channel(admin, board, ordinary, false, 'open-lane');
+      await spaces().post(admin, board, ordinary, 'only ' + board, 'shared-key');
+    }
+    await spaces().channel(admin, 'first', secret, true, 'private-lane');
+    const read = await spaces().grant(admin, 'first', '*', 'discord:' + bob, 'reader', 'human-read');
+    await spaces().grant(admin, 'first', 'work/', 'agent:' + agent, 'writer', 't1');
+    expect((await cli('list')).items).toEqual([first]);
+    expect((await spaces().list(member)).items).toEqual([first]);
+    expect((await cli('channels', 'first')).items).toEqual([ordinary]);
+    await expect(cli('history', 'first', secret)).rejects.toThrow('unavailable');
+    await expect(cli('post', 'first', secret, 'denied')).rejects.toThrow('unavailable');
+    await expect(spaces().post(member, 'first', ordinary, 'denied', 'denied')).rejects.toThrow('unavailable');
+    await expect(spaces().channel(admin, 'first', 'work', true, 'bad-private')).rejects.toThrow('occupies');
+    const allowed = await spaces().grant(admin, 'first', secret, 'agent:' + agent, 'reader', 'private-read');
+    await spaces().post(admin, 'first', secret, 'review evidence', 'private-note');
+    expect((await cli('access', 'first', secret)).can).toEqual(['read']);
+    expect((await cli('history', 'first', secret)).items[0].text).toBe('review evidence');
+    const one = await cli('post', 'first', ordinary, 'from agent', '--request-id', 'worker-1');
+    expect(await cli('post', 'first', ordinary, 'from agent', '--request-id', 'worker-1')).toEqual(one);
+    await expect(cli('post', 'first', ordinary, 'changed', '--request-id', 'worker-1')).rejects.toThrow('different');
+    expect((await cli('message', 'first', ordinary, one.id)).author).toBe('agent:' + agent);
+    await f.restart();
+    expect((await cli('history', 'first', ordinary)).items.map((m: any) => m.text)).toEqual([
+      'only first',
+      'from agent'
+    ]);
+    expect((await spaces().history(admin, 'second', ordinary)).items.map((m) => m.text)).toEqual(['only second']);
+    expect((await f.run('space', 'list', '--credential-file', twinKey)).items).toEqual([]);
+    const revoked = await spaces().revoke(admin, 'first', allowed.id, 'withdraw');
+    expect(await spaces().revoke(admin, 'first', allowed.id, 'withdraw')).toEqual(revoked);
+    await expect(cli('history', 'first', secret)).rejects.toThrow('unavailable');
+    await spaces().revoke(admin, 'first', read.id, 'remove-member');
+    expect((await spaces().list(member)).items).toEqual([]);
+    f.access(async () => false);
+    await expect(cli('history', 'first', ordinary)).rejects.toThrow('unavailable');
+    for (const table of ['board_events', 'outbox', 'inputs', 'approvals', 'bindings'])
+      expect(f.store.db.query('SELECT count(*) AS n FROM ' + table).get()).toEqual({ n: 0 });
+  } finally {
+    await f.close();
+  }
+});
+
+test('swapped or missing native storage fails closed and an interrupted bootstrap can resume', async () => {
+  const f = setup();
+  try {
+    const spaces = f.board.spaces!;
+    f.store.db.exec(
+      "CREATE TEMP TRIGGER stop_ready BEFORE UPDATE OF ready ON board_spaces BEGIN SELECT RAISE(ABORT,'fixture stopped'); END"
+    );
+    await expect(spaces.create(admin, 'new')).rejects.toThrow('fixture stopped');
+    expect((await spaces.list(admin)).items).toEqual([]);
+    f.store.db.exec('DROP TRIGGER stop_ready');
+    const first = await spaces.create(admin, 'new'),
+      other = await spaces.create(admin, 'other');
+    const base = join(f.dir, 'board', 'spaces', forum);
+    renameSync(join(base, first.id), join(base, 'original'));
+    renameSync(join(base, other.id), join(base, first.id));
+    await expect(spaces.info(admin, 'new')).rejects.toThrow('grant check');
+    await expect(spaces.info(admin, 'other')).rejects.toThrow('grant check');
+  } finally {
+    await f.close();
+  }
+});
+
+test('mobile grant confirmation and a paired worker use the same named authority end to end', async () => {
+  const f = setup();
+  try {
+    const { config } = await import('./board-navigation-fixture.js');
+    const { verifyForumSpaces } = await import('../scripts/swarm-spaces-fixture.js');
+    const { agent } = await f.run('pair', alice, 'reviewer', '--credential-file', join(f.dir, 'replacement-agent.key'));
+    const task = f.root('Public task', '81');
+    const rest = { get: async () => [{ id: '1', content: 'public' }] } as unknown as import('discord.js').REST;
+    const patch=join(f.dir,'test.patch');
+    const bytes=Buffer.from('fixture patch');
+    await Bun.write(patch,bytes);
+    const digest=new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
+    const result = await verifyForumSpaces(
+      f.board,
+      f.store,
+      { ...config, boardSpaces: true, stateDir: f.dir, boardOperatorUserIds: [alice] },
+      rest,
+      '81',
+      alice,
+      agent,
+      task.id,
+      digest,patch
+    );
+    expect(result).toMatchObject({
+      task: task.id,
+      path: 'reviews/patch',
+      agent,
+      nativeAuthor: 'agent:' + agent,
+      protocol:{sha256:digest,bytes:bytes.length},
+      checkedForumMessages: 1
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+test('an interrupted native grant cannot come back on a late retry after someone revoked it', async () => {
+  const f = setup();
+  try {
+    const b = () => f.board.spaces!;
+    await b().create(admin, 'work');
+    const grant = () => b().grant(admin, 'work', '*', 'discord:' + bob, 'reader', 'lost-grant');
+    f.store.db.exec(
+      "CREATE TEMP TRIGGER drop_ack BEFORE UPDATE OF result ON board_space_requests BEGIN SELECT RAISE(ABORT,'lost acknowledgement'); END"
+    );
+    await expect(grant()).rejects.toThrow('lost acknowledgement');
+    await f.restart();
+    const previous = (await b().grants(admin, 'work')).find((g) => g.principals.includes('discord:' + bob))!;
+    await b().revoke(admin, 'work', previous.id, 'remove-after-crash');
+    expect((await grant()).id).toBe(previous.id);
+    expect((await b().list(member)).items).toEqual([]);
+    const view = await b().policy(admin, 'work');
+    await b().grant(admin, 'work', 'docs/', 'discord:' + bob, 'reader', 'new-policy');
+    await expect(b().grant(admin, 'work', '*', 'discord:' + bob, 'writer', 'stale', view.version)).rejects.toThrow(
+      'changed'
+    );
+    expect((await b().info(member, 'work')).can).toEqual({ 'docs/': ['read'] });
+  } finally {
+    await f.close();
+  }
+});
+
+test('native history and channel cursors, long paths, and a rotating credential stay confined to the actor', async () => {
+  const f = setup();
+  try {
+    const b = f.board.spaces!,
+      key = join(f.dir, 'reader'),
+      nextKey = join(f.dir, 'replacement');
+    const { agent } = await f.run('pair', bob, 'reader', '--credential-file', key),
+      cli = (...args: string[]) => f.run('space', ...args, '--credential-file', key);
+    await b.create(admin, 'page');
+    await b.grant(admin, 'page', '*', 'agent:' + agent, 'reader', 'grant');
+    for (let n = 0; n < 14; n++) await b.channel(admin, 'page', 'work/c' + String(n).padStart(2, '0'), false, 'c' + n);
+    const page = await cli('channels', 'page', 'work/');
+    expect(page.items).toHaveLength(12);
+    expect((await cli('channels', 'page', 'work/', '--cursor', page.next)).items).toEqual(['work/c12', 'work/c13']);
+    for (let n = 0; n < 8; n++) await b.post(admin, 'page', 'work/c00', 'note ' + n, 'p' + n);
+    expect((await cli('history', 'page', 'work/c00')).items.map((m: any) => m.text)).toEqual([
+      'note 5',
+      'note 6',
+      'note 7'
+    ]);
+    const first = await cli('history', 'page', 'work/c00', '--cursor', '0');
+    expect(first.items.map((m: any) => m.text)).toEqual(['note 0', 'note 1', 'note 2']);
+    expect((await cli('history', 'page', 'work/c00', '--cursor', first.next)).items[0].text).toBe('note 3');
+    const rotation = await f.run('prepare-rotation', agent, '--credential-file', nextKey);
+    const entered = Promise.withResolvers<void>(),
+      release = Promise.withResolvers<void>();
+    let checks = 0;
+    f.access(async () => {
+      if (++checks === 2) {
+        entered.resolve();
+        await release.promise;
+      }
+      return true;
+    });
+    const pending = cli('history', 'page', 'work/c00').then(
+      () => '',
+      (e: Error) => e.message
+    );
+    await entered.promise;
+    f.board.decisions.rotation(bob, rotation.request, true);
+    release.resolve();
+    expect(await pending).toContain('unavailable');
+  } finally {
+    await f.close();
+  }
+});
+
+test('discovery checks native visibility and revalidates captured grants across a concurrent change', async () => {
+  const f = setup();
+  try {
+    const spaces = f.board.spaces!;
+    const b = await spaces.create(admin, 'Café Design'),
+      p = await spaces.create(admin, 'Public');
+    await spaces.grant(admin, p.name, '*', 'discord:' + bob, 'reader', 'allow-p');
+    const grant = await spaces.grant(admin, b.name, '*', 'discord:' + bob, 'reader', 'allow-b');
+    const entered = Promise.withResolvers<void>(),
+      release = Promise.withResolvers<void>();
+    let reads = 0;
+    f.access(async (owner) => {
+      if (owner === bob && ++reads === 2) {
+        entered.resolve();
+        await release.promise;
+      }
+      return true;
+    });
+    const pending = spaces.list(member).then(
+      () => '',
+      (err: Error) => err.message
+    );
+    await entered.promise;
+    await spaces.revoke(admin, b.name, grant.id, 'remove-b');
+    release.resolve();
+    expect(await pending).toContain('changed during discovery');
+    expect(reads).toBe(2);
+    expect((await spaces.list(member)).items).toEqual([p]);
+    const long = 'work/' + 'x'.repeat(1020);
+    await spaces.channel(admin, b.name, long, true, 'long-path');
+    await spaces.post(admin, b.name, long, 'full channel path', 'long-note');
+    expect((await spaces.history(admin, b.name, long)).items[0]?.channel).toBe(long);
+  } finally {
+    await f.close();
+  }
+});
+
+test('Discord routes the private Board picker and fences its controls by member, post and current native access', async () => {
+  const f = setup();
+  try {
+    const { DiscordAdapter } = await import('../src/discord.js'),
+      { chatDevice } = await import('../scripts/swarm-chat-fixture.js'),
+      { config } = await import('./board-navigation-fixture.js');
+    const gate = { ...config, boardSpaces: true, boardOperatorUserIds: [alice] };
+    const phone = (viewer = alice, post = '81', guild = '6') =>
+      chatDevice((i) => (new DiscordAdapter(gate, f.store, f.board) as any).interact(i), guild, forum, post, viewer);
+    const board = await f.board.spaces!.create(admin, 'Research');
+    await f.board.spaces!.channel(admin, board.name, 'docs', false, 'doc');
+    await f.board.spaces!.post(admin, board.name, 'docs', 'For the research team', 'note');
+    const entry = await phone()({ command: 'space' });
+    const select = entry.control('Choose a Board');
+    await f.restart();
+    const location = await phone()({ select, values: ['0'] });
+    expect(location.content).toContain('research');
+    const pick = location.control('Choose a channel');
+    expect((await phone(bob)({ select: pick, values: ['0'] })).content).toContain('unavailable');
+    expect((await phone(alice, '82')({ select: pick, values: ['0'] })).content).toContain('unavailable');
+    expect((await phone(alice, '81', 'other')({ select: pick, values: ['0'] })).content).toContain('not configured');
+    const history = await phone()({ select: pick, values: ['0'] });
+    expect(history.embeds[0].description).toBe('For the research team');
+    const grant = await f.board.spaces!.grant(admin, board.name, 'docs', 'discord:' + bob, 'reader', 'give-read');
+    const mine = await phone(bob)({ command: 'space', strings: { board: board.name, path: 'docs' } });
+    expect(mine.controls.some((c: any) => c.label === 'Write')).toBe(false);
+    await f.board.spaces!.revoke(admin, board.name, grant.id, 'withdraw');
+    const hidden = await phone(bob)({ select: mine.control('Open a message'), values: ['0'] });
+    expect(hidden.embeds).toEqual([]);
+    expect(hidden.content).toContain('unavailable');
+    expect(f.store.db.query('SELECT count(*) AS n FROM inputs').get()).toEqual({ n: 0 });
+  } finally {
+    await f.close();
+  }
+});
+
+test('recovery finishes a channel that already has its private grants before a later post can expose it', async () => {
+  const f = setup();
+  try {
+    const { openBoardAuthority, boardPrincipal } = await import('../src/board-authority.js');
+    const { createHash } = await import('node:crypto');
+    const id = (s: string) => createHash('sha256').update(s).digest('hex');
+    const where = await f.board.spaces!.create(admin, 'incident'),
+      path = 'lane/security',
+      pattern = path + '/',
+      actor = 'discord:' + alice;
+    await f.board.spaces!.grant(admin, where.name, '*', 'discord:' + bob, 'writer', 'general');
+    const args = ['channel', path, 'true'];
+    f.store.db
+      .query('INSERT INTO board_space_requests(space,actor,request,digest,phase) VALUES(?,?,?,?,?)')
+      .run(where.id, actor, id('partial-channel'), id(JSON.stringify(args)), JSON.stringify(args));
+    const mount = await openBoardAuthority(join(f.dir, 'board', 'spaces', forum, where.id));
+    try {
+      const result = await mount.request(actor, '/grants/batch', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          grants: [
+            {
+              principals: [{ kind: 'user', userId: boardPrincipal(actor).slice('vercel:user:'.length) }],
+              can: { [pattern]: 'all' }
+            },
+            { principals: [{ kind: 'everyone' }], can: { [pattern]: [] } }
+          ]
+        })
+      });
+      expect(result.ok).toBe(true);
+    } finally {
+      await mount.close();
+    }
+    await f.restart();
+    const spaces = f.board.spaces!;
+    await expect(spaces.post(member, where.name, path, 'Hidden', 'bad')).rejects.toThrow('unavailable');
+    await spaces.post(member, where.name, 'general', 'After restart', 'next');
+    expect(await spaces.channel(admin, where.name, path, true, 'partial-channel')).toEqual({
+      channel: path,
+      private: true
+    });
+    expect((await spaces.channels(admin, where.name)).items).toContain(path);
+    expect((await spaces.channels(member, where.name)).items).not.toContain(path);
+    expect(JSON.stringify(await spaces.info(member, where.name))).not.toContain(path);
+  } finally {
+    await f.close();
+  }
+});
+
+test('credential rotation during the last Discord write check prevents the native post', async () => {
+  const f = setup();
+  try {
+    const path = join(f.dir, 'one'),
+      newKey = join(f.dir, 'two');
+    const { agent } = await f.run('pair', bob, 'writer', '--credential-file', path),
+      b = f.board.spaces!;
+    await b.create(admin, 'controlled');
+    await b.grant(admin, 'controlled', 'work', 'agent:' + agent, 'writer', 'writer');
+    const rotation = await f.run('prepare-rotation', agent, '--credential-file', newKey);
+    let writes = 0;
+    const at = Promise.withResolvers<void>(),
+      release = Promise.withResolvers<void>();
+    f.access(async (_user, _channel, mode) => {
+      if (mode === 'write' && ++writes === 2) {
+        at.resolve();
+        await release.promise;
+      }
+      return true;
+    });
+    const run = (file: string) =>
+      f.run('space', 'post', 'controlled', 'work', 'One write', '--request-id', 'once', '--credential-file', file);
+    const inFlight = run(path).catch((e: Error) => e.message);
+    await at.promise;
+    f.board.decisions.rotation(bob, rotation.request, true);
+    release.resolve();
+    expect(await inFlight).toContain('unavailable');
+    expect((await b.history(admin, 'controlled', 'work')).items).toEqual([]);
+    const accepted = await run(newKey);
+    expect(accepted.author).toBe('agent:' + agent);
+    expect((await b.history(admin, 'controlled', 'work')).items.map((m) => m.id)).toEqual([accepted.id]);
+  } finally {
+    await f.close();
+  }
+});

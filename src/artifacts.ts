@@ -14,10 +14,11 @@ const inside = (root: string, path: string) => {
 };
 const sensitive = (path: string) => path.split('/').some(part =>
   /^(?:\.git|\.ssh|\.aws|\.gnupg|\.azure)$|^\.env(?:$|[.-])|(?:^|[._-])(?:credentials?|secrets?|tokens?|passwords?|private[-_]?keys?|id_rsa)(?:$|[._-])/i.test(part));
-const safeName = (path: string) => basename(path).replace(/[^a-zA-Z0-9_.-]/g, '_').slice(-100).replace(/^SPOILER_/i, '') || 'file';
+export const safeName = (path: string) => basename(path).replace(/[^a-zA-Z0-9_.-]/g, '_').slice(-100).replace(/^SPOILER_/i, '') || 'file';
+export class BoardEvidenceFull extends Error {}
 const digest = (input: string | Buffer) => new Bun.CryptoHasher('sha256').update(input).digest('hex');
 
-function kind(path: string, bytes: Buffer): Artifact['kind'] {
+export function artifactKind(path: string, bytes: Buffer): Artifact['kind'] {
   const ext = extname(path).toLowerCase();
   const head = bytes.subarray(0, 32);
   const image = (ext === '.png' && head.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])))
@@ -31,39 +32,39 @@ function kind(path: string, bytes: Buffer): Artifact['kind'] {
   return 'file';
 }
 
+export async function readSharedFile(path: string, roots: string[], limit: number): Promise<{ result: { path: string; artifact: Artifact }; bytes: Buffer }> {
+  if (sensitive(path) || !roots.some(root => inside(root, path))) throw new Error('outside file-sharing permissions');
+  const canonical = await realpath(path);
+  if (sensitive(canonical) || !roots.some(root => inside(root, canonical))) throw new Error('outside file-sharing permissions');
+  if (!artifactExtensions.has(extname(canonical).toLowerCase())) throw new Error('target is not a supported document or media file');
+  // Nonblocking prevents a swapped FIFO from hanging the bridge. Check the
+  // opened descriptor as well, so a parent symlink race cannot escape a root.
+  const file = await open(canonical, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const before = await file.stat({ bigint: true });
+    if (!before.isFile()) throw new Error('not a regular file');
+    const opened = await realpath(`/proc/self/fd/${file.fd}`);
+    if (sensitive(opened) || !roots.some(root => inside(root, opened))) throw new Error('outside file-sharing permissions');
+    if (before.size > BigInt(limit)) throw new Error('exceeds the attachment size limit');
+    const data = Buffer.alloc(Number(before.size) + 1);
+    let length = 0;
+    while (length < data.length) {
+      const { bytesRead } = await file.read(data, length, data.length - length, length);
+      if (!bytesRead) break;
+      length += bytesRead;
+    }
+    const after = await file.stat({ bigint: true });
+    if (BigInt(length) !== before.size || before.size !== after.size || before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs) {
+      throw new Error('changed while being read');
+    }
+    const bytes = data.subarray(0, length);
+    return { bytes, result: { path: opened, artifact: { hash: digest(bytes), name: safeName(path), size: length, kind: artifactKind(path, bytes) } } };
+  } finally { await file.close(); }
+}
+
 /** Snapshots live in SQLite, independently of the source file and Discord attachment URLs. */
 export class Artifacts {
   constructor(private store: Store, private options: ArtifactConfig = defaultArtifacts) {}
-
-  private async snapshot(path: string, roots: string[], limit: number): Promise<{ result: Snapshot; bytes: Buffer }> {
-    if (sensitive(path) || !roots.some(root => inside(root, path))) throw new Error('outside file-sharing permissions');
-    const canonical = await realpath(path);
-    if (sensitive(canonical) || !roots.some(root => inside(root, canonical))) throw new Error('outside file-sharing permissions');
-    if (!artifactExtensions.has(extname(canonical).toLowerCase())) throw new Error('target is not a supported document or media file');
-    // Nonblocking prevents a swapped FIFO from hanging the bridge. Check the
-    // opened descriptor as well, so a parent symlink race cannot escape a root.
-    const file = await open(canonical, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      const before = await file.stat({ bigint: true });
-      if (!before.isFile()) throw new Error('not a regular file');
-      const opened = await realpath(`/proc/self/fd/${file.fd}`);
-      if (sensitive(opened) || !roots.some(root => inside(root, opened))) throw new Error('outside file-sharing permissions');
-      if (before.size > BigInt(limit)) throw new Error('exceeds the attachment size limit');
-      const data = Buffer.alloc(Number(before.size) + 1);
-      let length = 0;
-      while (length < data.length) {
-        const { bytesRead } = await file.read(data, length, data.length - length, length);
-        if (!bytesRead) break;
-        length += bytesRead;
-      }
-      const after = await file.stat({ bigint: true });
-      if (BigInt(length) !== before.size || before.size !== after.size || before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs) {
-        throw new Error('changed while being read');
-      }
-      const bytes = data.subarray(0, length);
-      return { bytes, result: { path: opened, artifact: { hash: digest(bytes), name: safeName(path), size: length, kind: kind(path, bytes) } } };
-    } finally { await file.close(); }
-  }
 
   async prepare(deliveryKey: string, delivery: Delivery): Promise<Delivery> {
     const request = delivery.artifactRequest;
@@ -91,7 +92,7 @@ export class Artifacts {
       if (saved) snapshot = JSON.parse(saved);
       else {
         try {
-          const { result, bytes } = await this.snapshot(path, roots, Math.min(this.options.maxFileBytes, Math.max(0, remaining)));
+          const { result, bytes } = await readSharedFile(path, roots, Math.min(this.options.maxFileBytes, Math.max(0, remaining)));
           if (!this.store.saveArtifact(id, deliveryKey, JSON.stringify(result), result.artifact!.hash, bytes, this.options.cacheBytes)) {
             throw new Error('attachment cache is full');
           }

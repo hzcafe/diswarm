@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .env
+diswarm.config.json
 discordex.config.json
 *.sqlite*
 .cache/

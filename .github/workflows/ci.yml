@@ -42,10 +42,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push'
         with:
-          name: discordex-${{ matrix.target }}
+          name: diswarm-${{ matrix.target }}
           path: |
-            dist/releases/discordex-${{ matrix.target }}
-            dist/releases/discordex-${{ matrix.target }}.tar.gz
+            dist/releases/diswarm-${{ matrix.target }}
+            dist/releases/diswarm-${{ matrix.target }}.tar.gz
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
@@ -60,7 +60,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: discordex-*
+          pattern: diswarm-*
           path: assets
           merge-multiple: true
       - name: Publish verified packages
@@ -71,7 +71,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          binaries=(discordex-{linux,darwin}-{x64,arm64})
+          binaries=(diswarm-{linux,darwin}-{x64,arm64})
           files=("${binaries[@]}" "${binaries[@]/%/.tar.gz}")
           sha256sum "${files[@]}" > SHA256SUMS
           tag="build-${GITHUB_SHA:0:12}"
@@ -80,8 +80,8 @@ jobs:
             if jq -e '.isDraft == false' release.json >/dev/null; then exit 0; fi
           else
             gh release create "$tag" --target "$GITHUB_SHA" --draft \
-              --title "Discordex ${GITHUB_SHA:0:12}" \
-              --notes "Download the executable for your OS and CPU, save it as discordex, and run chmod +x discordex. Then run ./discordex doctor from your configured directory. The .tar.gz downloads also include example configuration and documentation."
+              --title "Diswarm ${GITHUB_SHA:0:12}" \
+              --notes "Download the executable for your OS and CPU, save it as diswarm, and run chmod +x diswarm. Then run ./diswarm doctor from your configured directory. The .tar.gz downloads also include example configuration and documentation."
           fi
           gh release upload "$tag" "${files[@]}" SHA256SUMS --clobber
           latest=false

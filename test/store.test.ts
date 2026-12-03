@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,11 +11,19 @@ test('legacy text inputs migrate and pending image snapshots survive restart unt
   const path = join(dir, 'state.sqlite');
   const old = new Database(path);
   old.exec("CREATE TABLE inputs (id TEXT PRIMARY KEY, threadId TEXT NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'new', queueId TEXT); INSERT INTO inputs VALUES ('text', 't1', 'Hello', 'delivered', NULL)");
+  old.exec(`CREATE TABLE outbox (key TEXT PRIMARY KEY, channel TEXT NOT NULL, payload TEXT NOT NULL, message TEXT,
+    pending INTEGER DEFAULT 1, attempts INTEGER DEFAULT 0, nextAttempt INTEGER DEFAULT 0, revision INTEGER DEFAULT 1);
+    INSERT INTO outbox (key, channel, payload, message, pending) VALUES
+    ('input-media-retry:text', 'thread', '{"card":{"title":"Media delayed"}}', 'existing-card', 0),
+    ('input-media-retry:missing', 'thread', '{"card":{"title":"Media delayed"}}', 'pending-card', 0)`);
   old.close();
   let store = new Store(path);
   const images = [{ type: 'image' as const, url: 'data:image/png;base64,c25hcHNob3Q=' }];
   try {
     expect(store.inputs()[0]!.images).toBe('[]');
+    expect(store.outgoing()).toHaveLength(1);
+    expect(store.outgoing()[0]!).toMatchObject({ message: 'existing-card', revision: 2 });
+    expect(store.outgoing()[0]!.payload).toContain('Message received');
     store.addInput('image', 't1', 'Image', images);
     store.inputState('image', 'queued', 'q1');
     store.close(); store = new Store(path);
@@ -59,6 +67,45 @@ test('existing databases retain delivery state when deletion recovery is enabled
   } finally { store?.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('late steering confirmations never create another message after the original reply or thread is deleted', () => {
+  const store = new Store(':memory:');
+  const binding = { threadId: 'session', channelId: 'thread', cwd: '/work', label: 'Project', parentThreadId: null, checkpoint: null, initialTurnId: null };
+  try {
+    store.saveBinding(binding);
+    for (const id of ['deleted-reply', 'deleted-thread', 'late']) {
+      expect(store.beginSteer(id, binding, 'turn', `reply-${id}`)).toBe(true);
+    }
+    store.confirmSteer('deleted-reply', binding, 'turn');
+    const receipt = store.outgoing()[0]!;
+    store.recreateMessage(receipt);
+    store.delivered(receipt, 'deleted-response');
+    expect(store.messageId(receipt.key)).toBeNull();
+    expect(store.steerStatus('deleted-reply')).toBe('Accepted');
+    expect(store.outgoing()).toEqual([]);
+    store.confirmSteer('deleted-thread', binding, 'turn');
+    expect(store.outgoing()[0]?.message).toBe('reply-deleted-thread');
+    expect(store.steerStatus('late')).toBe('Unconfirmed');
+    store.replaceChannel('thread', 'replacement');
+    store.confirmSteer('late', store.binding('session')!, 'turn');
+    expect(store.outgoing()).toEqual([]);
+    expect(store.steerStatus('late')).toBe('Accepted');
+    expect(store.beginSteer('late', binding, 'turn', 'another-response')).toBe(false);
+  } finally { store.close(); }
+});
+
+test('pending steering records from private commands complete their promised public delivery exactly once', () => {
+  const store = new Store(':memory:');
+  const binding = { threadId: 'session', channelId: 'thread', cwd: '/work', label: 'Project', parentThreadId: null, checkpoint: null, initialTurnId: null };
+  const legacy = { content: 'Original instruction', card: { title: 'Steering instruction' } };
+  try {
+    store.db.query('INSERT INTO pending_steers (id,threadId,turnId,payload) VALUES (?,?,?,?)').run('legacy', 'session', 'turn', JSON.stringify(legacy));
+    store.confirmSteer('legacy', binding, 'turn');
+    store.confirmSteer('legacy', binding, 'turn');
+    expect(store.outgoing().map(row => [row.key, row.message, JSON.parse(row.payload)])).toEqual([['steer:legacy', null, legacy]]);
+    expect(store.steerStatus('legacy')).toBe('Accepted');
+  } finally { store.close(); }
+});
+
 test('review receipts, failures and retries cannot overwrite a newer review or replacement channel', () => {
   const store = new Store(':memory:');
   try {
@@ -85,6 +132,30 @@ test('review receipts, failures and retries cannot overwrite a newer review or r
     store.delivered(replacement, 'deleted-message', { token: a.token, state: 'ready' });
     expect(store.approval(a.token)!.reviewDelivery).toBe('pending');
   } finally { store.close(); }
+});
+
+test('a visible progress card can wait for its next edit while failed deliveries retain channel order', () => {
+  const store = new Store(':memory:');
+  let now = Date.now();
+  const clock = spyOn(Date, 'now').mockImplementation(() => now);
+  try {
+    const binding = { threadId: 't', channelId: 'c', parentThreadId: null, label: 'Worker', cwd: '/work', checkpoint: null, initialTurnId: null };
+    const state = { turn: { id: 'run', status: 'inProgress' as const }, completedItemIds: [], lastItemId: null };
+    store.publishTurn(binding, state, { content: 'Started' });
+    store.enqueue('approval:copy', 'c', { content: 'Review the copy' });
+    store.enqueue('reply', 'c', { content: 'Next message' });
+    store.retry(store.outgoing()[0]!);
+    expect(store.outgoing()).toEqual([]);
+    now += 60_000;
+    store.delivered(store.outgoing()[0]!, 'progress-message');
+    store.publishTurn(binding, state, { content: 'Working' });
+    expect(store.outgoing().map(row => row.key)).toEqual(['approval:copy']);
+    now += 60_000;
+    const edit = store.outgoing()[0]!;
+    expect(edit.message).toBe('progress-message');
+    store.retry(edit);
+    expect(store.outgoing()).toEqual([]);
+  } finally { clock.mockRestore(); store.close(); }
 });
 
 test('quarantined output survives restart, preserves its payload and does not block later output', () => {
