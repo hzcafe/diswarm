@@ -58,7 +58,7 @@ function controls(picker: ModelPicker) {
 
 test('model and supported effort selections stay local until Apply, then update the same session for future turns', async () => {
   const { bridge, codex, store, act } = fixture();
-  await bridge.notification({ method: 'turn/started', params: { threadId: 't1', turn: { id: 'old', status: 'inProgress' } } });
+  await bridge.codexSessions.notification({ method: 'turn/started', params: { threadId: 't1', turn: { id: 'old', status: 'inProgress' } } });
   let picker = await bridge.modelPicker('c1', 'alice');
   expect(picker.models.map(m => m.model)).toEqual(['model-a', 'model-b']);
   expect(picker.effort).toBe('xhigh');
@@ -76,7 +76,7 @@ test('model and supported effort selections stay local until Apply, then update 
   expect(store.binding('t1')!.channelId).toBe('c1');
   expect(store.binding('t1')!.model).toBe('model-b');
   expect(store.turnState('t1', 'old')!.model?.name).toBe('model-a');
-  await bridge.notification({ method: 'turn/started', params: { threadId: 't1', turn: { id: 'next', status: 'inProgress' } } });
+  await bridge.codexSessions.notification({ method: 'turn/started', params: { threadId: 't1', turn: { id: 'next', status: 'inProgress' } } });
   expect(store.turnState('t1', 'next')!.model).toMatchObject({ name: 'model-b', effort: 'low' });
   await act(picker, 'apply');
   expect(codex.writes()).toHaveLength(1); // Applying unchanged settings is a local no-op.

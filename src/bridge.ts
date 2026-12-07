@@ -21,14 +21,15 @@ export class Bridge {
   private deliveryTimer?: ReturnType<typeof setInterval>;
   private stopped = false;
   readonly runtimes: SessionHarnesses;
-  private native: CodexSessions;
+  /** The Codex harness, for the worker launcher and for tests that feed it daemon events. */
+  readonly codexSessions: CodexSessions;
   private artifacts: Artifacts;
 
   constructor(readonly config: Config, readonly codex: CodexPort, readonly store: Store,
     private chat: ChatPort, private log: (text: string) => void = console.error) {
     this.runtimes = new SessionHarnesses(config.allowedUserIds, thread => this.eligible(thread), log);
-    this.native = new CodexSessions(config, codex, store, this, log);
-    if (config.harnesses?.codex?.enabled !== false) this.runtimes.register(this.native);
+    this.codexSessions = new CodexSessions(config, codex, store, this, log);
+    if (config.harnesses?.codex?.enabled !== false) this.runtimes.register(this.codexSessions);
     const sdk = config.harnesses?.claudeSdk;
     if (sdk) this.runtimes.register(new ClaudeSdkSessions(this, claudeSdkPort(sdk), sdk, log));
     this.artifacts = new Artifacts(store, config.artifacts);
@@ -138,17 +139,6 @@ export class Bridge {
 
   availableSessions(actor: string) { return this.runtimes.list(actor); }
   linkSession(id: string, actor: string) { return this.runtimes.link(id, actor); }
-  sessions() { return this.native.sessions(); }
-  attach(threadId: string) { return this.native.attach(threadId); }
-  bindWorkerSession(thread: Thread, epoch: string) { return this.native.bindWorkerSession(thread, epoch); }
-  sync() { return this.native.sync(); }
-  reconcile(binding: Binding) { return this.native.reconcile(binding); }
-  notification(packet: Packet) { return this.native.notification(packet); }
-  serverRequest(packet: Packet) { return this.native.serverRequest(packet); }
-  expireStoppedWorkerApprovals(threadId: string) { this.native.expireStoppedWorkerApprovals(threadId); }
-  sendRecordedSteer(binding: Binding, turn: string, text: string, userId: string, name: string, interactionId: string) {
-    return this.native.sendRecordedSteer(binding, turn, text, userId, name, interactionId);
-  }
 
   /** Run on the bridge's serial queue, so input, controls, and all agents move together. */
   async recoverChannel(channelId: string): Promise<void> {

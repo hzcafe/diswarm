@@ -43,9 +43,9 @@ export interface SwarmConfig {
   workspaceRoot: string;
   permissionProfile?: string;
   codexExecutable?: string;
-  /** Run read-only Review workers on Claude Code through the Agent SDK. Other workers stay on Codex. */
+  /** Run read-only workers (Review run roles and issue triage) on Claude Code through the Agent SDK. Without it they run on Codex. */
   reviewProvider?: 'claude';
-  /** Run implementers, independent reviewers and planners on Claude Code. Issue and revision work stays on Codex. */
+  /** Run writable workers (implementers, independent reviewers, planners, issue and revision work) on Claude Code. Without it they run on Codex. */
   implementerProvider?: 'claude';
   maxWorkers: number;
   timeoutMinutes: number;
@@ -140,7 +140,9 @@ export async function readConfig(path = configPath()): Promise<Config> {
   if (!value.approverUserIds.every((id: string) => value.allowedUserIds.includes(id))) {
     throw new Error('Every approver must also appear in allowedUserIds');
   }
-  const harnesses = readHarnessConfig(value.harnesses, value.allowedUserIds, Boolean(value.swarm));
+  // A swarm needs Codex unless both kinds of worker are set to run on Claude.
+  const swarmNeedsCodex = Boolean(value.swarm) && !(value.swarm?.implementerProvider === 'claude' && value.swarm?.reviewProvider === 'claude');
+  const harnesses = readHarnessConfig(value.harnesses, value.allowedUserIds, swarmNeedsCodex);
   const projectRoots = value.projectRoots ?? [];
   if (!Array.isArray(projectRoots) || !projectRoots.every((p: unknown) => typeof p === 'string' && isAbsolute(p))) {
     throw new Error('projectRoots must be an array of absolute paths (empty means all projects)');

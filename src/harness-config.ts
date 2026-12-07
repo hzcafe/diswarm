@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const harnessId = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
 const owner = z.string().regex(/^\d{17,20}$/);
 const schema = z.strictObject({
-  codex: z.strictObject({ enabled: z.boolean() }).optional(),
+  codex: z.strictObject({ enabled: z.boolean().optional(), autoContinueAtUsageLimit: z.boolean().optional() }).optional(),
   claudeSdk: z.strictObject({ ownerUserId: owner, executable: z.string().startsWith('/').optional(),
     autoContinueAtUsageLimit: z.boolean().optional(),
     permissionMode: z.enum(['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions']).optional(),
@@ -20,13 +20,15 @@ const removed: Record<string, string> = {
   extensions: 'harnesses.extensions (local adapter sockets) was removed. Codex and Claude Code are the supported harnesses.',
 };
 
-export function readHarnessConfig(value: unknown, allowed: string[], swarm: boolean): HarnessConfig | undefined {
+/** `swarmNeedsCodex` is true when a configured swarm runs any of its workers on Codex. */
+export function readHarnessConfig(value: unknown, allowed: string[], swarmNeedsCodex: boolean): HarnessConfig | undefined {
   if (value === undefined) return;
   if (value && typeof value === 'object') for (const key of Object.keys(removed)) if (key in value) throw Error(removed[key]);
   const config = schema.parse(value);
   if (config.claudeSdk && !allowed.includes(config.claudeSdk.ownerUserId))
     throw Error('Each harness ownerUserId must be an allowed Discord user.');
-  if (config.codex?.enabled === false && (!config.claudeSdk || swarm))
-    throw Error('Disabling Codex requires another session harness and no Codex swarm launcher.');
+  if (config.codex?.enabled === false && !config.claudeSdk) throw Error('Disabling Codex requires another session harness, such as harnesses.claudeSdk.');
+  if (config.codex?.enabled === false && swarmNeedsCodex)
+    throw Error('Disabling Codex with a swarm requires swarm.implementerProvider and swarm.reviewProvider to be "claude", so that no worker runs on Codex.');
   return config;
 }

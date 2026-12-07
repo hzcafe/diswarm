@@ -3,7 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { CanUseTool, ModelInfo, Options, PermissionResult, Query, SDKMessage, SDKRateLimitInfo, SDKSessionInfo, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { decisionOffered, publishApprovalCard } from './permission-relay.js';
+import { decisionOffered, PermissionRelay, publishApprovalCard } from './permission-relay.js';
 import { statusUsageReport, type HarnessStatus } from './harness-status.js';
 import { Goals, type GoalBackend } from './goals.js';
 import { Models, type ModelCatalog, type ModelOption } from './models.js';
@@ -74,15 +74,18 @@ interface Live {
   interrupting: boolean;
   closed: boolean;
   selected?: { model: string; effort: string | null };
-  approvals: Map<string, (result: PermissionResult) => void>;
-  /** The tool input behind each open approval, which a question's answers are added to. */
-  inputs: Map<string, Record<string, unknown>>;
+  /** Open permission requests, with the tool input a question's answers are added to. */
+  approvals: PermissionRelay;
   /** Slash command names this Claude process accepts, read once per process. */
   commands?: Promise<Set<string>>;
   /** Set when Claude reports that Stop hooks blocked the running turn too many times. */
   goalBlocked?: boolean;
   /** Output of a local slash command such as `/compact` in the running turn. */
   localOutput?: string;
+  /** Tokens of each response in the turn now running, until its result reports the turn's total. */
+  responses: Map<string, number>;
+  /** Sub-agents Claude started and has not heard back from, by the tool call that started each. */
+  agents: Map<string, string>;
 }
 
 const permissionModes = { default: 'Default (ask before edits and commands)', acceptEdits: 'Accept edits (edit files without asking)',
@@ -90,13 +93,40 @@ const permissionModes = { default: 'Default (ask before edits and commands)', ac
   bypassPermissions: 'Bypass permissions (every tool runs without asking)' } as const;
 type PermissionModeName = keyof typeof permissionModes;
 
-interface GoalRun { goal: ThreadGoal; tokensAtStart: number; trigger?: string }
+interface GoalRun {
+  goal: ThreadGoal; tokensAtStart: number; trigger?: string;
+  /**
+   * The bridge cleared Claude's own goal, to pause it or because its token budget ran out. Claude
+   * is no longer pursuing it, so new turns do not reactivate it. Resume sends the goal again.
+   */
+  held?: true;
+}
+const heldGoalMeta = 'claude-sdk:goal-held:';
+/** Every token a response consumed, cached input included. */
+function responseTokens(usage: unknown): number {
+  const u = (usage ?? {}) as Record<string, unknown>;
+  const total = ['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'output_tokens']
+    .reduce((sum, key) => sum + (typeof u[key] === 'number' ? u[key] as number : 0), 0);
+  return Number.isSafeInteger(total) && total > 0 ? total : 0;
+}
 
 const discoveryMs = 15_000;
 const discoveryMeta = 'claude-sdk:discover-since';
 
 /** Response cards for prompts the bridge sends itself (not a Discord message) are keyed by turn. */
 const bridgeTurn = 'claude-turn:';
+const agentCard = (toolUseId: string) => bridgeTurn + 'agent-' + toolUseId;
+/**
+ * A sub-agent's report as Claude Code hands it back: a notice to the model, the report indented
+ * under it, then bookkeeping lines at column zero. Shows only the report. Text in another shape is shown as it is.
+ */
+export function agentReport(text: string): string {
+  const framed = /The report follows:\n([\s\S]*)$/.exec(text)?.[1];
+  if (framed === undefined) return text.trim();
+  const lines = framed.split('\n');
+  const end = lines.findIndex(line => /^(agentId:|<usage>)/.test(line));
+  return (end < 0 ? lines : lines.slice(0, end)).map(line => line.replace(/^ {2}/, '')).join('\n').trim();
+}
 const discordHeader = /^\[Discord: [^\n]*\]\n/;
 
 /** A deterministic RFC 4122-shaped ID for one Discord input. */
@@ -276,8 +306,10 @@ export class ClaudeSdkSessions implements SessionHarness {
       const nativeId = this.nativeIn(binding);
       if (await this.sdk.openElsewhere(nativeId)) throw Error('This Claude session is open in another Claude process.');
       const inbox = new Inbox();
-      const session: Live = { key: binding.threadId, nativeId, epoch: crypto.randomUUID(), inbox, pending: new Map(), steers: new Map(), turn: [], interrupting: false,
-        closed: false, rateErrors: new Set(), approvals: new Map(), inputs: new Map(), query: undefined as unknown as Query };
+      const epoch = crypto.randomUUID();
+      const session: Live = { key: binding.threadId, nativeId, epoch, inbox, pending: new Map(), steers: new Map(), turn: [], interrupting: false,
+        closed: false, rateErrors: new Set(), responses: new Map(), agents: new Map(), query: undefined as unknown as Query,
+        approvals: new PermissionRelay(this.store, epoch, work => void this.host.serial(async () => work())) };
       const canUseTool: CanUseTool = (tool, input, options) => this.permission(session, tool, input, options);
       // Restore the settings this thread last ran with or chose from Discord.
       const effort = ['low', 'medium', 'high', 'xhigh', 'max'].find(e => e === binding.reasoningEffort) as Options['effort'];
@@ -439,6 +471,13 @@ export class ClaudeSdkSessions implements SessionHarness {
 
   private handle(live: Live, message: SDKMessage): void {
     const binding = this.binding(live);
+    if (message.type === 'assistant') {
+      // Several messages can carry one response, each repeating its usage. A goal's budget is checked as usage arrives.
+      const response = message.message as { id?: string; usage?: unknown };
+      const tokens = responseTokens(response.usage);
+      if (response.id && tokens) live.responses.set(response.id, tokens);
+      if (binding) this.enforceGoalBudget(binding);
+    }
     if (message.type === 'system' && (message.subtype === 'init' || message.subtype === 'status')) {
       // Claude reports its mode at each turn and whenever it changes, for example after a plan is approved.
       const mode = (message as { permissionMode?: unknown }).permissionMode;
@@ -483,6 +522,26 @@ export class ClaudeSdkSessions implements SessionHarness {
       return;
     }
     if (!binding) return;
+    if (message.type === 'assistant' && message.parent_tool_use_id !== null) {
+      // A sub-agent's work shows on its own card, as a Codex child session's does.
+      const agent = live.agents.get(message.parent_tool_use_id);
+      if (agent) { this.publish(binding, agentCard(message.parent_tool_use_id), { status: 'working', text: activity(message), agent, model: this.model(binding) }); void this.host.flush(); }
+      return;
+    }
+    if (message.type === 'user' && message.parent_tool_use_id === null && Array.isArray(message.message?.content)) {
+      // The sub-agent's report comes back to Claude as the result of the tool call that started it.
+      for (const block of message.message.content as Array<{ type: string; tool_use_id?: string; is_error?: boolean; content?: unknown }>) {
+        const agent = block.type === 'tool_result' && block.tool_use_id ? live.agents.get(block.tool_use_id) : undefined;
+        if (!agent) continue;
+        live.agents.delete(block.tool_use_id!);
+        const report = typeof block.content === 'string' ? block.content
+          : Array.isArray(block.content) ? block.content.map(part => (part as { text?: unknown })?.text ?? '').join('\n').trim() : '';
+        this.publish(binding, agentCard(block.tool_use_id!), block.is_error ? { status: 'failed', text: '', error: compact(report || 'The sub-agent failed.', 1500), agent, model: this.model(binding) }
+          : { status: 'complete', text: agentReport(report), agent, model: this.model(binding) });
+      }
+      void this.host.flush();
+      return;
+    }
     if (message.type === 'user' && typeof message.message?.content === 'string') {
       // A local slash command such as `/compact` reports here and ends with an empty result.
       const output = /<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/.exec(message.message.content)?.[1]?.trim();
@@ -502,6 +561,11 @@ export class ClaudeSdkSessions implements SessionHarness {
       return;
     }
     if (message.type === 'assistant' && message.parent_tool_use_id === null) {
+      for (const block of (message.message.content ?? []) as Array<{ type: string; id?: string; name?: string; input?: Record<string, unknown> }>) {
+        if (block.type !== 'tool_use' || !block.id || (block.name !== 'Agent' && block.name !== 'Task')) continue;
+        const named = [block.input?.subagent_type, block.input?.description].filter(v => typeof v === 'string' && v.trim()).join(' · ');
+        live.agents.set(block.id, 'Agent' + (named ? ' · ' + named : ''));
+      }
       const [target] = this.targets(live, message.user_message_uuids, message.user_message_uuid).slice(-1);
       if (target) {
         if (message.error === 'rate_limit') live.rateErrors.add(target);
@@ -543,6 +607,8 @@ export class ClaudeSdkSessions implements SessionHarness {
         total.totalTokens = total.inputTokens + total.outputTokens;
         this.store.saveTokenUsage(binding.threadId, { total, reportedAt: Math.floor(Date.now() / 1000) });
       }
+      // The result's totals replace the running count for the turn that just ended.
+      live.responses.clear();
       const prior = this.settings.autoContinueAtUsageLimit && last ? this.waits.get(binding.threadId) : null;
       this.store.db.transaction(() => {
         if (last) this.changeGoal(binding, 'active', targets);
@@ -565,6 +631,7 @@ export class ClaudeSdkSessions implements SessionHarness {
       })();
       live.interrupting = false;
       this.settleGoal(live, binding, targets, interrupted || failed);
+      this.enforceGoalBudget(binding);
       const window = Object.values(message.modelUsage ?? {}).map(m => m.contextWindow).find(n => Number.isSafeInteger(n) && n > 0);
       this.saveStatus(live, s => {
         if (Number.isFinite(message.total_cost_usd) && message.total_cost_usd >= 0) s.costUsd = message.total_cost_usd;
@@ -575,26 +642,17 @@ export class ClaudeSdkSessions implements SessionHarness {
   }
 
   private permission(live: Live, tool: string, input: Record<string, unknown>, options: Parameters<CanUseTool>[2]): Promise<PermissionResult> {
-    return new Promise<PermissionResult>(resolve => {
-      void this.host.serial(async () => {
-        const binding = this.binding(live);
-        if (live.closed || !binding || options.signal.aborted) return resolve(denyPermission('The Discord session is unavailable.'));
-        const approval = this.store.addApproval(live.epoch, { id: options.toolUseID, ...this.request(binding, tool, input, options) }, binding.channelId);
-        live.approvals.set(approval.token, resolve);
-        live.inputs.set(approval.token, input);
-        this.publishApproval(approval.token, binding);
-        const target = live.turn.at(-1) ?? [...live.pending.keys()].at(-1);
-        if (target) this.publish(binding, this.inputFor(live, target), { status: 'waiting', text: 'Waiting for your response…', model: this.model(binding) });
-        options.signal.addEventListener('abort', () => void this.host.serial(async () => {
-          live.inputs.delete(approval.token);
-          if (!live.approvals.delete(approval.token)) return;
-          if (this.store.approvalState(approval.token, 'expired')) this.publishApproval(approval.token, binding);
-          resolve(denyPermission('The request was cancelled.'));
-          if (!live.closed) this.resumeWorking(live, binding);
-        }), { once: true });
-        void this.host.flush();
-      }).catch(() => resolve(denyPermission('Diswarm could not relay this permission request.')));
-    });
+    return this.host.serial(async () => {
+      const binding = this.binding(live);
+      if (live.closed || !binding || options.signal.aborted) return denyPermission('The Discord session is unavailable.');
+      const verdict = live.approvals.ask(binding, { id: options.toolUseID, ...this.request(binding, tool, input, options) }, input, options.signal,
+        () => { if (!live.closed) this.resumeWorking(live, binding); });
+      const target = live.turn.at(-1) ?? [...live.pending.keys()].at(-1);
+      if (target) this.publish(binding, this.inputFor(live, target), { status: 'waiting', text: 'Waiting for your response…', model: this.model(binding) });
+      void this.host.flush();
+      // The serial queue moves on while Discord decides.
+      return { verdict };
+    }).then(r => 'verdict' in r ? r.verdict : r, () => denyPermission('Diswarm could not relay this permission request.'));
   }
   /**
    * The Discord prompt for one `canUseTool` call. Claude's questions use the answer form and its
@@ -652,19 +710,12 @@ export class ClaudeSdkSessions implements SessionHarness {
     current: (binding: Binding, approval: Approval) => this.lives.get(binding.threadId)?.epoch === approval.epoch,
     decide: async (binding: Binding, approval: Approval, response: ApprovalResponse) => {
       const live = this.lives.get(binding.threadId);
-      const resolve = live?.approvals.get(approval.token);
       const packet = JSON.parse(approval.packet);
-      const offered = decisionOffered(approval, response, packet);
-      if (!live || live.closed || !resolve || live.epoch !== approval.epoch || approval.threadId !== binding.threadId || approval.state !== 'pending'
-          || !offered || (this.owner !== response.actor))
+      if (!live || live.closed || !live.approvals.has(approval.token) || approval.threadId !== binding.threadId
+          || !decisionOffered(approval, response, packet) || this.owner !== response.actor)
         throw Error('This permission cannot be answered from this thread.');
-      const result = this.verdict(packet, response, live.inputs.get(approval.token) ?? {}, JSON.parse(approval.rpcId));
-      if (!this.store.approvalState(approval.token, 'submitted', response.receipt)) throw Error('This permission was already handled.');
-      live.approvals.delete(approval.token);
-      live.inputs.delete(approval.token);
-      resolve(result);
-      this.store.approvalState(approval.token, 'resolved');
-      this.publishApproval(approval.token, binding);
+      const result = this.verdict(packet, response, live.approvals.input(approval.token) ?? {}, JSON.parse(approval.rpcId));
+      live.approvals.answer(approval, result, response.receipt);
       this.resumeWorking(live, binding);
       void this.host.flush();
     },
@@ -734,9 +785,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     if (this.lives.get(live.key) === live) this.lives.delete(live.key);
     this.generation = crypto.randomUUID();
     live.inbox.close();
-    for (const resolve of live.approvals.values()) resolve({ behavior: 'deny', message: reason });
-    live.approvals.clear();
-    live.inputs.clear();
+    live.approvals.end(reason);
     try { live.query.close(); } catch { /* Already closed. */ }
     const binding = this.store.binding(live.key);
     if (binding) {
@@ -749,6 +798,8 @@ export class ClaudeSdkSessions implements SessionHarness {
       for (const inputId of new Set([...live.pending.values(), ...live.steers.values()])) {
         if (this.store.input(inputId)?.state === 'delivered') this.publish(binding, inputId, { status: 'failed', text: '', error: reason, model: this.model(binding) });
       }
+      for (const [id, agent] of live.agents) this.publish(binding, agentCard(id), { status: 'failed', text: '', error: reason, agent, model: this.model(binding) });
+      live.agents.clear();
       live.pending.clear();
       live.steers.clear();
       live.turn = [];
@@ -778,12 +829,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     live.latest = { uuid: id, cursor: request.interactionId };
     live.steers.set(id, this.inputFor(live, current));
     // Claude reads the steer only after an open permission request is answered, so the steer declines it.
-    for (const [token, resolve] of live.approvals) {
-      live.approvals.delete(token);
-      live.inputs.delete(token);
-      resolve({ behavior: 'deny', message: 'The user steered the turn from Discord instead of answering.' });
-      if (this.store.approvalState(token, 'expired')) this.publishApproval(token, binding);
-    }
+    live.approvals.end('The user steered the turn from Discord instead of answering.');
     void this.host.flush();
     live.inbox.push({ type: 'user', uuid: id as `${string}-${string}-${string}-${string}-${string}`,
       parent_tool_use_id: null, priority: 'now',
@@ -791,16 +837,23 @@ export class ClaudeSdkSessions implements SessionHarness {
     return 'Accepted';
   }
 
-  /** Send a prompt the bridge makes itself, such as `/goal …` from the goal card. Its card is keyed by the turn. */
-  private async command(binding: Binding, text: string, interactionId?: string): Promise<string> {
+  /**
+   * Send a prompt the bridge makes itself, such as `/goal …` from the goal card. Its card is keyed by the turn.
+   * Claude reads a queued prompt only after the running turn ends, and a goal keeps its turn going.
+   * `now` ends the running turn at its next tool boundary so the prompt takes effect.
+   */
+  private async command(binding: Binding, text: string, interactionId?: string, now = false): Promise<string> {
     if (!this.owns(binding) || !this.host.eligible(binding)) throw Error('This project is outside the configured projectRoots');
     this.cancelWaiting(binding, 'A new session command superseded the automatic continuation.');
     const live = await this.ensure(binding);
+    const urgent = now && this.running(live);
+    // The turn this prompt cuts short ends without an answer. Show it as interrupted.
+    if (urgent) live.interrupting = true;
     const id = crypto.randomUUID();
     live.latest = interactionId ? { uuid: id, cursor: interactionId } : undefined;
     live.pending.set(id, bridgeTurn + id);
     live.inbox.push({ type: 'user', uuid: id as `${string}-${string}-${string}-${string}-${string}`, parent_tool_use_id: null,
-      message: { role: 'user', content: [{ type: 'text', text }] } });
+      ...(urgent ? { priority: 'now' as const } : {}), message: { role: 'user', content: [{ type: 'text', text }] } });
     this.publish(binding, bridgeTurn + id, { status: 'working', text: 'Sent `' + compact(text.split('\n')[0]!, 80) + '`…', model: this.model(binding) });
     void this.host.flush();
     return id;
@@ -808,6 +861,7 @@ export class ClaudeSdkSessions implements SessionHarness {
   /** A `/goal` sent to Claude, from the goal card or typed in the thread, starts or ends the tracked goal. */
   private noteGoalCommand(binding: Binding, argument: string, trigger: string, publish = true): void {
     if (!argument) return;
+    this.store.setMeta(heldGoalMeta + binding.threadId, '');
     if (/^(clear|stop|off|reset|none|cancel)$/i.test(argument)) {
       this.goalRuns.set(binding.threadId, null);
       const live = this.lives.get(binding.threadId);
@@ -815,34 +869,61 @@ export class ClaudeSdkSessions implements SessionHarness {
     }
     else {
       const now = Math.floor(Date.now() / 1000);
-      this.goalRuns.set(binding.threadId, { trigger, tokensAtStart: this.store.tokenUsage(binding.threadId)?.total.totalTokens ?? 0,
+      this.goalRuns.set(binding.threadId, { trigger, tokensAtStart: this.tokensNow(binding),
         goal: { threadId: binding.threadId, objective: argument, status: 'active', tokenBudget: null, tokensUsed: 0, timeUsedSeconds: 0, createdAt: now, updatedAt: now } });
     }
     // The goal card's own actions publish their result; a typed `/goal` updates the card here.
     if (publish) void this.goals.read(binding, true).catch(() => {});
   }
+  /** The session's tokens so far, including the responses of the turn now running. */
+  private tokensNow(binding: Binding): number {
+    const running = this.lives.get(binding.threadId)?.responses.values() ?? [];
+    return (this.store.tokenUsage(binding.threadId)?.total.totalTokens ?? 0) + [...running].reduce((a, b) => a + b, 0);
+  }
+  /** The goal this bridge tracks. After a restart the last published goal is the record; Claude keeps its goal in the session. */
+  private trackedGoal(binding: Binding): GoalRun | null {
+    const existing = this.goalRuns.get(binding.threadId);
+    if (existing !== undefined) return existing;
+    const stored = this.store.goalCard(binding.threadId)?.goal;
+    const run: GoalRun | null = stored ? { goal: stored, tokensAtStart: this.tokensNow(binding) - stored.tokensUsed,
+      ...(this.store.getMeta(heldGoalMeta + binding.threadId) ? { held: true as const } : {}) } : null;
+    this.goalRuns.set(binding.threadId, run);
+    return run;
+  }
   private currentGoal(binding: Binding): ThreadGoal | null {
-    const run = this.goalRuns.get(binding.threadId);
-    if (run === null) return null;
-    // After a bridge restart the last published goal is the record; Claude keeps the goal in the session.
-    if (!run) return this.store.goalCard(binding.threadId)?.goal ?? null;
+    const run = this.trackedGoal(binding);
+    if (!run) return null;
     const now = Math.floor(Date.now() / 1000);
-    const used = Math.max(0, (this.store.tokenUsage(binding.threadId)?.total.totalTokens ?? 0) - run.tokensAtStart);
+    const used = Math.max(0, this.tokensNow(binding) - run.tokensAtStart);
     return { ...run.goal, tokensUsed: run.goal.status === 'active' ? used : run.goal.tokensUsed,
       timeUsedSeconds: run.goal.status === 'active' ? run.goal.timeUsedSeconds + Math.max(0, now - run.goal.updatedAt) : run.goal.timeUsedSeconds, updatedAt: now };
   }
   private changeGoal(binding: Binding, status: 'active' | 'usageLimited' | 'paused', targets?: string[]): void {
-    const existing = this.goalRuns.get(binding.threadId);
-    const previous = existing === undefined ? this.store.goalCard(binding.threadId)?.goal : existing?.goal;
-    if (existing === undefined && !previous) this.goalRuns.set(binding.threadId, null);
-    if (!previous || previous.status === status || previous.status === 'complete' || previous.status === 'blocked') return;
-    if (existing?.trigger && !targets?.includes(existing.trigger)) return;
+    const run = this.trackedGoal(binding);
+    // A held goal is not running in Claude, so a new turn or a usage limit does not change it.
+    if (!run || run.held) return;
+    const previous = run.goal;
+    if (previous.status === status || previous.status === 'complete' || previous.status === 'blocked') return;
+    if (run.trigger && !targets?.includes(run.trigger)) return;
     const goal = this.currentGoal(binding)!;
-    const now = Math.floor(Date.now() / 1000);
-    const updated = { ...goal, status, updatedAt: now };
-    this.goalRuns.set(binding.threadId, { goal: updated,
-      tokensAtStart: (this.store.tokenUsage(binding.threadId)?.total.totalTokens ?? 0) - goal.tokensUsed });
+    const updated = { ...goal, status };
+    this.goalRuns.set(binding.threadId, { goal: updated, tokensAtStart: this.tokensNow(binding) - goal.tokensUsed });
     this.goals.updated(binding, updated);
+  }
+  /** Stop Claude pursuing the goal but keep it, with its usage, for Resume. The caller sends `/goal clear`. */
+  private holdGoal(binding: Binding, status: 'paused' | 'budgetLimited'): void {
+    const goal = { ...this.currentGoal(binding)!, status };
+    this.goalRuns.set(binding.threadId, { goal, tokensAtStart: this.tokensNow(binding) - goal.tokensUsed, held: true });
+    this.store.setMeta(heldGoalMeta + binding.threadId, '1');
+    this.goals.updated(binding, goal);
+  }
+  /** Claude's goal has no budget of its own, so the bridge counts the tokens and ends the goal's turn when they run out. */
+  private enforceGoalBudget(binding: Binding): void {
+    const run = this.trackedGoal(binding);
+    if (!run || run.held || run.goal.status !== 'active' || run.goal.tokenBudget === null) return;
+    if (this.currentGoal(binding)!.tokensUsed < run.goal.tokenBudget) return;
+    this.holdGoal(binding, 'budgetLimited');
+    void this.command(binding, '/goal clear', undefined, true).catch(error => this.log('Claude goal budget: ' + error));
   }
   /**
    * While a goal is active, Claude's goal check blocks every stop until it judges the condition met
@@ -852,14 +933,8 @@ export class ClaudeSdkSessions implements SessionHarness {
   private settleGoal(live: Live, binding: Binding, answered: string[], unfinished: boolean): void {
     const blocked = live.goalBlocked;
     live.goalBlocked = false;
-    let run = this.goalRuns.get(binding.threadId);
-    const stored = this.store.goalCard(binding.threadId)?.goal;
-    if (run === undefined && stored?.status === 'active') {
-      // Resume tracking a goal published before a bridge restart.
-      run = { goal: stored, tokensAtStart: (this.store.tokenUsage(binding.threadId)?.total.totalTokens ?? 0) - stored.tokensUsed };
-      this.goalRuns.set(binding.threadId, run);
-    }
-    if (!run || run.goal.status !== 'active') return;
+    const run = this.trackedGoal(binding);
+    if (!run || run.held || run.goal.status !== 'active') return;
     // Turns that ended before the goal command's own turn are not checked against the goal.
     if (run.trigger) {
       if (!answered.includes(run.trigger)) return;
@@ -871,19 +946,44 @@ export class ClaudeSdkSessions implements SessionHarness {
   }
   private goalBackend(): GoalBackend {
     return {
-      name: 'Claude', epoch: 'claude', connected: true, limited: true,
+      name: 'Claude', epoch: 'claude', connected: true, selfChecked: true,
       get: async binding => this.currentGoal(binding),
       set: async (binding, change, interactionId) => {
         const objective = change.objective?.trim();
-        if (!objective) throw Error('Claude goals can only be created or cleared.');
-        const id = await this.command(binding, '/goal ' + objective, interactionId);
-        this.noteGoalCommand(binding, objective, id, false);
+        if (objective) {
+          // A new goal replaces one Claude is still pursuing, so it cannot wait for that goal's turn to end.
+          const replacing = this.trackedGoal(binding)?.goal.status === 'active';
+          const id = await this.command(binding, '/goal ' + objective, interactionId, replacing);
+          this.noteGoalCommand(binding, objective, id, false);
+          const created = this.goalRuns.get(binding.threadId)!;
+          created.goal = { ...created.goal, tokenBudget: change.tokenBudget ?? null };
+          return this.currentGoal(binding)!;
+        }
+        const run = this.trackedGoal(binding);
+        if (!run || run.goal.status === 'complete') throw Error('There is no goal to change. Create one first.');
+        if (change.tokenBudget !== undefined) {
+          const goal = { ...this.currentGoal(binding)!, tokenBudget: change.tokenBudget };
+          this.goalRuns.set(binding.threadId, { ...run, goal, tokensAtStart: this.tokensNow(binding) - goal.tokensUsed });
+        }
+        if (change.status === 'paused') {
+          if (run.held) throw Error('This goal is already stopped. Choose Resume to continue it.');
+          this.holdGoal(binding, 'paused');
+          await this.command(binding, '/goal clear', interactionId, true);
+        } else if (change.status === 'active') {
+          // Claude starts the goal again from its condition. The usage so far stays on the card.
+          const goal = { ...this.currentGoal(binding)!, status: 'active' as const };
+          const id = await this.command(binding, '/goal ' + goal.objective, interactionId);
+          this.goalRuns.set(binding.threadId, { goal, tokensAtStart: this.tokensNow(binding) - goal.tokensUsed, trigger: id });
+          this.store.setMeta(heldGoalMeta + binding.threadId, '');
+        }
+        // A lowered budget may already be spent.
+        this.enforceGoalBudget(binding);
         return this.currentGoal(binding)!;
       },
       clear: async (binding, interactionId) => {
         const goal = this.currentGoal(binding);
         const had = !!goal && goal.status !== 'complete';
-        const id = await this.command(binding, '/goal clear', interactionId);
+        const id = await this.command(binding, '/goal clear', interactionId, true);
         this.noteGoalCommand(binding, 'clear', id, false);
         return had;
       },

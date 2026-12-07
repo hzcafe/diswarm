@@ -37,7 +37,8 @@ export interface Turn {
   completedAt?: number | null;
   items?: Item[];
   itemsView?: 'notLoaded' | 'summary' | 'full';
-  error?: { message: string } | null;
+  /** `codexErrorInfo` names the failure class when Codex reports one, such as `usageLimitExceeded`. */
+  error?: { message: string; codexErrorInfo?: unknown } | null;
 }
 export interface TurnState {
   turn: Turn;
@@ -49,6 +50,8 @@ export interface TurnState {
 export interface SessionResponse {
   status: 'working' | 'waiting' | 'usageLimited' | 'complete' | 'interrupted' | 'failed';
   cancelContinuation?: string;
+  /** The sub-agent this card belongs to, shown in place of the harness name. */
+  agent?: string;
   text: string;
   error?: string;
   model?: { name: string; effort?: string | null } | null;
@@ -94,8 +97,8 @@ export interface GoalCardState {
   version: string;
   epoch: string;
   unavailable?: string;
-  /** The agent supports only creating and clearing goals, with no budget or pause (Claude). */
-  limited?: true;
+  /** The agent checks the goal itself after each turn and reports when it lets the session stop (Claude). */
+  selfChecked?: true;
 }
 export interface Binding {
   /** Older Codex bindings use threadId as the native ID and omit this field. */

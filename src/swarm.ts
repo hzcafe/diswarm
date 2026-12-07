@@ -24,9 +24,26 @@ import { triageInstructions, triageOutcome, triageSchema } from './triage-worker
 import { codexWorkers, type WorkerLauncher } from './worker-launcher.js';
 import { ClaudeWorkers, claudeWorkerSdk, type ClaudeWorkerSdk } from './claude-workers.js';
 
+/**
+ * The stages of a worker job and where each may go. A job is admitted, reserves its task, then
+ * either waits for an enrolled external agent or starts a managed session, binds it and sends the
+ * turn. One failed dispatch returns `sent` to `bound` for a single retry. `ended` is final and
+ * reachable from every stage. `test/harness-parity.test.ts` checks every stage write in this file
+ * against the table.
+ */
+export const jobStages = {
+  admitting: ['reserved', 'ended'],
+  reserved: ['starting', 'external', 'ended'],
+  starting: ['bound', 'ended'],
+  bound: ['sent', 'ended'],
+  sent: ['bound', 'ended'],
+  external: ['ended'],
+  ended: [],
+} as const;
+type JobStage = keyof typeof jobStages;
 interface Job {
   id: string; request: string; forum: string; task: string; epoch: number; actor: string; channel: string; spec: string; deadline: number; renewAt: number;
-  stage: 'admitting' | 'reserved' | 'starting' | 'bound' | 'sent' | 'external' | 'ended'; thread: string | null; turn: string | null; stop: string | null;
+  stage: JobStage; thread: string | null; turn: string | null; stop: string | null;
   ticket: string|null; retriedDispatch: number;
 }
 interface Review { implementer: string; reviewer: string | null; hash: string | null; candidate: string | null }
@@ -99,7 +116,7 @@ export class Swarm {
     this.runs = new SwarmRuns(bridge,board,(...args)=>this.launch(...args),()=>this.wake(),async worker=>{
       const job=this.db.query<Job,string[]>('SELECT * FROM board_workers WHERE forum=? AND id=?').get(board.tasks.forum,worker);
       return !!job && job.stage==='sent' && !(await this.dispatchStop(job));
-    }, forumPublisher, forge);
+    }, forumPublisher, forge, { of: thread => this.launcherOf(thread), all: () => this.launchers() });
     if (board.factory) {
       this.issuePulls = new IssuePullQueue(this.db, board.tasks.forum, board.factory, this.runs.pulls);
       this.followups = new PRFollowups(this.db, board, board.factory, forge, checkInClock);
@@ -147,6 +164,12 @@ export class Swarm {
     if (spec.provider !== 'claude') return this.codexWorkers;
     if (!this.claudeWorkers) throw new Error('Claude Review workers are not configured in this bridge.');
     return this.claudeWorkers;
+  }
+  /** The provider that runs the worker session with this thread ID. */
+  launcherOf(threadId: string): WorkerLauncher {
+    const launcher = this.launchers().find(l => l.owns(threadId));
+    if (!launcher) throw new Error('No configured worker provider runs this session.');
+    return launcher;
   }
   private jobs(): Job[] {
     return this.db.query<Job, [string]>("SELECT * FROM board_workers WHERE forum=? AND stage!='ended'").all(this.board.tasks.forum);
@@ -290,7 +313,7 @@ export class Swarm {
         const reviewRole = mode === 'inspect' && runId ? this.runs.reviewRole(runId, taskId) : undefined;
         if (mode === 'inspect' && !reviewRole) throw new Error('The read-only worker requires an active Review task.');
         const spec = {
-          ...workerSpec(revision ? {...config,...this.revisions!.checkout(revision)} : issue ? { ...config, ...issue.checkout } : config, randomUUID(), Boolean(reviewRole || (issue && !issue.work)), Boolean(reviewRole), Boolean(triage || revisionWork)),
+          ...workerSpec(revision ? {...config,...this.revisions!.checkout(revision)} : issue ? { ...config, ...issue.checkout } : config, randomUUID(), Boolean(reviewRole || (issue && !issue.work))),
           discussion: this.board.snapshotDiscussion(task),
           candidate: task.review,
           ...(task.review ? {reviewInMetadata:true as const} : {}),
@@ -437,7 +460,7 @@ export class Swarm {
     if (
       !config?.launcherUserIds.includes(j.actor) ||
       !this.bridge.config.allowedUserIds.includes(j.actor) ||
-      JSON.stringify(workerSpec(revision ? {...config,...this.revisions!.checkout(revision)} : issue ? { ...config, ...issue.checkout } : config, j.id, Boolean(reviewRole || (issue && !issue.work)), Boolean(reviewRole), Boolean(triage || revisionWork))) !== JSON.stringify(spec)
+      JSON.stringify(workerSpec(revision ? {...config,...this.revisions!.checkout(revision)} : issue ? { ...config, ...issue.checkout } : config, j.id, Boolean(reviewRole || (issue && !issue.work)))) !== JSON.stringify(spec)
     )
       return 'Worker launch permission or repository configuration changed.';
     if (candidate && candidate.revision !== spec.revision) return 'Review candidate requires a different Git revision.';
@@ -601,7 +624,7 @@ export class Swarm {
       ? this.board.snapshotDiscussion(this.board.scopedTask(j.task))
       : spec.discussion;
     const nextSpec = () => ({
-      ...workerSpec({ ...this.bridge.config.swarm!, repository: spec.repository, revision: spec.revision }, randomUUID(), false, false, Boolean(spec.triage || spec.revisionWork)),
+      ...workerSpec({ ...this.bridge.config.swarm!, repository: spec.repository, revision: spec.revision }, randomUUID()),
       reviewInMetadata: true as const, discussion: discussion(), prerequisites: spec.prerequisites, candidate,
       ...(spec.triage && { triage: spec.triage }), ...(spec.revisionWork && {revisionWork:spec.revisionWork})
     });
@@ -788,7 +811,7 @@ export class Swarm {
   private async stopJob(j: Job, reason: string): Promise<void> {
     if (!j.stop) {
       this.db.query('UPDATE board_workers SET stop=? WHERE id=?').run(reason, j.id);
-      if (j.thread) { this.bridge.expireStoppedWorkerApprovals(j.thread); this.claudeWorkers?.expireStopped(j.thread); }
+      if (j.thread) for (const launcher of this.launchers()) launcher.expireStopped(j.thread);
       if ((!j.ticket && !this.runs.ownerOf(j.id)) || (await this.launcherAccess(j))) await this.note(j, 'stop', reason);
     }
     if(this.runs.participation.guest(j.id) && !this.review(j.id)?.candidate){
@@ -898,7 +921,9 @@ export class Swarm {
     const spec: LaunchSpec = JSON.parse(j.spec);
     const codex = this.launcher(spec);
     const review = this.review(j.id);
-    const selection = this.runs.model(this.runs.ownerOf(j.id));
+    // A run's model belongs to one provider. Workers of the other provider keep their default model.
+    const requested = this.runs.model(this.runs.ownerOf(j.id));
+    const selection = requested && (requested.provider ?? 'codex') === codex.kind ? requested : undefined;
     if (review?.implementer === j.id && review.candidate && !review.reviewer && !this.closed)
       return this.reserveReviewer(j, spec, review);
     const guest=this.runs.participation.guest(j.id);
@@ -1023,16 +1048,12 @@ export class Swarm {
         'session',
         spec.triage && !spec.triage.work ? `Read-only issue triage session <#${binding.channelId}>.` :
         spec.reviewRole ? `Read-only ${roleName[spec.reviewRole].toLowerCase()} session <#${binding.channelId}>.` :
-          codex.kind === 'codex' ? `Worker session <#${binding.channelId}>. Approvals and steering are available there.`
-            : `${codex.name} worker session <#${binding.channelId}>. Approvals are available there.`
+          `${codex.kind === 'codex' ? 'Worker' : codex.name + ' worker'} session <#${binding.channelId}>. Approvals and steering are available there.`
+          + (requested && !selection ? ` The run’s model applies to ${requested.provider === 'claude' ? 'Claude' : 'Codex'} workers. This worker uses its default model.` : '')
+          + (this.runs.budgets.limitFor(j.id)?.usdMicros != null && !codex.supports.liveCost ? ` ${codex.name} stops this turn itself at the run’s remaining USD budget and reports the cost when the turn ends.` : '')
       );
       if(this.closed || !codex.connected || codex.epoch!==epoch) return;
       const budget = this.runs.budgets.limitFor(j.id);
-      if (budget && codex.kind !== 'codex') {
-        // Run budgets read Codex usage. Other providers report only client-side estimates.
-        this.runs.budgetStop(budget.run, 'Run budgets need Codex-metered workers. Claude swarm workers cannot run under a budget.');
-        return;
-      }
       if (budget) {
         if (this.runs.budgets.needsRecovery(budget.run)) {
           this.retryAt.set(j.id, Date.now() + 1000);
@@ -1090,6 +1111,7 @@ export class Swarm {
         const turn = await codex.start(thread, {
           clientId: j.id,
           ...(selection ? { selection } : {}),
+          ...(budget?.usdMicros != null ? { usdLeftMicros: this.runs.budgets.usdLeft(budget.run) } : {}),
           spec,
           outputSchema: spec.triage && !spec.triage.work ? triageSchema : spec.reviewRole ? reviewSchema(spec.reviewRole,spec.reviewFormat) : spec.planner ? planSchema(spec.planner) : resultSchema,
           text: brief

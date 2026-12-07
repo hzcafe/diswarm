@@ -7,12 +7,13 @@ export type GoalAction = 'create' | 'pause' | 'resume' | 'budget' | 'clear' | 'r
 export interface GoalReply { id: string; edit(delivery: Delivery): Promise<string> }
 export interface GoalInput { objective?: string; budget?: string; interactionId?: string }
 export interface GoalChange { objective?: string; status?: 'active' | 'paused'; tokenBudget?: number | null }
-/** The agent that owns the goal. Claude goals offer only create and clear, with no budget or pause. */
+/** The agent that owns the goal. */
 export interface GoalBackend {
   readonly name: string;
   readonly epoch: string;
   readonly connected: boolean;
-  readonly limited?: true;
+  /** The agent checks the goal itself after each turn, so completion means it let the session stop. */
+  readonly selfChecked?: true;
   get(binding: Binding): Promise<ThreadGoal | null>;
   set(binding: Binding, change: GoalChange, interactionId?: string): Promise<ThreadGoal>;
   clear(binding: Binding, interactionId?: string): Promise<boolean>;
@@ -63,9 +64,8 @@ export function parseGoalBudget(input: string | undefined): number | null {
   return Number(text);
 }
 
-function offered(goal: ThreadGoal | null, limited?: true): GoalAction[] {
+function offered(goal: ThreadGoal | null): GoalAction[] {
   if (!goal) return ['create', 'refresh'];
-  if (limited) return ['create', 'clear', 'refresh'];
   if (goal.status === 'complete') return ['create', 'clear', 'refresh'];
   return [goal.status === 'active' ? 'pause' : 'resume', 'budget', 'clear', 'refresh'];
 }
@@ -74,7 +74,7 @@ function controls(state: GoalCardState): string {
   const g = state.goal;
   // Usage updates keep controls valid. Goal replacement, policy/status changes,
   // and reconnects invalidate buttons and any modals opened from them.
-  return JSON.stringify([state.epoch, state.unavailable, g && [g.createdAt, g.objective, g.status, g.tokenBudget], state.limited]);
+  return JSON.stringify([state.epoch, state.unavailable, g && [g.createdAt, g.objective, g.status, g.tokenBudget], state.selfChecked]);
 }
 
 function elapsed(seconds: number): string {
@@ -86,7 +86,7 @@ function elapsed(seconds: number): string {
 
 export function goalButtons(binding: Binding, state: GoalCardState): Button[] {
   const labels: Record<GoalAction, string> = { create: state.goal ? 'New goal' : 'Create goal', pause: 'Pause', resume: 'Resume', budget: 'Edit budget', clear: 'Clear', refresh: 'Refresh' };
-  const available: GoalAction[] = state.unavailable ? ['refresh'] : offered(state.goal, state.limited);
+  const available: GoalAction[] = state.unavailable ? ['refresh'] : offered(state.goal);
   return available.map(action => ({ id: `dx:goal:${binding.threadId}:${state.version}:${action}`, label: labels[action],
     style: action === 'clear' ? 'danger' : action === 'create' || action === 'resume' ? 'primary' : 'secondary' }));
 }
@@ -106,18 +106,18 @@ export function goalCard(binding: Binding, state: GoalCardState, ended?: 'Cleare
       const color = percent <= 10 ? '🟥' : percent <= 20 ? '🟨' : '🟦';
       lines.push(`**Goal budget · ${number.format(left)} tokens left**\n${color.repeat(filled)}${'⬛'.repeat(10 - filled)}\n-# ${number.format(goal.tokensUsed)} / ${number.format(goal.tokenBudget)} tokens used · ${elapsed(goal.timeUsedSeconds)}`);
     } else {
-      lines.push(`-# ${number.format(goal.tokensUsed)} tokens used · ${elapsed(goal.timeUsedSeconds)}${state.limited ? '' : ' · No token budget'}`);
+      lines.push(`-# ${number.format(goal.tokensUsed)} tokens used · ${elapsed(goal.timeUsedSeconds)} · No token budget`);
     }
-    if (!final && goal.status === 'paused') lines.push(state.limited ? '-# Send a message to continue working on this goal.'
+    if (!final && goal.status === 'paused') lines.push(state.selfChecked ? '-# Claude stops at its next tool boundary. Choose Resume to continue the goal.'
       : '-# Current work may still be running. Use `/diswarm stop` to interrupt it.');
     if (!final && goal.status === 'budgetLimited') lines.push('-# Increase or remove the budget, then choose Resume.');
-    if (!final && goal.status === 'blocked' && state.limited) lines.push('-# Claude stopped after its goal check kept the turn going too many times in a row. Send a message to continue, or create a new goal.');
-    if (final === 'Complete' && state.limited) lines.push('-# Claude’s goal check let the session stop: the condition was met or judged unreachable. The last reply says which.');
+    if (!final && goal.status === 'blocked' && state.selfChecked) lines.push('-# Claude stopped after its goal check kept the turn going too many times in a row. Send a message to continue, or create a new goal.');
+    if (final === 'Complete' && state.selfChecked) lines.push('-# Claude’s goal check let the session stop: the condition was met or judged unreachable. The last reply says which.');
   } else if (!state.unavailable) lines.push('No goal set.');
   const buttons = !ended && (!final || state.offerNewGoal || unavailable) ? goalButtons(binding, state) : [];
   const delivery = card(lines.join('\n\n'), { title: 'Session goal', subtitle: unavailable ? 'Last known state' : final ?? (goal ? statuses[goal.status] : 'Not set'),
     tone: final === 'Complete' ? 'success' : final ? 'neutral' : unavailable || (goal && goal.status !== 'active') ? 'warning' : 'info',
-    footer: state.limited ? 'Claude checks the goal after each turn' : 'Goal budget · Separate from account allowance' }, 'goal.md', buttons);
+    footer: state.selfChecked ? 'Claude checks the goal after each turn · Budget is separate from account allowance' : 'Goal budget · Separate from account allowance' }, 'goal.md', buttons);
   if (goal && goal.objective.length > 900) delivery.file = { name: 'goal.txt', content: goal.objective };
   return delivery;
 }
@@ -136,13 +136,17 @@ export class Goals {
     this.codex = 'request' in source ? codexGoals(source) : source;
   }
 
+  /** What happens to work already running when a goal is paused or cleared. */
+  private stopHint(): string {
+    return this.codex.selfChecked ? this.codex.name + ' stops at its next tool boundary.' : 'Use `/diswarm stop` to interrupt a running turn.';
+  }
   private publish(binding: Binding, goal: ThreadGoal | null, options: { force?: boolean; unavailable?: string; created?: boolean } = {}): GoalCardState | null {
     const previous = this.store.goalCard(binding.threadId);
     if (!goal && !previous && !options.force) return null;
     const keepCard = previous && (options.created ? !previous.goal : sameGoal(previous.goal, goal));
     const deliveryKey = keepCard && previous.deliveryKey ? previous.deliveryKey : goal ? `goal:${binding.threadId}:${crypto.randomUUID()}` : null;
     const state: GoalCardState = { deliveryKey, goal, epoch: this.codex.epoch, version: previous?.version ?? '', unavailable: options.unavailable,
-      ...(this.codex.limited ? { limited: true as const } : {}) };
+      ...(this.codex.selfChecked ? { selfChecked: true as const } : {}) };
     if (keepCard) state.interactionId = previous.interactionId;
     if (keepCard && goal?.status === 'complete' && previous.offerNewGoal) state.offerNewGoal = true;
     if (!previous || previous.deliveryKey !== deliveryKey || controls(previous) !== controls(state)) state.version = crypto.randomUUID().slice(0, 12);
@@ -155,7 +159,7 @@ export class Goals {
   private async publishReply(binding: Binding, goal: ThreadGoal | null, reply: GoalReply, unavailable?: string, created = false): Promise<void> {
     const previous = this.store.goalCard(binding.threadId);
     const state: GoalCardState = { deliveryKey: `goal:${binding.threadId}:${crypto.randomUUID()}`, interactionId: reply.id, version: crypto.randomUUID().slice(0, 12),
-      goal, epoch: this.codex.epoch, unavailable, offerNewGoal: goal?.status === 'complete' ? true : undefined, ...(this.codex.limited ? { limited: true as const } : {}) };
+      goal, epoch: this.codex.epoch, unavailable, offerNewGoal: goal?.status === 'complete' ? true : undefined, ...(this.codex.selfChecked ? { selfChecked: true as const } : {}) };
     const delivery = goalCard(binding, state);
     const replyId = await reply.edit(delivery);
     const moved = !created && previous && sameGoal(previous.goal, goal);
@@ -198,7 +202,7 @@ export class Goals {
   }
   form(binding: Binding, version: string, action: 'create' | 'budget'): GoalCardState {
     const state = this.store.goalCard(binding.threadId);
-    if (!this.codex.connected || !state || state.unavailable || state.epoch !== this.codex.epoch || state.version !== version || !offered(state.goal, state.limited).includes(action)) {
+    if (!this.codex.connected || !state || state.unavailable || state.epoch !== this.codex.epoch || state.version !== version || !offered(state.goal).includes(action)) {
       throw new Error('This goal control is out of date. Run `/diswarm goal` to see the current goal.');
     }
     return state;
@@ -207,7 +211,7 @@ export class Goals {
     const previous = this.store.goalCard(binding.threadId);
     const state = await this.read(binding, true);
     if (action === 'refresh' && previous?.version === version) return 'Goal card refreshed.';
-    if (!state || state.version !== version || !offered(state.goal, state.limited).includes(action)) {
+    if (!state || state.version !== version || !offered(state.goal).includes(action)) {
       throw new Error('The goal changed since this control was opened. Run `/diswarm goal` to see the current goal.');
     }
     if (action === 'resume' && state.goal?.tokenBudget != null && state.goal.tokensUsed >= state.goal.tokenBudget) {
@@ -217,7 +221,7 @@ export class Goals {
     if (action === 'create') {
       const objective = input.objective?.trim();
       if (!objective || objective.length > 4000) throw new Error('Goal objective must contain 1–4,000 characters.');
-      Object.assign(params, { objective, status: 'active', tokenBudget: this.codex.limited ? null : parseGoalBudget(input.budget) });
+      Object.assign(params, { objective, status: 'active', tokenBudget: parseGoalBudget(input.budget) });
     } else if (action === 'budget') params.tokenBudget = parseGoalBudget(input.budget);
     else if (action === 'pause' || action === 'resume') params.status = action === 'pause' ? 'paused' : 'active';
     const epoch = this.codex.epoch;
@@ -227,7 +231,7 @@ export class Goals {
         const cleared = await this.codex.clear(binding, input.interactionId ?? reply?.id);
         if (epoch !== this.codex.epoch || !this.codex.connected) throw new Error(this.codex.name + ' disconnected during the goal action');
         this.publish(binding, null, { force: true });
-        return cleared ? 'Goal cleared. Use `/diswarm stop` to interrupt a running turn.' : 'There was no goal to clear.';
+        return cleared ? 'Goal cleared. ' + this.stopHint() : 'There was no goal to clear.';
       }
       goal = await this.codex.set(binding, params, input.interactionId ?? reply?.id);
       if (epoch !== this.codex.epoch || !this.codex.connected) throw new Error(this.codex.name + ' disconnected during the goal action');
@@ -240,7 +244,7 @@ export class Goals {
       try { await this.publishReply(binding, goal, reply, undefined, true); }
       catch { throw new Error('The goal was created. Discord could not confirm its card. Run `/diswarm goal` to open it.'); }
     } else this.publish(binding, goal, { created: action === 'create' });
-    if (goal.status === 'paused' && action === 'pause') return 'Goal paused. Use `/diswarm stop` to interrupt a running turn.';
+    if (goal.status === 'paused' && action === 'pause') return 'Goal paused. ' + this.stopHint();
     const budget = action === 'budget' ? (goal.tokenBudget === null ? 'No token budget. ' : `Token budget set to ${number.format(goal.tokenBudget)}. `) : '';
     return `${budget}Goal status: ${statuses[goal.status]}.`;
   }

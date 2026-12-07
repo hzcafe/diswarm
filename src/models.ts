@@ -3,7 +3,13 @@ import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder, Message
 import { compact } from './render.js';
 import type { Binding, CodexPort, Thread } from './types.js';
 
-export type WorkerModel = { model: string; effort?: string };
+/** The model a run asks its workers to use. `provider` is absent for Codex. Workers of the other provider keep their default. */
+export type WorkerModel = { model: string; effort?: string; provider?: 'claude' };
+/** Reads a run model option value. A Claude model's value is `claude:<model>`. */
+export function workerModelChoice(value: string, effort?: string): WorkerModel {
+  const claude = value.startsWith('claude:');
+  return { model: claude ? value.slice('claude:'.length) : value, ...(effort ? { effort } : {}), ...(claude ? { provider: 'claude' as const } : {}) };
+}
 
 export interface ModelOption {
   id: string; model: string; displayName: string; description: string; hidden: boolean;

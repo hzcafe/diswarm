@@ -52,11 +52,37 @@ export function sessionKey(provider: string, nativeId: string): string {
   return provider === 'codex' ? nativeId : provider + '/' + nativeId;
 }
 
-const features = { goals: 'Goal controls', models: 'Model controls', usage: 'Account usage', steer: 'Steering',
-  stopTurn: 'Turn interruption', cancelContinuation: 'Scheduled continuation cancellation', approvals: 'Permission decisions', permissionMode: 'Permission mode controls' } as const;
+/**
+ * Every optional session control. One row gives the error text when a harness lacks it and how
+ * `/diswarm status` names it. Adding an optional member to `SessionHarness` without a row here
+ * does not compile.
+ */
+export const sessionControls = {
+  approvals: { feature: 'Permission decisions', shown: 'approvals' },
+  steer: { feature: 'Steering', shown: '/diswarm steer' },
+  stopTurn: { feature: 'Turn interruption', shown: '/diswarm stop' },
+  goals: { feature: 'Goal controls', shown: '/diswarm goal' },
+  models: { feature: 'Model controls', shown: '/diswarm model' },
+  permissionMode: { feature: 'Permission mode controls', shown: '/diswarm mode' },
+  usage: { feature: 'Account usage', shown: '/diswarm usage' },
+  cancelContinuation: { feature: 'Scheduled continuation cancellation', shown: null },
+} as const;
+export type SessionControl = keyof typeof sessionControls;
+type OptionalMember = { [K in keyof SessionHarness]-?: undefined extends SessionHarness[K] ? K : never }[keyof SessionHarness];
+sessionControls satisfies Record<Exclude<OptionalMember, 'owner' | 'start' | 'stop'>, { feature: string; shown: string | null }>;
 
-export function capability<K extends keyof typeof features>(provider: SessionHarness, key: K): SessionHarness & Required<Pick<SessionHarness, K>> {
-  if (!provider[key]) throw Error(features[key] + ' is unavailable through the ' + provider.name + ' harness.');
+/**
+ * Controls a built-in harness does not offer, with the reason. Parity between Codex and Claude
+ * means this table is the complete list of differences; `test/harness-parity.test.ts` fails when a
+ * harness gains or loses a control without a matching change here.
+ */
+export const parityGaps: Record<'codex' | 'claude-sdk', Partial<Record<SessionControl, string>>> = {
+  codex: {},
+  'claude-sdk': {},
+};
+
+export function capability<K extends SessionControl>(provider: SessionHarness, key: K): SessionHarness & Required<Pick<SessionHarness, K>> {
+  if (!provider[key]) throw Error(sessionControls[key].feature + ' is unavailable through the ' + provider.name + ' harness.');
   return provider as SessionHarness & Required<Pick<SessionHarness, K>>;
 }
 
@@ -159,9 +185,8 @@ export class SessionHarnesses {
 
   controls(binding: Binding, actor: string): string {
     const p = this.require(binding, actor);
-    const supported = ['messages', p.approvals && 'approvals', p.steer && '/diswarm steer', p.stopTurn && '/diswarm stop',
-      p.goals && '/diswarm goal', p.models && '/diswarm model', p.permissionMode && '/diswarm mode', p.usage && '/diswarm usage'];
-    return p.name + ' thread supports ' + supported.filter(Boolean).join(', ');
+    const supported = (Object.keys(sessionControls) as SessionControl[]).flatMap(key => p[key] && sessionControls[key].shown ? [sessionControls[key].shown] : []);
+    return p.name + ' thread supports ' + ['messages', ...supported].join(', ');
   }
 
   async accountUsage(actor: string): Promise<Delivery> {

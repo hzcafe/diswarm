@@ -77,7 +77,7 @@ export function responseDelivery(binding: Binding, response: SessionResponse): D
   } else if (response.error) content = [content, `Turn failed: ${response.error}`].filter(Boolean).join('\n\n');
   if (!content) content = `Turn ${status.toLowerCase()}.`;
   const model = response.model;
-  const provider = binding.parentThreadId ? compact(binding.label, 40) : binding.harness?.name ?? 'Codex';
+  const provider = response.agent ? compact(response.agent, 40) : binding.parentThreadId ? compact(binding.label, 40) : binding.harness?.name ?? 'Codex';
   const delivery = card(content, { title: binding.label, hideHeader: true, tone,
     footer: [provider, model && compact(model.name, 70), model?.effort, status].filter(Boolean).join(' · ') });
   if (response.status === 'usageLimited' && response.cancelContinuation)

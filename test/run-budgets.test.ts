@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { RunBudgets, UnmeteredRun, runLimits, usd } from '../src/run-budgets.js';
+import { codexMeter, RunBudgets, UnmeteredRun, runLimits, usd } from '../src/run-budgets.js';
 import type { CodexPort } from '../src/types.js';
 
 function fixture(dollars = true) {
@@ -20,7 +20,7 @@ function fixture(dollars = true) {
       return (await result(method)) as T;
     }
   } satisfies Pick<CodexPort, 'connected' | 'epoch' | 'request'>;
-  const meter = new RunBudgets(db, client, 'forum'),
+  const meter = new RunBudgets(db, codexMeter(client), 'forum'),
     job = { id: 'worker', thread: 'thread', turn: 'owned' };
   meter.register('run', dollars ? { usdMicros: 1000 } : { tokens: 100 });
   const history = { data: [{ id: 'owned', items: [{ type: 'userMessage', clientId: 'worker' }] }] };
@@ -186,4 +186,53 @@ test('a fresh owned token counter recovers a token-only worker on an unpriced co
   } finally {
     f.db.close();
   }
+});
+
+test('a run with workers on two providers meters each worker through its own provider', async () => {
+  const db = new Database(':memory:');
+  db.exec(`CREATE TABLE board_runs(id TEXT,forum TEXT);
+    CREATE TABLE board_run_workers(run TEXT,worker TEXT);
+    CREATE TABLE board_workers(id TEXT,forum TEXT,stage TEXT,thread TEXT,turn TEXT);
+    INSERT INTO board_runs VALUES('run','forum');
+    INSERT INTO board_run_workers VALUES('run','codex-worker'),('run','claude-worker');
+    INSERT INTO board_workers VALUES('codex-worker','forum','bound','t1',NULL),('claude-worker','forum','bound','claude-swarm/s1',NULL);`);
+  const provider = (worker: string, thread: string, usage: () => object) => {
+    const meter = { connected: true, epoch: 'first', calls: 0, started: false,
+      async turns(asked: string) { expect(asked).toBe(thread); return { data: meter.started ? [{ id: worker + '-turn', status: 'inProgress' as const, items: [{ id: 'i', type: 'userMessage', clientId: worker }] }] : [] }; },
+      async usage(asked: string) { expect(asked).toBe(thread); meter.calls++; return { threadId: thread, ...usage() }; } };
+    return meter;
+  };
+  let codexSpend = 100, claudeSpend = 0, claudeTokens = 0;
+  const codex = provider('codex-worker', 't1', () => ({ nativeUsageUsdMicros: codexSpend, groups: [{ totalTokens: 300 }] }));
+  const claude = provider('claude-worker', 'claude-swarm/s1', () => ({ estimatedUsageUsdMicros: claudeSpend, groups: claudeTokens ? [{ totalTokens: claudeTokens }] : [] }));
+  const budgets = new RunBudgets(db, (thread) => (thread.startsWith('claude-swarm/') ? claude : codex), 'forum');
+  budgets.register('run', { tokens: 2000, usdMicros: 5000 });
+  await budgets.prepare('codex-worker', 't1');
+  await budgets.prepare('claude-worker', 'claude-swarm/s1');
+  expect([codex.calls, claude.calls]).toEqual([1, 1]);
+  db.exec("UPDATE board_workers SET stage='sent',turn=id||'-turn'");
+  codex.started = claude.started = true;
+
+  // Only the provider that reconnected needs its readings recovered.
+  expect(budgets.needsRecovery('run')).toBe(false);
+  claude.epoch = 'second';
+  expect(budgets.needsRecovery('run')).toBe(true);
+  claude.epoch = 'first';
+
+  // A live token event from the Claude worker counts toward the run as it arrives.
+  expect(budgets.observe('claude-swarm/s1', 'claude-worker-turn', 700)).toBe('run');
+  expect(budgets.reached('run')).toBeUndefined();
+  expect(budgets.usdLeft('run')).toBe(5000);
+  claudeSpend = 3000; claudeTokens = 900;
+  await budgets.sample({ id: 'claude-worker', thread: 'claude-swarm/s1', turn: 'claude-worker-turn' }, true);
+  expect(budgets.visible('claude-worker', 'claude-worker-turn')).toMatchObject({ tokens: 900, usdMicros: 3000, basis: 'estimated', settled: 1 });
+  // What is left of the USD budget is what the next worker turn may spend.
+  expect(budgets.usdLeft('run')).toBe(2000);
+  expect(budgets.reached('run')).toBeUndefined();
+  // The Codex worker's billed spend, measured from its own baseline, takes the run over its USD budget.
+  codexSpend = 2600;
+  await budgets.sample({ id: 'codex-worker', thread: 't1', turn: 'codex-worker-turn' }, true);
+  expect(budgets.visible('codex-worker', 'codex-worker-turn')).toMatchObject({ tokens: 300, usdMicros: 2500, basis: 'native', settled: 1 });
+  expect(budgets.reached('run')).toBe('Run reached its observed USD budget.');
+  expect(budgets.usdLeft('run')).toBe(0);
 });

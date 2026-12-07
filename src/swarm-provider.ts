@@ -23,13 +23,9 @@ interface WorkerSettings {
   approvalPolicy: string; approvalsReviewer: string;
 }
 
-/**
- * `review` marks a read-only Review run worker, which may use `reviewProvider`. Other read-only
- * workers stay on Codex. `codexOnly` keeps a writable worker on Codex, for work whose acceptance
- * reads Codex command records, such as regression receipts.
- */
-export function workerSpec(config: SwarmConfig, id: string, readOnly = false, review = false, codexOnly = false): WorkerSpec {
-  const provider = readOnly ? (review ? config.reviewProvider : undefined) : (codexOnly ? undefined : config.implementerProvider);
+/** A read-only worker runs on `reviewProvider` and a writable one on `implementerProvider`. Without one, the worker runs on Codex. */
+export function workerSpec(config: SwarmConfig, id: string, readOnly = false): WorkerSpec {
+  const provider = readOnly ? config.reviewProvider : config.implementerProvider;
   return { id, cwd: join(config.workspaceRoot, id), repository: config.repository, revision: config.revision,
     permissionProfile: config.permissionProfile, codexExecutable: config.codexExecutable, ...(readOnly ? { readOnly: true } : {}),
     ...(provider ? { provider } : {}) };

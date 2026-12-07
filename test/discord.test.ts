@@ -92,7 +92,7 @@ test('steer and stop show acceptance, rejection, and idle state on the original 
     const lost = invoke('lost', 'steer', 'alice', async () => { started(); await canFinish; });
     await writing;
     expect(posts).toHaveLength(0);
-    await bridge.serial(() => bridge.notification({ method: 'item/completed', params: {
+    await bridge.serial(() => bridge.codexSessions.notification({ method: 'item/completed', params: {
       threadId: 'session', turnId: 'turn', item: { type: 'userMessage', id: 'input', clientId: 'lost' },
     } }));
     const recovery = bridge.flush();
@@ -887,7 +887,7 @@ test.each(['service', 'network'])('temporary %s upload failure recovers approval
       fetch: async () => ({ id: 'message', attachments }), edit: async (_id: string, payload: any) => receive(payload),
     } });
   try {
-    await bridge.serverRequest({ id: 1, method: 'item/commandExecution/requestApproval', params: {
+    await bridge.codexSessions.serverRequest({ id: 1, method: 'item/commandExecution/requestApproval', params: {
       threadId: 't1', command: 'git status', reason: 'Review context. '.repeat(400), availableDecisions: ['accept', 'decline'],
     } });
     await Bun.sleep(0); await bridge.flush();

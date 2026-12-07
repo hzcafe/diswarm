@@ -1,0 +1,131 @@
+import { afterEach, expect, test } from 'bun:test';
+import { EventEmitter } from 'node:events';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Bridge } from '../src/bridge.js';
+import { approvalTransitions, inputTransitions, Store, type ApprovalState, type InputState } from '../src/store.js';
+import { ClaudeSdkSessions } from '../src/claude-sdk.js';
+import { parityGaps, sessionControls, type SessionControl, type SessionHarness } from '../src/session-harness.js';
+import type { Config } from '../src/config.js';
+import type { ChatPort, CodexPort } from '../src/types.js';
+import { ClaudeWorkers } from '../src/claude-workers.js';
+import { jobStages } from '../src/swarm.js';
+import { codexWorkers, workerParityGaps, type WorkerLauncher } from '../src/worker-launcher.js';
+import { fakeSdk } from './claude-sdk-fixture.js';
+
+const cleanup: Array<() => void | Promise<void>> = [];
+afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+
+function harnesses() {
+  const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner'],
+    approverUserIds: ['owner'], autoDiscover: false, socketPath: '/unused' };
+  const calls: Array<{ method: string; params: any }> = [];
+  const thread = { id: 't1', cwd: '/work/app', status: { type: 'idle' }, threadSource: null as string | null };
+  const codex = Object.assign(new EventEmitter(), { epoch: 'e1', connected: true, respond: async () => {},
+    request: async (method: string, params: any) => { calls.push({ method, params }); return method === 'thread/read' ? { thread } : {}; } });
+  const chat: ChatPort = { createThread: async t => 'discord/' + t.id, checkThread: async () => {}, send: async () => '1', edit: async () => {} };
+  const store = new Store(':memory:');
+  const bridge = new Bridge(config, codex as unknown as CodexPort, store, chat, () => {});
+  cleanup.push(() => bridge.stop().finally(() => store.close()));
+  const claude = new ClaudeSdkSessions(bridge, fakeSdk().port, { ownerUserId: 'owner' }, () => {});
+  return { bridge, store, calls, thread, codex: bridge.runtimes.provider('codex'), claude };
+}
+
+test('Codex and Claude offer the same session controls except for the declared gaps', () => {
+  const { codex, claude } = harnesses();
+  const builtIn: Record<keyof typeof parityGaps, SessionHarness> = { codex, 'claude-sdk': claude };
+  for (const [id, harness] of Object.entries(builtIn) as Array<[keyof typeof parityGaps, SessionHarness]>) {
+    expect(harness.id).toBe(id);
+    const missing = (Object.keys(sessionControls) as SessionControl[]).filter(control => !harness[control]);
+    expect(missing.sort() as string[]).toEqual(Object.keys(parityGaps[id]).sort());
+    for (const reason of Object.values(parityGaps[id])) expect(reason.length).toBeGreaterThan(20);
+  }
+});
+
+test('an approver switches a Codex session between asking on request and never asking, but not a swarm worker', async () => {
+  const { bridge, store, calls, thread } = harnesses();
+  store.saveBinding({ threadId: 't1', channelId: 'c1', parentThreadId: null, label: 'App', cwd: '/work/app', since: 0, initialTurnId: null, checkpoint: null });
+  expect(await bridge.permissionMode('c1', 'owner', 'dontAsk')).toContain('never request approval');
+  expect(calls.at(-1)).toEqual({ method: 'thread/settings/update', params: { threadId: 't1', approvalPolicy: 'never' } });
+  expect(await bridge.permissionMode('c1', 'owner', 'default')).toContain('ask when Codex requests approval');
+  expect(calls.at(-1)?.params.approvalPolicy).toBe('on-request');
+  await expect(bridge.permissionMode('c1', 'owner', 'plan')).rejects.toThrow('default and dontAsk');
+  await expect(bridge.permissionMode('c1', 'stranger', 'default')).rejects.toThrow('approver');
+  // A daemon reconnect while the session is being read must not let the write go out on the new connection.
+  const { codex } = bridge;
+  const request = codex.request.bind(codex);
+  codex.request = async (method: string, params?: Record<string, unknown>) => {
+    if (method === 'thread/read') (codex as { epoch: string }).epoch = 'e2';
+    return request(method, params);
+  };
+  const sent = calls.length;
+  await expect(bridge.permissionMode('c1', 'owner', 'dontAsk')).rejects.toThrow('reconnected');
+  expect(calls.slice(sent).map(c => c.method)).toEqual(['thread/read']);
+  codex.request = request;
+  thread.threadSource = 'discordex-swarm/worker-1';
+  const before = calls.length;
+  await expect(bridge.permissionMode('c1', 'owner', 'dontAsk')).rejects.toThrow('swarm manages');
+  expect(calls.slice(before).map(c => c.method)).toEqual(['thread/read']);
+});
+
+test('harness state is written only through the store, so its transition tables cannot be bypassed', () => {
+  const src = join(import.meta.dir, '../src');
+  const offenders = readdirSync(src).filter(name => name.endsWith('.ts') && name !== 'store.ts').filter(name =>
+    /UPDATE\s+(inputs|approvals)\s+SET\s+state|INSERT\s+(OR\s+\w+\s+)?INTO\s+(inputs|approvals)\b/i.test(readFileSync(join(src, name), 'utf8')));
+  expect(offenders).toEqual([]);
+});
+
+test('the store allows exactly the input and approval transitions its tables declare', () => {
+  const store = new Store(':memory:');
+  cleanup.push(() => store.close());
+  const inputStates = Object.keys(inputTransitions) as InputState[];
+  for (const from of inputStates) for (const to of inputStates) {
+    const id = from + '>' + to;
+    store.db.query('INSERT INTO inputs (id, threadId, text, images, state) VALUES (?,?,?,?,?)').run(id, 't1', 'text', '[]', from);
+    const allowed = (inputTransitions[from] as readonly InputState[]).includes(to);
+    expect([id, store.inputState(id, to)]).toEqual([id, allowed]);
+    expect(store.input(id)?.state).toBe(allowed ? to : from);
+  }
+  // A delivery that may already have run is never offered again, and a delivered input never reopens.
+  expect(inputTransitions.unknown).not.toContain('new');
+  expect(inputTransitions.unknown).not.toContain('submitting');
+  expect(inputTransitions.delivered).toEqual(['delivered']);
+
+  const approvalStates = Object.keys(approvalTransitions) as ApprovalState[];
+  let n = 0;
+  for (const from of approvalStates) for (const to of approvalStates) {
+    if (to === 'pending') continue;
+    const approval = store.addApproval('epoch', { id: ++n, method: 'harness/permission', params: { threadId: 't1' } }, 'c1');
+    store.db.query('UPDATE approvals SET state=? WHERE token=?').run(from, approval.token);
+    const allowed = (approvalTransitions[from] as readonly ApprovalState[]).includes(to);
+    expect([from, to, store.approvalState(approval.token, to)]).toEqual([from, to, allowed]);
+    expect(store.approval(approval.token)?.state).toBe(allowed ? to : from);
+  }
+  expect([approvalTransitions.resolved, approvalTransitions.expired]).toEqual([[], []]);
+});
+
+test('Codex and Claude workers differ only in the declared worker features', () => {
+  const { bridge } = harnesses();
+  const launchers: WorkerLauncher[] = [codexWorkers(bridge), new ClaudeWorkers(bridge, { query: async () => { throw Error('unused'); }, saved: async () => false, models: async () => [] })];
+  expect(launchers.map(l => l.kind as string).sort()).toEqual(Object.keys(workerParityGaps).sort());
+  for (const launcher of launchers) {
+    const missing = Object.entries(launcher.supports).filter(([, supported]) => !supported).map(([feature]) => feature);
+    expect([launcher.kind, missing.sort()]).toEqual([launcher.kind, Object.keys(workerParityGaps[launcher.kind]).sort()]);
+  }
+});
+
+test('every worker-job stage the swarm writes is a move its stage table allows', () => {
+  const source = readFileSync(join(import.meta.dir, '../src/swarm.ts'), 'utf8');
+  const stages = Object.keys(jobStages);
+  const writes = [...source.matchAll(/SET stage='(\w+)'([^"`]*)/g)].map(m => ({ to: m[1]!, from: /stage='(\w+)'/.exec(m[2]!)?.[1] }));
+  expect(writes.length).toBeGreaterThanOrEqual(7);
+  for (const { to, from } of writes) {
+    expect(stages).toContain(to);
+    if (from) expect([from, (jobStages as Record<string, readonly string[]>)[from]]).toEqual([from, expect.arrayContaining([to])]);
+  }
+  const created = [...source.matchAll(/INSERT INTO board_workers\([^)]*\)\s*VALUES\s*\(([^)]*)\)/g)].flatMap(m => [...m[1]!.matchAll(/'(\w+)'/g)].map(x => x[1]!));
+  // Every stage is either where a job starts or the target of a write, and nothing leaves `ended`.
+  expect([...new Set([...created, ...writes.map(w => w.to)])].sort()).toEqual([...stages].sort());
+  expect(jobStages.ended).toEqual([]);
+  for (const stage of stages) if (stage !== 'ended') expect((jobStages as Record<string, readonly string[]>)[stage]).toContain('ended');
+});

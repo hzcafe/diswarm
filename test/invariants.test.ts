@@ -1,0 +1,87 @@
+import { afterEach, expect, test } from 'bun:test';
+import { EventEmitter } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk';
+import { Bridge } from '../src/bridge.js';
+import { ClaudeSdkSessions, messageUuid } from '../src/claude-sdk.js';
+import { retryDelay, Store } from '../src/store.js';
+import type { Config } from '../src/config.js';
+import type { ChatPort, CodexPort } from '../src/types.js';
+import { fakeSdk } from './claude-sdk-fixture.js';
+
+// Invariants that used to be stated only in prose.
+const cleanup: Array<() => void | Promise<void>> = [];
+afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+const until = async (check: () => boolean) => {
+  for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(5);
+  expect(check()).toBe(true);
+};
+
+async function host(overrides: Partial<Config> = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'diswarm-invariants-'));
+  cleanup.push(() => rm(dir, { recursive: true, force: true }));
+  const config: Config = { stateDir: dir, guildId: 'guild', channelId: 'parent', projectRoots: [dir], allowedUserIds: ['owner'],
+    approverUserIds: ['owner'], autoDiscover: false, socketPath: '/unused', harnesses: { codex: { enabled: false } }, ...overrides };
+  const chat: ChatPort = { createThread: async t => 'discord/' + t.id, checkThread: async () => {}, send: async () => '1', edit: async () => {} };
+  const codex = Object.assign(new EventEmitter(), { epoch: 'codex', connected: false, request: async () => { throw Error('unused'); }, respond: async () => {} }) as unknown as CodexPort;
+  const store = new Store(join(dir, 'state.sqlite'));
+  const bridge = new Bridge(config, codex, store, chat, () => {});
+  const sdk = fakeSdk();
+  const harness = new ClaudeSdkSessions(bridge, sdk.port, { ownerUserId: 'owner' }, () => {});
+  bridge.runtimes.register(harness);
+  cleanup.push(() => bridge.stop().finally(() => store.close()));
+  return { dir, bridge, store, sdk, harness };
+}
+
+test('delivery retries back off without ever waiting longer than five minutes', () => {
+  const delays = Array.from({ length: 40 }, (_, attempts) => retryDelay(attempts));
+  expect(delays[0]).toBe(1000);
+  for (let i = 1; i < delays.length; i++) expect(delays[i]!).toBeGreaterThanOrEqual(delays[i - 1]!);
+  // The doubling stops at 2^8 seconds, under the five-minute ceiling.
+  expect(Math.max(...delays)).toBe(256_000);
+  expect(Math.max(...delays)).toBeLessThanOrEqual(300_000);
+});
+
+test('an empty projectRoots permits every absolute project path and no relative one', async () => {
+  const { bridge } = await host({ projectRoots: [] });
+  expect(bridge.eligible({ cwd: '/anywhere/at/all' })).toBe(true);
+  expect(bridge.eligible({ cwd: 'relative/path' })).toBe(false);
+  const scoped = await host();
+  expect(scoped.bridge.eligible({ cwd: scoped.dir + '/nested' })).toBe(true);
+  expect(scoped.bridge.eligible({ cwd: scoped.dir + '-sibling' })).toBe(false);
+  expect(scoped.bridge.eligible({ cwd: scoped.dir + '/../escape' })).toBe(false);
+});
+
+test('Claude discovery links at most five new sessions per check and never an archived or worker session', async () => {
+  const workers = '/tmp/diswarm-workers';
+  const h = await host({ autoDiscover: true, projectRoots: [] , swarm: { workspaceRoot: workers } as never });
+  h.store.setMeta('claude-sdk:discover-since', '1');
+  const id = (n: number) => '0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b' + String(n).padStart(2, '0');
+  for (let n = 1; n <= 7; n++) h.sdk.sessions.push({ sessionId: id(n), summary: 'Session ' + n, lastModified: 10, createdAt: 10, cwd: h.dir });
+  h.sdk.sessions.push({ sessionId: id(8), summary: 'Archived', lastModified: 10, createdAt: 10, cwd: h.dir, archived: true } as never,
+    { sessionId: id(9), summary: 'Worker', lastModified: 10, createdAt: 10, cwd: workers + '/w1' });
+  await h.harness.discover();
+  expect(h.store.bindings()).toHaveLength(5);
+  await h.harness.discover();
+  expect(h.store.bindings().map(b => b.harness!.nativeId).sort()).toEqual([1, 2, 3, 4, 5, 6, 7].map(id));
+});
+
+test('steering a Claude session declines its open permission request instead of leaving it unanswered', async () => {
+  const h = await host();
+  const sid = '0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b0c';
+  h.sdk.sessions.push({ sessionId: sid, summary: 'Work', lastModified: 1, cwd: h.dir });
+  const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  await h.bridge.serial(() => h.bridge.submit(b.channelId, '701', 'owner', 'Alice', 'Deploy'));
+  const q = h.sdk.queries[0]!;
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('701')] } as never);
+  const verdict = (q.options.canUseTool as CanUseTool)('Bash', { command: 'make deploy' }, { signal: new AbortController().signal, toolUseID: 'tool-1' } as never);
+  await until(() => h.store.pendingApprovals().length === 1);
+  const token = h.store.pendingApprovals()[0]!.token;
+  expect(await h.bridge.control(b.channelId, 'steer', 'Use staging', 'owner', 'Alice', 'interaction-1')).toBe('Accepted');
+  expect(await verdict).toMatchObject({ behavior: 'deny' });
+  expect(h.store.approval(token)?.state).toBe('expired');
+  await until(() => q.received.length === 2);
+  expect(q.received[1]).toMatchObject({ priority: 'now' });
+});

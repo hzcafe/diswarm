@@ -65,13 +65,13 @@ function fixture(path = ':memory:') {
 
 test('empty sessions stay silent until someone opens a setup reply', async () => {
   const f = fixture();
-  await f.bridge.sync(); await f.tick();
+  await f.bridge.codexSessions.sync(); await f.tick();
   expect(f.sent).toHaveLength(0);
   await f.bridge.showGoal('channel', 'alice', response(async card => {
     expect(card.buttons?.map(b => b.label)).toContain('Create goal');
     return 'setup';
   }));
-  await f.bridge.sync(); await f.tick();
+  await f.bridge.codexSessions.sync(); await f.tick();
   expect(f.store.messageId(f.store.goalCard('root')!.deliveryKey!)).toBe('setup');
   expect(f.sent).toHaveLength(0); expect(f.edits).toHaveLength(0);
 });
@@ -168,7 +168,7 @@ test('live goal counters keep buttons valid and update the same card; stale noti
   const f = fixture(); f.codex.goal = sample(); await f.read(); await f.tick();
   const old = f.version();
   f.codex.goal = sample({ tokensUsed: 4500, timeUsedSeconds: 125, updatedAt: 120 });
-  await f.bridge.notification({ method: 'thread/goal/updated', params: { threadId: 'root', goal: sample() } });
+  await f.bridge.codexSessions.notification({ method: 'thread/goal/updated', params: { threadId: 'root', goal: sample() } });
   expect(f.version()).toBe(old);
   await f.tick(); expect(f.edits.at(-1)!.delivery.content).toContain('4,500 / 10,000');
   f.codex.goal.objective = 'Finish the revised migration';
@@ -177,10 +177,10 @@ test('live goal counters keep buttons valid and update the same card; stale noti
   expect(f.edits.at(-1)!.delivery.content).toContain('revised migration');
   expect(f.sent).toHaveLength(1);
   f.codex.goal = null;
-  await f.bridge.notification({ method: 'thread/goal/updated', params: { threadId: 'root', goal: sample() } });
+  await f.bridge.codexSessions.notification({ method: 'thread/goal/updated', params: { threadId: 'root', goal: sample() } });
   expect(f.store.goalCard('root')!.goal).toBeNull();
   f.codex.goal = sample({ objective: 'New goal', createdAt: 200 });
-  await f.bridge.notification({ method: 'thread/goal/cleared', params: { threadId: 'root' } });
+  await f.bridge.codexSessions.notification({ method: 'thread/goal/cleared', params: { threadId: 'root' } });
   await f.tick();
   expect(f.store.goalCard('root')!.goal!.objective).toBe('New goal');
   expect(f.sent).toHaveLength(2);
@@ -190,7 +190,7 @@ test('live goal counters keep buttons valid and update the same card; stale noti
 
 test('each command takes over in its own reply and only the latest controls stay active', async () => {
   const f = fixture(); f.codex.goal = sample();
-  await f.bridge.sync(); await f.tick();
+  await f.bridge.codexSessions.sync(); await f.tick();
   const initial = f.version();
   const replies: Delivery[] = [];
   const request = (user: string) => f.bridge.serial(() => f.bridge.showGoal('channel', user, response(async card => {
@@ -245,7 +245,7 @@ test('reply ownership survives restart and thread replacement restores only the 
   await before.bridge.showGoal('channel', 'bob', response(async () => 'reply'));
   await before.bridge.stop(); before.store.close();
   const after = fixture(path); after.codex.goal = sample({ tokensUsed: 5000 });
-  await after.bridge.sync(); await after.tick();
+  await after.bridge.codexSessions.sync(); await after.tick();
   expect(after.sent).toBeEmpty();
   expect(after.edits.at(-1)).toMatchObject({ id: 'reply', delivery: { card: { subtitle: 'Active' } } });
   after.store.replaceChannel('channel', 'new-channel');
@@ -275,7 +275,7 @@ test('a new goal follows intervening chat, even with the same objective and crea
   const oldKey = f.store.goalCard('root')!.deliveryKey!;
   const oldPause = f.version();
   f.codex.goal.status = 'complete'; f.codex.goal.tokensUsed = 7000;
-  await f.bridge.notification({ method: 'thread/goal/updated', params: { threadId: 'root' } });
+  await f.bridge.codexSessions.notification({ method: 'thread/goal/updated', params: { threadId: 'root' } });
   await f.tick();
   const final = f.edits.at(-1)!;
   expect(final.id).toBe('message-1');
@@ -293,7 +293,7 @@ test('a new goal follows intervening chat, even with the same objective and crea
   await expect(f.action('pause', undefined, oldPause)).rejects.toThrow('goal changed');
   await f.action('pause'); await f.tick();
   expect(f.edits.at(-1)!.id).toBe('message-3');
-  await f.bridge.sync(); await f.read(); await f.tick();
+  await f.bridge.codexSessions.sync(); await f.read(); await f.tick();
   expect(f.sent).toHaveLength(3);
 });
 
@@ -301,7 +301,7 @@ test('external replacement retires the old objective and thread recovery restore
   const f = fixture(); f.codex.goal = sample();
   await f.read(); await f.tick();
   f.codex.goal = sample({ objective: 'New objective', createdAt: 300 });
-  await f.bridge.sync(); await f.tick();
+  await f.bridge.codexSessions.sync(); await f.tick();
   expect(f.sent).toHaveLength(2);
   const retired = f.edits.find(e => e.id === 'message-1')!.delivery;
   expect(retired.content).toContain('Finish the migration');
@@ -337,7 +337,7 @@ test('goal snapshots discovered during sync appear automatically and reconnects 
   expect(f.edits.at(-1)!.delivery.buttons!.map(b => b.label)).toEqual(['Refresh']);
   expect(() => f.bridge.goalForm('channel', 'alice', 'root', old, 'budget')).toThrow('out of date');
   f.codex.connected = true; f.codex.epoch = 'connection-2';
-  await f.bridge.sync();
+  await f.bridge.codexSessions.sync();
   await expect(f.action('pause', undefined, old)).rejects.toThrow('goal changed');
   expect(f.codex.calls.some(c => c.method === 'thread/goal/set')).toBe(false);
 });

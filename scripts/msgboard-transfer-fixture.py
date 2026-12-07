@@ -10,6 +10,9 @@ import sys
 from tempfile import TemporaryDirectory
 
 
+PINNED_REVISION = "f4a33aeae6965e7826d6c4b1410d05f312dfb5b2"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkout", type=Path, help="Pinned upstream msgboard checkout with its test dependencies installed")
@@ -17,8 +20,8 @@ def main():
     args = parser.parse_args()
     checkout = args.checkout.resolve()
     revision = subprocess.check_output(["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True).strip()
-    if revision != "f4a33aeae6965e7826d6c4b1410d05f312dfb5b2":
-        parser.error("Use the msgboard revision pinned in docs/msgboard-feature-map.md.")
+    if revision != PINNED_REVISION:
+        parser.error("Check out msgboard at " + PINNED_REVISION + ", the revision this fixture was verified against.")
     if args.output.exists():
         parser.error("Choose a new output directory to preserve the previous bundle.")
     sys.path[:0] = [str(checkout), str(checkout / "src")]

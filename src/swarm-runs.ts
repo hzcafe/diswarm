@@ -1,4 +1,4 @@
-import { availableModels, type WorkerModel } from './models.js';
+import { workerModelChoice, type WorkerModel } from './models.js';
 import { RunBudgets, UnmeteredRun, type RunLimits } from './run-budgets.js';
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
@@ -13,7 +13,7 @@ import { InvalidPipelinePlan } from './pipeline-planner.js';
 import { PipelinePulls } from './pipeline-pulls.js';
 import type { ForgeTransport } from './github-pipeline.js';
 import { RunSteerHistory } from './run-steering.js';
-import { RpcError } from './codex.js';
+import { codexWorkers, type WorkerLauncher } from './worker-launcher.js';
 import type { Turn } from './types.js';
 import type { Task } from './board.js';
 import { swarmLaunchVersion } from './config.js';
@@ -84,7 +84,8 @@ export class SwarmRuns {
     private wakeWorkers: () => void,
     private workerEligible: (id: string) => Promise<boolean> = async () => false,
     forumPublisher?: PipelineForum,
-    forge?: ForgeTransport
+    forge?: ForgeTransport,
+    private providers: { of(threadId: string): WorkerLauncher; all(): WorkerLauncher[] } = { of: () => codexWorkers(bridge), all: () => [codexWorkers(bridge)] }
   ) {
     this.db.exec(`CREATE TABLE IF NOT EXISTS board_runs(
       id TEXT PRIMARY KEY, forum TEXT NOT NULL,request TEXT NOT NULL,input TEXT NOT NULL,actor TEXT NOT NULL,task TEXT NOT NULL,channel TEXT NOT NULL,boundary TEXT NOT NULL,
@@ -100,7 +101,7 @@ export class SwarmRuns {
         forum TEXT NOT NULL, interaction TEXT NOT NULL, run TEXT NOT NULL, task TEXT NOT NULL, actor TEXT NOT NULL,
         request TEXT NOT NULL UNIQUE, tip INTEGER NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(forum,interaction));
       CREATE INDEX IF NOT EXISTS board_run_guidance_task ON board_run_guidance(run,task);`);
-    this.budgets = new RunBudgets(this.db, bridge.codex, this.forum);
+    this.budgets = new RunBudgets(this.db, thread => this.providers.of(thread).meter, this.forum);
     this.planner = new PipelinePlanner(this.db, board, forumPublisher);
     this.reviews = new ReviewScenario(this.db, board);
     this.pulls = new PipelinePulls(this.db, board, () => bridge.config.swarm?.pullRequests, forge);
@@ -149,14 +150,11 @@ export class SwarmRuns {
       !(await this.board.postAccess(member, channel, 'write'))
     )
       return [];
-    const catalog = await availableModels(this.bridge.codex);
+    const catalog = await this.workerModels();
     const choices =
       field === 'model'
-        ? catalog.map((m) => ({ name: compact(m.displayName || m.model, 100), value: m.model }))
-        : (catalog.find((m) => m.model === selected)?.supportedReasoningEfforts ?? []).map((e) => ({
-            name: e.reasoningEffort,
-            value: e.reasoningEffort
-          }));
+        ? catalog.map((m) => ({ name: compact(m.name, 100), value: m.value }))
+        : (catalog.find((m) => m.value === selected)?.efforts ?? []).map((e) => ({ name: e, value: e }));
     const term = query.trim().toLowerCase();
     if (
       !(await this.board.postAccess(member, channel, 'write')) ||
@@ -167,6 +165,28 @@ export class SwarmRuns {
     return choices
       .filter((c) => c.value.length <= 100 && [c.name, c.value].some((v) => v.toLowerCase().includes(term)))
       .slice(0, 25);
+  }
+  /**
+   * The models a run can ask for, from every provider that runs its workers. A Claude model's
+   * value carries a `claude:` prefix, so one option names both the provider and the model.
+   */
+  private async workerModels() {
+    const lists = await Promise.allSettled(
+      this.providers.all().filter((p) => p.connected).map(async (p) =>
+        (await p.models()).map((m) => ({
+          launcher: p,
+          provider: p.kind,
+          model: m.model,
+          efforts: m.efforts,
+          value: p.kind === 'codex' ? m.model : p.kind + ':' + m.model,
+          name: p.kind === 'codex' ? m.name : p.name + ' · ' + m.name
+        }))
+      )
+    );
+    const models = lists.flatMap((l) => (l.status === 'fulfilled' ? l.value : []));
+    if (!models.length && lists.some((l) => l.status === 'rejected'))
+      throw (lists.find((l) => l.status === 'rejected') as PromiseRejectedResult).reason;
+    return models;
   }
   model(run: Run | null): WorkerModel | undefined {
     return run ? JSON.parse(run.input).workerModel : undefined;
@@ -309,11 +329,13 @@ export class SwarmRuns {
       workerModel?: WorkerModel;
     } = {}
   ) {
-    const { agent, automatic, publish, scenario, limits, workerModel } = options;
+    const { agent, automatic, publish, scenario, limits } = options;
+    // Discord supplies the option value. A stored run already names its provider.
+    const workerModel = options.workerModel && (options.workerModel.provider ? options.workerModel : workerModelChoice(options.workerModel.model, options.workerModel.effort));
     let { slots, minutes } = options;
     const config = this.bridge.config.swarm;
     const review = scenario === 'review';
-    if (workerModel && agent) throw new Error('Model selection requires Codex-managed workers.');
+    if (workerModel && agent) throw new Error('Model selection applies to managed workers, not to an enrolled external agent.');
     if (limits && agent) throw new Error('Enrolled external workers cannot report usage against a run budget.');
     if (review && (automatic || ids.length || agent || publish !== undefined))
       throw new Error('Review starts from its original post and pinned Git tree.');
@@ -348,7 +370,7 @@ export class SwarmRuns {
       ...(automatic ? { automatic: true } : {}),
       ...(review ? { scenario } : {}),
       ...(workerModel
-        ? { workerModel: { model: workerModel.model, ...(workerModel.effort ? { effort: workerModel.effort } : {}) } }
+        ? { workerModel: { model: workerModel.model, ...(workerModel.effort ? { effort: workerModel.effort } : {}), ...(workerModel.provider ? { provider: workerModel.provider } : {}) } }
         : {}),
       ...(limits ? { budgetTokens: limits.tokens, budgetUsdMicros: limits.usdMicros } : {}),
       ...(publish !== undefined ? { publish } : {})
@@ -362,17 +384,14 @@ export class SwarmRuns {
     };
     const existing = prior();
     if (existing) return existing.id;
-    const modelEpoch = this.bridge.codex.epoch;
+    let modelSource: { launcher: WorkerLauncher; epoch: string } | undefined;
     if (workerModel) {
-      const choice = (await availableModels(this.bridge.codex, null, modelEpoch)).find(
-        (m) => m.model === workerModel.model
+      const choice = (await this.workerModels()).find(
+        (m) => m.provider === (workerModel.provider ?? 'codex') && m.model === workerModel.model
       );
-      if (
-        !choice ||
-        (workerModel.effort !== undefined &&
-          !choice.supportedReasoningEfforts.some((e) => e.reasoningEffort === workerModel.effort))
-      )
-        throw new Error('Choose an available model and reasoning effort from the Codex catalog.');
+      if (!choice || (workerModel.effort !== undefined && !choice.efforts.includes(workerModel.effort)))
+        throw new Error('Choose an available model and reasoning effort from the list.');
+      modelSource = { launcher: choice.launcher, epoch: choice.launcher.epoch };
     }
     if (automatic || review) await this.planner.canStart(channel, actor);
     const areas = review ? await reviewAreas(config.repository, config.revision, Math.min(20, slots)) : undefined;
@@ -394,8 +413,8 @@ export class SwarmRuns {
             .get(this.forum, channel, origin.recordAfter!)
         )
           throw new Error('This post already has an active run.');
-        if (workerModel && (!this.bridge.codex.connected || this.bridge.codex.epoch !== modelEpoch))
-          throw new Error('Codex reconnected. Choose the run model again.');
+        if (modelSource && (!modelSource.launcher.connected || modelSource.launcher.epoch !== modelSource.epoch))
+          throw new Error(modelSource.launcher.name + ' reconnected. Choose the run model again.');
         this.checkSteps(steps);
         const id = randomUUID(),
           now = Date.now();
@@ -540,7 +559,7 @@ export class SwarmRuns {
     const row = this.work(run).find((step) => step.task === task);
     if (!row) throw denied();
     await this.taskTarget(member, channel, run, row.position);
-    if (this.model(this.get(run))) throw new Error('Model selection requires Codex-managed workers.');
+    if (this.model(this.get(run))) throw new Error('Model selection applies to managed workers, not to an enrolled external agent.');
     if (this.budgets.limits(run))
       throw new Error('Enrolled external workers cannot report usage against a run budget.');
     if (this.reviews.active(run)) throw new Error('Review assigns independent read-only workers.');
@@ -727,20 +746,14 @@ export class SwarmRuns {
     const prior = this.history.prior(id, target, member, digest);
     if (prior) return prior;
     this.currentSteerTarget(member, target, true);
-    if (target.thread.startsWith('claude-swarm/')) throw new Error('Steering is unavailable for Claude swarm workers.');
-    const codex = this.bridge.codex,
-      epoch = codex.epoch;
-    const page = await codex.request<{ data: Turn[] }>('thread/turns/list', {
-      threadId: target.thread,
-      limit: 1,
-      itemsView: 'notLoaded',
-      sortDirection: 'desc'
-    });
+    const launcher = this.providers.of(target.thread),
+      epoch = launcher.epoch;
+    const page = await launcher.turns(target.thread, null);
     if (page.data[0]?.id !== target.turn || page.data[0].status !== 'inProgress')
       throw new Error('This worker turn is no longer active. Refresh the run panel.');
     if (!(await this.workerEligible(target.worker))) throw denied();
     await this.steerScope(member, channel, token, access);
-    if (this.closed || !codex.connected || codex.epoch !== epoch)
+    if (this.closed || !launcher.connected || launcher.epoch !== epoch)
       throw new Error('The worker connection changed. Open the run panel again.');
     const reservation = this.history.reserve(id, interaction, member, digest, target, () =>
       this.currentSteerTarget(member, target, true)
@@ -748,10 +761,10 @@ export class SwarmRuns {
     if (reservation.outcome) return reservation.outcome;
     const { binding } = reservation;
     try {
-      await this.bridge.sendRecordedSteer(binding, target.turn, body, member, name.replace(/[\r\n]/g, ' '), id);
+      await launcher.steer(binding, target.turn, body, member, name.replace(/[\r\n]/g, ' '), id);
       return this.history.finish(id, false);
     } catch (error) {
-      if (!(error instanceof RpcError)) throw error;
+      if (!launcher.rejected(error)) throw error;
       return this.history.finish(id, true);
     } finally {
       this.wake();
@@ -1128,14 +1141,16 @@ export class SwarmRuns {
     if (this.budgets.limits(r.id)) {
       const reached = this.budgets.reached(r.id);
       if (reached) return this.budgetStop(r.id, reached);
-      if (!this.bridge.codex.connected) return;
-      const recovering = this.budgets.needsRecovery(r.id);
       const metered = this.db
         .query<{ id: string; thread: string; turn: string }, string[]>(
           `SELECT w.id,w.thread,w.turn FROM board_run_workers l
         JOIN board_workers w ON w.id=l.worker WHERE l.run=? AND w.stage='sent' AND w.turn IS NOT NULL`
         )
         .all(r.id);
+      // Wait for every provider that meters this run's workers before reading any of them.
+      if (this.providers.all().some((p) => !p.meter.connected && metered.some((w) => p.owns(w.thread)))) return;
+      if (!metered.length && !this.providers.all().some((p) => p.meter.connected)) return;
+      const recovering = this.budgets.needsRecovery(r.id);
       try {
         for (const w of metered) {
           await this.budgets.sample(w, false);

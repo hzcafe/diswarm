@@ -27,8 +27,9 @@ export class UsageContinuations {
 
   schedule(binding: Binding, inputId: string, cursor: string, resetsAt: number, attempt: number): UsageContinuation | undefined {
     const delay = resetsAt - Date.now();
-    const owner = binding.harness?.owner;
-    if (!owner || !Number.isSafeInteger(resetsAt) || delay <= 0 || delay > maxResetDelay || attempt > maxUsageContinuations) return;
+    // A harness without an owner serves every allowed contributor.
+    const owner = binding.harness?.owner ?? '';
+    if (!Number.isSafeInteger(resetsAt) || delay <= 0 || delay > maxResetDelay || attempt > maxUsageContinuations) return;
     const wait: UsageContinuation = { threadId: binding.threadId, inputId, owner, cwd: binding.cwd,
       channelId: binding.channelId, cursor, token: crypto.randomUUID(), resetsAt, attempt, phase: 'waiting' };
     if (this.hasNewerInput(wait)) return;

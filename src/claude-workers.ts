@@ -1,17 +1,19 @@
 import { claudeSdkModule, denyPermission, Inbox, seededUuid } from './claude-query.js';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import type { CanUseTool, Options, PermissionResult, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { decisionOffered, publishApprovalCard } from './permission-relay.js';
+import { tmpdir } from 'node:os';
+import type { CanUseTool, ModelInfo, Options, PermissionResult, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import { decisionOffered, PermissionRelay, publishApprovalCard } from './permission-relay.js';
 import type { Bridge } from './bridge.js';
 import type { ClaudeSdkConfig } from './claude-sdk.js';
 import type { WorkerModel } from './models.js';
 import { compact } from './render.js';
 import { sessionKey, type ApprovalResponse, type SessionHarness } from './session-harness.js';
-import type { Approval } from './store.js';
+import type { Approval, SteerStatus } from './store.js';
 import { WorkerSettingsMismatch, workerMarker, type WorkerSpec } from './swarm-provider.js';
 import type { Binding, Item, Packet, Thread, Turn } from './types.js';
-import type { WorkerLauncher, WorkerTurnRequest } from './worker-launcher.js';
+import type { WorkerMeter } from './run-budgets.js';
+import type { WorkerLauncher, WorkerModelOption, WorkerTurnRequest } from './worker-launcher.js';
 
 /** The provider refused a worker request. The swarm fails the job instead of retrying. */
 export class WorkerRejected extends Error {}
@@ -41,6 +43,8 @@ export interface ClaudeWorkerSdk {
   query(prompt: AsyncIterable<SDKUserMessage>, options: Options): Promise<Query>;
   /** True when Claude already saved a transcript for this session in this directory. */
   saved(sessionId: string, cwd: string): Promise<boolean>;
+  /** The models this Claude Code installation offers. */
+  models(): Promise<ModelInfo[]>;
 }
 
 export function claudeWorkerSdk(config: Pick<ClaudeSdkConfig, 'executable'>): ClaudeWorkerSdk {
@@ -48,6 +52,14 @@ export function claudeWorkerSdk(config: Pick<ClaudeSdkConfig, 'executable'>): Cl
   return {
     query,
     async saved(sessionId, cwd) { return Boolean(await (await load()).getSessionInfo(sessionId, { dir: cwd })); },
+    // An idle query starts Claude Code without sending a prompt, which is enough to ask for its model list.
+    async models() {
+      const inbox = new Inbox();
+      const idle = await query(inbox, { cwd: tmpdir(), tools: [], settingSources: [], strictMcpConfig: true, mcpServers: {}, persistSession: false, permissionMode: 'dontAsk' });
+      try {
+        return await Promise.race([idle.supportedModels(), new Promise<never>((_, reject) => setTimeout(() => reject(Error('Claude did not list its models in time.')), 20_000))]);
+      } finally { inbox.close(); try { idle.close(); } catch { /* Already closed. */ } }
+    },
   };
 }
 
@@ -57,11 +69,29 @@ export function workerSession(workerId: string): string {
 }
 const turnId = (clientId: string) => workerSession('turn:' + clientId);
 
-interface WorkerRow { thread: string; worker: string; cwd: string; session: string }
+interface WorkerRow { thread: string; worker: string; cwd: string; session: string; model: string | null; effort: string | null }
 interface TurnRow { turn: string; thread: string; client: string; status: Turn['status']; items: string; error: string | null }
 interface Running {
   thread: string; turn: string; query: Query; inbox: Inbox; interrupting: boolean; model?: string; readOnly: boolean;
-  approvals: Map<string, (result: PermissionResult) => void>;
+  approvals: PermissionRelay;
+  /** Message uuids of steers Claude has not answered yet. */
+  steers: Set<string>;
+  /** Model IDs that confirm the run's selection, when it made one. */
+  expectedModels?: string[];
+  /** Tokens of the turns this run has finished, and of each response in the turn now running. */
+  settledTokens: number;
+  responses: Map<string, number>;
+  cwd: string;
+  /** Shell commands of this turn by tool call ID, recorded like Codex `commandExecution` items. */
+  commands: Map<string, Item>;
+}
+const efforts = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+/** Every token a response consumed, cached input included, as the session harness counts them. */
+function tokensOf(usage: unknown): number {
+  const u = (usage ?? {}) as Record<string, unknown>;
+  const total = ['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'output_tokens']
+    .reduce((sum, key) => sum + (typeof u[key] === 'number' ? u[key] as number : 0), 0);
+  return Number.isSafeInteger(total) && total > 0 ? total : 0;
 }
 
 /**
@@ -84,6 +114,9 @@ interface Running {
 export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
   readonly name = 'Claude';
   readonly kind = 'claude' as const;
+  readonly supports = { liveCost: false } as const;
+  readonly meter: WorkerMeter;
+  private catalog?: { at: number; models: ModelInfo[] };
   readonly connected = true;
   readonly epoch = randomUUID();
   private running = new Map<string, Running>();
@@ -97,6 +130,23 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
     this.db.exec(`CREATE TABLE IF NOT EXISTS claude_workers(thread TEXT PRIMARY KEY, worker TEXT NOT NULL UNIQUE, cwd TEXT NOT NULL, session TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS claude_worker_turns(turn TEXT PRIMARY KEY, thread TEXT NOT NULL, client TEXT NOT NULL UNIQUE,
         status TEXT NOT NULL, items TEXT NOT NULL, error TEXT, at INTEGER NOT NULL);`);
+    const columns = (table: string) => this.db.query<{ name: string }, []>('PRAGMA table_info(' + table + ')').all().map(c => c.name);
+    if (!columns('claude_workers').includes('model')) this.db.exec('ALTER TABLE claude_workers ADD COLUMN model TEXT; ALTER TABLE claude_workers ADD COLUMN effort TEXT;');
+    if (!columns('claude_worker_turns').includes('tokens'))
+      this.db.exec('ALTER TABLE claude_worker_turns ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0; ALTER TABLE claude_worker_turns ADD COLUMN usdMicros INTEGER NOT NULL DEFAULT 0;');
+    this.meter = {
+      connected: true, epoch: this.epoch,
+      turns: async thread => {
+        const rows = this.db.query<TurnRow, [string]>('SELECT * FROM claude_worker_turns WHERE thread=? ORDER BY at, rowid LIMIT 3').all(thread);
+        return { data: rows.slice(0, 2).map(r => ({ id: r.turn, status: r.status, items: JSON.parse(r.items) as Item[] })), nextCursor: rows.length > 2 ? 'more' : null };
+      },
+      // Claude Code prices its own usage at list price, so the dollar figure is an estimate.
+      usage: async thread => {
+        const used = this.db.query<{ tokens: number; usdMicros: number; turns: number }, [string]>(
+          'SELECT TOTAL(tokens) tokens, TOTAL(usdMicros) usdMicros, COUNT(*) turns FROM claude_worker_turns WHERE thread=?').get(thread)!;
+        return { threadId: thread, estimatedUsageUsdMicros: used.usdMicros, groups: used.turns ? [{ totalTokens: used.tokens }] : [] };
+      },
+    };
     // Turns from an earlier bridge process cannot still be running.
     this.db.query("UPDATE claude_worker_turns SET status='interrupted', error='The bridge restarted during the turn.' WHERE status='inProgress'").run();
     for (const a of this.host.store.pendingApprovals())
@@ -107,8 +157,8 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
       status: () => this.running.size + ' running Claude swarm workers',
       list: () => [],
       async link() { throw Error('The swarm creates Claude worker sessions.'); },
-      // The swarm sends each worker its task. Discord messages get an answer instead of waiting forever.
-      async drain(binding: Binding) { workers.decline(binding); },
+      // A message in the worker's session thread reaches the turn it is running.
+      async drain(binding: Binding) { workers.deliver(binding); },
       approvals: {
         current: (binding, approval) => this.approvalRun(binding, approval) !== undefined,
         decide: (binding, approval, response) => this.decide(binding, approval, response),
@@ -125,11 +175,21 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
     // A thread that does not belong to this spec fails the swarm's ownership check.
     const owned = spec && spec.id === row.worker && spec.cwd === row.cwd;
     return { id: row.thread, sessionId: row.session, cwd: row.cwd, threadSource: owned ? workerMarker(spec) : null, ephemeral: false,
-      parentThreadId: null, name: spec && !spec.readOnly ? 'Claude worker' : 'Claude Review worker', status: { type: live ? 'active' : 'idle' } } as Thread;
+      parentThreadId: null, name: spec && !spec.readOnly ? 'Claude worker' : 'Claude Review worker', status: { type: live ? 'active' : 'idle' },
+      // The requested settings. Claude confirms the model when the turn starts, and the turn fails if it differs.
+      ...(row.model ? { model: row.model, reasoningEffort: row.effort } : {}) } as Thread;
   }
   private check(spec: WorkerSpec, selection?: WorkerModel): void {
     if (spec.provider !== 'claude') throw new WorkerSettingsMismatch('This worker is not configured for Claude.');
-    if (selection) throw new WorkerSettingsMismatch('Run model selection requires Codex-managed workers.');
+    if (selection && selection.provider !== 'claude') throw new WorkerSettingsMismatch('The run model is not a Claude model.');
+    if (selection?.effort && !(efforts as readonly string[]).includes(selection.effort)) throw new WorkerSettingsMismatch('Claude does not offer this effort level.');
+  }
+  private async listed(): Promise<ModelInfo[]> {
+    if (!this.catalog || Date.now() - this.catalog.at > 600_000) this.catalog = { at: Date.now(), models: await this.sdk.models() };
+    return this.catalog.models;
+  }
+  async models(): Promise<WorkerModelOption[]> {
+    return (await this.listed()).map(m => ({ model: m.value, name: m.displayName || m.value, efforts: [...(m.supportedEffortLevels ?? [])] }));
   }
 
   async open(spec: WorkerSpec, threadId?: string, selection?: WorkerModel): Promise<Thread> {
@@ -137,10 +197,14 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
     const session = workerSession(spec.id);
     const thread = sessionKey(claudeWorkerHarness.id, session);
     if (threadId && threadId !== thread) throw new WorkerSettingsMismatch('The Claude worker session differs from the registered worker.');
-    this.db.query('INSERT OR IGNORE INTO claude_workers VALUES (?,?,?,?)').run(thread, spec.id, spec.cwd, session);
+    this.db.query('INSERT OR IGNORE INTO claude_workers(thread,worker,cwd,session) VALUES (?,?,?,?)').run(thread, spec.id, spec.cwd, session);
     const row = this.row(spec)!;
     if (row.thread !== thread || row.cwd !== spec.cwd) throw new WorkerSettingsMismatch('The Claude worker session differs from the registered worker.');
-    return this.thread(spec, row);
+    if (selection) {
+      if (!(await this.listed()).some(m => m.value === selection.model)) throw new WorkerSettingsMismatch('Claude does not offer the run model.');
+      this.db.query('UPDATE claude_workers SET model=?, effort=? WHERE thread=?').run(selection.model, selection.effort ?? null, thread);
+    }
+    return this.thread(spec, this.row(spec)!);
   }
   async find(spec: WorkerSpec): Promise<Thread | undefined> {
     const row = this.row(spec);
@@ -165,21 +229,31 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
     const id = turnId(r.clientId);
     const user: Item = { id: id + '-input', type: 'userMessage', clientId: r.clientId };
     // Record the turn before sending input, so a crash leaves an interrupted turn, not an empty session.
-    const added = this.db.query("INSERT OR IGNORE INTO claude_worker_turns VALUES (?,?,?,'inProgress',?,NULL,?)").run(id, thread.id, r.clientId, JSON.stringify([user]), Date.now());
+    const added = this.db.query("INSERT OR IGNORE INTO claude_worker_turns(turn,thread,client,status,items,error,at) VALUES (?,?,?,'inProgress',?,NULL,?)").run(id, thread.id, r.clientId, JSON.stringify([user]), Date.now());
     if (!added.changes) throw new WorkerRejected('This worker input was already sent.');
     const inbox = new Inbox();
     const readOnly = Boolean(r.spec.readOnly);
-    const run: Running = { thread: thread.id, turn: id, query: undefined as unknown as Query, inbox, interrupting: false, readOnly, approvals: new Map() };
+    const run: Running = { thread: thread.id, turn: id, query: undefined as unknown as Query, inbox, interrupting: false, readOnly, approvals: new PermissionRelay(this.host.store, this.epoch), steers: new Set(), settledTokens: 0, responses: new Map(), cwd: row.cwd, commands: new Map() };
     const access: Options = readOnly
       ? { tools: [...reviewerTools], disallowedTools: deniedTools, permissionMode: 'dontAsk',
           canUseTool: async (): Promise<PermissionResult> => ({ behavior: 'deny', message: 'Review workers are read-only and cannot request permissions.' }) }
       : { tools: [...implementerTools], disallowedTools: deniedTools.filter(t => !(implementerTools as readonly string[]).includes(t)),
           permissionMode: 'acceptEdits', settings: implementerSettings(row.cwd) as Options['settings'],
+          // Every shell command starts in the checkout root, so a recorded command names where it ran.
+          env: { ...process.env, CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1' },
           canUseTool: (tool, input, options) => this.permission(run, tool, input, options) };
     try {
+      if (r.selection) {
+        const listed = (await this.listed()).find(m => m.value === r.selection!.model);
+        if (!listed) throw Error('Claude does not offer the run model.');
+        run.expectedModels = [listed.value, ...((listed as { resolvedModel?: string }).resolvedModel ? [(listed as { resolvedModel?: string }).resolvedModel!] : [])];
+      }
       const resume = await this.sdk.saved(row.session, row.cwd);
       run.query = await this.sdk.query(inbox, {
         cwd: row.cwd, ...(resume ? { resume: row.session } : { sessionId: row.session }), ...access, allowedTools: [],
+        ...(r.selection ? { model: r.selection.model, ...(r.selection.effort ? { effort: r.selection.effort as (typeof efforts)[number] } : {}) } : {}),
+        // Claude reports cost only when the turn ends, so it enforces the run's remaining USD budget itself.
+        ...(r.usdLeftMicros !== undefined ? { maxBudgetUsd: Math.max(r.usdLeftMicros, 1) / 1e6 } : {}),
         settingSources: [], strictMcpConfig: true, mcpServers: {}, persistSession: true,
         outputFormat: { type: 'json_schema', schema: r.outputSchema as Record<string, unknown> },
       });
@@ -228,7 +302,7 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
     this.endApprovals(run, 'The worker turn ended.');
     // After shutdown, the next start reports this turn as interrupted.
     if (this.closed) return;
-    const items: Item[] = [user, ...(outcome.text !== undefined ? [{ id: run.turn + '-result', type: 'agentMessage', phase: 'final_answer', text: outcome.text }] : [])];
+    const items: Item[] = [user, ...run.commands.values(), ...(outcome.text !== undefined ? [{ id: run.turn + '-result', type: 'agentMessage', phase: 'final_answer', text: outcome.text }] : [])];
     this.finishTurn(run.thread, run.turn, outcome.status, items, outcome.error);
     let summary = '';
     try { summary = outcome.text ? String(JSON.parse(outcome.text).summary ?? '') : ''; } catch { /* Not JSON. */ }
@@ -248,10 +322,23 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
         return { status: 'failed', error: `Claude did not confirm the ${run.readOnly ? 'read-only Review' : 'worker'} tools and permissions: ` +
           [...extra, ...message.mcp_servers.map(s => 'mcp:' + s.name), ...(message.permissionMode !== mode ? ['mode ' + message.permissionMode] : [])].join(', ') };
       }
+      if (run.expectedModels && !run.expectedModels.includes(message.model)) {
+        void run.query.interrupt().catch(() => {});
+        return { status: 'failed', error: 'Claude did not confirm the run’s model selection: it started ' + message.model + '.' };
+      }
       this.show(run, 'working', run.readOnly ? 'Reviewing…' : 'Working…');
       return;
     }
+    if (message.type === 'assistant') {
+      // Several messages can carry one response, each repeating its usage.
+      const response = message.message as { id?: string; usage?: unknown };
+      if (response.id && tokensOf(response.usage)) { run.responses.set(response.id, tokensOf(response.usage)); this.meterTurn(run); }
+    }
     if (message.type === 'assistant' && message.parent_tool_use_id === null) {
+      for (const block of message.message.content as Array<{ type: string; id?: string; name?: string; input?: Record<string, unknown> }>) {
+        if (block.type === 'tool_use' && block.name === 'Bash' && block.id && typeof block.input?.command === 'string' && !block.input.run_in_background)
+          run.commands.set(block.id, { id: block.id, type: 'commandExecution', command: block.input.command, cwd: run.cwd, status: 'inProgress', exitCode: null, startedAtMs: Date.now() });
+      }
       const tool = (message.message.content as Array<{ type: string; name?: string; input?: Record<string, unknown> }>).filter(b => b.type === 'tool_use' && b.name !== outputTool).at(-1);
       if (tool) {
         const detail = ['file_path', 'pattern', 'path', 'command'].map(k => tool.input?.[k]).find(v => typeof v === 'string') as string | undefined;
@@ -259,8 +346,34 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
       }
       return;
     }
+    if (message.type === 'user' && message.parent_tool_use_id === null && Array.isArray(message.message?.content)) {
+      for (const block of message.message.content as Array<{ type: string; tool_use_id?: string; is_error?: boolean; content?: unknown }>) {
+        const command = block.type === 'tool_result' && block.tool_use_id ? run.commands.get(block.tool_use_id) : undefined;
+        if (!command || command.status !== 'inProgress') continue;
+        const text = typeof block.content === 'string' ? block.content
+          : Array.isArray(block.content) ? block.content.map(part => (part as { text?: unknown })?.text ?? '').join('') : '';
+        const interrupted = (message as { tool_use_result?: { interrupted?: unknown } }).tool_use_result?.interrupted === true;
+        // Claude Code reports a failed command as "Exit code N" and a successful one without an error.
+        const exit = block.is_error ? /^Exit code (\d+)\b/.exec(text)?.[1] : interrupted ? undefined : '0';
+        Object.assign(command, { status: exit === '0' ? 'completed' : 'failed', exitCode: exit === undefined ? null : Number(exit), completedAtMs: Date.now() });
+      }
+      return;
+    }
     if (message.type === 'result') {
+      // The result's totals replace the running count for the turn that just ended. The cost is the query's total so far.
+      const live = [...run.responses.values()].reduce((a, b) => a + b, 0);
+      run.settledTokens += tokensOf(message.usage) || live;
+      run.responses.clear();
+      this.meterTurn(run, Number.isFinite(message.total_cost_usd) && message.total_cost_usd >= 0 ? Math.round(message.total_cost_usd * 1e6) : undefined);
       if (run.interrupting) return { status: 'interrupted' };
+      if (run.steers.size) {
+        // A steer ends the turn it interrupts. The worker's answer is the result that names the last steer.
+        const answered = message.user_message_uuids ?? (message.user_message_uuid ? [message.user_message_uuid] : []);
+        const last = [...run.steers].at(-1)!;
+        for (const uuid of answered) run.steers.delete(uuid);
+        if (!answered.includes(last)) { this.show(run, 'working', 'Steering…'); return; }
+      }
+      if (message.subtype === 'error_max_budget_usd') return { status: 'failed', error: 'The run’s USD budget ran out during this turn.' };
       if (message.subtype !== 'success' || message.is_error)
         return { status: 'failed', error: message.subtype === 'success' ? 'Claude reported an error.' : (message.errors?.join('; ') || message.subtype) };
       const output = message.structured_output;
@@ -269,6 +382,12 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
     }
   }
 
+  /** Save the turn's usage so far and tell the swarm, which checks run budgets on every update. */
+  private meterTurn(run: Running, usdMicros?: number): void {
+    const tokens = run.settledTokens + [...run.responses.values()].reduce((a, b) => a + b, 0);
+    this.db.query('UPDATE claude_worker_turns SET tokens=MAX(tokens,?), usdMicros=MAX(usdMicros,COALESCE(?,0)) WHERE turn=?').run(tokens, usdMicros ?? null, run.turn);
+    this.emitPacket('thread/tokenUsage/updated', { threadId: run.thread, turnId: run.turn, tokenUsage: { total: { totalTokens: tokens } } });
+  }
   private finishTurn(thread: string, turn: string, status: Turn['status'], items: Item[], error?: string): void {
     this.db.query("UPDATE claude_worker_turns SET status=?, items=?, error=? WHERE turn=? AND status='inProgress'").run(status, JSON.stringify(items), error ?? null, turn);
     this.emitPacket('turn/completed', { threadId: thread, turn: { id: turn, status } });
@@ -287,27 +406,18 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
     const binding = this.binding(run.thread);
     if (this.closed || run.interrupting || !binding || options.signal.aborted || this.stopped(run.thread, run.turn))
       return Promise.resolve(denyPermission('This worker cannot request permissions now.'));
-    return new Promise<PermissionResult>(resolve => {
-      try {
-        const request = { tool: compact(tool, 256), description: compact(options.title ?? options.decisionReason ?? 'Use ' + tool, 16384),
-          preview: compact(JSON.stringify(input, null, 2) ?? '', 65536) };
-        const approval = this.host.store.addApproval(this.epoch, { id: options.toolUseID, method: 'harness/permission',
-          params: { threadId: run.thread, turnId: run.turn, request } }, binding.channelId);
-        run.approvals.set(approval.token, resolve);
-        this.publishApproval(approval.token);
-        this.show(run, 'waiting', 'Waiting for approval…');
-        options.signal.addEventListener('abort', () => {
-          if (!run.approvals.delete(approval.token)) return;
-          if (this.host.store.approvalState(approval.token, 'expired')) this.publishApproval(approval.token);
-          resolve(denyPermission('The request was cancelled.'));
-          this.resume(run);
-        }, { once: true });
-        void this.host.flush();
-      } catch (error) {
-        this.log('Claude worker approval: ' + error);
-        resolve(denyPermission('Diswarm could not relay this permission request.'));
-      }
-    });
+    try {
+      const request = { tool: compact(tool, 256), description: compact(options.title ?? options.decisionReason ?? 'Use ' + tool, 16384),
+        preview: compact(JSON.stringify(input, null, 2) ?? '', 65536) };
+      const verdict = run.approvals.ask(binding, { id: options.toolUseID, method: 'harness/permission',
+        params: { threadId: run.thread, turnId: run.turn, request } }, input, options.signal, () => this.resume(run));
+      this.show(run, 'waiting', 'Waiting for approval…');
+      void this.host.flush();
+      return verdict;
+    } catch (error) {
+      this.log('Claude worker approval: ' + error);
+      return Promise.resolve(denyPermission('Diswarm could not relay this permission request.'));
+    }
   }
   private resume(run: Running): void {
     if (!run.approvals.size && this.running.has(run.turn) && !run.interrupting) this.show(run, 'working', 'Working…');
@@ -329,16 +439,11 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
       this.endApprovals(run, 'The swarm stopped this task.');
       throw Error('This worker no longer holds an active task.');
     }
-    const resolve = run && this.approvalRun(binding, approval) && run.approvals.get(approval.token);
-    const offered = decisionOffered(approval, response);
-    if (!run || !resolve || approval.state !== 'pending' || (response.action !== 'accept' && response.action !== 'decline') || !offered)
+    if (!run || !this.approvalRun(binding, approval) || (response.action !== 'accept' && response.action !== 'decline') || !decisionOffered(approval, response))
       throw Error('This permission cannot be answered from this thread.');
-    if (!this.host.store.approvalState(approval.token, 'submitted', response.receipt)) throw Error('This permission was already handled.');
-    run.approvals.delete(approval.token);
-    resolve(response.action === 'accept' ? { behavior: 'allow', toolUseID: JSON.parse(approval.rpcId) }
-      : { behavior: 'deny', message: 'Declined from Discord.', toolUseID: JSON.parse(approval.rpcId) });
-    this.host.store.approvalState(approval.token, 'resolved');
-    this.publishApproval(approval.token);
+    const toolUseID = JSON.parse(approval.rpcId);
+    run.approvals.answer(approval, response.action === 'accept' ? { behavior: 'allow', toolUseID }
+      : { behavior: 'deny', message: 'Declined from Discord.', toolUseID }, response.receipt);
     this.resume(run);
     void this.host.flush();
   }
@@ -348,11 +453,7 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
       if (run.thread === threadId && this.stopped(run.thread, run.turn)) this.endApprovals(run, 'The swarm stopped this task.');
   }
   private endApprovals(run: Running, reason: string): void {
-    for (const [token, resolve] of run.approvals) {
-      run.approvals.delete(token);
-      if (this.host.store.approvalState(token, 'expired')) this.publishApproval(token);
-      resolve({ behavior: 'deny', message: reason });
-    }
+    run.approvals.end(reason);
     void this.host.flush();
   }
   async bindSession(thread: Thread, epoch: string): Promise<Binding> {
@@ -362,13 +463,46 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
     return this.host.bindSession(claudeWorkerHarness.id, { id: row.session, cwd: row.cwd, name: thread.name ?? 'Claude worker' });
   }
   rejected(error: unknown): boolean { return error instanceof WorkerRejected; }
+  owns(threadId: string): boolean { return threadId.startsWith(claudeWorkerHarness.id + '/'); }
+  /**
+   * Claude ends the running turn at its next tool boundary and answers the steer as a new turn,
+   * which carries the worker's structured result.
+   */
+  async steer(binding: Binding, turnId: string, text: string, actor: string, name: string, id: string): Promise<SteerStatus> {
+    const run = this.running.get(turnId);
+    if (!run || run.thread !== binding.threadId || run.interrupting || this.closed) throw new WorkerRejected('This worker turn is no longer active.');
+    const uuid = seededUuid('diswarm-worker-steer:' + id);
+    if (!run.steers.has(uuid)) {
+      run.steers.add(uuid);
+      // Claude reads the steer only after an open permission request is answered, so the steer declines it.
+      this.endApprovals(run, 'The run steered this turn instead of answering.');
+      run.inbox.push({ type: 'user', uuid, parent_tool_use_id: null, priority: 'now',
+        message: { role: 'user', content: `[Discord: ${name}; user ID: ${actor}]\n${text}` } });
+    }
+    this.host.store.confirmSteer(id, binding, turnId);
+    return 'Accepted';
+  }
 
-  private decline(binding: Binding): void {
+  /**
+   * A Discord message in a worker's session thread steers the turn the worker is running. The
+   * swarm starts every worker turn itself, so a message that arrives between turns has nothing to join.
+   */
+  private deliver(binding: Binding): void {
     if (binding.harness?.id !== claudeWorkerHarness.id) return;
+    const run = [...this.running.values()].find(r => r.thread === binding.threadId && !r.interrupting);
     for (const input of this.host.store.readyInputs(binding.threadId).filter(i => i.state === 'new')) {
       this.host.store.inputState(input.id, 'queued', this.epoch);
-      this.host.store.publishResponse(binding, { messageId: input.id }, { status: 'complete',
-        text: 'This Claude swarm worker session does not take messages. Follow the work in its task post.' });
+      let text = 'This worker is not running a turn, so the message was not delivered. Follow the work in its task post.';
+      if (run && !this.closed) {
+        const uuid = seededUuid('diswarm-worker-input:' + input.id);
+        run.steers.add(uuid);
+        // Claude reads the message only after an open permission request is answered, so the message declines it.
+        this.endApprovals(run, 'A message in the worker session replaced this request.');
+        run.inbox.push({ type: 'user', uuid, parent_tool_use_id: null, priority: 'now', message: { role: 'user', content: input.text } });
+        text = 'Sent to the running worker. It reads the message at its next tool boundary.'
+          + (JSON.parse(input.images).length ? ' Attached images were not forwarded.' : '');
+      }
+      this.host.store.publishResponse(binding, { messageId: input.id }, { status: 'complete', text });
     }
     void this.host.flush();
   }

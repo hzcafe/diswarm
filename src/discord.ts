@@ -923,8 +923,7 @@ export class DiscordAdapter implements ChatPort {
         .setPlaceholder('Blank removes the explicit budget; host limits still apply')
         .setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(16);
       if (control.action === 'budget' && state.goal?.tokenBudget !== null && state.goal?.tokenBudget !== undefined) budget.setValue(String(state.goal.tokenBudget));
-      // Claude goals have no token budget, so their form asks only for the objective.
-      if (!state.limited) modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(budget));
+      modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(budget));
       await interaction.showModal(modal);
       return;
     }
@@ -939,7 +938,7 @@ export class DiscordAdapter implements ChatPort {
         const input: { objective?: string; budget?: string } = {};
         if (interaction.isModalSubmit()) {
           if (control.action !== 'create' && control.action !== 'budget') throw new Error('Unknown goal form');
-          if (!this.store.goalCard(control.threadId)?.limited) input.budget = interaction.fields.getTextInputValue('budget');
+          input.budget = interaction.fields.getTextInputValue('budget');
           if (control.action === 'create') input.objective = interaction.fields.getTextInputValue('objective');
         }
         await bridge.goalAction(channelId, interaction.user.id, control.threadId, control.version, control.action, { ...input, interactionId: interaction.id },

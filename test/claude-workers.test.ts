@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import type { CanUseTool, Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { Bridge } from '../src/bridge.js';
 import { BoardService } from '../src/board-service.js';
+import { regressionReceipt } from '../src/issue-implementation.js';
+import { seededUuid } from '../src/claude-query.js';
 import { ClaudeWorkers, implementerSettings, workerSession, type ClaudeWorkerSdk } from '../src/claude-workers.js';
 import { defaultArtifacts, readConfig, swarmLaunchVersion, type Config, type SwarmConfig } from '../src/config.js';
 import { interactRun } from '../src/discord-runs.js';
@@ -46,12 +48,17 @@ class FakeQuery {
     }) as unknown as Query;
   }
 }
+const models = [
+  { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default', description: '', supportedEffortLevels: ['low', 'high'] },
+  { value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', displayName: 'Sonnet', description: '', supportedEffortLevels: ['low', 'high'] },
+];
 function fakeSdk() {
   const queries: FakeQuery[] = [];
   const saved = new Set<string>();
   const port: ClaudeWorkerSdk = {
     async query(prompt, options) { const q = new FakeQuery(options, prompt); queries.push(q); return q.asQuery(); },
     async saved(id) { return saved.has(id); },
+    async models() { return models as never; },
   };
   return { port, queries, saved };
 }
@@ -64,18 +71,14 @@ const until = async (check: () => unknown, ms = 8000) => {
 
 test('the Review provider is opt-in, needs the SDK harness, and leaves Codex specs and launch versions unchanged', async () => {
   const base: SwarmConfig = { launcherUserIds: [actor], repository: '/repo', revision: 'a'.repeat(40), workspaceRoot: '/work', maxWorkers: 1, timeoutMinutes: 5 };
-  expect(workerSpec(base, 'w', true, true)).toEqual({ id: 'w', cwd: '/work/w', repository: '/repo', revision: 'a'.repeat(40), permissionProfile: undefined, codexExecutable: undefined, readOnly: true });
+  expect(workerSpec(base, 'w', true)).toEqual({ id: 'w', cwd: '/work/w', repository: '/repo', revision: 'a'.repeat(40), permissionProfile: undefined, codexExecutable: undefined, readOnly: true });
+  // Each provider setting covers every worker of its kind: read-only workers follow reviewProvider, writable ones implementerProvider.
   const claude = { ...base, reviewProvider: 'claude' as const };
-  expect(workerSpec(claude, 'w', true, true).provider).toBe('claude');
-  // Read-only triage and writable workers stay on Codex.
-  expect(workerSpec(claude, 'w', true, false).provider).toBeUndefined();
-  expect(workerSpec(claude, 'w', false, false).provider).toBeUndefined();
-  // Implementers opt in separately, and issue or revision work stays on Codex.
+  expect(workerSpec(claude, 'w', true).provider).toBe('claude');
+  expect(workerSpec(claude, 'w', false).provider).toBeUndefined();
   const implement = { ...base, implementerProvider: 'claude' as const };
-  expect(workerSpec(implement, 'w', false, false).provider).toBe('claude');
-  expect(workerSpec(implement, 'w', false, false, true).provider).toBeUndefined();
-  expect(workerSpec(implement, 'w', true, true).provider).toBeUndefined();
-  expect(workerSpec(implement, 'w', true, false).provider).toBeUndefined();
+  expect(workerSpec(implement, 'w', false).provider).toBe('claude');
+  expect(workerSpec(implement, 'w', true).provider).toBeUndefined();
   expect(swarmLaunchVersion(implement)).not.toBe(swarmLaunchVersion(base));
   expect(swarmLaunchVersion(implement)).not.toBe(swarmLaunchVersion(claude));
   // The pre-change formula, so existing launch versions stay valid.
@@ -101,6 +104,12 @@ test('the Review provider is opt-in, needs the SDK harness, and leaves Codex spe
     await expect(readConfig(file)).rejects.toThrow('implementerProvider "claude" requires harnesses.claudeSdk');
     write({ swarm: { ...base, repository, workspaceRoot: work, implementerProvider: 'claude' }, harnesses: { claudeSdk: { ownerUserId: actor } } });
     expect((await readConfig(file)).swarm?.implementerProvider).toBe('claude');
+    // A swarm can run without Codex only when every worker runs on Claude.
+    const claudeOnly = { codex: { enabled: false }, claudeSdk: { ownerUserId: actor } };
+    write({ swarm: { ...base, repository, workspaceRoot: work, implementerProvider: 'claude' }, harnesses: claudeOnly });
+    await expect(readConfig(file)).rejects.toThrow('swarm.reviewProvider');
+    write({ swarm: { ...base, repository, workspaceRoot: work, implementerProvider: 'claude', reviewProvider: 'claude' }, harnesses: claudeOnly });
+    expect((await readConfig(file)).harnesses?.codex?.enabled).toBe(false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -174,13 +183,13 @@ test('a Review run on Claude uses only read-only tools, confirms them, and compl
     const report = (await phone('report', { id: run })).files[0].attachment.toString();
     expect(report).toContain('[confirmed] 1.1');
     for (const thread of seen) expect(report).toContain('session ' + thread + ' · turn');
-    // Each worker has a read-only Discord session thread that mirrors progress and declines messages.
+    // Each worker has a Discord session thread that mirrors progress. A message there has nothing to join once the turn is over.
     const binding = store.binding([...seen][0]!)!;
     expect(binding.harness).toMatchObject({ id: 'claude-swarm', nativeId: workerSession(store.db.query<{ id: string }, [string]>('SELECT id FROM board_workers WHERE thread=?').get(binding.threadId)!.id) });
     expect(sent.some(d => d.content?.includes('Claude find result'))).toBe(true);
     await bridge.serial(() => bridge.submit(binding.channelId, 'dm-1', actor, 'Alice', 'Please also check tests'));
     await until(() => store.input('dm-1')?.state === 'delivered');
-    expect(sent.some(d => d.content?.includes('worker session does not take messages'))).toBe(true);
+    expect(sent.some(d => d.content?.includes('This worker is not running a turn, so the message was not delivered.'))).toBe(true);
 
     // Stopping a run interrupts its running Claude reviewer.
     const stopPost = '83';
@@ -211,7 +220,10 @@ test('a Claude worker that loads extra tools fails its turn, and a restart repor
     const workers = new ClaudeWorkers(host, sdk.port, undefined, () => {});
     const spec = { id: 'w1', cwd: join(dir, 'w1'), repository: '/r', revision: 'x', readOnly: true as const, provider: 'claude' as const };
     await expect(workers.open({ ...spec, provider: undefined })).rejects.toThrow('not configured for Claude');
-    await expect(workers.open(spec, undefined, { model: 'opus', effort: null } as never)).rejects.toThrow('Codex-managed');
+    // A Codex model, an unlisted Claude model and an unknown effort are refused before a session exists.
+    await expect(workers.open(spec, undefined, { model: 'gpt-5' })).rejects.toThrow('not a Claude model');
+    await expect(workers.open(spec, undefined, { model: 'opus-9', provider: 'claude' })).rejects.toThrow('does not offer the run model');
+    await expect(workers.open(spec, undefined, { model: 'sonnet', effort: 'extreme', provider: 'claude' })).rejects.toThrow('effort');
     const thread = await workers.open(spec);
     expect(await workers.find(spec)).toMatchObject({ id: thread.id, threadSource: 'discordex-swarm/w1', cwd: spec.cwd });
     expect((await workers.read({ ...spec, id: 'other' }, thread.id)).threadSource).toBeNull();
@@ -311,7 +323,7 @@ test('a Claude implementer edits its checkout, asks Discord for other commands, 
     expect(board.tasks.get(task.id).state).toBe('completed');
     await until(() => sent.some(s => s.channel === binding.channelId && s.delivery.content?.includes('Fixed add()')));
     expect(sent.some(s => s.channel === post && s.delivery.content?.includes('Fixed add()'))).toBe(true);
-    expect(sent.some(s => s.channel === post && s.delivery.content?.includes('Claude worker session <#' + binding.channelId + '>. Approvals are available there.'))).toBe(true);
+    expect(sent.some(s => s.channel === post && s.delivery.content?.includes('Claude worker session <#' + binding.channelId + '>. Approvals and steering are available there.'))).toBe(true);
   } finally {
     await swarm.close(); await bridge.stop(); await board.close(); store.close();
     rmSync(dir, { recursive: true, force: true });
@@ -381,3 +393,180 @@ test('a stopped Claude implementer task ends its open approvals, and init must c
     workers.close(); restarted.close();
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a steer reaches a running Claude worker, declines its open approval, and the steered turn supplies the result', async () => {
+  const dir = mkdtempSync('/tmp/dx-claude-steer-');
+  const store = new Store(join(dir, 'state.sqlite'));
+  try {
+    const sdk = fakeSdk();
+    const host = { store, eligible: () => true, flush: async () => {},
+      bindSession: async (harness: string, s: { id: string; cwd: string; name: string }) => {
+        const binding = { threadId: harness + '/' + s.id, channelId: 'session-1', cwd: s.cwd, label: s.name, harness: { id: harness, nativeId: s.id } } as never;
+        store.saveBinding(binding); return binding;
+      } } as never;
+    const workers = new ClaudeWorkers(host, sdk.port, () => false, () => {});
+    expect(workers.supports).toEqual({ liveCost: false });
+    const spec = { id: 'w3', cwd: join(dir, 'w3'), repository: '/r', revision: 'x', provider: 'claude' as const };
+    const thread = await workers.open(spec);
+    expect(workers.owns(thread.id)).toBe(true);
+    expect(workers.owns('0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b0c')).toBe(false);
+    const binding = await workers.bindSession(thread, workers.epoch);
+    const events: string[] = [];
+    workers.on('notification', p => events.push(p.method + ':' + (p.params?.turn?.status ?? p.params?.status?.type)));
+    const turn = await workers.start(thread, { clientId: 'job-1', spec, outputSchema: { type: 'object' }, text: 'Implement' });
+    const q = sdk.queries[0]!;
+    q.init(implementerInit);
+    const pending = ask(q, 'make deploy');
+    await until(() => store.pendingApprovals().length === 1);
+
+    // A Discord message in the worker's session thread reaches the running turn, like a steer.
+    store.addInput('901', thread.id, '[Discord: Bob; user ID: 2]\nUse port 8080');
+    await workers.harness.drain(binding);
+    await until(() => q.received.length === 2);
+    expect(q.received[1]).toMatchObject({ priority: 'now', message: { content: '[Discord: Bob; user ID: 2]\nUse port 8080' } });
+    expect(store.input('901')?.state).toBe('delivered');
+    expect(await pending).toMatchObject({ behavior: 'deny' });
+    q.received.splice(1, 1);
+    // The same tool call asking again after it was closed is refused at once instead of waiting on a card nobody can answer.
+    expect(await ask(q, 'make deploy')).toMatchObject({ behavior: 'deny', message: 'This request was already closed.' });
+    const again = ask(q, 'make release');
+    await until(() => store.pendingApprovals().length === 1);
+    await expect(workers.steer(binding, 'another-turn', 'x', actor, 'Alice', 's0')).rejects.toThrow('no longer active');
+    expect(workers.rejected(await workers.steer(binding, 'another-turn', 'x', actor, 'Alice', 's0').catch(e => e))).toBe(true);
+    expect(await workers.steer(binding, turn.id, 'Use the staging target', actor, 'Alice', 's1')).toBe('Accepted');
+    // A retry of the same steer is not sent twice.
+    expect(await workers.steer(binding, turn.id, 'Use the staging target', actor, 'Alice', 's1')).toBe('Accepted');
+    expect(await again).toMatchObject({ behavior: 'deny' });
+    expect(store.pendingApprovals()).toHaveLength(0);
+    await until(() => q.received.length === 2);
+    const steer = q.received[1]!;
+    expect(steer).toMatchObject({ priority: 'now', message: { content: '[Discord: Alice; user ID: ' + actor + ']\nUse the staging target' } });
+
+    // The interrupted turn ends first. Its result is not the worker's answer.
+    q.emit({ type: 'result', subtype: 'error_during_execution', is_error: true, usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, total_cost_usd: 0 });
+    await Bun.sleep(30);
+    expect(events).not.toContain('turn/completed:failed');
+    q.init(implementerInit);
+    q.emit({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: { status: 'completed', summary: 'Deployed to staging' },
+      user_message_uuids: [seededUuid('diswarm-worker-input:901'), steer.uuid], usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, total_cost_usd: 0 });
+    await until(() => events.includes('turn/completed:completed'));
+    expect((await workers.turns(thread.id)).data[0]?.items?.at(-1)?.text).toContain('Deployed to staging');
+    await expect(workers.steer(binding, turn.id, 'Too late', actor, 'Alice', 's2')).rejects.toThrow('no longer active');
+    workers.close();
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+}, 30000);
+
+test('a run model reaches a Claude worker, Claude must confirm it, and usage is metered for run budgets', async () => {
+  const dir = mkdtempSync('/tmp/dx-claude-model-');
+  const store = new Store(join(dir, 'state.sqlite'));
+  try {
+    const sdk = fakeSdk();
+    const host = { store, eligible: () => true, flush: async () => {},
+      bindSession: async (harness: string, s: { id: string; cwd: string; name: string }) => {
+        const binding = { threadId: harness + '/' + s.id, channelId: 'session-1', cwd: s.cwd, label: s.name, harness: { id: harness, nativeId: s.id } } as never;
+        store.saveBinding(binding); return binding;
+      } } as never;
+    const workers = new ClaudeWorkers(host, sdk.port, () => false, () => {});
+    expect(await workers.models()).toEqual([{ model: 'default', name: 'Default', efforts: ['low', 'high'] }, { model: 'sonnet', name: 'Sonnet', efforts: ['low', 'high'] }]);
+    const selection = { model: 'sonnet', effort: 'high', provider: 'claude' as const };
+    const spec = { id: 'w4', cwd: join(dir, 'w4'), repository: '/r', revision: 'x', provider: 'claude' as const };
+    const thread = await workers.open(spec, undefined, selection);
+    // The swarm compares these with the selection before it sends the turn.
+    expect(thread).toMatchObject({ model: 'sonnet', reasoningEffort: 'high' });
+    expect(await workers.read(spec, thread.id)).toMatchObject({ model: 'sonnet', reasoningEffort: 'high' });
+    const events: Array<{ method: string; tokens?: number; status?: string }> = [];
+    workers.on('notification', p => events.push({ method: p.method!, tokens: p.params?.tokenUsage?.total?.totalTokens, status: p.params?.turn?.status }));
+
+    // An empty session meters as no turns and no usage, with a dollar meter to take a baseline from.
+    expect(await workers.meter.turns(thread.id)).toEqual({ data: [], nextCursor: null });
+    expect(await workers.meter.usage(thread.id)).toEqual({ threadId: thread.id, estimatedUsageUsdMicros: 0, groups: [] });
+
+    // Claude starting another model than the run chose fails the turn before any work.
+    await workers.start(thread, { clientId: 'w4-a', spec, selection, outputSchema: { type: 'object' }, text: 'Implement' });
+    expect(sdk.queries[0]!.options).toMatchObject({ model: 'sonnet', effort: 'high' });
+    sdk.queries[0]!.init({ ...implementerInit, model: 'claude-opus-5-5' });
+    await until(() => events.some(e => e.status === 'failed'));
+    expect((await workers.turns(thread.id)).data[0]?.error?.message).toContain('did not confirm the run’s model selection');
+
+    const turn = await workers.start(thread, { clientId: 'w4', spec, selection, outputSchema: { type: 'object' }, text: 'Implement' });
+    const q = sdk.queries[1]!;
+    q.init({ ...implementerInit, model: 'claude-sonnet-5-5' });
+    const usage = { input_tokens: 10, cache_read_input_tokens: 100, cache_creation_input_tokens: 40, output_tokens: 50 };
+    // One response arrives as two messages that repeat its usage. It is counted once.
+    for (const type of ['thinking', 'text']) q.emit({ type: 'assistant', parent_tool_use_id: null, message: { id: 'msg-1', usage, content: [{ type }] } });
+    q.emit({ type: 'assistant', parent_tool_use_id: null, message: { id: 'msg-2', usage: { ...usage, output_tokens: 150 }, content: [{ type: 'text' }] } });
+    await until(() => events.some(e => e.method === 'thread/tokenUsage/updated' && e.tokens === 500));
+    expect(events.filter(e => e.method === 'thread/tokenUsage/updated').map(e => e.tokens)).toEqual([200, 200, 500]);
+    expect(await workers.meter.usage(thread.id)).toMatchObject({ estimatedUsageUsdMicros: 0, groups: [{ totalTokens: 500 }] });
+    // The result's totals and cost settle the turn.
+    q.emit({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: { status: 'completed', summary: 'Done' },
+      usage: { input_tokens: 20, cache_read_input_tokens: 200, cache_creation_input_tokens: 80, output_tokens: 230 }, modelUsage: {}, total_cost_usd: 0.0125 });
+    await until(() => events.some(e => e.status === 'completed'));
+    expect(await workers.meter.usage(thread.id)).toEqual({ threadId: thread.id, estimatedUsageUsdMicros: 12_500, groups: [{ totalTokens: 530 }] });
+    const history = await workers.meter.turns(thread.id);
+    expect(history.data.map(t => t.status)).toEqual(['failed', 'completed']);
+    expect(history.data[1]!.items).toContainEqual(expect.objectContaining({ type: 'userMessage', clientId: 'w4' }));
+    expect(turn.id).toBe(history.data[1]!.id);
+
+    // Under a USD budget Claude gets what is left as its own spending cap, and a turn it stops there fails with that reason.
+    const capped = { ...spec, id: 'w4-capped', cwd: join(dir, 'w4-capped') };
+    const cappedThread = await workers.open(capped);
+    await workers.start(cappedThread, { clientId: 'w4-capped', spec: capped, outputSchema: { type: 'object' }, text: 'Implement', usdLeftMicros: 250_000 });
+    const cq = sdk.queries[2]!;
+    expect(cq.options.maxBudgetUsd).toBe(0.25);
+    expect(q.options.maxBudgetUsd).toBeUndefined();
+    cq.init(implementerInit);
+    cq.emit({ type: 'result', subtype: 'error_max_budget_usd', is_error: true, usage: { input_tokens: 5, output_tokens: 5 }, modelUsage: {}, total_cost_usd: 0.26 });
+    await until(() => events.filter(e => e.status === 'failed').length === 2);
+    expect((await workers.turns(cappedThread.id)).data[0]?.error?.message).toBe('The run’s USD budget ran out during this turn.');
+    expect(await workers.meter.usage(cappedThread.id)).toEqual({ threadId: cappedThread.id, estimatedUsageUsdMicros: 260_000, groups: [{ totalTokens: 10 }] });
+    workers.close();
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+}, 30000);
+
+test('a Claude worker records its shell commands, so a regression receipt reads the failing and passing runs', async () => {
+  const dir = mkdtempSync('/tmp/dx-claude-commands-');
+  const store = new Store(join(dir, 'state.sqlite'));
+  try {
+    const sdk = fakeSdk();
+    const host = { store, eligible: () => true, flush: async () => {},
+      bindSession: async (harness: string, s: { id: string; cwd: string; name: string }) => {
+        const binding = { threadId: harness + '/' + s.id, channelId: 'session-1', cwd: s.cwd, label: s.name, harness: { id: harness, nativeId: s.id } } as never;
+        store.saveBinding(binding); return binding;
+      } } as never;
+    const workers = new ClaudeWorkers(host, sdk.port, () => false, () => {});
+    const spec = { id: 'w5', cwd: join(dir, 'w5'), repository: '/r', revision: 'x', provider: 'claude' as const };
+    const thread = await workers.open(spec);
+    const done: string[] = [];
+    workers.on('notification', p => { if (p.method === 'turn/completed') done.push(p.params?.turn?.status); });
+    await workers.start(thread, { clientId: 'w5', spec, outputSchema: { type: 'object' }, text: 'Fix the bug' });
+    const q = sdk.queries[0]!;
+    // Every command starts in the checkout root, which is what lets a record name where it ran.
+    expect((q.options.env as Record<string, string>).CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR).toBe('1');
+    q.init(implementerInit);
+    const command = 'bun test tests/totals.test.ts';
+    const bash = (id: string, input: Record<string, unknown>) => q.emit({ type: 'assistant', parent_tool_use_id: null, message: { id: 'msg-' + id, content: [{ type: 'tool_use', id, name: 'Bash', input }] } });
+    const result = (id: string, content: unknown, is_error = false, tool_use_result: unknown = { stdout: '', stderr: '', interrupted: false }) =>
+      q.emit({ type: 'user', parent_tool_use_id: null, tool_use_result, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, is_error }] } });
+    bash('t1', { command }); result('t1', 'Exit code 1\n1 fail', true, 'Error: Exit code 1\n1 fail');
+    bash('t2', { command: 'cd tests && ' + command }); result('t2', '1 pass');
+    bash('t3', { command, run_in_background: true }); result('t3', 'Command running in background');
+    bash('t4', { command }); result('t4', [{ type: 'text', text: 'stopped' }], true, { stdout: '', stderr: '', interrupted: true });
+    bash('t5', { command }); result('t5', [{ type: 'text', text: '1 pass' }]);
+    q.answer({ status: 'completed', summary: 'Fixed' });
+    await until(() => done.includes('completed'));
+    const turn = (await workers.turns(thread.id)).data[0]!;
+    const commands = turn.items!.filter(i => i.type === 'commandExecution');
+    expect(commands.map(c => [c.id, c.command, c.cwd, c.status, c.exitCode])).toEqual([
+      ['t1', command, spec.cwd, 'failed', 1],
+      ['t2', 'cd tests && ' + command, spec.cwd, 'completed', 0],
+      ['t4', command, spec.cwd, 'failed', null],
+      ['t5', command, spec.cwd, 'completed', 0],
+    ]);
+    expect(regressionReceipt({ kind: 'bug', command }, turn, spec.cwd)).toEqual({ command, turn: turn.id, red: { item: 't1', exit: 1 }, green: { item: 't5', exit: 0 } });
+    // A different command, or the same one from another directory, is no receipt.
+    expect(() => regressionReceipt({ kind: 'bug', command: 'bun test' }, turn, spec.cwd)).toThrow('did not finish the approved regression command');
+    expect(() => regressionReceipt({ kind: 'bug', command }, turn, spec.cwd + '/tests')).toThrow();
+    workers.close();
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+}, 30000);

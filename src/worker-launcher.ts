@@ -1,12 +1,16 @@
 import type { Bridge } from './bridge.js';
 import { RpcError } from './codex.js';
-import type { WorkerModel } from './models.js';
+import { availableModels, type WorkerModel } from './models.js';
+import { codexMeter, type WorkerMeter } from './run-budgets.js';
 import { findWorker, openWorkerSession, workerProfile, type WorkerSpec } from './swarm-provider.js';
+import type { SteerStatus } from './store.js';
 import type { Binding, Packet, Thread, Turn } from './types.js';
 
 /** A worker turn request in provider-neutral form. */
 export interface WorkerTurnRequest {
   clientId: string; spec: WorkerSpec; selection?: WorkerModel; outputSchema: object; text: string;
+  /** What is left of the run's USD budget, in micro-dollars. A provider without a live cost meter stops the turn itself at this spend. */
+  usdLeftMicros?: number;
 }
 
 /**
@@ -39,10 +43,35 @@ export interface WorkerLauncher {
   interrupt(threadId: string, turnId: string): Promise<void>;
   bindSession(thread: Thread, epoch: string): Promise<Binding>;
   rejected(error: unknown): boolean;
+  /** True when this provider runs the worker session with this thread ID. */
+  owns(threadId: string): boolean;
+  /** Deny and expire the open approvals of a worker turn the swarm stopped. */
+  expireStopped(threadId: string): void;
+  /** Add an instruction to a running worker turn. `id` identifies the steer across retries. */
+  steer(binding: Binding, turnId: string, text: string, actor: string, name: string, id: string): Promise<SteerStatus>;
+  /** The models a run may choose for this provider's workers. */
+  models(): Promise<WorkerModelOption[]>;
+  /** Usage readings for run budgets. */
+  readonly meter: WorkerMeter;
+  /** What this provider's workers can do beyond running a turn. The swarm checks these, never the provider's name. */
+  readonly supports: Readonly<Record<WorkerFeature, boolean>>;
 }
 
+export interface WorkerModelOption { model: string; name: string; efforts: string[] }
+export type WorkerFeature = 'liveCost';
+/**
+ * Worker features a provider lacks, with the reason. `test/harness-parity.test.ts` fails when a
+ * launcher's `supports` differs from this table, so it is the complete list of worker differences.
+ */
+export const workerParityGaps: Record<WorkerLauncher['kind'], Partial<Record<WorkerFeature, string>>> = {
+  codex: {},
+  claude: {
+    liveCost: 'A Claude turn reports its cost when it ends, so the run panel shows it then. The USD budget still holds during the turn: Claude gets what is left of it as its own spending cap. Token budgets are read while a turn runs.',
+  },
+};
+
 /** Codex app-server workers. These are the swarm's original requests, unchanged. */
-export function codexWorkers(bridge: Pick<Bridge, 'codex' | 'bindWorkerSession'>): WorkerLauncher {
+export function codexWorkers(bridge: Pick<Bridge, 'codex' | 'codexSessions'>): WorkerLauncher {
   const codex = bridge.codex;
   return {
     name: 'Codex',
@@ -68,7 +97,14 @@ export function codexWorkers(bridge: Pick<Bridge, 'codex' | 'bindWorkerSession'>
       input: [{ type: 'text', text: r.text, text_elements: [] }]
     })).turn,
     interrupt: async (threadId, turnId) => { await codex.request('turn/interrupt', { threadId, turnId }); },
-    bindSession: (thread, epoch) => bridge.bindWorkerSession(thread, epoch),
+    bindSession: (thread, epoch) => bridge.codexSessions.bindWorkerSession(thread, epoch),
     rejected: error => error instanceof RpcError,
+    owns: threadId => !threadId.includes('/'),
+    expireStopped: threadId => bridge.codexSessions.expireStoppedWorkerApprovals(threadId),
+    steer: (binding, turnId, text, actor, name, id) => bridge.codexSessions.sendRecordedSteer(binding, turnId, text, actor, name, id),
+    models: async () => (await availableModels(codex)).map(m => ({ model: m.model, name: m.displayName || m.model,
+      efforts: m.supportedReasoningEfforts.map(e => e.reasoningEffort) })),
+    meter: codexMeter(codex),
+    supports: { liveCost: true },
   } as WorkerLauncher;
 }

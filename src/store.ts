@@ -10,6 +10,31 @@ export const retryDelay = (attempts: number) => Math.min(300_000, 1000 * 2 ** Ma
 export type ApprovalState = 'pending' | 'submitted' | 'uncertain' | 'resolved' | 'expired';
 export interface DiscordDecision { interaction: string; actor: string; action: string }
 export type InputState = 'preparing' | 'new' | 'submitting' | 'unknown' | 'queued' | 'delivered';
+/**
+ * Where an approval may go from each state. `resolved` and `expired` are final. An uncertain
+ * decision returns to `pending` only when the agent replays the same request (`addApproval`).
+ */
+export const approvalTransitions = {
+  pending: ['submitted', 'resolved', 'expired'],
+  submitted: ['uncertain', 'resolved', 'expired'],
+  uncertain: ['pending', 'resolved', 'expired'],
+  resolved: [],
+  expired: [],
+} as const satisfies Record<ApprovalState, readonly ApprovalState[]>;
+/**
+ * Where a Discord input may go from each state. `delivered` is final. An input whose delivery is
+ * `unknown` is never offered again as `new` or `submitting`, because a replay could run the
+ * instruction twice; only the agent confirming it (`queued`, `delivered`) moves it on.
+ */
+export const inputTransitions = {
+  preparing: ['new'],
+  new: ['submitting', 'queued', 'delivered'],
+  submitting: ['queued', 'unknown', 'delivered'],
+  queued: ['queued', 'unknown', 'delivered'],
+  unknown: ['unknown', 'queued', 'delivered'],
+  delivered: ['delivered'],
+} as const satisfies Record<InputState, readonly InputState[]>;
+const sources = <S extends string>(table: Record<S, readonly S[]>, target: S) => (Object.keys(table) as S[]).filter(from => table[from].includes(target));
 export type SteerStatus = 'Accepted' | 'Unconfirmed';
 type PendingSteerTarget = { channelId: string; responseId: string } | {runSteer:true} | Delivery;
 export interface Approval { token: string; epoch: string; rpcId: string; threadId: string; channel: string; packet: string; state: ApprovalState;
@@ -172,7 +197,9 @@ export class Store {
     const value = this.getMeta(`goal-card:${threadId}`);
     if (!value) return null;
     const legacySessionGoalKey = `goal:${threadId}`;
-    return { deliveryKey: legacySessionGoalKey, ...JSON.parse(value) };
+    // Cards saved before Claude goals had a budget and pause carried `limited` for the same agent.
+    const { limited, ...state } = JSON.parse(value);
+    return { deliveryKey: legacySessionGoalKey, ...state, ...(limited ? { selfChecked: true as const } : {}) };
   }
   messageId(key: string): string | null {
     return this.db.query<{ message: string | null }, [string]>('SELECT message FROM outbox WHERE key = ?').get(key)?.message ?? null;
@@ -402,11 +429,8 @@ export class Store {
     return this.db.query("UPDATE approvals SET packet = ?, reviewDelivery = 'pending' WHERE token = ? AND state = 'pending' AND packet != ?").run(json, token, json).changes > 0;
   }
   approvalState(token: string, state: Exclude<ApprovalState, 'pending'>, decision?: DiscordDecision): boolean {
-    const from: Record<Exclude<ApprovalState, 'pending'>, ApprovalState[]> = {
-      submitted: ['pending'], uncertain: ['submitted'], resolved: ['pending', 'submitted', 'uncertain'], expired: ['pending', 'submitted', 'uncertain'],
-    };
     const current = this.approval(token);
-    if (!current || !from[state].includes(current.state)) return false;
+    if (!current || !sources<ApprovalState>(approvalTransitions, state).includes(current.state)) return false;
     const update = this.db.query('UPDATE approvals SET state = ? WHERE token = ? AND state = ?');
     if (!decision) return update.run(state, token, current.state).changes > 0;
     if (state !== 'submitted') throw new Error('A Discord decision must submit a pending approval');
@@ -484,13 +508,16 @@ export class Store {
       ? this.db.query<Input, [string]>('SELECT * FROM inputs WHERE threadId = ? ORDER BY rowid').all(threadId)
       : this.db.query<Input, []>('SELECT * FROM inputs ORDER BY rowid').all();
   }
-  inputState(id: string, state: InputState, queueId: string | null = null, retainPreviews = false): void {
-    this.db.transaction(() => {
+  /** Move an input along `inputTransitions`. Returns false, changing nothing, for a move the table does not allow. */
+  inputState(id: string, state: InputState, queueId: string | null = null, retainPreviews = false): boolean {
+    const from = sources<InputState>(inputTransitions, state);
+    return this.db.transaction(() => {
       if (state === 'delivered') this.db.query(`UPDATE inbound_media SET retainedAt = ? WHERE hash IN
         (SELECT hash FROM inbound_media_refs WHERE inputId = ?) AND EXISTS
         (SELECT 1 FROM inputs WHERE id = ? AND state != 'delivered')`).run(Date.now(), id, id);
-      this.db.query(`UPDATE inputs SET state = ?, queueId = COALESCE(?, queueId),
-        images = CASE WHEN ? THEN '[]' ELSE images END WHERE id = ?`).run(state, queueId, state === 'delivered' && !retainPreviews, id);
+      return this.db.query(`UPDATE inputs SET state = ?, queueId = COALESCE(?, queueId),
+        images = CASE WHEN ? THEN '[]' ELSE images END WHERE id = ? AND state IN (${from.map(() => '?').join(',')})`)
+        .run(state, queueId, state === 'delivered' && !retainPreviews, id, ...from).changes > 0;
     })();
   }
   bindInputMediaTurn(id: string, turnId: string): void {

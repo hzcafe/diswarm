@@ -278,8 +278,8 @@ test('an existing worker binding reopens with its saved read-only profile and re
       daemon.workers.set(thread,{id:thread,cwd,status:{type:'idle'},threadSource:id==='verified'?'discordex-swarm/'+id:'cli'});
       daemon.profiles.set(thread,'discordex_review_'+id);
     }
-    expect((await bridge.attach('review-verified')).channelId).toBe('linked-verified');
-    await expect(bridge.attach('review-different')).rejects.toThrow('identity');
+    expect((await bridge.codexSessions.attach('review-verified')).channelId).toBe('linked-verified');
+    await expect(bridge.codexSessions.attach('review-different')).rejects.toThrow('identity');
     expect(daemon.rejoined).toEqual(['review-verified']);
     expect(daemon.starts).toBe(0);
   } finally { await supervisor.close(); await bridge.stop(); await board.close(); store.close(); }
@@ -304,14 +304,14 @@ test('two bridges on the same daemon discover ordinary sessions and only their o
   };
   const owner = open(), observer = open();
   try {
-    for (const { bridge } of [owner, observer]) await bridge.notification({ method: 'thread/started', params: { thread: managed } });
+    for (const { bridge } of [owner, observer]) await bridge.codexSessions.notification({ method: 'thread/started', params: { thread: managed } });
     expect(owner.created).toEqual([]);
-    await owner.bridge.bindWorkerSession(managed, codex.epoch);
-    expect((await owner.bridge.sessions()).map(t => t.id).sort()).toEqual(['child', 'cli', 'managed']);
-    expect((await observer.bridge.sessions()).map(t => t.id)).toEqual(['cli']);
-    await expect(observer.bridge.attach(child.id)).rejects.toThrow('launching board');
-    await expect(observer.bridge.attach(managed.id)).rejects.toThrow('launching board');
-    await observer.bridge.serverRequest({ id: 8, method: 'item/commandExecution/requestApproval', params: { threadId: managed.id, command: 'git status' } });
+    await owner.bridge.codexSessions.bindWorkerSession(managed, codex.epoch);
+    expect((await owner.bridge.codexSessions.sessions()).map(t => t.id).sort()).toEqual(['child', 'cli', 'managed']);
+    expect((await observer.bridge.codexSessions.sessions()).map(t => t.id)).toEqual(['cli']);
+    await expect(observer.bridge.codexSessions.attach(child.id)).rejects.toThrow('launching board');
+    await expect(observer.bridge.codexSessions.attach(managed.id)).rejects.toThrow('launching board');
+    await observer.bridge.codexSessions.serverRequest({ id: 8, method: 'item/commandExecution/requestApproval', params: { threadId: managed.id, command: 'git status' } });
     expect(observer.store.pendingApprovals()).toEqual([]);
     expect(observer.created).toEqual([]);
     expect(codex.inputs).toBe(0);
@@ -470,7 +470,7 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
       const request = { id: 43, method: 'item/commandExecution/requestApproval', params: {
         threadId: 'owned', turnId: 'job-turn', itemId: 'copy', cwd, command, availableDecisions: ['accept', 'decline'] } };
       const receive = async () => {
-        await bridge.serverRequest(request);
+        await bridge.codexSessions.serverRequest(request);
         await bridge.flush();
         const prompt = store.pendingApprovals().find(a => a.epoch === codex.epoch && a.threadId === 'owned')!;
         const cards = sent.filter(s => s.delivery.buttons?.some(b => b.id === `dx:${prompt.token}:accept`));
@@ -516,7 +516,7 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
           await press(actor, 'owned-session');
           expect(codex.decisions).toHaveLength(0);
           expect(store.approval(prompt.token)?.state).toBe('expired');
-          await bridge.serverRequest({ ...request, id: 44 });
+          await bridge.codexSessions.serverRequest({ ...request, id: 44 });
           expect(store.resolveApproval(codex.epoch, 44)).toBeUndefined();
           expect(copies).toBe(0);
           expect(readFileSync(destination, 'utf8')).toBe('registered revision');
@@ -528,9 +528,9 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
         expect(codex.starts).toBe(1);
         expect(board.tasks.get(dependent.id).state).toBe('waiting');
         expect(store.db.query('SELECT stage FROM board_workers WHERE task=?').get(task.id)).toEqual({ stage: 'ended' });
-        await bridge.serverRequest({ ...request, id: 44 });
+        await bridge.codexSessions.serverRequest({ ...request, id: 44 });
         expect(store.resolveApproval(codex.epoch, 44)).toBeUndefined();
-        await bridge.serverRequest({ ...request, id: 45, params: { ...request.params, turnId: 'manual-turn', itemId: 'status', command: 'git status --short' } });
+        await bridge.codexSessions.serverRequest({ ...request, id: 45, params: { ...request.params, turnId: 'manual-turn', itemId: 'status', command: 'git status --short' } });
         expect(store.resolveApproval(codex.epoch, 45)?.state).toBe('pending');
         supervisor.launch(actor, 'next', 'other-post', another.id, 0, version);
         expect(board.tasks.get(another.id).state).toBe('claimed');
@@ -542,11 +542,11 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
       await press(actor, 'owned-session', action === 'accept' ? 'decline' : 'accept');
       expect(codex.decisions).toEqual([{ id: 43, result: { decision: action } }]);
       expect(copies).toBe(action === 'accept' ? 1 : 0);
-      if (action === 'accept') await bridge.notification({ method: 'item/completed', params: {
+      if (action === 'accept') await bridge.codexSessions.notification({ method: 'item/completed', params: {
         threadId: 'owned', turnId: 'job-turn', item: codex.turns[0]!.items!.find(i => i.id === 'copy')! } });
       expect(reviewedCommandReceipts(store.db, 'forum')).toEqual([]);
       expect(readFileSync(destination, 'utf8')).toBe(action === 'accept' ? reviewedText : 'registered revision');
-      await bridge.notification({ method: 'serverRequest/resolved', params: { threadId: 'owned', requestId: 43 } });
+      await bridge.codexSessions.notification({ method: 'serverRequest/resolved', params: { threadId: 'owned', requestId: 43 } });
       await bridge.flush();
       expect(store.approval(prompt.token)?.state).toBe('resolved');
       expect(store.db.query('SELECT interaction,actor,action FROM discord_approval_decisions WHERE token=?').all(prompt.token))
@@ -1422,7 +1422,7 @@ for (const writer of ['source', 'native'])
         f = open();
         expect((await send(uncertain)).text).toContain('unconfirmed');
         const echo = (threadId: string, turnId: string) =>
-          f.bridge.notification({
+          f.bridge.codexSessions.notification({
             method: 'item/completed',
             params: {
               threadId,

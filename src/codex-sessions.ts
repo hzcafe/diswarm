@@ -11,10 +11,16 @@ import { tokenUsageSnapshot, usageCard } from './usage.js';
 import { Goals } from './goals.js';
 import { Models } from './models.js';
 import { isSwarmWorker } from './swarm-provider.js';
+import { maxUsageContinuations, UsageContinuations, type UsageContinuation } from './usage-continuations.js';
 import type { AccountRateLimits, Binding, CodexPort, Delivery, Packet, Thread, Turn } from './types.js';
 import type { ApprovalResponse, SessionHarness, TurnControl } from './session-harness.js';
 
-type SessionHost = Pick<Bridge, 'serial' | 'eligible' | 'runtimes' | 'flush' | 'bindSession' | 'recoverChannel' | 'sync' | 'resumeWorkerBinding' | 'workerApprovalStopped'>;
+const approvalPolicies = {
+  default: { id: 'on-request', label: 'Default (ask when Codex requests approval)' },
+  dontAsk: { id: 'never', label: 'Do not ask (never request approval; the sandbox still applies)' },
+} as const;
+
+type SessionHost = Pick<Bridge, 'serial' | 'eligible' | 'runtimes' | 'flush' | 'bindSession' | 'recoverChannel' | 'resumeWorkerBinding' | 'workerApprovalStopped'>;
 
 export class CodexSessions implements SessionHarness {
   readonly id = 'codex';
@@ -27,12 +33,14 @@ export class CodexSessions implements SessionHarness {
   private timer?: ReturnType<typeof setInterval>;
   private syncPending = false;
   private stopped = false;
+  private waits: UsageContinuations;
 
   constructor(private config: Config, private codex: CodexPort, private store: Store,
     private host: SessionHost, private log: (message: string) => void) {
     this.goals = new Goals(store, codex);
     this.models = new Models(codex, thread => host.eligible(thread));
     this.turns = new TurnCards(store);
+    this.waits = new UsageContinuations(store, wait => void this.continueAtReset(wait).catch(error => this.log('Usage continuation: ' + error)));
   }
 
   private owns(binding?: Binding): boolean {
@@ -47,12 +55,38 @@ export class CodexSessions implements SessionHarness {
   };
   steer(binding: Binding, request: TurnControl) { return this.control(binding, 'steer', request); }
   stopTurn(binding: Binding, request: TurnControl) { return this.control(binding, 'stop', request); }
+  /**
+   * Codex names its approval policy, not a mode. `default` asks on request and `dontAsk` never asks,
+   * which leaves the sandbox as the only limit. The policy applies from the next turn.
+   */
+  async permissionMode(binding: Binding, mode: string): Promise<string> {
+    const policy = Object.hasOwn(approvalPolicies, mode) ? approvalPolicies[mode as keyof typeof approvalPolicies] : undefined;
+    if (!policy) throw Error('Codex sessions support the default and dontAsk modes.');
+    if (!this.owns(binding) || !this.host.eligible(binding)) throw Error('This project is outside the configured projectRoots');
+    if (!this.codex.connected) throw Error('Codex is reconnecting. Try again shortly.');
+    const epoch = this.codex.epoch;
+    const { thread } = await this.codex.request<{ thread: Thread }>('thread/read', { threadId: binding.threadId });
+    // The swarm sets and verifies a worker's permissions with every turn it starts.
+    if (isSwarmWorker(thread)) throw Error('The swarm manages the permissions of worker sessions.');
+    if (!this.codex.connected || this.codex.epoch !== epoch) throw Error('Codex reconnected. Try again.');
+    await this.codex.request('thread/settings/update', { threadId: binding.threadId, approvalPolicy: policy.id });
+    return 'Approval mode: ' + policy.label + '. It applies from the next turn.';
+  }
 
   start(): void {
     this.stopped = false;
     this.expireApprovals();
     this.invalidateGoals();
     for (const input of this.store.pendingInputs()) if (input.state === 'submitting' && this.owns(this.store.binding(input.threadId))) this.store.inputState(input.id, 'unknown');
+    for (const binding of this.store.bindings()) {
+      const wait = this.owns(binding) ? this.waits.get(binding.threadId) : null;
+      if (!wait) continue;
+      if (wait.phase === 'dispatched') this.endWait(wait, 'Diswarm lost contact after dispatching the continuation. Codex may already have acted. Check the session before continuing.');
+      else if (!this.continues) this.endWait(wait, 'Automatic continuation was turned off.');
+      // Discord messages sent while the bridge was down may not be read yet, so a reset this close is not trusted.
+      else if (wait.resetsAt - Date.now() < 60_000) this.endWait(wait, 'Diswarm restarted too close to the reset to continue safely. Send a message to continue.');
+      else this.waits.arm(wait);
+    }
     this.listen('ready', () => { this.scheduleSync(); });
     this.listen('disconnected', () => { this.subscribed.clear(); this.expireApprovals(); this.invalidateGoals(); });
     this.listen('notification', (packet: Packet) => {
@@ -70,7 +104,7 @@ export class CodexSessions implements SessionHarness {
     if (this.stopped || this.syncPending) return;
     this.syncPending = true;
     void this.host.serial(async () => {
-      try { await this.host.sync(); }
+      try { await this.sync(); }
       finally { this.syncPending = false; }
     });
   }
@@ -79,6 +113,7 @@ export class CodexSessions implements SessionHarness {
   }
   stop(): void {
     this.stopped = true;
+    this.waits.stop();
     clearInterval(this.timer);
     for (const { event, listener } of this.listeners) this.codex.off(event, listener);
     this.listeners = [];
@@ -285,6 +320,7 @@ export class CodexSessions implements SessionHarness {
     } else if (packet.method === 'turn/completed') {
       // Terminal evidence takes effect immediately, even when optional history hydration fails.
       this.turns.complete(binding, p.turn);
+      await this.afterUsageLimit(binding, p.turn);
       this.resolveTurnApprovals(binding, p.turn.id);
       try { await this.reconcile(binding); }
       catch (error) { this.log(`Completion history ${binding.threadId}: ${error}`); }
@@ -303,6 +339,9 @@ export class CodexSessions implements SessionHarness {
         this.log(`Cannot read model settings for ${binding.threadId}: ${error}`);
       }
       this.turns.start(binding, p.turn);
+      // Someone started other work in this session, here or in another client. The continuation no longer applies.
+      const wait = this.waits.get(binding.threadId);
+      if (wait?.phase === 'waiting') this.endWait(wait, 'New work in this session superseded the automatic continuation.');
     } else if (packet.method === 'thread/settings/updated') {
       this.saveModelSettings(binding, p.threadSettings?.model, p.threadSettings?.effort);
     } else if (packet.method === 'model/rerouted' && typeof p.turnId === 'string' && typeof p.toModel === 'string') {
@@ -404,6 +443,8 @@ export class CodexSessions implements SessionHarness {
     return queuedItems;
   }
   async drain(binding: Binding): Promise<void> {
+    const wait = this.waits.get(binding.threadId);
+    if (wait?.phase === 'waiting' && this.waits.hasNewerInput(wait)) this.endWait(wait, 'A newer message superseded the automatic continuation.');
     if (!this.codex.connected) return;
     const pending = this.store.readyInputs(binding.threadId);
     if (!pending.length) return;
@@ -446,6 +487,93 @@ export class CodexSessions implements SessionHarness {
         }
       }
     }
+  }
+  private get continues(): boolean { return this.config.harnesses?.codex?.autoContinueAtUsageLimit === true; }
+  private continuationKey(wait: UsageContinuation): string { return 'usage-continuation:' + wait.token; }
+  private endWait(wait: UsageContinuation, text: string): void {
+    this.store.db.transaction(() => {
+      this.waits.forget(wait);
+      this.store.revise(this.continuationKey(wait), message(text));
+    })();
+    void this.host.flush();
+  }
+  cancelContinuation(binding: Binding, token: string): void {
+    const wait = this.waits.get(binding.threadId);
+    if (!wait || wait.phase !== 'waiting' || wait.token !== token || !this.owns(binding)) throw Error('This automatic continuation is no longer pending.');
+    this.endWait(wait, 'Automatic continuation cancelled.');
+  }
+  /**
+   * A turn that failed on the usage limit is continued when the exhausted allowance resets, up to
+   * three times in a row. The wait ends instead when anything else happens in the session first.
+   */
+  private async afterUsageLimit(binding: Binding, turn: Turn): Promise<void> {
+    const prior = this.waits.get(binding.threadId);
+    // The turn that follows a dispatched continuation settles it, whatever its outcome.
+    if (prior?.phase === 'dispatched') this.endWait(prior, turn.status === 'completed' ? 'Continued after the usage limit reset.' : 'The continued turn ended as ' + turn.status + '.');
+    if (!this.continues || binding.parentThreadId || turn.status !== 'failed' || turn.error?.codexErrorInfo !== 'usageLimitExceeded') return;
+    const attempt = prior?.phase === 'dispatched' ? prior.attempt + 1 : 1;
+    const notice = (text: string) => this.store.enqueue('usage-limit:' + binding.threadId + ':' + turn.id, binding.channelId, message(text));
+    if (attempt > maxUsageContinuations) return void notice('Usage limit reached after three automatic continuations. Send a message to continue.');
+    const epoch = this.codex.epoch;
+    let resetsAt: number | undefined;
+    try {
+      const { thread } = await this.codex.request<{ thread: Thread }>('thread/read', { threadId: binding.threadId });
+      // The swarm decides what happens to a worker whose turn failed.
+      if (isSwarmWorker(thread)) return;
+      const { rateLimits } = await this.codex.request<AccountRateLimits>('account/rateLimits/read', { excludeResetCreditDetails: true });
+      // Every exhausted window has to reset before the turn can run again.
+      const resets = [rateLimits?.primary, rateLimits?.secondary].flatMap(w => w && w.usedPercent >= 100 && typeof w.resetsAt === 'number' ? [w.resetsAt * 1000] : []);
+      if (resets.length) resetsAt = Math.max(...resets);
+    } catch (error) { this.log(`Usage limit reset for ${binding.threadId}: ${error}`); }
+    if (!this.codex.connected || this.codex.epoch !== epoch) return;
+    // Discord messages newer than this one supersede the continuation.
+    const cursor = this.store.db.query<{ id: string }, [string]>('SELECT id FROM inputs WHERE threadId = ? ORDER BY length(id) DESC, id DESC LIMIT 1').get(binding.threadId)?.id ?? '0';
+    const wait = resetsAt === undefined ? undefined : this.waits.schedule(binding, turn.id, cursor, resetsAt, attempt);
+    if (!wait) return void notice('Usage limit reached. No automatic continuation is scheduled. Send a message to continue.');
+    this.store.enqueue(this.continuationKey(wait), binding.channelId, message(
+      `Usage limit reached. Continuing automatically <t:${Math.ceil(wait.resetsAt / 1000)}:R> (attempt ${wait.attempt} of ${maxUsageContinuations}).`,
+      undefined, [{ id: 'dx:cancel-continue:' + wait.token, label: 'Cancel', style: 'secondary' }]));
+    void this.host.flush();
+  }
+  private async continueAtReset(wait: UsageContinuation): Promise<void> {
+    if (this.stopped) return;
+    await this.host.serial(async () => {
+      const current = this.waits.get(wait.threadId);
+      if (this.stopped || current?.token !== wait.token || current.phase !== 'waiting') return;
+      const binding = this.store.binding(wait.threadId);
+      if (!binding || !this.owns(binding) || !this.host.eligible(binding) || binding.channelId !== wait.channelId || binding.cwd !== wait.cwd) return this.waits.forget(wait);
+      if (!this.continues) return this.endWait(wait, 'Automatic continuation was turned off.');
+      if (!this.codex.connected) return this.endWait(wait, 'Codex was not connected at the reset time. Send a message to continue.');
+      if (this.waits.hasNewerInput(wait)) return this.endWait(wait, 'A newer message superseded the automatic continuation.');
+      const epoch = this.codex.epoch;
+      let dispatched = false;
+      try {
+        // Continue only the turn that hit the limit, and only if nothing has run since, in any client.
+        const page = await this.codex.request<{ data: Turn[] }>('thread/turns/list', { threadId: wait.threadId, limit: 1, itemsView: 'notLoaded', sortDirection: 'desc' });
+        const { thread } = await this.codex.request<{ thread: Thread }>('thread/read', { threadId: wait.threadId });
+        if (!this.codex.connected || this.codex.epoch !== epoch) return this.endWait(wait, 'Codex reconnected at the reset time. Send a message to continue.');
+        if (page.data[0]?.id !== wait.inputId || thread.status.type !== 'idle' || thread.canAcceptDirectInput === false || this.waits.hasNewerInput(wait))
+          return this.endWait(wait, 'New work in this session superseded the automatic continuation.');
+        if (!this.waits.claim(wait)) return;
+        dispatched = true;
+        const id = 'continue-' + wait.token;
+        const queued = await this.codex.request<{ queuedSubmission: { id: string } }>('thread/queue/add', { threadId: wait.threadId, clientUserMessageId: id,
+          input: [{ type: 'text', text: 'Continue the interrupted task from where you left off.', text_elements: [] }] });
+        // Codex starts a queued submission itself when the session is idle. Start it only if it is still waiting.
+        if ((await this.queuedInputs(wait.threadId)).some(q => q.id === queued.queuedSubmission.id)) {
+          try { await this.codex.request('thread/queue/start', { threadId: wait.threadId, queuedSubmissionId: queued.queuedSubmission.id }); }
+          // Accepted into the queue, so it runs either way: Codex or another client started it first.
+          catch (error) { if (!(error instanceof RpcError)) throw error; }
+        }
+        this.store.revise(this.continuationKey(wait), message('Reset reached. Continuing the interrupted task.'));
+        void this.host.flush();
+      } catch (error) {
+        this.log(`Usage continuation ${wait.threadId}: ${error}`);
+        // A refusal is certain. Anything else after dispatch may have reached Codex, so it is never sent again.
+        if (!dispatched || error instanceof RpcError) this.endWait(wait, 'Codex could not continue the interrupted task. Send a message to continue.');
+        else this.endWait(wait, 'Diswarm lost contact after dispatching the continuation. Codex may already have acted. Check the session before continuing.');
+      }
+    });
   }
   private async control(binding: Binding, action: 'steer' | 'stop', request: TurnControl): Promise<SteerStatus> {
     const { actor: userId, text, name, interactionId, responseId } = request;

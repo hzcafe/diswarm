@@ -7,7 +7,7 @@ import type { CanUseTool, PermissionResult, PermissionUpdate, SDKUserMessage } f
 import { Bridge } from '../src/bridge.js';
 import { DiscordAdapter } from '../src/discord.js';
 import { Store } from '../src/store.js';
-import { ClaudeSdkSessions, messageUuid, type ClaudeSdkConfig } from '../src/claude-sdk.js';
+import { agentReport, ClaudeSdkSessions, messageUuid, type ClaudeSdkConfig } from '../src/claude-sdk.js';
 import { fakeSdk, until, type FakeQuery } from './claude-sdk-fixture.js';
 import { UsageContinuations, type UsageContinuation } from '../src/usage-continuations.js';
 import { readHarnessConfig } from '../src/harness-config.js';
@@ -499,19 +499,19 @@ test('/diswarm goal drives Claude’s /goal: create from the card, follow it to 
   expect(replies.at(-1)?.content).toBe('No goal set.');
   expect(replies.at(-1)?.buttons?.map(x => x.label)).toEqual(['Create goal', 'Refresh']);
   let state = h.store.goalCard(b.threadId)!;
-  expect(state.limited).toBe(true);
+  expect(state.selfChecked).toBe(true);
   expect(() => h.bridge.goalForm(b.channelId, 'owner', b.threadId, state.version, 'budget')).toThrow('out of date');
-  expect(h.bridge.goalForm(b.channelId, 'owner', b.threadId, state.version, 'create').limited).toBe(true);
+  expect(h.bridge.goalForm(b.channelId, 'owner', b.threadId, state.version, 'create').selfChecked).toBe(true);
 
   await h.bridge.serial(() => h.bridge.goalAction(b.channelId, 'owner', b.threadId, state.version, 'create', { objective: 'All tests pass', budget: '500' }, reply('1001')));
   const q = h.sdk.queries[0]!;
   await until(() => q.received.length === 1);
   expect(text(q.received[0]!)).toBe('/goal All tests pass');
   const goalTurn = q.received[0]!.uuid!;
-  expect(h.store.goalCard(b.threadId)?.goal).toMatchObject({ objective: 'All tests pass', status: 'active', tokenBudget: null });
-  expect(replies.at(-1)?.buttons?.map(x => x.label)).toEqual(['New goal', 'Clear', 'Refresh']);
-  expect(replies.at(-1)?.card?.footer).toBe('Claude checks the goal after each turn');
-  expect(replies.at(-1)?.content).not.toContain('budget');
+  expect(h.store.goalCard(b.threadId)?.goal).toMatchObject({ objective: 'All tests pass', status: 'active', tokenBudget: 500 });
+  expect(replies.at(-1)?.buttons?.map(x => x.label)).toEqual(['Pause', 'Edit budget', 'Clear', 'Refresh']);
+  expect(replies.at(-1)?.card?.footer).toContain('Claude checks the goal after each turn');
+  expect(replies.at(-1)?.content).toContain('Goal budget · 500 tokens left');
   // The goal's turn has its own card, since no Discord message started it.
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [goalTurn] } as never);
   await until(() => h.payload('turn:' + b.threadId + ':' + goalTurn)?.content === 'Working…');
@@ -661,4 +661,111 @@ test('a crashed session leaves its in-flight input uncertain and the next messag
   h.sdk.open.add(sid);
   await h.bridge.stop();
   expect(h.sdk.queries[1]!.calls).toContain('close');
+});
+
+test('a Claude goal can be paused, resumed and capped by a token budget that the bridge enforces', async () => {
+  const h = await host();
+  const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  const reply = (id: string) => ({ id, edit: async () => 'reply-' + id });
+  const text = (m: SDKUserMessage) => ((m.message.content as Array<{ text: string }>)[0]!).text;
+  const goal = () => h.store.goalCard(b.threadId)!.goal!;
+  const act = (action: 'pause' | 'resume' | 'budget' | 'clear', input = {}) =>
+    h.bridge.serial(() => h.bridge.goalAction(b.channelId, 'owner', b.threadId, h.store.goalCard(b.threadId)!.version, action, input));
+  await h.bridge.serial(() => h.bridge.showGoal(b.channelId, 'owner', reply('2000')));
+  await h.bridge.serial(() => h.bridge.goalAction(b.channelId, 'owner', b.threadId, h.store.goalCard(b.threadId)!.version, 'create', { objective: 'The build is green' }, reply('2001')));
+  const q = h.sdk.queries[0]!;
+  await until(() => q.received.length === 1);
+  const goalTurn = q.received[0]!.uuid!;
+  expect(goal()).toMatchObject({ status: 'active', tokenBudget: null });
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [goalTurn] } as never);
+  const usage = { input_tokens: 10, cache_read_input_tokens: 60, cache_creation_input_tokens: 10, output_tokens: 20 };
+  const respond = (id: string) => q.emit({ type: 'assistant', parent_tool_use_id: null, user_message_uuids: [goalTurn],
+    message: { id, usage, content: [{ type: 'tool_use', name: 'Bash', input: { command: 'make' } }] } } as never);
+  respond('msg-1'); respond('msg-1');
+  await until(() => h.payload('turn:' + b.threadId + ':' + goalTurn)?.content === 'Using `Bash` · `make`');
+
+  // Pause: Claude reads a queued prompt only after the goal's turn ends, so the clear goes in at interrupt priority.
+  expect(await act('pause')).toBe('Goal paused. Claude stops at its next tool boundary.');
+  await until(() => q.received.length === 2);
+  expect(q.received[1]).toMatchObject({ priority: 'now' });
+  expect(text(q.received[1]!)).toBe('/goal clear');
+  // Usage counts each response once, as it arrives.
+  expect(goal()).toMatchObject({ status: 'paused', tokensUsed: 100 });
+  expect(h.payload(h.store.goalCard(b.threadId)!.deliveryKey!)?.buttons?.map(x => x.label)).toEqual(['Resume', 'Edit budget', 'Clear', 'Refresh']);
+  // The interrupted turn ends without an answer, and the paused goal is neither completed nor reactivated by it.
+  q.emit({ type: 'result', subtype: 'success', is_error: false, result: '', user_message_uuids: [goalTurn], usage, modelUsage: {}, total_cost_usd: 0.01 } as never);
+  await until(() => h.payload('turn:' + b.threadId + ':' + goalTurn)?.card?.footer?.endsWith('Interrupted') === true);
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [q.received[1]!.uuid] } as never);
+  q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'Goal cleared: The build is green', user_message_uuids: [q.received[1]!.uuid],
+    usage: { input_tokens: 0, output_tokens: 0 }, modelUsage: {}, total_cost_usd: 0.01 } as never);
+  await until(() => h.payload('turn:' + b.threadId + ':' + q.received[1]!.uuid)?.content === 'Goal cleared: The build is green');
+  expect(goal()).toMatchObject({ status: 'paused', tokensUsed: 100 });
+
+  // A budget below what is already used cannot be resumed. Raising it can.
+  expect(await act('budget', { budget: '80' })).toContain('Token budget set to 80');
+  await expect(act('resume')).rejects.toThrow('used its token budget');
+  await act('budget', { budget: '250' });
+  expect(await act('resume')).toContain('Active');
+  await until(() => q.received.length === 3);
+  expect(text(q.received[2]!)).toBe('/goal The build is green');
+  expect(q.received[2]!.priority).toBeUndefined();
+  const resumed = q.received[2]!.uuid!;
+  expect(goal()).toMatchObject({ status: 'active', tokenBudget: 250, tokensUsed: 100 });
+
+  // The budget runs out mid-turn: the bridge stops the goal at once and keeps it for a later Resume.
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [resumed] } as never);
+  respond('msg-2');
+  await Bun.sleep(20);
+  // 200 of 250 tokens used: still within budget, and nothing is sent to Claude.
+  expect(goal().status).toBe('active');
+  expect(q.received).toHaveLength(3);
+  respond('msg-3');
+  await until(() => goal().status === 'budgetLimited');
+  await until(() => q.received.length === 4);
+  expect(q.received[3]).toMatchObject({ priority: 'now' });
+  expect(text(q.received[3]!)).toBe('/goal clear');
+  expect(goal().tokensUsed).toBe(300);
+  expect(h.payload(h.store.goalCard(b.threadId)!.deliveryKey!)?.content).toContain('Increase or remove the budget, then choose Resume.');
+  // Later responses of the interrupted turn do not send a second clear.
+  respond('msg-4');
+  await Bun.sleep(20);
+  expect(q.received).toHaveLength(4);
+  await expect(act('resume')).rejects.toThrow('used its token budget');
+  // A held goal survives a bridge restart as held: a new turn does not mark it active.
+  expect(h.store.getMeta('claude-sdk:goal-held:' + b.threadId)).toBe('1');
+  expect(await act('clear')).toContain('Goal cleared');
+  expect(h.store.goalCard(b.threadId)?.goal).toBeNull();
+  expect(h.store.getMeta('claude-sdk:goal-held:' + b.threadId)).toBe('');
+});
+
+test('a Claude sub-agent gets its own card that follows its work and ends with its report', async () => {
+  const h = await host();
+  const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  await h.submit(b.channelId, '801', 'Find where the parser handles dates');
+  const q = h.sdk.queries[0]!;
+  const turn = messageUuid('801');
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [turn] } as never);
+  q.emit({ type: 'assistant', parent_tool_use_id: null, user_message_uuids: [turn], message: { id: 'm1', content: [
+    { type: 'tool_use', id: 'agent-1', name: 'Agent', input: { subagent_type: 'Explore', description: 'Find the date parser', prompt: 'Look for it' } },
+    { type: 'tool_use', id: 'agent-2', name: 'Agent', input: { description: 'Check the tests' } }] } } as never);
+  const card = (id: string) => h.payload('turn:' + b.threadId + ':agent-' + id);
+  q.emit({ type: 'assistant', parent_tool_use_id: 'agent-1', message: { id: 'm2', content: [{ type: 'tool_use', name: 'Grep', input: { pattern: 'parseDate' } }] } } as never);
+  await until(() => card('agent-1')?.content === 'Using `Grep` · `parseDate`');
+  expect(card('agent-1')?.card?.footer).toBe('Agent · Explore · Find the date parser · claude-opus-5-5 · Working');
+  // The parent's own card is not replaced by the sub-agent's activity.
+  expect(h.payload('harness-reply:801')?.content).toBe('Using `Agent` · `Check the tests`');
+  q.emit({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'agent-1', content: [{ type: 'text', text: 'Dates are parsed in src/dates.ts.' }] }] } } as never);
+  await until(() => card('agent-1')?.card?.footer === 'Agent · Explore · Find the date parser · claude-opus-5-5 · Complete');
+  expect(card('agent-1')?.content).toBe('Dates are parsed in src/dates.ts.');
+  // Claude Code frames a report for the model. The card shows the report only.
+  const framed = '<tools-used-before-summary>Bash</tools-used-before-summary>\n  \n[Subagent hand-back] The text below is the final report of a subagent. The report follows:\n'
+    + '  **Files:** `notes.txt`\n  \n  ```\n  hello\n  ```\nagentId: a9f82 (use SendMessage to continue this agent)\n<usage>subagent_tokens: 20081\ntool_uses: 1</usage>';
+  expect(agentReport(framed)).toBe('**Files:** `notes.txt`\n\n```\nhello\n```');
+  expect(agentReport('  Plain report\n')).toBe('Plain report');
+  // A sub-agent that fails says so, and one still running when the session stops is closed with the reason.
+  q.emit({ type: 'assistant', parent_tool_use_id: 'agent-2', message: { id: 'm3', content: [{ type: 'text', text: 'Looking' }] } } as never);
+  await until(() => card('agent-2')?.card?.footer === 'Agent · Check the tests · claude-opus-5-5 · Working');
+  q.fail(Error('process exited'));
+  await until(() => card('agent-2')?.card?.footer?.endsWith('Failed') === true);
+  expect(card('agent-2')?.content).toContain('process exited');
 });

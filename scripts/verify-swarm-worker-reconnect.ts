@@ -75,7 +75,7 @@ try {
     const ready = once(client, 'ready', { signal: AbortSignal.timeout(15000) });
     client.start();
     await ready;
-    const linked = await bridge.attach(binding.threadId);
+    const linked = await bridge.codexSessions.attach(binding.threadId);
     assert.equal(linked.channelId, binding.channelId);
     assert.equal(resumes.length, 1);
     assert(resumes[0] && resumes[0] !== 'undefined');
