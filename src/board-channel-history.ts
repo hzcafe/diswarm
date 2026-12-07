@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex } from './digest.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Store } from './store.js';
@@ -284,7 +284,7 @@ export class BoardChannelHistory {
     const file = this.file(space, path, messageId, fileId);
     if (file.size > limit) throw Error('This file exceeds the attachment limit.');
     const bytes = await readFile(file.source);
-    if (bytes.length !== file.size || createHash('sha256').update(bytes).digest('hex') !== file.sha256)
+    if (bytes.length !== file.size || sha256Hex(bytes) !== file.sha256)
       throw Error('The stored file differs from its verified history receipt.');
     return { name: file.name, bytes };
   }

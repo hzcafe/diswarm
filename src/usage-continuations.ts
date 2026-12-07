@@ -1,0 +1,70 @@
+import type { Store } from './store.js';
+import type { Binding } from './types.js';
+
+export const maxUsageContinuations = 3;
+const maxResetDelay = 24 * 60 * 60 * 1000;
+
+export interface UsageContinuation {
+  threadId: string;
+  inputId: string;
+  owner: string;
+  cwd: string;
+  channelId: string;
+  cursor: string;
+  token: ReturnType<typeof crypto.randomUUID>;
+  resetsAt: number;
+  attempt: number;
+  phase: 'waiting' | 'dispatched';
+}
+
+export class UsageContinuations {
+  private timers = new Map<string, ReturnType<typeof setTimeout>>();
+  constructor(private store: Store, private due: (wait: UsageContinuation) => void) {}
+
+  get(threadId: string): UsageContinuation | null {
+    return this.store.db.query<UsageContinuation, [string]>('SELECT * FROM usage_continuations WHERE threadId = ?').get(threadId);
+  }
+
+  schedule(binding: Binding, inputId: string, cursor: string, resetsAt: number, attempt: number): UsageContinuation | undefined {
+    const delay = resetsAt - Date.now();
+    const owner = binding.harness?.owner;
+    if (!owner || !Number.isSafeInteger(resetsAt) || delay <= 0 || delay > maxResetDelay || attempt > maxUsageContinuations) return;
+    const wait: UsageContinuation = { threadId: binding.threadId, inputId, owner, cwd: binding.cwd,
+      channelId: binding.channelId, cursor, token: crypto.randomUUID(), resetsAt, attempt, phase: 'waiting' };
+    if (this.hasNewerInput(wait)) return;
+    this.store.db.query(`INSERT INTO usage_continuations
+      (threadId,inputId,owner,cwd,channelId,cursor,token,resetsAt,attempt,phase) VALUES (?,?,?,?,?,?,?,?,?,'waiting')`)
+      .run(wait.threadId, inputId, wait.owner, wait.cwd, wait.channelId, cursor, wait.token, resetsAt, attempt);
+    this.arm(wait);
+    return wait;
+  }
+
+  hasNewerInput(wait: UsageContinuation): boolean {
+    return !!this.store.db.query(`SELECT 1 FROM inputs WHERE threadId = ? AND
+      (length(id), id) > (length(?), ?) LIMIT 1`).get(wait.threadId, wait.cursor, wait.cursor);
+  }
+
+  arm(wait: UsageContinuation): void {
+    clearTimeout(this.timers.get(wait.token));
+    const timer = setTimeout(() => {
+      this.timers.delete(wait.token);
+      this.due(wait);
+    }, Math.max(0, wait.resetsAt - Date.now()));
+    this.timers.set(wait.token, timer);
+  }
+
+  claim(wait: UsageContinuation): boolean {
+    return !!this.store.db.query("UPDATE usage_continuations SET phase = 'dispatched' WHERE token = ? AND phase = 'waiting'").run(wait.token).changes;
+  }
+
+  forget(wait: UsageContinuation): void {
+    clearTimeout(this.timers.get(wait.token));
+    this.timers.delete(wait.token);
+    this.store.db.query('DELETE FROM usage_continuations WHERE token = ?').run(wait.token);
+  }
+
+  stop(): void {
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+  }
+}

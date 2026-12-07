@@ -1,3 +1,4 @@
+import { boardCommands } from '../scripts/board-cli-fixture.js';
 import { Database } from 'bun:sqlite';
 import { expect, spyOn, test } from 'bun:test';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
@@ -6,7 +7,6 @@ import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { ChannelType, MessageFlags, PermissionFlagsBits } from 'discord.js';
 import { Bridge } from '../src/bridge.js';
-import { boardCli } from '../src/board-service.js';
 import { decisionCommands } from '../src/discord-decisions.js';
 import { DiscordAdapter } from '../src/discord.js';
 import { Store } from '../src/store.js';
@@ -68,7 +68,7 @@ function fixture() {
   const cmd = async (sub: string, owner = alice, options: Record<string, string> = {}) => request('command', owner, {
     options: { getSubcommandGroup: () => 'board', getSubcommand: () => sub, getString: (name: string) => options[name] ?? null, getInteger: () => null }
   });
-  const cli = (...args: string[]) => boardCli(dir, args).then(JSON.parse);
+  const cli = boardCommands(dir);
   const agent = (...args: string[]) => cli(...args, '--credential-file', path);
   const choose = async (item: number, version: number, choice: number) => {
     const result = await request('select', alice, { customId: `dx:inbox:${parent}:${alice}:choose:${item}:${version}`, values: [String(choice)] });
@@ -213,7 +213,6 @@ test('a decision targets the exact Discord reply after restart and fails closed 
     await f.submit(control, 'tombstone');
     const answer = (await f.cli('history', task.id)).at(-1);
     expect(answer).toMatchObject({ type: 'message.replied', text: 'First frame', replyTo: source.message });
-    const delivery = f.store.outgoing().map(r => JSON.parse(r.payload)).find(item => item.boardTask?.entry === answer.seq);
     f.targets.clear();
     await f.flush();
     expect(f.store.blockedDeliveries(post).map(r => JSON.parse(r.payload).boardTask?.entry)).toEqual([answer.seq]);

@@ -1,3 +1,4 @@
+import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { test, expect } from 'bun:test';
 import { join } from 'node:path';
 import { MessageFlags } from 'discord.js';
@@ -79,7 +80,7 @@ test('agent Activity checkpoints outlive panels and wake only on eligible work u
       second = join(f.dir, 'b.key');
     const { agent } = await f.run('pair', alice, 'Reviewer', '--credential-file', key);
     const twin = await f.run('pair', alice, 'Reviewer', '--credential-file', second);
-    const call = (...args: string[]) => f.run(...args, '--credential-file', key);
+    const call = credentialCommands(f.run, key);
     const assign = (who: string | null) =>
       f.board.act(task.owner, crypto.randomUUID(), { action: 'assign', id: task.id, assignee: who });
     assign('agent:' + agent);

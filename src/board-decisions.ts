@@ -1,6 +1,7 @@
+import { sha256Json } from './digest.js';
 import { decisionEvidence, type DecisionBlock, type DecisionReference } from './decision-evidence.js';
 import {recordNativeEnrollment} from './board-writer-park.js';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { InactiveBoardPost } from './chat.js';
 import type { Delivery } from './types.js';
 import type { Store } from './store.js';
@@ -103,7 +104,7 @@ export class BoardDecisions {
   private get forum() { return this.board.tasks.forum; }
   credentialDigest(token: string) {
     if (!/^[\w-]{43}$/.test(token)) throw new Error('Supply a private agent credential.');
-    return createHash('sha256').update(JSON.stringify(['discordex-agent', this.forum, token])).digest('hex');
+    return sha256Json(['discordex-agent', this.forum, token]);
   }
   pair(token: string, owner: string, name: string, existingOnly = false) {
     this.board.memberAccess.assertActor('discord:'+owner);

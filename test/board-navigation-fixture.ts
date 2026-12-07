@@ -1,7 +1,8 @@
+import { boardCommands } from '../scripts/board-cli-fixture.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BoardService, boardCli } from '../src/board-service.js';
+import { BoardService } from '../src/board-service.js';
 import { DiscordAdapter } from '../src/discord.js';
 import type { Config } from '../src/config.js';
 import { Store } from '../src/store.js';
@@ -31,7 +32,7 @@ export function fixture(lookup: (kind: 'actor' | 'post', id: string) => Promise<
     return b;
   };
   let board = start();
-  const run = (...args: string[]) => boardCli(dir, args).then(JSON.parse);
+  const run = boardCommands(dir);
   return {
     dir,
     get board() {

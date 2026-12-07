@@ -1,3 +1,4 @@
+import { sha256Hex } from './digest.js';
 import { MessageType, type Message, type PartialMessage, type ThreadChannel } from 'discord.js';
 import type { DiscordBoardReactions, ReactionAction, ReactionNotice } from './discord-reactions.js';
 import { BoardEvidenceFull, BoardService } from './board-service.js';
@@ -342,7 +343,7 @@ export class BoardInbox {
         files.push({
           ...(/^\d{1,20}$/.test(discordId) ? { discordId } : {}),
           name,
-          hash: new Bun.CryptoHasher('sha256').update(bytes).digest('hex'),
+          hash: sha256Hex(bytes),
           size: bytes.length,
           kind: 'file',
           data: bytes

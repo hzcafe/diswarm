@@ -5,6 +5,19 @@ import { compact } from './render.js';
 import { prepareUploads } from './uploads.js';
 import type { ArtifactConfig } from './config.js';
 
+export function discordButton(id: string, label: string, style = ButtonStyle.Secondary) {
+  return new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
+}
+
+export function buttonRow(...buttons: ButtonBuilder[]) {
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(buttons);
+}
+
+export function displayText(text: string, limit: number) {
+  const escaped = text.replace(/[\r\n\s]+/g, ' ').replace(/[<>@]/g, ch => ({ '<': '‹', '>': '›', '@': '＠' })[ch]!);
+  return compact(escapeMarkdown(escaped), limit);
+}
+
 const tones = { neutral: 0x7b8497, info: 0x7289da, success: 0x3ba55d, warning: 0xf0b232, danger: 0xed4245 };
 const icons = { neutral: '•', info: '◦', success: '✓', warning: '◼', danger: '✕' };
 const styles = { primary: ButtonStyle.Primary, secondary: ButtonStyle.Secondary, success: ButtonStyle.Success, danger: ButtonStyle.Danger };

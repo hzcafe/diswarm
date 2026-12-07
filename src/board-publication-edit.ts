@@ -1,5 +1,5 @@
+import { sha256Json } from './digest.js';
 import type { Database } from 'bun:sqlite';
-import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { TaskBoard } from './board.js';
 import { boardPrincipal } from './board-authority.js';
@@ -25,9 +25,7 @@ type Publication = {
   state: string;
 };
 export const editJournal = (row: NativeEvent) =>
-  createHash('sha256')
-    .update(JSON.stringify([row.idx, row.event_id, row.created_at, row.payload]))
-    .digest('hex');
+  sha256Json([row.idx, row.event_id, row.created_at, row.payload]);
 
 export function nativeEdits(db: Database, native: string, thread: string, actor: string) {
   const changes: NativeEdit[] = [];

@@ -3,10 +3,13 @@ import { EventEmitter } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { CanUseTool, Options, PermissionResult, PermissionUpdate, Query, SDKMessage, SDKSessionInfo, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { CanUseTool, PermissionResult, PermissionUpdate, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { Bridge } from '../src/bridge.js';
+import { DiscordAdapter } from '../src/discord.js';
 import { Store } from '../src/store.js';
-import { ClaudeSdkSessions, messageUuid, type ClaudeSdkConfig, type ClaudeSdkPort } from '../src/claude-sdk.js';
+import { ClaudeSdkSessions, messageUuid, type ClaudeSdkConfig } from '../src/claude-sdk.js';
+import { fakeSdk, until, type FakeQuery } from './claude-sdk-fixture.js';
+import { UsageContinuations, type UsageContinuation } from '../src/usage-continuations.js';
 import { readHarnessConfig } from '../src/harness-config.js';
 import type { Config } from '../src/config.js';
 import type { ChatPort, CodexPort, Delivery } from '../src/types.js';
@@ -14,76 +17,19 @@ import type { ChatPort, CodexPort, Delivery } from '../src/types.js';
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 const sid = '0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b0c';
-const until = async (check: () => boolean) => {
-  for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(5);
-  expect(check()).toBe(true);
-};
 
-/** One fake `query()`: records input and control calls; the test emits SDK messages. */
-class FakeQuery {
-  received: SDKUserMessage[] = [];
-  calls: string[] = [];
-  commands: string[] = [];
-  private queue: SDKMessage[] = [];
-  private wake?: () => void;
-  private ended = false;
-  private failure?: Error;
-  constructor(readonly options: Options, prompt: AsyncIterable<SDKUserMessage>) {
-    void (async () => { for await (const m of prompt) this.received.push(m); })();
-  }
-  emit(message: Partial<SDKMessage> & { type: string }) { this.queue.push(message as SDKMessage); this.wake?.(); }
-  fail(error: Error) { this.failure = error; this.wake?.(); }
-  async *messages(): AsyncGenerator<SDKMessage, void> {
-    for (;;) {
-      while (this.queue.length) yield this.queue.shift()!;
-      if (this.failure) throw this.failure;
-      if (this.ended) return;
-      await new Promise<void>(r => { this.wake = r; });
-    }
-  }
-  asQuery(): Query {
-    const generator = this.messages();
-    return Object.assign(generator, {
-      interrupt: async () => { this.calls.push('interrupt'); return undefined; },
-      setModel: async (m?: string) => { this.calls.push('setModel:' + m); },
-      applyFlagSettings: async (s: { effortLevel?: string | null }) => { this.calls.push('effort:' + s.effortLevel); },
-      supportedModels: async () => [
-        { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default', description: 'Recommended', supportedEffortLevels: ['low', 'medium', 'high'] },
-        { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus', description: 'Most capable', supportedEffortLevels: ['low', 'medium', 'high'] },
-        { value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', displayName: 'Sonnet', description: 'Fast', supportedEffortLevels: ['low', 'high'] },
-      ],
-      getContextUsage: async () => ({ percentage: 12.5, maxTokens: 1_000_000 }),
-      supportedCommands: async () => { this.calls.push('supportedCommands'); return this.commands.map(name => ({ name, description: '', argumentHint: '' })); },
-      setPermissionMode: async (mode: string) => { this.calls.push('mode:' + mode); },
-      close: () => { this.calls.push('close'); this.ended = true; this.wake?.(); },
-    }) as unknown as Query;
-  }
-}
-
-function fakeSdk() {
-  const queries: FakeQuery[] = [];
-  const sessions: SDKSessionInfo[] = [];
-  const open = new Set<string>();
-  const port: ClaudeSdkPort = {
-    async query(prompt, options) { const q = new FakeQuery(options, prompt); queries.push(q); return q.asQuery(); },
-    async listSessions() { return sessions; },
-    async openElsewhere(id) { return open.has(id); },
-  };
-  return { port, queries, sessions, open };
-}
-
-async function host(settings: Partial<ClaudeSdkConfig> = {}, overrides: Partial<Config> = {}) {
+async function host(settings: Partial<ClaudeSdkConfig> = {}, overrides: Partial<Config> = {}, database?: string) {
   const dir = await mkdtemp(join(tmpdir(), 'diswarm-sdk-'));
   cleanup.push(() => rm(dir, { recursive: true, force: true }));
   const config: Config = { stateDir: dir, guildId: 'guild', channelId: 'parent', projectRoots: [dir], allowedUserIds: ['owner', 'other'],
     approverUserIds: ['owner', 'other'], autoDiscover: false, socketPath: '/unused', harnesses: { codex: { enabled: false } }, ...overrides };
   const deliveries: Array<{ key?: string; delivery: Delivery }> = [];
-  const chat: ChatPort = { createThread: async t => 'discord/' + t.id, checkThread: async () => {},
+  const chat: ChatPort = { createThread: async t => 'discord/' + t.id, checkThread: async () => {}, hasUserInputAfter: async () => false,
     send: async (_c, d) => { deliveries.push({ delivery: d }); return { id: String(deliveries.length), approvalReview: d.approvalReview }; },
     edit: async (_c, _id, d) => { deliveries.push({ delivery: d }); return { approvalReview: d.approvalReview }; } };
   const never = () => { throw Error('Codex was contacted.'); };
   const codex = Object.assign(new EventEmitter(), { epoch: 'codex', connected: false, request: async () => never(), respond: async () => never() }) as CodexPort;
-  const store = new Store(join(dir, 'state.sqlite'));
+  const store = new Store(database ?? join(dir, 'state.sqlite'));
   const bridge = new Bridge(config, codex, store, chat, () => {});
   const sdk = fakeSdk();
   const harness = new ClaudeSdkSessions(bridge, sdk.port, { ownerUserId: 'owner', ...settings }, () => {});
@@ -96,12 +42,240 @@ async function host(settings: Partial<ClaudeSdkConfig> = {}, overrides: Partial<
     return row ? JSON.parse(row.payload) as Delivery : undefined;
   };
   const submit = (channel: string, id: string, text: string, actor = 'owner') => bridge.serial(() => bridge.submit(channel, id, actor, 'Alice', text));
-  return { dir, bridge, store, sdk, harness, deliveries, payload, submit };
+  return { dir, bridge, store, sdk, harness, chat, deliveries, payload, submit };
 }
+
+const autoContinue = { autoContinueAtUsageLimit: true };
+function rateResult(query: FakeQuery, uuid: string, status = 429) {
+  query.emit({ type: 'result', subtype: 'success', is_error: true, api_error_status: status, user_message_uuid: uuid,
+    result: 'Provider error', usage: { input_tokens: 1, output_tokens: 0 } } as never);
+}
+function rejected(query: FakeQuery, resetsAt = Date.now() + 60_000) {
+  query.emit({ type: 'rate_limit_event', session_id: sid, rate_limit_info: { status: 'rejected', resetsAt } });
+}
+function savedWait(store: Store) {
+  return store.db.query<UsageContinuation, []>('SELECT * FROM usage_continuations').get();
+}
+async function limitedSession(settings: Partial<ClaudeSdkConfig> = autoContinue) {
+  const h = await host(settings);
+  const binding = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  await h.submit(binding.channelId, '501', 'Finish the task');
+  return { ...h, binding, query: h.sdk.queries[0]! };
+}
+
+test('a confirmed limit resumes the original card and goal after reset with a fresh prompt and normal approvals', async () => {
+  const h = await limitedSession();
+  const q = h.query;
+  q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'Ready.', user_message_uuid: messageUuid('501'),
+    usage: { input_tokens: 0, output_tokens: 1 } } as never);
+  await until(() => h.payload('harness-reply:501')?.content === 'Ready.');
+  q.commands = ['goal'];
+  await h.submit(h.binding.channelId, '502', '/goal finish the work');
+  const uuid = messageUuid('502');
+  q.emit({ type: 'assistant', parent_tool_use_id: null, user_message_uuid: uuid, error: 'rate_limit', message: { content: [] } } as never);
+  q.emit({ type: 'result', subtype: 'error_during_execution', is_error: true, user_message_uuid: uuid,
+    errors: ['rate-limited'], usage: { input_tokens: 3, output_tokens: 0 } } as never);
+  await until(() => h.store.goalCard(h.binding.threadId)?.goal?.status === 'usageLimited');
+  expect(savedWait(h.store)).toBeNull();
+  rejected(q, Date.now() + 150);
+  await until(() => !!savedWait(h.store));
+  const wait = savedWait(h.store)!;
+  expect(h.payload('harness-reply:502')?.buttons?.[0]?.id).toBe('dx:cancel-continue:' + wait.token);
+  await until(() => q.received.some(m => m.uuid === wait.token));
+  expect(q.received.at(-1)?.message.content).toBe('Continue the interrupted task from where you left off.');
+  expect(h.store.goalCard(h.binding.threadId)?.goal?.status).toBe('usageLimited');
+  q.emit({ type: 'system', subtype: 'init', model: 'opus', user_message_uuids: [wait.token] } as never);
+  await until(() => h.store.goalCard(h.binding.threadId)?.goal?.status === 'active');
+  const verdict = q.options.canUseTool!('Write', { file_path: 'note.md' },
+    { signal: new AbortController().signal, toolUseID: 'continued-write' } as never);
+  await until(() => h.store.pendingApprovals().length === 1);
+  await h.bridge.decide(h.store.pendingApprovals()[0]!.token, 'accept', h.binding.channelId, 'owner');
+  expect((await verdict)?.behavior).toBe('allow');
+  q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'Finished.', user_message_uuid: wait.token,
+    usage: { input_tokens: 2, output_tokens: 3 } } as never);
+  await until(() => h.payload('harness-reply:502')?.content === 'Finished.');
+  expect(h.store.goalCard(h.binding.threadId)?.goal?.status).toBe('complete');
+  expect(savedWait(h.store)).toBeNull();
+});
+
+test('the default, warnings, credits, distant or missing resets and unrelated errors never schedule work', async () => {
+  const off = await limitedSession({});
+  rejected(off.query);
+  rateResult(off.query, messageUuid('501'));
+  await until(() => off.payload('harness-reply:501')?.card?.footer?.endsWith('Failed') === true);
+  expect(savedWait(off.store)).toBeNull();
+  const h = await limitedSession();
+  const cases = [
+    { info: { status: 'allowed_warning', resetsAt: Date.now() + 60_000 } },
+    { info: { status: 'rejected', resetsAt: Date.now() + 60_000, errorCode: 'credits_required' } },
+    { info: { status: 'rejected', resetsAt: Date.now() + 25 * 3600_000 } },
+    { info: { status: 'rejected', resetsAt: Date.now() - 1000 } }, { info: { status: 'rejected' } },
+    { info: { status: 'rejected', resetsAt: Date.now() + 60_000 }, status: 500 },
+  ];
+  for (const [index, c] of cases.entries()) {
+    const id = String(501 + index);
+    if (index) await h.submit(h.binding.channelId, id, 'New task');
+    h.query.emit({ type: 'rate_limit_event', session_id: sid, rate_limit_info: c.info } as never);
+    rateResult(h.query, messageUuid(id), c.status);
+    await until(() => !!h.payload('harness-reply:' + id));
+    expect(savedWait(h.store)).toBeNull();
+  }
+  expect(h.query.received).toHaveLength(cases.length);
+});
+
+test('a goal created from Discord controls uses its interaction as the history boundary and clearing it cancels the wait', async () => {
+  const h = await host(autoContinue);
+  const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  await h.bridge.showGoal(b.channelId, 'owner', { id: '700', edit: async () => '701' });
+  await h.bridge.goalAction(b.channelId, 'owner', b.threadId, h.store.goalCard(b.threadId)!.version, 'create',
+    { objective: 'Finish the work', interactionId: '750' });
+  const q = h.sdk.queries[0]!;
+  const uuid = q.received[0]!.uuid!;
+  rejected(q);
+  rateResult(q, uuid);
+  await until(() => !!savedWait(h.store));
+  expect(savedWait(h.store)?.cursor).toBe('750');
+  expect(h.payload('turn:' + b.threadId + ':' + uuid)?.buttons?.[0]?.label).toBe('Cancel');
+  await h.bridge.goalAction(b.channelId, 'owner', b.threadId, h.store.goalCard(b.threadId)!.version, 'clear', { interactionId: '760' });
+  expect(savedWait(h.store)).toBeNull();
+  expect(h.store.goalCard(b.threadId)?.goal).toBeNull();
+});
+
+test('Cancel is owner- and wait-specific, and stop and newer inputs supersede a wait', async () => {
+  const h = await limitedSession();
+  const channel = h.binding.channelId;
+  rejected(h.query);
+  rateResult(h.query, messageUuid('501'));
+  await until(() => !!savedWait(h.store));
+  const first = savedWait(h.store)!.token;
+  expect(() => h.bridge.cancelContinuation(channel, 'other', first)).toThrow('owner');
+  const adapter = new DiscordAdapter({ ...h.bridge.config, approverUserIds: [] }, h.store);
+  let acknowledged = false;
+  try {
+    Object.assign(adapter, { bridge: h.bridge });
+    await (adapter as any).interact({ guildId: 'guild', channelId: channel, user: { id: 'owner' },
+      customId: h.payload('harness-reply:501')!.buttons![0]!.id, isChatInputCommand: () => false, isButton: () => true,
+      isModalSubmit: () => false, deferUpdate: async () => { acknowledged = true; } });
+  } finally { await adapter.close(); }
+  expect(acknowledged).toBe(true);
+  expect(h.payload('harness-reply:501')?.content).toContain('cancelled');
+  await h.submit(channel, '502', 'Second task');
+  rateResult(h.query, messageUuid('502'));
+  await until(() => !!savedWait(h.store));
+  expect(() => h.bridge.cancelContinuation(channel, 'owner', first)).toThrow('no longer pending');
+  expect(await h.bridge.control(channel, 'stop', undefined, 'owner', 'Alice', '600')).toBe('Accepted');
+  expect(savedWait(h.store)).toBeNull();
+  await h.submit(channel, '503', 'Third task');
+  rateResult(h.query, messageUuid('503'));
+  await until(() => !!savedWait(h.store));
+  await h.submit(channel, '504', 'Change direction');
+  expect(savedWait(h.store)).toBeNull();
+  expect(h.payload('harness-reply:503')?.content).toContain('newer message');
+  expect(h.query.received).toHaveLength(4);
+});
+
+test('a completed turn with a previous HTTP error never reopens when a rejected snapshot arrives', async () => {
+  const h = await limitedSession();
+  rejected(h.query);
+  h.query.emit({ type: 'result', subtype: 'success', is_error: false, api_error_status: 429, result: 'Done.',
+    user_message_uuid: messageUuid('501'), usage: { input_tokens: 1, output_tokens: 1 } } as never);
+  await until(() => h.payload('harness-reply:501')?.content === 'Done.');
+  expect(savedWait(h.store)).toBeNull();
+});
+
+test('three automatic continuations exhaust one task even across several reset windows', async () => {
+  const h = await limitedSession();
+  let uuid = messageUuid('501');
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    rejected(h.query, Date.now() + 90);
+    rateResult(h.query, uuid);
+    await until(() => savedWait(h.store)?.attempt === attempt);
+    uuid = savedWait(h.store)!.token;
+    await until(() => h.query.received.length === attempt + 1);
+  }
+  rejected(h.query);
+  rateResult(h.query, uuid);
+  await until(() => !savedWait(h.store));
+  expect(h.payload('harness-reply:501')?.content).toContain('three automatic continuations');
+  expect(h.query.received).toHaveLength(4);
+});
+
+test('a revised reset replaces its timer, and cancellation during a history check wins over dispatch', async () => {
+  const h = await limitedSession();
+  const history = Promise.withResolvers<boolean>();
+  let checking = false;
+  h.chat.hasUserInputAfter = () => { checking = true; return history.promise; };
+  rejected(h.query, Math.floor(Date.now() / 1000) + 60);
+  rateResult(h.query, messageUuid('501'));
+  await until(() => !!savedWait(h.store));
+  const original = savedWait(h.store)!;
+  expect(original.resetsAt).toBeGreaterThan(Date.now());
+  rejected(h.query, Date.now() + 90);
+  await until(() => checking);
+  const replacement = savedWait(h.store)!;
+  expect(replacement.attempt).toBe(1);
+  expect(replacement.token).not.toBe(original.token);
+  h.bridge.cancelContinuation(h.binding.channelId, 'owner', replacement.token);
+  history.resolve(false);
+  await history.promise;
+  await h.bridge.serial(async () => {});
+  expect(h.query.received).toHaveLength(1);
+  expect(savedWait(h.store)).toBeNull();
+  expect(h.payload('harness-reply:501')?.content).toContain('cancelled');
+});
+
+test('an overdue wait recovers in the same native session and checks Discord for offline messages before sending', async () => {
+  const h = await limitedSession();
+  rejected(h.query);
+  rateResult(h.query, messageUuid('501'));
+  await until(() => !!savedWait(h.store));
+  const token = savedWait(h.store)!.token;
+  await h.bridge.stop();
+  h.store.db.query('UPDATE usage_continuations SET resetsAt = ?').run(Date.now() - 1);
+  for (const history of ['clear', 'newer', 'unavailable', 'preparing', 'disabled']) {
+    const file = join(h.dir, history + '.sqlite');
+    h.store.db.query('VACUUM INTO ?').run(file);
+    const next = await host(history === 'disabled' ? {} : autoContinue, { projectRoots: [h.dir] }, file);
+    next.chat.hasUserInputAfter = async (channel, cursor, owner) => {
+      expect([channel, cursor, owner]).toEqual([h.binding.channelId, '501', 'owner']);
+      if (history === 'unavailable') throw Error('offline');
+      return history === 'newer';
+    };
+    if (history === 'preparing') next.store.reserveInput('502', h.binding.threadId, '{}');
+    if (history === 'clear') {
+      await until(() => next.sdk.queries[0]?.received.length === 1);
+      expect(next.sdk.queries[0]!.options.resume).toBe(sid);
+      expect(next.sdk.queries[0]!.received[0]!.uuid).toBe(token);
+    } else {
+      await until(() => !savedWait(next.store));
+      expect(next.sdk.queries).toHaveLength(0);
+      expect(next.payload('harness-reply:501')?.content).toContain(history === 'unavailable' ? 'could not verify' : history === 'disabled' ? 'turned off' : 'newer message');
+    }
+  }
+});
+
+test('a crash either side of SDK submission never replays a durably claimed continuation', async () => {
+  for (const sent of [false, true]) {
+    const h = await limitedSession();
+    rejected(h.query, Date.now() + (sent ? 100 : 60_000));
+    rateResult(h.query, messageUuid('501'));
+    await until(() => !!savedWait(h.store));
+    if (sent) await until(() => h.query.received.length === 2);
+    else expect(new UsageContinuations(h.store, () => {}).claim(savedWait(h.store)!)).toBe(true);
+    const file = join(h.dir, 'crash.sqlite');
+    h.store.db.query('VACUUM INTO ?').run(file);
+    await h.bridge.stop();
+    const recovered = await host(autoContinue, { projectRoots: [h.dir] }, file);
+    expect(savedWait(recovered.store)).toBeNull();
+    expect(recovered.sdk.queries).toHaveLength(0);
+    expect(recovered.payload('harness-reply:501')?.content).toContain('may already have acted');
+  }
+});
 
 test('the configuration enables the SDK harness for an allowed owner and counts it as a Codex replacement', () => {
   const owner = '100000000000000001';
   expect(readHarnessConfig({ codex: { enabled: false }, claudeSdk: { ownerUserId: owner } }, [owner], false)?.claudeSdk).toEqual({ ownerUserId: owner });
+  expect(readHarnessConfig({ claudeSdk: { ownerUserId: owner, ...autoContinue } }, [owner], false)?.claudeSdk?.autoContinueAtUsageLimit).toBe(true);
   expect(() => readHarnessConfig({ claudeSdk: { ownerUserId: owner } }, [], false)).toThrow('allowed');
   expect(() => readHarnessConfig({ claudeSdk: { ownerUserId: owner, executable: 'claude' } }, [owner], false)).toThrow();
   expect(() => readHarnessConfig({ claudeSdk: { ownerUserId: owner, permissionMode: 'bypassPermissions' } }, [owner], false)).toThrow('allowBypassPermissions');
@@ -110,7 +284,7 @@ test('the configuration enables the SDK harness for an allowed owner and counts 
   expect(() => readHarnessConfig({ claudeSdk: { ownerUserId: owner, allowBypassPermissions: false } }, [owner], false)).toThrow();
 });
 
-test('saved sessions are discoverable, and linking refuses sessions open elsewhere or linked through Channels', async () => {
+test('saved sessions are discoverable, and linking refuses sessions open elsewhere or linked through another harness', async () => {
   const h = await host();
   expect((await h.bridge.availableSessions('owner')).map(s => s.id)).toEqual(['claude-sdk/' + sid]);
   expect(await h.bridge.availableSessions('other')).toEqual([]);
@@ -123,7 +297,7 @@ test('saved sessions are discoverable, and linking refuses sessions open elsewhe
   expect(b).toMatchObject({ threadId: 'claude-sdk/' + sid, cwd: h.dir, label: 'Refactor the parser', harness: { id: 'claude-sdk', nativeId: sid, owner: 'owner' } });
   expect(h.bridge.runtimes.controls(b, 'owner')).toBe('Claude Code SDK thread supports messages, approvals, /diswarm steer, /diswarm stop, /diswarm goal, /diswarm model, /diswarm mode, /diswarm usage');
   expect(h.sdk.queries).toHaveLength(0);
-  h.store.saveBinding({ ...b, threadId: 'claude/' + sid, channelId: 'other', harness: { id: 'claude', nativeId: sid, name: 'Claude Code', owner: 'owner' } });
+  h.store.saveBinding({ ...b, threadId: 'claude-swarm/' + sid, channelId: 'other', harness: { id: 'claude-swarm', nativeId: sid, name: 'Claude Code swarm worker' } });
   expect(await h.bridge.availableSessions('owner')).toEqual([]);
 });
 

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex } from './digest.js';
 import type { Store } from './store.js';
 import type { BoardService } from './board-service.js';
 
@@ -183,9 +183,7 @@ export class BoardProfiles {
     const before = identify();
     if (!(await this.board.postAccess(row.owner, forum, 'write'))) throw unavailable();
     const body = runtimeJSON(raw),
-      digest = createHash('sha256')
-        .update(body ?? 'null')
-        .digest('hex');
+      digest = sha256Hex(body ?? 'null');
     return this.store.db
       .transaction(() => {
         if (identify().version !== before.version) throw unavailable();

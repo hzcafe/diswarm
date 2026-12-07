@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Bridge } from '../src/bridge.js';
 import { DiscordApprovalReviews } from '../src/discord-approval-review.js';
-import { claudeHarness } from '../src/harness.js';
+import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk';
+import { ClaudeSdkSessions } from '../src/claude-sdk.js';
+import { fakeSdk } from './claude-sdk-fixture.js';
 import { prepareUploads } from '../src/uploads.js';
 import { defaultArtifacts } from '../src/config.js';
 import { reviewOptions } from '../src/approval-options.js';
@@ -1124,20 +1126,23 @@ function reviewInteraction(views: DiscordApprovalReviews, bridge: Bridge, id: st
 }
 const reviewButtons = (p: any): string[] => p.components.flatMap((r: any) => r.toJSON().components.map((b: any) => b.custom_id));
 
-test('channel permissions keep both decisions with a rejected card, an oversized attachment or a paginated review', async () => {
-  const { bridge, store, chat } = fixture(new Store(':memory:'), { ...config, autoDiscover:true, projectRoots:[process.cwd()] });
-  bridge.harnesses.register(claudeHarness, 'alice');
-  const verdicts: string[] = [];
-  const session = await bridge.harnesses.connect('claude', 'test', process.cwd(), {
-    send: async () => {}, decide: async (id, behavior) => { verdicts.push(id + '/' + behavior); },
-  });
+test('Claude permissions keep both decisions with a rejected card, an oversized attachment or a paginated review', async () => {
+  const { bridge, store, chat } = fixture(new Store(':memory:'), { ...config, projectRoots:[process.cwd()] });
+  const sid = '0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b0c';
+  const sdk = fakeSdk();
+  sdk.sessions.push({ sessionId: sid, summary: 'Report', lastModified: 1, cwd: process.cwd() });
+  bridge.runtimes.register(new ClaudeSdkSessions(bridge, sdk.port, { ownerUserId: 'alice' }, () => {}));
+  const linked = await bridge.linkSession('claude-sdk/' + sid, 'alice');
+  await bridge.serial(() => bridge.submit(linked.channelId, '900', 'alice', 'Alice', 'Write the report'));
   await bridge.flush();
   const send = chat.send.bind(chat);
   chat.send = async (channel, delivery, nonce) => {
     if (delivery.approvalReview && delivery.card) throw Object.assign(Error('Invalid card'), { code:50035 });
     return send(channel, delivery, nonce);
   };
-  bridge.harnesses.permission(session, { requestId:'req', tool:'Write', description:'Write a report', preview:'[REDACTED]' + 'x'.repeat(4500) });
+  const verdict = (sdk.queries[0]!.options.canUseTool as CanUseTool)('Write', { content: '[REDACTED]' + 'x'.repeat(4500) },
+    { signal: new AbortController().signal, toolUseID: 'req', title: 'Write a report' } as never);
+  for (let i = 0; i < 200 && !store.pendingApprovals().length; i++) await Bun.sleep(5);
   await bridge.flush();
   await bridge.flush();
   const approval = store.pendingApprovals()[0]!;
@@ -1153,9 +1158,9 @@ test('channel permissions keep both decisions with a rejected card, an oversized
   const panel = await reviewInteraction(views, bridge, 'dx:review:' + approval.token, {channel});
   const buttons = reviewButtons(panel);
   expect(buttons.map(id => id.split(':').at(-1))).toEqual(['accept','decline','next-0']);
-  expect(verdicts).toEqual([]);
+  expect(store.approval(approval.token)?.state).toBe('pending');
   await reviewInteraction(views, bridge, buttons[0]!, {channel});
-  expect(verdicts).toEqual(['req/allow']);
+  expect(await verdict).toEqual({ behavior: 'allow', toolUseID: 'req' });
 });
 
 test('private review pages recover a lost attachment and send only the chosen policy option once', async () => {

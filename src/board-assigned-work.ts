@@ -2,7 +2,6 @@ import { activityCommands } from './board-activity-controls.js';
 import type { LabelCommand, TaskFilter } from './board-labels.js';
 import type { Task, TaskScope } from './board.js';
 import type { BoardService } from './board-service.js';
-import type { Store } from './store.js';
 import type { SearchQuery } from './board-search.js';
 
 class AssignmentUnavailable extends Error {
@@ -17,7 +16,7 @@ function sameAudience(a: Audience, b: Audience) {
 export const assignedCommands = [...activityCommands,'directory','search','notes','note-history','save-notes','react','reactions','labels','label','show','history','wait','watch-lease','file','post','reply-tip','claim','claim-ready','renew','release','complete','ask','fail'];
 
 export class BoardAssignedWork {
-  constructor(private store: Store, private board: BoardService) {}
+  constructor(private board: BoardService) {}
 
   private scope(actor: string, id: string) {
     let view:Task;

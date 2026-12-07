@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex } from './digest.js';
 import type { Database } from 'bun:sqlite';
 import type { FactoryItem } from './factory.js';
 
@@ -52,7 +52,6 @@ export function installFactoryFeedback(db: Database) {
     JOIN board_factory_deliveries d ON d.forum=c.forum AND d.repo=c.repo AND d.id=f.delivery AND d.mapping=f.mapping;`);
 }
 
-const hash = (body: string) => createHash('sha256').update(body).digest('hex');
 
 function preview(event: FactoryFeedback) {
   if (event.action === 'deleted' || event.state === 'dismissed') return '';
@@ -113,8 +112,8 @@ export function recordFeedback(db: Database, mapping: string, delivery: string, 
     event.author,
     event.sender,
     event.head,
-    hash(event.body),
-    event.previous === null ? null : hash(event.previous),
+    sha256Hex(event.body),
+    event.previous === null ? null : sha256Hex(event.previous),
     deleted ? '' : preview(event)
   );
   if (event.location && !deleted && event.action !== 'deleted') {

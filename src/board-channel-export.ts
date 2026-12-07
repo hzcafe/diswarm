@@ -1,3 +1,4 @@
+import { sha256Hex, sha256Json } from './digest.js';
 import type { BoardEventView, MessageView } from '@vercel/board';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
@@ -27,7 +28,6 @@ type Scope = {
   upload: (id: string) => { actor: string; created: number } | null;
   file: (message: string, id: string) => Promise<Response>;
 };
-const hash = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 const seconds = (iso: string) => Date.parse(iso) / 1000;
 type BlobData = { path: string; size: number };
 
@@ -144,7 +144,7 @@ async function snapshot(scope: Scope, archive: Archive | undefined, scratch: str
   function person(actor: string) {
     const existing = actors.get(actor);
     if (existing !== undefined) return existing;
-    const base = /^[a-z0-9][a-z0-9_.:@/-]{0,100}$/i.test(actor) ? 'diswarm.' + actor : 'diswarm.' + hash(actor);
+    const base = /^[a-z0-9][a-z0-9_.:@/-]{0,100}$/i.test(actor) ? 'diswarm.' + actor : 'diswarm.' + sha256Hex(actor);
     let handle = base;
     for (let i = 1; handles.has(handle.toLowerCase()); i++) handle = base + '-' + i;
     do {
@@ -264,14 +264,14 @@ async function snapshot(scope: Scope, archive: Archive | undefined, scratch: str
   const bytes = Buffer.from(JSON.stringify(manifest));
   if (bytes.length > 32 * 1024 ** 2 || bytes.length + total > historyCapacity)
     throw Error('Channel history exceeds msgboard limits.');
-  return { bytes, blobs, digest: hash(bytes), counts: bundleCounts(manifest), unavailableUploadDates };
+  return { bytes, blobs, digest: sha256Hex(bytes), counts: bundleCounts(manifest), unavailableUploadDates };
 }
 
 export async function exportChannel(scope: Scope, archive: Archive | undefined, actor: string, confirmation?: string) {
   const dir = await mkdtemp(join(tmpdir(), 'diswarm-export-'));
   try {
     const { bytes, blobs, digest, counts, unavailableUploadDates } = await snapshot(scope, archive, dir);
-    const expected = hash(JSON.stringify([scope.source, actor, digest]));
+    const expected = sha256Json([scope.source, actor, digest]);
     const report = { source: scope.source, counts, expected, digest, unavailableUploadDates };
     if (confirmation === undefined) return { report };
     if (confirmation !== expected) throw Error('This channel or actor changed. Preview the current export first.');

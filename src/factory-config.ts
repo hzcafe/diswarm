@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Json } from './digest.js';
 import { isAbsolute } from 'node:path';
 
 export interface FactoryRepo {
@@ -85,7 +85,5 @@ export function factoryConfig(
   return { port: input.port, repositories };
 }
 export function factoryRegistration(repo: FactoryRepo) {
-  return createHash('sha256')
-    .update(JSON.stringify([repo.repository, repo.repositoryId, repo.installationId, repo.webhookSecretFile]))
-    .digest('hex');
+  return sha256Json([repo.repository, repo.repositoryId, repo.installationId, repo.webhookSecretFile]);
 }

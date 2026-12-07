@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { sha256Json } from './digest.js';
+import { randomUUID } from 'node:crypto';
 import type { MatchView, MessageView } from '@vercel/board';
 import { boardPrincipal } from './board-authority.js';
 import { labelEdits } from './board-labels.js';
@@ -68,7 +69,6 @@ export type WatchEffect = {
 };
 export const watcherIdentity = (gen: string) => 'watcher:' + gen;
 export const watcherProfile = (w: ManagedWatcher) => boardPrincipal(watcherIdentity(w.gen)) + '+' + w.name;
-const digest = (text: string) => createHash('sha256').update(text).digest('hex');
 type Api = <T>(path: string, body?: unknown, profile?: string) => Promise<T>;
 export class WatchRequestError extends Error {
   constructor(
@@ -277,7 +277,7 @@ export class BoardWatchers {
   async remind(w: ManagedWatcher, actor: string, request: string, text: string, when: string, api: Api) {
     if (!text.trim() || text.length > 2000 || !/^\d+(?:\.\d+)?[smhd]$/.test(when))
       throw Error('Supply a message and a relative delay such as 30m.');
-    const signature = digest(JSON.stringify([when, text]));
+    const signature = sha256Json([when, text]);
     const db = this.store.db;
     db.query(
       'INSERT OR IGNORE INTO board_space_watch_reminders(gen,actor,request,digest,marker) VALUES(?,?,?,?,?)'
@@ -349,7 +349,7 @@ export class BoardWatchers {
       }
       const origin = parent?.origin ?? w.space + '/' + match.event.cursor;
       const chain: string[] = parent ? JSON.parse(parent.chain) : [];
-      const key = 'dx-effect-' + digest(JSON.stringify([w.gen, match.id]));
+      const key = 'dx-effect-' + sha256Json([w.gen, match.id]);
       db.transaction(() => {
         if (state === 'prepared') {
           const used = db

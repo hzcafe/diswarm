@@ -1,3 +1,4 @@
+import { sha256Hex, sha256Json } from './digest.js';
 import { LinearProjection } from './board-linear-events.js';
 import { LinearMirrors, type MirrorBinding } from './board-linear-mirror.js';
 import { readLinearSource, type LinearRequest, type LinearSource } from './board-linear.js';
@@ -15,7 +16,7 @@ import { ChannelArchives, archivedMessage } from './board-channel-archive.js';
 import { personalChannels, type LayoutEdit } from './board-channel-groups.js';
 import { ChannelAnalytics } from './board-channel-analytics.js';
 import { checkAnalyticsWindow } from './board-analytics-window.js';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { channelMessagePages, exportChannel, exportMessages, exportReactionTimes } from './board-channel-export.js';
@@ -72,7 +73,6 @@ type Scoped = {
   installation?: Installation;
   grant?: string;
 };
-const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 export class SpaceUnavailable extends Error {
   constructor() {
     super('This Board or channel is unavailable.');
@@ -123,7 +123,7 @@ function display(author: string) {
 }
 function digestRequest(request: string) {
   if (!request || request.length > 200) throw new Error('Supply a request ID of up to 200 characters.');
-  return hash(request);
+  return sha256Hex(request);
 }
 async function native<T>(mount: Authority, actor: string, path: string, body?: unknown, profile?: DisplayProfile): Promise<T> {
   const response = await mount.request(
@@ -860,21 +860,19 @@ export class BoardSpaces {
       if (post && post !== this.forum && !(await this.board.postAccess(scope.who.member, post, 'read'))) throw denied();
       const live = await exportMessages(scope.api, path);
       const receipt = this.imported.receipt(scope.space.id, path);
-      const revision = hash(
-        JSON.stringify([
-          scope.space.id,
-          scope.who.actor,
-          receipt?.digest,
-          receipt?.document,
-          live.map((m) => [m.id, m.version])
-        ])
-      );
+      const revision = sha256Json([
+        scope.space.id,
+        scope.who.actor,
+        receipt?.digest,
+        receipt?.document,
+        live.map((m) => [m.id, m.version])
+      ]);
       return { live, receipt, revision };
     };
     const state = await this.use(reader, name, 'read', async (scope) => {
       const current = await capture(scope);
       const { space, who } = scope;
-      const channelKey = Number.parseInt(hash(JSON.stringify([space.id, path])).slice(0, 13), 16) || 1;
+      const channelKey = Number.parseInt(sha256Json([space.id, path]).slice(0, 13), 16) || 1;
       this.store.db
         .query('INSERT OR IGNORE INTO board_transfer_channels(id,space,path) VALUES(?,?,?)')
         .run(channelKey, space.id, path);
@@ -981,9 +979,7 @@ export class BoardSpaces {
         );
         if (live.messages.length) blockers.push('Initial import requires an empty shared channel.');
       }
-      const expected = hash(
-        JSON.stringify(['msgboard-channel-v1', this.forum, space.id, path, who.actor, digest, keepDoc])
-      );
+      const expected = sha256Json(['msgboard-channel-v1', this.forum, space.id, path, who.actor, digest, keepDoc]);
       await this.check(reader, 'write');
       if (confirmation !== undefined) {
         if (confirmation !== expected) throw Error('Preview this bundle for this channel and actor first.');
@@ -1281,7 +1277,7 @@ export class BoardSpaces {
     return resolveReferences({
       refs,
       source: src.channel,
-      context: [scope.space.id, scope.who.actor, src.channel, src.id, hash(src.text)],
+      context: [scope.space.id, scope.who.actor, src.channel, src.id, sha256Hex(src.text)],
       after,
       selected,
       channels: async () => {
@@ -1363,7 +1359,7 @@ export class BoardSpaces {
       headers: {
         'content-type': 'application/octet-stream',
         'content-length': String(bytes.length),
-        'x-diswarm-sha256': createHash('sha256').update(bytes).digest('hex')
+        'x-diswarm-sha256': sha256Hex(bytes)
       }
     });
   }
@@ -1918,7 +1914,7 @@ export class BoardSpaces {
     apply: (phase: string, prepared: (recovery?: string[]) => void, recovery: string[]) => Promise<T>
   ): Promise<T> {
     const keys: [string, string, string] = [scope.space.id, scope.who.actor, digestRequest(request)],
-      digest = hash(JSON.stringify(args));
+      digest = sha256Json(args);
     if (args[0] === 'grant' || args[0] === 'revoke' || (args[0] === 'channel' && args[2] === 'true'))
       this.policyEpoch.set(scope.space.id, (this.policyEpoch.get(scope.space.id) ?? 0) + 1);
     await this.settle(scope, keys[2]);
@@ -2028,7 +2024,7 @@ export class BoardSpaces {
           previous: MessageView | undefined;
         if (phase === 'new') {
           // Pre-rule versions used a predictable client ID and left the phase at 'new'.
-          const legacyId = 'dx-' + hash(JSON.stringify([scope.space.id, scope.who.actor, request]));
+          const legacyId = 'dx-' + sha256Json([scope.space.id, scope.who.actor, request]);
           const found = await scope.authority.request(scope.who.actor, '/posts/' + legacyId);
           if (found.ok) {
             previous = (await found.json()).message as MessageView;
@@ -2164,7 +2160,7 @@ export class BoardSpaces {
       const grants = await nativeGrants(scope.api);
       this.recipient(target);
       return this.mutation(scope, request, ['grant', pattern, target, ...can], async (phase, prepare) => {
-        if (phase === 'new' && expected && expected !== hash(JSON.stringify(grants)))
+        if (phase === 'new' && expected && expected !== sha256Json(grants))
           throw new Error('Board grants changed. Open a fresh preview.');
         prepare();
         const existing = grants.find((g) => sameGrant(g, target, pattern, can));
@@ -2189,25 +2185,23 @@ export class BoardSpaces {
         'integration:' +
         spec.key +
         ':' +
-        hash(
-          JSON.stringify([
-            scope.space.id,
-            scope.who.actor,
-            request,
-            spec.key,
-            spec.channel,
-            spec.agent,
-            spec.platform,
-            spec.destination
-          ])
-        ).slice(0, 32);
+        sha256Json([
+          scope.space.id,
+          scope.who.actor,
+          request,
+          spec.key,
+          spec.channel,
+          spec.agent,
+          spec.platform,
+          spec.destination
+        ]).slice(0, 32);
       const rights = [...integrationRights];
       const receipt = await this.mutation(
         scope,
         request,
         ['grant', spec.channel, actor, ...rights],
         async (phase, prepare) => {
-          if (phase === 'new' && expected && expected !== hash(JSON.stringify(grants)))
+          if (phase === 'new' && expected && expected !== sha256Json(grants))
             throw new Error('Board grants changed. Open a fresh preview.');
           this.installations.reserve(scope.space.id, spec);
           const active = grants.find((g) => serviceGrant(g)?.key === spec.key);
@@ -2316,7 +2310,7 @@ export class BoardSpaces {
     return this.use(reader, name, 'read', async ({ api, space }) => {
       const all = await nativeGrants(api);
       return {
-        version: hash(JSON.stringify(all)),
+        version: sha256Json(all),
         grants: all.map((g) => ({
           id: g.id,
           protected: foundingGrant(g, space) || g.principals.some((p) => p.kind === 'everyone'),
@@ -2336,7 +2330,7 @@ export class BoardSpaces {
     return this.use(reader, name, 'write', async (scope) => {
       const grants = await nativeGrants(scope.api);
       return this.mutation(scope, request, ['revoke', id], async (phase, prepare) => {
-        if (phase === 'new' && expected && expected !== hash(JSON.stringify(grants)))
+        if (phase === 'new' && expected && expected !== sha256Json(grants))
           throw new Error('Board grants changed. Open a fresh preview.');
         const target = grants.find((g) => g.id === id);
         if (!target && phase === 'new') throw denied();

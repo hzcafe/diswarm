@@ -1,3 +1,4 @@
+import { sha256Hex } from './digest.js';
 import { implementationInstructions, regressionReceipt } from './issue-implementation.js';
 import { UnmeteredRun } from './run-budgets.js';
 import { SwarmRuns } from './swarm-runs.js';
@@ -929,7 +930,7 @@ export class Swarm {
         if (submission) {
           if (this.bridge.config.artifacts?.enabled === false) throw new Error('Review file sharing is disabled');
           const data = await this.board.readEvidence(j.task, submission.entry, submission.hash);
-          if (new Bun.CryptoHasher('sha256').update(data).digest('hex') !== submission.hash)
+          if (sha256Hex(data) !== submission.hash)
             throw new Error('Candidate changed');
           candidate = { hash: submission.hash, data };
         }

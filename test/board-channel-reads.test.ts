@@ -1,3 +1,4 @@
+import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { alice, bob, fixture, forum, config } from './board-navigation-fixture.js';
@@ -22,7 +23,7 @@ test('channel, thread and board acknowledgements advance only to the displayed h
       .run('pair', alice, 'writer', '--credential-file', key)
       .then((r) => b().grant(owner, board, path, 'agent:' + r.agent, 'writer', 'worker'));
     await b().grant(owner, board, path, 'discord:' + bob, 'reader', 'reader');
-    const cli = (...args: string[]) => f.run('space', ...args, '--credential-file', key);
+    const cli = credentialCommands(f.run, key, 'space');
     async function post(text: string, re?: string) {
       const c = await openBoardConnection(f.dir, board, path, key);
       try {

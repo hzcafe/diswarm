@@ -1,3 +1,4 @@
+import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { test, expect, spyOn } from 'bun:test';
 import { join } from 'node:path';
 import { MessageFlags } from 'discord.js';
@@ -30,7 +31,7 @@ test('owner and operator presence pages check current authority, distinguish qui
       twinKey = join(f.dir, 'other.key');
     const { agent } = await f.run('pair', alice, 'Reviewer', '--credential-file', key);
     const { agent: twin } = await f.run('pair', bob, 'Reviewer', '--credential-file', twinKey);
-    const worker = (...args: string[]) => f.run(...args, '--credential-file', key);
+    const worker = credentialCommands(f.run, key);
     const list = await mobile({ command: 'presence' });
     expect(list.flags).toBe(MessageFlags.Ephemeral);
     expect(list.controls[0].options.map((v: any) => v.value)).toEqual([agent]);
@@ -107,7 +108,7 @@ test('an older held wait cannot replace a newer poll; a private chat remains own
   try {
     const key = join(f.dir, 'agent.key');
     const { agent } = await f.run('pair', alice, 'Writer', '--credential-file', key);
-    const worker = (...args: string[]) => f.run(...args, '--credential-file', key);
+    const worker = credentialCommands(f.run, key);
     const task = f.root('Assigned', '81');
     f.board.act(task.owner, crypto.randomUUID(), { action: 'assign', id: task.id, assignee: 'agent:' + agent });
     const chat = await phone({ agent });

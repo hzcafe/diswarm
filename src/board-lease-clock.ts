@@ -1,3 +1,4 @@
+import { sha256Json } from './digest.js';
 import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import type { LocalTimerTask } from '@vercel/board/backend-local';
@@ -87,7 +88,7 @@ export const auxiliaryVerifier = (registry: Database, forum: string, ticket: str
       row.event_type !== 'lease.due' ||
       row.cause !== null ||
       row.payload !== JSON.stringify(fact.payload) ||
-      (fact.digest !== null && alarmDigest(row) !== fact.digest)
+      (fact.digest !== null && sha256Json(row) !== fact.digest)
     )
       throw new Error('Unexpected event in the native lease clock.');
     expected.delete(row.event_id);
@@ -102,6 +103,5 @@ export function confirmedAlarm(journal: Database, command: Expiry) {
     )
     .get(leaseSession, leaseTimer(command).events[0]!.id);
   if (!row) throw new Error('The native expiry has no lease clock receipt.');
-  return alarmDigest(row);
+  return sha256Json(row);
 }
-const alarmDigest = (row: unknown) => createHash('sha256').update(JSON.stringify(row)).digest('hex');

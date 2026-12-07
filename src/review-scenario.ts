@@ -1,3 +1,4 @@
+import { sha256Hex } from './digest.js';
 import type { Database } from 'bun:sqlite';
 import type { BoardService } from './board-service.js';
 import type { Task } from './board.js';
@@ -243,7 +244,7 @@ export class ReviewScenario {
       return {
         area: a.area,
         files: files.size,
-        manifestSha256: new Bun.CryptoHasher('sha256').update(a.files).digest('hex'),
+        manifestSha256: sha256Hex(a.files),
         focus: a.focus,
         finder: source(find, origin),
         verifier: source(verify, checker),

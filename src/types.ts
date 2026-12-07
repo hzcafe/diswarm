@@ -47,7 +47,8 @@ export interface TurnState {
   model?: { name: string; effort: string | null; source: 'selected' | 'rerouted' } | null;
 }
 export interface SessionResponse {
-  status: 'working' | 'waiting' | 'complete' | 'interrupted' | 'failed' | 'reply';
+  status: 'working' | 'waiting' | 'usageLimited' | 'complete' | 'interrupted' | 'failed';
+  cancelContinuation?: string;
   text: string;
   error?: string;
   model?: { name: string; effort?: string | null } | null;
@@ -173,6 +174,7 @@ export interface DeliveryReceipt {
 }
 export type ThreadDescriptor = Pick<Thread, 'id' | 'name' | 'cwd'>;
 export interface ChatPort {
+  hasUserInputAfter?(channel: string, cursor: string, owner: string): Promise<boolean>;
   boardMessageDelivered?(channel:string,message:string):void;
   createThread(thread: ThreadDescriptor, replacingChannelId?: string): Promise<string>;
   checkThread(channelId: string): Promise<void>;

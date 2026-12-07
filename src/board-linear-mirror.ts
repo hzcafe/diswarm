@@ -1,4 +1,5 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { sha256Hex } from './digest.js';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Store } from './store.js';
 import { boundedBody } from './board-dm-upload.js';
 import { linearEvent, type LinearEvent, readMirrorEvent } from './board-linear-events.js';
@@ -203,7 +204,7 @@ export class LinearMirrors {
     }
     if (this.stopped || !this.matches(source, active)) return new Response(null, { status: 409 });
     const body = JSON.stringify(event),
-      digest = createHash('sha256').update(body).digest('hex');
+      digest = sha256Hex(body);
     const prior = this.store.db
       .query<
         { digest: string; version: number },

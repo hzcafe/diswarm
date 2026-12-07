@@ -1,3 +1,4 @@
+import { sha256Hex } from './digest.js';
 import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import { lstat, mkdir, mkdtemp, open, realpath, rename, rm, writeFile } from 'node:fs/promises';
@@ -66,7 +67,7 @@ async function verifyInput(root: string, name: string, expected: Buffer, mismatc
 interface PrerequisitePatch { task: string; entry: number; hash: string; read: () => Buffer | Promise<Buffer> }
 export async function prepareWorkerCheckout(spec: WorkerSpec, candidate?: { hash: string; data: Buffer }, discussion?: Iterable<string>,
   prerequisites: readonly PrerequisitePatch[] = [], reviewInput?: string): Promise<string> {
-  if (candidate && createHash('sha256').update(candidate.data).digest('hex') !== candidate.hash)
+  if (candidate && sha256Hex(candidate.data) !== candidate.hash)
     throw new Error('Review candidate digest mismatch');
   const git = async (cwd: string, ...args: string[]) => (await exec('git',
     ['-c', 'core.hooksPath=/dev/null', '-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always', ...args], {
@@ -115,7 +116,7 @@ export async function prepareWorkerCheckout(spec: WorkerSpec, candidate?: { hash
       const patch = join(stage, '.git', 'discordex-prerequisite.patch');
       for (const input of prerequisites) {
         const data = await input.read();
-        if (createHash('sha256').update(data).digest('hex') !== input.hash) throw new Error('Prerequisite patch digest mismatch');
+        if (sha256Hex(data) !== input.hash) throw new Error('Prerequisite patch digest mismatch');
         await writeFile(patch, data, { mode: 0o600 });
         await git(stage, 'apply', '--3way', '--index', '--whitespace=nowarn', '--', patch);
         manifest.push(`${input.task} entry ${input.entry} sha256 ${input.hash}`);

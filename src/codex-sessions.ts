@@ -1,3 +1,4 @@
+import { publishApprovalCard } from './permission-relay.js';
 import type { Bridge } from './bridge.js';
 import type { Config } from './config.js';
 import { RpcError } from './codex.js';
@@ -327,9 +328,7 @@ export class CodexSessions implements SessionHarness {
     void this.host.flush();
   }
   private publishApproval(approval: Approval): void {
-    const delivery = approvalDelivery(approval, this.store.binding(approval.threadId));
-    this.store.enqueue(`approval:${approval.token}`, approval.channel, delivery);
-    this.store.revise(`approval:${approval.token}`, delivery);
+    publishApprovalCard(this.store, approval, this.store.binding(approval.threadId), approval.channel);
   }
   private refreshApprovals(binding: Binding): void {
     for (const a of this.store.pendingApprovals()) {

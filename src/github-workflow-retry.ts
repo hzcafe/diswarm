@@ -2,6 +2,8 @@ import type { PullRequestConfig } from './config.js';
 import {
   connectGitHubApp,
   githubAPI,
+  matchesRepository,
+  positiveId,
   PublicationDenied,
   type GitHubHTTP,
   type RepoIdentity
@@ -27,7 +29,6 @@ type Run = {
 };
 export const failedWorkflow = (conclusion: string | null) =>
   conclusion === 'failure' || conclusion === 'timed_out';
-const positive = (id: number) => Number.isSafeInteger(id) && id > 0;
 
 export async function workflowAttempt(
   target: PullRequestConfig,
@@ -48,8 +49,6 @@ export async function workflowAttempt(
     await app.checkGrant();
     return githubAPI<T>(io, app.token, root + path);
   };
-  const same = (repo: RepoIdentity | null) =>
-    repo?.id === target.repositoryId && repo.full_name.toLowerCase() === target.repository.toLowerCase();
   const pull = async () => {
     const p = await get<Pull>('/pulls/' + subject.number);
     if (
@@ -57,8 +56,8 @@ export async function workflowAttempt(
       p.number !== subject.number ||
       p.state !== 'open' ||
       p.user?.id !== target.botUserId ||
-      !same(p.base.repo) ||
-      !same(p.head.repo) ||
+      !matchesRepository(target, p.base.repo) ||
+      !matchesRepository(target, p.head.repo) ||
       p.head.sha !== subject.head
     )
       throw new PublicationDenied('The original PR closed or its commit or repository changed.');
@@ -69,8 +68,8 @@ export async function workflowAttempt(
   const associated = (r: Run) =>
     r.head_sha === subject.head &&
     r.head_branch === pr.head.ref &&
-    same(r.repository) &&
-    same(r.head_repository) &&
+    matchesRepository(target, r.repository) &&
+    matchesRepository(target, r.head_repository) &&
     (r.event === 'push' ||
       (r.event === 'pull_request' &&
         Array.isArray(r.pull_requests) &&
@@ -80,9 +79,9 @@ export async function workflowAttempt(
     if (
       r.id !== id ||
       !associated(r) ||
-      !positive(r.workflow_id) ||
-      !positive(r.run_number) ||
-      !positive(r.run_attempt) ||
+      !positiveId(r.workflow_id) ||
+      !positiveId(r.run_number) ||
+      !positiveId(r.run_attempt) ||
       (r.status === 'completed' && !r.conclusion) ||
       !r.path ||
       !r.status

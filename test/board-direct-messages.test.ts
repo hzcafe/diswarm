@@ -1,3 +1,4 @@
+import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { alice, bob, config, fixture, forum } from './board-navigation-fixture.js';
@@ -62,7 +63,7 @@ test('two members open one pair on Discord, see their readers and mark through t
 test('peer messaging uses enrolled workers, current owner consent and read-only observation without opening the owner chat', async () => {
   const f = fixture(undefined, opts),
     key = join(f.dir, 'peer.key');
-  const cli = (...args: string[]) => f.run('dm', ...args, '--credential-file', key);
+  const cli = credentialCommands(f.run, key, 'dm');
   try {
     const { agent } = await f.run('pair', alice, 'reviewer', '--credential-file', key),
       id = 'agent:' + agent;
@@ -147,7 +148,7 @@ test('Activity clears only the captured incoming DMs with the same audience, and
   try {
     const { agent } = await f.run('pair', alice, 'reader', '--credential-file', key);
     await dm.permission(alice, agent, { expected: 0, enabled: true, request: 'yes' });
-    const cli = (...args: string[]) => f.run('dm', ...args, '--credential-file', key);
+    const cli = credentialCommands(f.run, key, 'dm');
     const { id } = await cli('open', human(bob));
     const { version } = await cli('read', id);
     await cli('send', id, version, 'Incoming');
@@ -245,7 +246,7 @@ test('a file above the command socket limit transfers intact, an existing output
     const key = join(f.dir, 'large.key'),
       { agent } = await f.run('pair', alice, 'writer', '--credential-file', key);
     await f.board.directMessages!.permission(alice, agent, { expected: 0, enabled: true, request: 'enable' });
-    const cli = (...args: string[]) => f.run('dm', ...args, '--credential-file', key);
+    const cli = credentialCommands(f.run, key, 'dm');
     const { id } = await cli('open', human(bob)),
       view = await cli('read', id);
     const input = join(f.dir, 'large.bin'),

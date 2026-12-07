@@ -1,3 +1,4 @@
+import { boardCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { TaskBoard } from '../src/board.js';
@@ -334,7 +335,7 @@ test('managed owner controls use stable IDs, reconcile a lost reply and preserve
     store.close();
     closed = true;
   };
-  const run = (...args: string[]) => boardCli(state, args).then(JSON.parse);
+  const run = boardCommands(state);
   try {
     board.listen(state);
     const task = await run('create', 'Owner task', '--request-id', 'original');
@@ -510,7 +511,7 @@ test('native workers retain their epochs and receipts across restart, expiry, de
     board.listen(state);
     closed = false;
   };
-  const run = (...args: string[]) => boardCli(state, args).then(JSON.parse);
+  const run = boardCommands(state);
   const now = Date.now;
   try {
     board.listen(state);
@@ -758,7 +759,7 @@ test('managed workers recheck the assigned Discord audience on queue selection, 
     undefined,
     async (member, channel) => member === '888888888888888888' && allowed.has(channel)
   );
-  const run = (...args: string[]) => boardCli(state, args).then(JSON.parse);
+  const run = boardCommands(state);
   try {
     board.listen(state);
     const path = join(dir, 'agent.key'),
@@ -903,7 +904,7 @@ test('a waiting native runner wakes on final prerequisite completion and stops i
     state = join(dir, 'state');
   const store = new Store(join(state, 'discordex.sqlite')),
     board = new BoardService(store, '7', () => {});
-  const run = (...args: string[]) => boardCli(state, args).then(JSON.parse);
+  const run = boardCommands(state);
   const marker = join(dir, 'child.pid');
   let child: Promise<number> | undefined, childTask: string | undefined;
   try {
@@ -1059,7 +1060,7 @@ test('native creation returns the original task and claim after a lost response 
   let dir = state,
     store = new Store(join(dir, 'discordex.sqlite')),
     board = new BoardService(store, '7', () => {});
-  const run = (...args: string[]) => boardCli(dir, args).then(JSON.parse);
+  const run = boardCommands(() => dir);
   const reopen = async (next = dir) => {
     await board.close();
     store.close();
@@ -1165,7 +1166,7 @@ test('a native Discord creation adopts its first card after a lost send and pres
     state = join(dir, 'live'),
     member = '888888888888888888';
   const config = { guildId: '6', boardForumId: '7', allowedUserIds: [member], stateDir: state } as Config;
-  const run = (...args: string[]) => boardCli(state, args).then(JSON.parse);
+  const run = boardCommands(state);
   let allowed = true,
     store = new Store(join(state, 'discordex.sqlite'));
   const start = () => {
@@ -1387,7 +1388,7 @@ test('native reassignment of staged tasks keeps the original lease principal, ve
   let store = new Store(join(state, 'discordex.sqlite')),
     board = new BoardService(store, '7', () => {});
   let dir = state;
-  const run = (...args: string[]) => boardCli(dir, args).then(JSON.parse);
+  const run = boardCommands(() => dir);
   try {
     board.listen(state);
     const staged = await run('create', 'A staged pool task');
@@ -1466,7 +1467,7 @@ test('reselecting a plan agent in its own adopted post transfers only the Discor
       async (user, post) => user === member && allowed.has(post)
     );
   let board = open();
-  const run = (...args: string[]) => boardCli(dir, args).then(JSON.parse);
+  const run = boardCommands(() => dir);
   const credential = join(root, 'worker.key');
   const mine = (...args: string[]) => run(...args, '--credential-file', credential);
   try {
@@ -1573,7 +1574,7 @@ test('a native task publishes its worker evidence once, reads the real bytes, an
       async (user, post) => allowed && user === member && post === '90'
     );
   let board = open();
-  const run = (...args: string[]) => boardCli(dir, args).then(JSON.parse);
+  const run = boardCommands(() => dir);
   const reopen = async (next = dir) => {
     await board.close();
     store.close();

@@ -1,3 +1,4 @@
+import { boardCommands } from '../scripts/board-cli-fixture.js';
 import {expect,test} from 'bun:test';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -24,7 +25,7 @@ function fixture() {
   const task=board.act('discord:'+alice,'adopt',{action:'create',text:'Test reactions',needs:[],channel,recordAfter:'1100'});
   const source={channel,message:'1101'};
   const entry=board.post('discord:'+bob,'msg',source,task.id,{text:'Check evidence',source}).seq;
-  const run=(...args:string[])=>boardCli(dir,args).then(JSON.parse);
+  const run=boardCommands(dir);
   return {task,source,entry,dir,run,get board(){return board;},get store(){return store;},access(value:boolean){allowed=value;},
     async restart(){await board.close();store.close();store=new Store(path);store.db.query('DELETE FROM board_tasks').run();board=start();},
     async close(){await board.close();store.close();rmSync(dir,{force:true,recursive:true});}};

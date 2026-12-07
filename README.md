@@ -63,7 +63,7 @@ The Bun service runs on your host, connects outbound to Discord, and talks to th
 
 ### 1. Prepare your host and Discord bot
 
-For the Codex workflow, use **Codex 0.169.0** with its shared app-server daemon and a Discord server with a text channel for the bot. Source installs also require **Bun 1.3+** (tested with **1.4.4**). A Claude-only installation can disable the Codex daemon. [Claude Code setup](docs/harnesses.md#connect-claude-code)
+For the Codex workflow, use **Codex 0.169.0** with its shared app-server daemon and a Discord server with a text channel for the bot. Source installs also require **Bun 1.3+** (tested with **1.4.4**). A Claude-only installation can disable the Codex daemon. [Claude Code setup](docs/harnesses.md#run-claude-code-sessions-from-the-bridge)
 
 - Create an application and bot in the [Discord Developer Portal](https://discord.com/developers/applications). Set the bot’s display name to **Diswarm** if you want that name on its messages, and enable **Message Content Intent** on the bot settings page.
 - Invite it with the `bot` and `applications.commands` scopes and these channel permissions: **View Channel**, **Send Messages**, **Create Public Threads**, **Send Messages in Threads**, **Read Message History**, **Attach Files**, and **Add Reactions**. Administrator is not required.
@@ -242,7 +242,7 @@ The bridge and Codex daemon run on your host. Exported output, commands, and dif
 
 ### Which coding agents can I use?
 
-Install Diswarm on the machine that runs your coding agents. Use the Codex app-server for supervised workers and Claude Code Channels for interactive Claude conversations. [Runtime support](docs/harnesses.md)
+Install Diswarm on the machine that runs your coding agents. Use the Codex app-server for supervised workers and the Claude Code SDK for interactive Claude conversations. [Runtime support](docs/harnesses.md)
 
 ## Development
 

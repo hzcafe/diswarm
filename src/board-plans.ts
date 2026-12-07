@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex, sha256Json } from './digest.js';
 import { setImmediate as yieldToWorkers } from 'node:timers/promises';
 import { planLabels, type Labels } from './board-labels.js';
 import type { BoardService } from './board-service.js';
@@ -12,7 +12,6 @@ interface Plan { steps: Step[]; order: number[]; positions: Map<string, number> 
 type SavedStep = { position: number; spec: string; id: string };
 type Origin = { task: string; channel: string; recordAfter: string };
 type Draft = { actor: string; origin: string; document: string; expires: number };
-const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 const object = (raw: unknown): raw is Record<string, unknown> => !!raw && typeof raw === 'object' && !Array.isArray(raw);
 
 function parsePlan(document: unknown): Plan {
@@ -115,14 +114,14 @@ export class BoardPlans {
     if (previous && previous.document !== text && !replace) throw new Error('This preview is for a different plan');
     if (manifest) {
       const specs = plan.steps.map(step => JSON.stringify(step));
-      if (manifest.digest && manifest.digest !== hash(JSON.stringify(specs))) throw new Error('This completed plan has different contents');
+      if (manifest.digest && manifest.digest !== sha256Json(specs)) throw new Error('This completed plan has different contents');
       if (this.saved(actor,name).some(row => row.spec !== specs[row.position])) throw new Error('Previously committed plan tasks cannot change');
     }
     this.store.db.query('DELETE FROM board_plan_drafts WHERE forum=? AND expires<?').run(this.forum,Date.now());
     this.store.db.query(`INSERT INTO board_plan_drafts VALUES (?,?,?,?,?,?)
       ON CONFLICT(forum,name) DO UPDATE SET document=excluded.document,expires=excluded.expires`)
       .run(this.forum,name,actor,binding,text,Date.now()+24*60*60_000);
-    return { steps:plan.steps, version:hash(text).slice(0,24) };
+    return { steps:plan.steps, version:sha256Hex(text).slice(0,24) };
   }
   private draft(actor: string, name: string, channel: string) {
     const draft = this.store.db.query<Draft,[string,string,string]>('SELECT actor,origin,document,expires FROM board_plan_drafts WHERE forum=? AND actor=? AND name=?')
@@ -135,14 +134,14 @@ export class BoardPlans {
   }
   applyDraft(actor: string, name: string, channel: string, version: string) {
     const draft = this.draft(actor,name,channel);
-    if (hash(draft.document).slice(0,24) !== version) throw new Error('This plan preview is out of date');
+    if (sha256Hex(draft.document).slice(0,24) !== version) throw new Error('This plan preview is out of date');
     return this.apply(actor,name,JSON.parse(draft.document),JSON.parse(draft.origin),version);
   }
   async apply(actor: string, name: string, document: unknown, origin?: Origin, version?: string) {
     if (!name || name.length > 150) throw new Error('Supply a plan key of 1–150 characters');
     const plan = parsePlan(document);
     const specs = plan.steps.map(step => JSON.stringify(step));
-    const digest = hash(JSON.stringify(specs));
+    const digest = sha256Json(specs);
     const ids = new Map<number,string>();
     let lastRow = 0;
     let next = 0;
@@ -157,7 +156,7 @@ export class BoardPlans {
         done = this.board.transaction(() => {
           if (origin) {
             const draft = this.draft(actor,name,origin.channel);
-            if (hash(draft.document).slice(0,24) !== version) throw new Error('This plan preview is out of date');
+            if (sha256Hex(draft.document).slice(0,24) !== version) throw new Error('This plan preview is out of date');
           }
           const manifest = this.manifest(actor,name);
           if (manifest?.digest) {
@@ -188,7 +187,7 @@ export class BoardPlans {
           if (origin) {
             const count = ids.size;
             const message = `Applied plan ${name} · ${count} task${count === 1 ? '' : 's'} owned by ${actor}. Use /diswarm task plan-status with this key for the task IDs.`;
-            this.board.post(actor,'plan-summary-'+hash(name),{ plan:name },origin.task,{ text:message },[],{ owner:actor.slice('discord:'.length),recordAfter:origin.recordAfter });
+            this.board.post(actor,'plan-summary-'+sha256Hex(name),{ plan:name },origin.task,{ text:message },[],{ owner:actor.slice('discord:'.length),recordAfter:origin.recordAfter });
           }
           return true;
         });

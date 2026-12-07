@@ -1,3 +1,4 @@
+import { sha256Json } from './digest.js';
 import { Database } from 'bun:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -77,6 +78,12 @@ export class Store {
       );
       CREATE INDEX IF NOT EXISTS inputs_pending ON inputs(threadId) WHERE state != 'delivered';
       CREATE INDEX IF NOT EXISTS inputs_preparing ON inputs(threadId) WHERE state = 'preparing';
+      CREATE INDEX IF NOT EXISTS inputs_session_sequence ON inputs(threadId, length(id), id);
+      CREATE TABLE IF NOT EXISTS usage_continuations (
+        threadId TEXT PRIMARY KEY, inputId TEXT NOT NULL, owner TEXT NOT NULL, cwd TEXT NOT NULL,
+        channelId TEXT NOT NULL, cursor TEXT NOT NULL, token TEXT NOT NULL UNIQUE, resetsAt INTEGER NOT NULL,
+        attempt INTEGER NOT NULL, phase TEXT NOT NULL CHECK (phase IN ('waiting','dispatched'))
+      );
       CREATE TABLE IF NOT EXISTS response_receipts (
         responseKey TEXT NOT NULL, status TEXT NOT NULL, digest TEXT NOT NULL,
         PRIMARY KEY(responseKey, status, digest)
@@ -506,27 +513,23 @@ export class Store {
     })();
   }
   /**
-   * `repeatProgress` lets a harness that owns its progress (not a replaying adapter) show the
-   * same working or waiting text again, such as returning to "Working…" after an approval.
+   * A card keyed by `messageId` answers one Discord input and confirms its delivery. Its updates
+   * are deduplicated by content unless `repeatProgress` is set, which lets the same working or
+   * waiting text show again, such as returning to "Working…" after an approval.
    */
   publishResponse(binding: Binding, source: { turnId: string } | { messageId: string }, response: SessionResponse, repeatProgress = false): void {
     const key = 'turnId' in source ? `turn:${binding.threadId}:${source.turnId}` : 'harness-reply:' + source.messageId;
-    const active = response.status === 'working' || response.status === 'waiting';
+    const active = response.status === 'working' || response.status === 'waiting' || response.status === 'usageLimited';
     this.db.transaction(() => {
       if ('messageId' in source) this.requireOfferedInput(source.messageId, binding.threadId);
       if (active && this.db.query("SELECT 1 FROM response_receipts WHERE responseKey = ? AND status IN ('complete','interrupted','failed')").get(key)) return;
       if ('messageId' in source) {
-        // Earlier releases stored the first unphased reply's digest under its outbox key.
-        // Compare text only: the same reply may now carry the model reported since the upgrade.
-        const legacy = response.status === 'reply' && !response.error && this.getMeta(key);
-        if (legacy && legacy === new Bun.CryptoHasher('sha256').update(response.text).digest('hex')) return;
-        const digest = new Bun.CryptoHasher('sha256')
-          .update(JSON.stringify([response.text, response.model?.name, response.model?.effort, response.error])).digest('hex');
+        const digest = sha256Json([response.text, response.model?.name, response.model?.effort, response.error]);
         if (!(repeatProgress && active) && !this.recordResponse(key, response.status, digest)) return;
         const id = source.messageId;
-        this.inputState(id, 'delivered', null, active);
+        this.inputState(id, 'delivered', null, response.status === 'working' || response.status === 'waiting');
         this.revise('uncertain:' + id, { content: 'The session replied to Discord message ' + id + '.' });
-      } else if (!active && response.status !== 'reply') {
+      } else if (!active) {
         this.recordResponse(key, response.status, '');
       }
       this.publishLatest(key, binding.channelId, responseDelivery(binding, response));

@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { sha256Hex, sha256Json } from './digest.js';
+import { randomUUID } from 'node:crypto';
 import { safeName } from './artifacts.js';
 import { defaultArtifacts, type ArtifactConfig } from './config.js';
 import type { InputAttachment } from './inbound-media.js';
@@ -41,7 +42,6 @@ class DMUnavailable extends Error {
 const unavailable = () => new DMUnavailable();
 export type DMPosition = { id: string; version: string; head: number };
 const human = (id: string) => 'discord:' + id;
-const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 export class BoardDirectMessages {
   private readonly forum: string;
@@ -186,7 +186,7 @@ export class BoardDirectMessages {
     if (!current()) throw unavailable();
     // Operators are a disclosed role. At read time every observer also needs current forum access.
     const readers = [...new Set([...writers, ...owners.map(human), ...observers, ...enrolled.map(r => 'agent:' + r.agent)])].sort();
-    return work(actor, fingerprint([pair.id, participants, readers, ...(revision ? [revision,enrolled] : [])]), writers, readers, current);
+    return work(actor, sha256Json([pair.id, participants, readers, ...(revision ? [revision,enrolled] : [])]), writers, readers, current);
   }
   async open(reader: DMReader, peer: string) {
     const actor = this.who(reader),
@@ -312,7 +312,7 @@ export class BoardDirectMessages {
     if (data.length > this.fileLimit) throw Error('File exceeds the configured size limit.');
     return this.publish(reader, id, version, request, body, replyTo, {
       name: safeName(name),
-      hash: createHash('sha256').update(data).digest('hex'),
+      hash: sha256Hex(data),
       data
     });
   }
@@ -326,7 +326,7 @@ export class BoardDirectMessages {
         >('SELECT f.name,f.size,f.hash,b.data FROM board_dm_files f JOIN board_dm_blobs b USING(forum,hash) WHERE f.forum=? AND f.pair=? AND f.position=?')
         .get(this.forum, id, position);
       if (!file) throw unavailable();
-      if (file.data.length !== file.size || createHash('sha256').update(file.data).digest('hex') !== file.hash)
+      if (file.data.length !== file.size || sha256Hex(file.data) !== file.hash)
         throw Error('The stored attachment failed its integrity check.');
       return { name: file.name, bytes: Buffer.from(file.data), hash: file.hash };
     });

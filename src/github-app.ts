@@ -7,6 +7,10 @@ import type { PullRequestConfig } from './config.js';
 export type GitHubAppTarget = Omit<PullRequestConfig, 'baseBranch'>;
 export type GitHubHTTP = { request: (url: string, init: RequestInit) => Promise<Response> };
 export type RepoIdentity = { id: number; full_name: string };
+export function matchesRepository(target: Pick<GitHubAppTarget, 'repository' | 'repositoryId'>, repo: RepoIdentity | null) {
+  return repo?.id === target.repositoryId && repo.full_name.toLowerCase() === target.repository.toLowerCase();
+}
+export const positiveId = (id: number) => Number.isSafeInteger(id) && id > 0;
 export class PublicationDenied extends Error {}
 export class PublicationThrottled extends Error {
   constructor(readonly retryAt: number) {

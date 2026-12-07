@@ -1,3 +1,4 @@
+import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -120,7 +121,7 @@ test('a Discord operator imports a reviewed channel quietly and a newly authoriz
     expect((await phone(bob)({ select: root.control('Download a file'), values: ['1'] })).files).toEqual([]);
     const key = join(f.dir, 'worker.key');
     const { agent } = await f.run('pair', alice, 'reader', '--credential-file', key);
-    const cli = (...args: string[]) => f.run('space', ...args, '--credential-file', key);
+    const cli = credentialCommands(f.run, key, 'space');
     await spaces().grant(admin, b.name, 'history', 'agent:' + agent, 'reader', 'g');
     expect((await cli('search-history', b.name, 'history', 'latest')).items[0].id).toBe('h1');
     expect((await cli('message', b.name, 'history', 'h3')).thread).toBe('h1');
@@ -220,7 +221,7 @@ test('an operator exports mixed history through Discord and the CLI with a fresh
     const review = await spaces().transferHistory(owner, name, path, prepared.digest);
     await spaces().transferHistory(owner, name, path, prepared.digest, review.expected);
     const { agent } = await f.run('pair', alice, 'operator', '--credential-file', key);
-    const cli = (...args: string[]) => f.run('space', ...args, '--credential-file', key);
+    const cli = credentialCommands(f.run, key, 'space');
     await expect(cli('preview-export', name, path)).rejects.toThrow('unavailable');
     await spaces().grant(owner, name, '*', 'agent:' + agent, 'manager', 'grant');
     connection = await openBoardConnection(f.dir, name, path, key);

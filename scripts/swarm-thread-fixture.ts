@@ -1,10 +1,11 @@
+import { boardCommands, credentialCommands } from './board-cli-fixture.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { REST } from 'discord.js';
 import type { Config } from '../src/config.js';
-import { boardCli, type BoardService } from '../src/board-service.js';
+import type { BoardService } from '../src/board-service.js';
 import { profilePhone } from './swarm-profile-fixture.js';
 import { verifyPrivateForumBodies } from './swarm-chat-fixture.js';
 
@@ -29,13 +30,7 @@ export async function verifyForumThread(
   const { task, channel, board: name, path, agent, evidence, protocol } = proof;
   const spaces = board.spaces!,
     actor = 'agent:' + agent;
-  const cli = (...args: string[]) =>
-    boardCli(config.stateDir, [
-      'space',
-      ...args,
-      '--credential-file',
-      join(config.stateDir, 'replacement-agent.key')
-    ]).then(JSON.parse);
+  const cli = credentialCommands(boardCommands(config.stateDir), join(config.stateDir, 'replacement-agent.key'), 'space');
   const grant = await spaces.grant({ member: owner }, name, path, actor, 'writer', 'thread-worker');
   const guestGrant = await spaces.grant(
     { member: owner },

@@ -1,3 +1,4 @@
+import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { invitationPhone, chooseStartingChannel } from '../scripts/swarm-starting-channels-fixture.js';
@@ -111,7 +112,7 @@ test('a channel manager can enroll their worker on the managed path and remove i
     const current = await phone({ command: 'invitations', strings: { id } });
     expect((await phone({ button: current.control('Activate invitation') })).content).toContain('Active');
     const { agent } = await f.run('enrollment', 'join', 'worker', '--invite-file', src, '--credential-file', key);
-    const worker = (...args: string[]) => f.run('space', ...args, '--credential-file', key);
+    const worker = credentialCommands(f.run, key, 'space');
     expect((await worker('channels', 'studio')).items).toEqual(['owned']);
     await worker('post', 'studio', 'owned', 'allowed');
     const target = 'agent:' + agent;

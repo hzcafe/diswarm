@@ -1,3 +1,4 @@
+import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { MessageFlags } from 'discord.js';
@@ -114,7 +115,7 @@ test('assigned search and evidence are bound to the current adoption, including 
     const task = f.root('Entry point', '83');
     const file = join(f.dir, 'agent.key');
     const { agent } = await f.run('pair', alice, 'reviewer', '--credential-file', file);
-    const worker = (...args: string[]) => f.run(...args, '--credential-file', file);
+    const worker = credentialCommands(f.run, file);
     const assign = (assignee: string | null) =>
       f.board.act(task.owner, crypto.randomUUID(), { action: 'assign', id: task.id, assignee });
     assign('agent:' + agent);

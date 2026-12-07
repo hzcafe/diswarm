@@ -1,3 +1,4 @@
+import { credentialCommands, releaseBoardCommands } from './board-cli-fixture.js';
 import { startLinearFixture } from './swarm-linear-fixture.js';
 import { PilotForum } from './swarm-forum.js';
 import { downloadBoardAttachment } from '../src/inbound-media.js';
@@ -111,22 +112,8 @@ async function withService(
   );
   try {
     board.listen(dir);
-    const host = async (...args:string[]) => {
-      const cmd = Bun.spawn([executable, 'board', ...args], {
-        cwd: scratch,
-        env: { PATH: '/usr/bin:/bin', DISWARM_CONFIG: config },
-        stdout: 'pipe',
-        stderr: 'pipe'
-      });
-      const [out, err, code] = await Promise.all([
-        new Response(cmd.stdout).text(),
-        new Response(cmd.stderr).text(),
-        cmd.exited
-      ]);
-      if (code) throw new Error(err.trim());
-      return JSON.parse(out);
-    };
-    await work(board, (...args)=>host('space',...args,'--credential-file',key), host);
+    const host = releaseBoardCommands(executable, scratch, config);
+    await work(board, credentialCommands(host, key, 'space'), host);
   } finally {
     await board.close();
     store.close();
@@ -564,7 +551,7 @@ try {
     const guild=extra==='--guild-guest'?await pilotClient():undefined;
     try{
       await withService(copy,true,async(board,_,host)=>{
-        const worker=(...args:string[])=>host('space',...args,'--credential-file',guestKey);
+        const worker = credentialCommands(host, guestKey, 'space');
         assert.deepEqual((await worker('channels',g.board)).items,[g.retained]);
         await assert.rejects(worker('history',g.board,g.hidden),/unavailable/i);
         await assert.rejects(worker('file',g.board,g.path,g.message,g.file,'--output',join(scratch,'denied-guest.patch')),/unavailable/i);
@@ -578,7 +565,7 @@ try {
       },guild);
       await withService(copy,true,async(board,_,host)=>{
         const dest=join(scratch,'guest-restored.patch');
-        const worker=(...args:string[])=>host('space',...args,'--credential-file',guestKey);
+        const worker = credentialCommands(host, guestKey, 'space');
         await worker('file',g.board,g.path,g.message,g.file,'--output',dest);
         assert((await readFile(dest)).equals(await readFile(join(pilot,'candidate.patch.txt'))));
         await assert.rejects(worker('post',g.board,g.path,'a restored read invitation'),/unavailable/i);

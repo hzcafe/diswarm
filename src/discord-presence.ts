@@ -1,7 +1,7 @@
+import { discordButton as button } from './components.js';
 import {
   ActionRowBuilder,
   ButtonBuilder,
-  ButtonStyle,
   MessageFlags,
   StringSelectMenuBuilder,
   escapeMarkdown,
@@ -18,8 +18,6 @@ export function presenceListId(owner: string) {
 }
 
 const time = (ms: number) => '<t:' + Math.floor(ms / 1000) + ':R>';
-const button = (id: string, label: string) =>
-  new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(ButtonStyle.Secondary);
 
 export async function interactPresence(
   input: ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction,

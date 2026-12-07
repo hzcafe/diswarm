@@ -40,7 +40,7 @@ test('a model-only launch preserves the configured reasoning effort and permissi
     connected: true,
     epoch: 'one',
     respond: async () => {},
-    async request<T>(method: string, params: JsonObject = {}) {
+    async request<T>(_method: string, params: JsonObject = {}) {
       requests.push(params);
       expect(params.permissions).toBe(workerProfile(spec));
       expect(params.config).toBeUndefined();

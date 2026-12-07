@@ -1,6 +1,5 @@
 import { basename, relative, isAbsolute } from 'node:path';
 import type { Config } from './config.js';
-import { HarnessSessions } from './harness.js';
 import { CodexSessions } from './codex-sessions.js';
 import { ClaudeSdkSessions, claudeSdkPort } from './claude-sdk.js';
 import { capability, sessionKey, SessionHarnesses } from './session-harness.js';
@@ -22,7 +21,6 @@ export class Bridge {
   private deliveryTimer?: ReturnType<typeof setInterval>;
   private stopped = false;
   readonly runtimes: SessionHarnesses;
-  readonly harnesses: HarnessSessions;
   private native: CodexSessions;
   private artifacts: Artifacts;
 
@@ -31,7 +29,6 @@ export class Bridge {
     this.runtimes = new SessionHarnesses(config.allowedUserIds, thread => this.eligible(thread), log);
     this.native = new CodexSessions(config, codex, store, this, log);
     if (config.harnesses?.codex?.enabled !== false) this.runtimes.register(this.native);
-    this.harnesses = new HarnessSessions(config, store, this);
     const sdk = config.harnesses?.claudeSdk;
     if (sdk) this.runtimes.register(new ClaudeSdkSessions(this, claudeSdkPort(sdk), sdk, log));
     this.artifacts = new Artifacts(store, config.artifacts);
@@ -209,6 +206,14 @@ export class Bridge {
     const request = { actor: userId, name, interactionId, responseId, text };
     return action === 'steer' ? capability(provider, 'steer').steer(binding, request)
       : capability(provider, 'stopTurn').stopTurn(binding, request);
+  }
+  hasUserInputAfter(channel: string, cursor: string, owner: string): Promise<boolean> {
+    if (!this.chat.hasUserInputAfter) throw Error('Discord history is unavailable.');
+    return this.chat.hasUserInputAfter(channel, cursor, owner);
+  }
+  cancelContinuation(channelId: string, userId: string, token: string): void {
+    const binding = this.requireBinding(channelId);
+    capability(this.runtimes.require(binding, userId), 'cancelContinuation').cancelContinuation(binding, token);
   }
   private requireBinding(channelId: string): Binding {
     const binding = this.store.byChannel(channelId);

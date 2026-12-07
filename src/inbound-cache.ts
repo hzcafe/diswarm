@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { sha256Hex } from './digest.js';
+import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, opendir, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -18,7 +19,6 @@ const types = new Map(Object.entries({
 }));
 const originalName = /^[a-f0-9]{64}\.(?:png|jpg|gif|webp|avif|mp4|mov|webm)$/;
 const temporaryName = /^[a-f0-9]{64}\.[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.tmp$/;
-const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
 /** Immutable files usable by Codex tools; retention outlives queue consumption. */
@@ -132,7 +132,7 @@ export class InboundMediaCache {
       if (!stat.isFile() || stat.size !== row.bytes || stat.nlink !== 1 ||
         stat.uid !== process.getuid!() || (stat.mode & 0o777) !== 0o400) return;
       const bytes = await file.readFile();
-      if (bytes.length === row.bytes && digest(bytes) === row.hash) return bytes;
+      if (bytes.length === row.bytes && sha256Hex(bytes) === row.hash) return bytes;
     } finally { await file.close(); }
   }
 
@@ -165,7 +165,7 @@ export class InboundMediaCache {
       if (types.get(format.extension) !== format.mimeType || bytes.length > this.limits.maxFileBytes) {
         throw new Error('Unsupported original-media format or size');
       }
-      const hash = digest(bytes);
+      const hash = sha256Hex(bytes);
       const attached = this.store.db.query<{ hash: string }, [string, string]>(
         'SELECT hash FROM inbound_media_refs WHERE inputId = ? AND sourceKey = ?').get(inputId, sourceKey);
       if (attached && attached.hash !== hash) throw new Error('Original media changed during retry');

@@ -1,3 +1,4 @@
+import { sha256Hex, sha256Json } from './digest.js';
 import { registryPath } from './install.js';
 import { Database } from 'bun:sqlite';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
@@ -12,12 +13,11 @@ import { writerHandoff } from './board-writer-park.js';
 import { discussionPlan, stageDiscussion, type Discussion } from './board-task-discussion.js';
 import { foldBoardTask, type Task } from './board.js';
 
-const hash = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
 type Identity = { actor: string; profile?: string };
 export type Mapping = { source: string; upstream: string; sourceEpoch: number; upstreamEpoch: number };
 type Authority = Awaited<ReturnType<typeof openBoardAuthority>>;
 type Target = { task: MessageView; claim?: { epoch: number; token: string } };
-const clientKey = (forum: string, id: string) => 'discordex-task-' + hash(JSON.stringify([forum, id]));
+const clientKey = (forum: string, id: string) => 'discordex-task-' + sha256Json([forum, id]);
 
 async function api<T>(authority: Authority, who: Identity, path: string, body?: unknown): Promise<T> {
   const headers = new Headers({ 'content-type': 'application/json' });
@@ -43,7 +43,7 @@ async function api<T>(authority: Authority, who: Identity, path: string, body?: 
 }
 export function deterministicTask(forum: string, digest: string, id: string) {
   // The foreign key includes the fork's original source identity. Retries recreate the same UUID.
-  const s = hash(JSON.stringify([forum, digest, id]));
+  const s = sha256Json([forum, digest, id]);
   return [s.slice(0, 8), s.slice(8, 12), '8' + s.slice(13, 16), 'a' + s.slice(17, 20), s.slice(20, 32)].join('-');
 }
 
@@ -53,12 +53,12 @@ export function identity(actor: string, owner: string, agents: Map<string, strin
     (agents.get(actor) === owner ||
       (actor.startsWith('local:') && owner.startsWith('local:') && actor.split('+')[0] === owner.split('+')[0]))
   )
-    return { actor: owner, profile: 'p-' + hash(actor).slice(0, 30) };
+    return { actor: owner, profile: 'p-' + sha256Hex(actor).slice(0, 30) };
   return { actor };
 }
 // Board reserves assignments for a profile of the owner, including an explicit assignment to oneself.
 export function assignmentIdentity(actor:string,owner:string,agents:Map<string,string>):Identity {
-  return actor===owner ? {actor:owner,profile:'p-'+hash(actor).slice(0,30)} : identity(actor,owner,agents);
+  return actor===owner ? {actor:owner,profile:'p-'+sha256Hex(actor).slice(0,30)} : identity(actor,owner,agents);
 }
 export const nativeActor = (who: Identity) => boardPrincipal(who.actor) + (who.profile ? '+' + who.profile : '');
 const channelFor = (forum: string) => 'tasks/' + forum;
@@ -176,8 +176,8 @@ export function sourceState(db: Database, forum: string) {
     const { payload, failure, ...receipt } = row;
     const checkpoint = {
       ...receipt,
-      payloadDigest: hash(payload),
-      failureDigest: failure === null ? null : hash(failure)
+      payloadDigest: sha256Hex(payload),
+      failureDigest: failure === null ? null : sha256Hex(failure)
     };
     deliveries.push(checkpoint);
     record(checkpoint);
@@ -501,7 +501,7 @@ export async function stageBoardTasks(backup: string, forum: string, output: str
       'task-board-v3-' +
         forum +
         '-' +
-        hash(JSON.stringify([source.sourceDigest, plan.fingerprint, signingKey ? 'publication-v1' : null]))
+        sha256Json([source.sourceDigest, plan.fingerprint, signingKey ? 'publication-v1' : null])
     );
     let reused = true;
     let checked: ReturnType<typeof stageReport> | undefined;

@@ -4,7 +4,6 @@ import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
-  escapeMarkdown,
   MessageFlags,
   type ChatInputCommandInteraction,
   type ButtonInteraction,
@@ -12,7 +11,7 @@ import {
 } from 'discord.js';
 import type { BoardService } from './board-service.js';
 import { searchQuery, type SearchQuery, type SearchHit } from './board-search.js';
-import { compact } from './render.js';
+import { displayText } from './components.js';
 
 export function boardSearchCommand(group: SlashCommandSubcommandGroupBuilder) {
   return group
@@ -48,24 +47,16 @@ export function boardSearchCommand(group: SlashCommandSubcommandGroupBuilder) {
         )
     );
 }
-function display(text: string, limit: number) {
-  return compact(
-    escapeMarkdown(
-      text.replace(/[\r\n\s]+/g, ' ').replace(/[<>@]/g, (ch) => ({ '<': '‹', '>': '›', '@': '＠' })[ch]!)
-    ),
-    limit
-  );
-}
 function excerpt(hit: SearchHit) {
   let start = 0,
     out = '';
   for (const [left, right] of hit.highlights) {
     out +=
-      display(hit.snippet.slice(start, left), 220) + '**' + display(hit.snippet.slice(left, right), 220) + '**';
+      displayText(hit.snippet.slice(start, left), 220) + '**' + displayText(hit.snippet.slice(left, right), 220) + '**';
     start = right;
   }
-  out += display(hit.snippet.slice(start), 220);
-  return out.length <= 145 ? out : display(hit.snippet, 135);
+  out += displayText(hit.snippet.slice(start), 220);
+  return out.length <= 145 ? out : displayText(hit.snippet, 135);
 }
 export async function interactSearch(
   input: ChatInputCommandInteraction | ButtonInteraction,
@@ -136,14 +127,14 @@ export async function interactSearch(
       lines = page.entries.map((item) =>
         item.kind === 'post'
           ? '[' +
-            display(item.name, 85) +
+            displayText(item.name, 85) +
             '](https://discord.com/channels/' +
             input.guildId +
             '/' +
             item.id +
             ') · post ' +
             item.id
-          : display(item.name, 85) + ' · ' + display(item.id, 80)
+          : displayText(item.name, 85) + ' · ' + displayText(item.id, 80)
       );
     } else {
       const page = await board.browser.searchMember(member, channel, query, cursor);
@@ -161,15 +152,15 @@ export async function interactSearch(
         const source = link ? '[' + entry + '](' + link + ')' : entry;
         const body = excerpt(hit);
         const file = hit.files.length
-          ? ' · ' + display(hit.files[0]!, 35) + (hit.files.length > 1 ? ' +' + (hit.files.length - 1) : '')
+          ? ' · ' + displayText(hit.files[0]!, 35) + (hit.files.length > 1 ? ' +' + (hit.files.length - 1) : '')
           : '';
-        return source + ' · ' + display(hit.actor, 52) + file + '\n' + (body || 'Attachment');
+        return source + ' · ' + displayText(hit.actor, 52) + file + '\n' + (body || 'Attachment');
       });
     }
     const title = directory ? 'Board directory' : 'Board search';
     await input.editReply({
       content: [
-        '**' + title + '** · ' + display(query.text, 80) + count,
+        '**' + title + '** · ' + displayText(query.text, 80) + count,
         ...(lines.length ? lines : [directory ? 'No matching posts or participants.' : 'No matching messages.'])
       ].join('\n\n'),
       flags: MessageFlags.SuppressEmbeds,

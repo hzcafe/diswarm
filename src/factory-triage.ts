@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Json } from './digest.js';
 import type { Database } from 'bun:sqlite';
 import type { FactoryItem } from './factory.js';
 
@@ -17,7 +17,7 @@ export function issuePost(db: Database, task: { id: string; channel: string | nu
 export type IssueReport = { body: string; previous?: { title: string; body: string } };
 export type IssueTriage = { mapping: string; number: number; report: string; updated: number; work?: string };
 export function triageDigest(...fields: unknown[]) {
-  return createHash('sha256').update(JSON.stringify(fields)).digest('hex');
+  return sha256Json(fields);
 }
 
 export class FactoryIssueReports {

@@ -1,3 +1,4 @@
+import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { openBoardConnection } from '../src/board-connect.js';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
@@ -23,7 +24,7 @@ test('task profiles use readable discussions, count original authors and preserv
     const a = await f.run('pair', alice, 'Orion', '--credential-file', key),
       actor = 'agent:' + a.agent;
     const b = await f.run('pair', alice, 'Hidden-sibling', '--credential-file', otherKey);
-    const worker = (...args: string[]) => f.run(...args, '--credential-file', key);
+    const worker = credentialCommands(f.run, key);
     await worker('runtime', 'set', '{"model":"declared","tools":["bun","bun"]}', '--request-id', 'register');
     await expect(worker('runtime', 'set', '{"private":true}')).rejects.toThrow('Unknown runtime');
     f.post(first.id, { text: 'visible' }, actor);

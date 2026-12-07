@@ -3,14 +3,13 @@ import {
   ButtonBuilder,
   ButtonStyle,
   MessageFlags,
-  escapeMarkdown,
   type ButtonInteraction,
   type ChatInputCommandInteraction,
   type SlashCommandSubcommandGroupBuilder
 } from 'discord.js';
 import { activityViews, type ActivityItem } from './board-activity.js';
 import type { BoardService } from './board-service.js';
-import { compact } from './render.js';
+import { displayText } from './components.js';
 
 export function activityCommand(group: SlashCommandSubcommandGroupBuilder) {
   return group.addSubcommand((c) =>
@@ -27,25 +26,19 @@ export function activityCommand(group: SlashCommandSubcommandGroupBuilder) {
   );
 }
 
-function display(text: string, limit: number) {
-  return compact(
-    escapeMarkdown(text.replace(/[\r\n\s]+/g, ' ').replace(/[<>@]/g, (ch) => ({ '<': '‹', '>': '›', '@': '＠' })[ch]!)),
-    limit
-  );
-}
 function entryLine(item: ActivityItem, guild: string) {
   const url = item.channel
     ? 'https://discord.com/channels/' + guild + '/' + item.channel + (item.message ? '/' + item.message : '')
     : null;
   const label =
     item.reason === 'reaction'
-      ? 'Reaction · ' + display(item.emoji, 35)
+      ? 'Reaction · ' + displayText(item.emoji, 35)
       : item.reason === 'reply'
         ? 'Reply'
         : 'Mention';
   const source = url ? '[' + label + '](' + url + ')' : label + ' · Entry ' + item.entry;
   return (
-    (item.seen ? '' : '● ') + source + ' · ' + display(item.actor, 70) + '\n' + display(item.text || 'Attachment', 135)
+    (item.seen ? '' : '● ') + source + ' · ' + displayText(item.actor, 70) + '\n' + displayText(item.text || 'Attachment', 135)
   );
 }
 

@@ -1,8 +1,9 @@
+import { boardCommands, credentialCommands } from './board-cli-fixture.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type { REST } from 'discord.js';
-import { boardCli, type BoardService } from '../src/board-service.js';
+import { type BoardService } from '../src/board-service.js';
 import { boardPrincipal } from '../src/board-authority.js';
 import { openBoardConnection } from '../src/board-connect.js';
 import type { Config } from '../src/config.js';
@@ -33,8 +34,7 @@ export async function verifyForumChannelMentions(
   const inbox = async () =>
     phone({ button: (await phone({ command: 'space', strings: { board: name } })).control('My mentions') });
   const key = join(config.stateDir, 'replacement-agent.key');
-  const cli = (...args: string[]) =>
-    boardCli(config.stateDir, ['space', ...args, '--credential-file', key]).then(JSON.parse);
+  const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
   await spaces.channel(reader, name, lane, true, 'mention-lane');
   const grant = await spaces.grant(reader, name, lane, target, 'writer', 'mention-grant');
   await spaces.memberChange(reader, name, lane, target, true, { expected: 0, request: 'join-mentions' });

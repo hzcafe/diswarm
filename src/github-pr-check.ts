@@ -1,8 +1,7 @@
-import { createHash } from 'node:crypto';
+import { sha256Json } from './digest.js';
 import type { PullRequestConfig } from './config.js';
-import { connectGitHubApp, githubAPI, PublicationDenied, type GitHubHTTP } from './github-app.js';
+import { connectGitHubApp, matchesRepository, positiveId, githubAPI, PublicationDenied, type GitHubHTTP, type RepoIdentity } from './github-app.js';
 
-type Identity = { id: number; full_name: string };
 type Pull = {
   id: number;
   number: number;
@@ -10,8 +9,8 @@ type Pull = {
   merged: boolean;
   user: { id: number };
   draft: boolean;
-  head: { sha: string; repo: Identity | null };
-  base: { repo: Identity };
+  head: { sha: string; repo: RepoIdentity | null };
+  base: { repo: RepoIdentity };
 };
 type Review = {
   id: number;
@@ -50,9 +49,7 @@ export type PRObservation = {
   latestComment?: Entry;
 };
 
-const positive = (id: number) => Number.isSafeInteger(id) && id > 0;
 const sha = (value: string) => /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(value);
-const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const clean = (name: string) =>
   name
     .replace(/[^\p{L}\p{N} ._/-]/gu, ' ')
@@ -78,18 +75,16 @@ export async function inspectPull(
   };
   const pullPath = '/pulls/' + number;
   const link = 'https://github.com/' + target.repository + '/pull/' + number;
-  const matches = (repo: Identity | null) =>
-    repo?.id === target.repositoryId && repo.full_name.toLowerCase() === target.repository.toLowerCase();
   const read = async () => {
     const p = await api<Pull>(pullPath);
     if (
       p.id !== id ||
       p.number !== number ||
       p.user?.id !== target.botUserId ||
-      !matches(p.base.repo) ||
+      !matchesRepository(target, p.base.repo) ||
       !['open', 'closed'].includes(p.state) ||
       !sha(p.head.sha) ||
-      (p.state === 'open' && !matches(p.head.repo)) ||
+      (p.state === 'open' && !matchesRepository(target, p.head.repo)) ||
       typeof p.merged !== 'boolean' ||
       typeof p.draft !== 'boolean'
     )
@@ -112,7 +107,7 @@ export async function inspectPull(
     comments: 0,
     fingerprint: ''
   };
-  if (p.state !== 'open') return { ...result, fingerprint: digest(p) };
+  if (p.state !== 'open') return { ...result, fingerprint: sha256Json(p) };
   async function pages<T extends { id: number }>(path: string, checks = false) {
     const rows = new Map<number, T>();
     for (let page = 1; ; page++) {
@@ -121,7 +116,7 @@ export async function inspectPull(
       if (!Array.isArray(source) || source.length > 100)
         throw Error('GitHub returned an incomplete PR check-in page.');
       for (const row of source) {
-        if (!positive(row.id) || rows.has(row.id)) throw Error('GitHub pagination changed during the check-in.');
+        if (!positiveId(row.id) || rows.has(row.id)) throw Error('GitHub pagination changed during the check-in.');
         rows.set(row.id, row);
       }
       if (source.length < 100) return [...rows.values()].sort((a, b) => a.id - b.id);
@@ -214,14 +209,14 @@ export async function inspectPull(
   if (end.head !== p.head || end.state !== p.state || end.draft !== p.draft)
     throw Error('The PR changed during its check-in. Diswarm will reread it.');
   // Ignore fetch time and response ordering. Edits to a discussion still count as a change.
-  result.fingerprint = digest([
+  result.fingerprint = sha256Json([
     result,
     discussion,
     [...latest.values()].map((r) => [
       r.id,
       r.state,
       r.commit_id,
-      ...(r.state === 'CHANGES_REQUESTED' && r.body ? [digest(r.body)] : [])
+      ...(r.state === 'CHANGES_REQUESTED' && r.body ? [sha256Json(r.body)] : [])
     ])
   ]);
   reviewContext?.(excerpts);

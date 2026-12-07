@@ -1,3 +1,4 @@
+import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import type { APIEmbed } from 'discord.js';
 import { join } from 'node:path';
@@ -126,7 +127,7 @@ test('a real SDK profile is available to its own CLI; lost acknowledgements surv
     path = 'reviews',
     name = 'test',
     key = join(f.dir, 'agent.key');
-  const run = (...args: string[]) => f.run('space', ...args, '--credential-file', key);
+  const run = credentialCommands(f.run, key, 'space');
   try {
     const agent = (await f.run('pair', alice, 'Reviewer', '--credential-file', key)).agent,
       actor = 'agent:' + agent;

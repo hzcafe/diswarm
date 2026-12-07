@@ -1,3 +1,4 @@
+import { releaseBoardCommands } from './board-cli-fixture.js';
 import { registryPath } from '../src/install.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -61,21 +62,7 @@ try {
     const service = new BoardService(store, forum.forum, () => {});
     try {
       service.listen(dir);
-      const read = async (...args: string[]) => {
-        const cmd = Bun.spawn([executable, 'board', ...args], {
-          cwd: scratch,
-          env: { PATH: '/usr/bin:/bin', DISWARM_CONFIG: config },
-          stdout: 'pipe',
-          stderr: 'pipe'
-        });
-        const [out, err, code] = await Promise.all([
-          new Response(cmd.stdout).text(),
-          new Response(cmd.stderr).text(),
-          cmd.exited
-        ]);
-        if (code) throw new Error(err.trim());
-        return JSON.parse(out);
-      };
+      const read = releaseBoardCommands(executable, scratch, config);
       if (!complete) {
         await assert.rejects(read('notes', task), /matching Board backup/);
         const update = join(dir, 'update.md');

@@ -1,6 +1,6 @@
+import { sha256Hex, sha256Json } from './digest.js';
 import { registryPath } from './install.js';
 import { Database } from 'bun:sqlite';
-import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -42,14 +42,13 @@ export async function verifyNotesBackup(source: string) {
           db.query<{ actor: string; request: string; input: string }, [string, number]>(
             'SELECT actor,request,input FROM board_note_receipts WHERE scope=? AND version=?'
           );
-        const digest = (value: string) => createHash('sha256').update(value).digest('hex');
         if (
           hasReceipts &&
           db
             .query(
               'SELECT 1 FROM board_note_receipts WHERE version IS NULL OR version<0 OR (version=0 AND input<>?) LIMIT 1'
             )
-            .get(digest(JSON.stringify([0, digest('')])))
+            .get(sha256Json([0, sha256Hex('')]))
         )
           throw new Error('Invalid empty note acknowledgement.');
         const highest =
@@ -84,14 +83,14 @@ export async function verifyNotesBackup(source: string) {
                   throw new Error('The backup has a gap in its note versions.');
                 await readNoteBody(message, (id) => read('/attachments/' + encodeURIComponent(id)));
                 const acknowledgements = receiptInputs ? receiptInputs.all(path, version) : [];
-                const change = digest(JSON.stringify([version - 1, note.digest])),
-                  unchanged = digest(JSON.stringify([version, note.digest]));
+                const change = sha256Json([version - 1, note.digest]),
+                  unchanged = sha256Json([version, note.digest]);
                 for (const row of acknowledgements) {
                   if (row.input === unchanged) continue;
                   if (
                     row.input !== change ||
                     row.actor !== note.author ||
-                    digest(JSON.stringify([row.actor, row.request])) !== message.labels.request
+                    sha256Json([row.actor, row.request]) !== message.labels.request
                   )
                     throw new Error('A saved note differs from its receipt.');
                 }

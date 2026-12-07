@@ -1,9 +1,9 @@
+import { sha256Json } from './digest.js';
 import { linearSources, type LinearSource } from './board-linear.js';
 import { factoryConfig, type FactoryConfig } from './factory-config.js';
 import { configPath, defaultStateDirectory } from './install.js';
 import { readHarnessConfig, type HarnessConfig } from './harness-config.js';
 import { homedir } from 'node:os';
-import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -61,20 +61,15 @@ export interface PullRequestConfig {
   privateKeyFile: string;
 }
 export function pullRequestTarget(c: PullRequestConfig) {
-  return createHash('sha256')
-    .update(
-      JSON.stringify([
-        c.repository,
-        c.repositoryId,
-        c.baseBranch,
-        c.appId,
-        c.installationId,
-        c.botUserId,
-        c.privateKeyFile
-      ])
-    )
-    .digest('hex')
-    .slice(0, 24);
+  return sha256Json([
+    c.repository,
+    c.repositoryId,
+    c.baseBranch,
+    c.appId,
+    c.installationId,
+    c.botUserId,
+    c.privateKeyFile
+  ]).slice(0, 24);
 }
 async function resolvedDirectory(path: string): Promise<string> {
   try {
@@ -85,10 +80,10 @@ async function resolvedDirectory(path: string): Promise<string> {
   }
 }
 export function swarmLaunchVersion(config: SwarmConfig): string {
-  return createHash('sha256').update(JSON.stringify(['recorded-discussion-v1', config.repository, config.revision, config.workspaceRoot,
+  return sha256Json(['recorded-discussion-v1', config.repository, config.revision, config.workspaceRoot,
     config.permissionProfile, config.maxWorkers, config.timeoutMinutes, ...(config.codexExecutable ? [config.codexExecutable] : []),
     ...(config.reviewProvider ? ['review:' + config.reviewProvider] : []),
-    ...(config.implementerProvider ? ['implement:' + config.implementerProvider] : [])])).digest('hex').slice(0, 20);
+    ...(config.implementerProvider ? ['implement:' + config.implementerProvider] : [])]).slice(0, 20);
 }
 export interface Config {
   harnesses?: HarnessConfig;

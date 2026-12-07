@@ -1,10 +1,11 @@
+import { boardCommands, credentialCommands } from './board-cli-fixture.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type { REST } from 'discord.js';
 import type { Config } from '../src/config.js';
 import type { Store } from '../src/store.js';
-import { boardCli, type BoardService } from '../src/board-service.js';
+import { type BoardService } from '../src/board-service.js';
 import { openBoardConnection } from '../src/board-connect.js';
 import { boardPrincipal } from '../src/board-authority.js';
 import { interactSpaces } from '../src/discord-spaces.js';
@@ -33,8 +34,7 @@ export async function verifyForumTypedMentions(
     owner
   );
   const key = join(config.stateDir, 'replacement-agent.key');
-  const cli = (...args: string[]) =>
-    boardCli(config.stateDir, ['space', ...args, '--credential-file', key]).then(JSON.parse);
+  const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
   const marker = 'Private typed mention ' + task,
     target = 'agent:' + agent;
   const workerName = store.db

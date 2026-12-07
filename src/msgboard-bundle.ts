@@ -1,3 +1,4 @@
+import { sha256Hex } from './digest.js';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -270,7 +271,6 @@ const fileSizes = (m: ChannelManifest) => {
   }
   return sizes;
 };
-const hash = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 export async function verifyHistoryFile(path: string, sha: string, expected: number) {
   const sum = createHash('sha256');
   let size = 0;
@@ -291,7 +291,7 @@ export async function readBundleManifest(dir: string, forum: string, digest: str
   const path = bundleDirectory(dir, forum, digest);
   try {
     const stored = await readFile(join(path, 'manifest.json'));
-    requireValid(hash(stored) === digest, 'The prepared manifest changed.');
+    requireValid(sha256Hex(stored) === digest, 'The prepared manifest changed.');
     return channelManifest(JSON.parse(stored.toString('utf8')));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT')
@@ -363,7 +363,7 @@ export async function prepareHistory(dir: string, forum: string, source: string)
       requireValid(actual.get('blobs/' + sha) === size, 'Missing file or incorrect length.');
     // The schema emits object keys in declaration order. ZIP compression, JSON spacing and key order do not affect this ID.
     const json = JSON.stringify(m);
-    const digest = hash(json);
+    const digest = sha256Hex(json);
     await writeFile(join(scratch, 'manifest.json'), json, { mode: 0o600 });
     try {
       await rename(scratch, bundleDirectory(dir, forum, digest));

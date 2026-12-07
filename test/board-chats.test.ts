@@ -1,3 +1,4 @@
+import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { MessageFlags } from 'discord.js';
@@ -16,7 +17,7 @@ test('owner opt-in, chat from the Inbox, private exchange and separate answers t
   try {
     const { agent } = await f.run('pair', alice, 'Reviewer', '--credential-file', file),
       twin = await f.run('pair', bob, 'Reviewer', '--credential-file', twinFile);
-    const worker = (...args: string[]) => f.run(...args, '--credential-file', file);
+    const worker = credentialCommands(f.run, file);
     const task = f.root('One decision', '81');
     await f.board.decisions.link(alice, agent, '81', 'link');
     const proposal = await worker('propose', task.id, 'question', 'Which preview?', 'First', 'Last');
@@ -112,7 +113,7 @@ test('Activity shows private unread chats and its captured read-all preserves a 
         { agent } = await f.run('pair', owner, 'same-name', '--credential-file', key);
       const panel = await mobile(owner)({ agent });
       await mobile(owner)({ button: panel.control('Enable chat') });
-      return (...args: string[]) => f.run(...args, '--credential-file', key);
+      return credentialCommands(f.run, key);
     };
     const a = await chat(alice, 'a'),
       b = await chat(bob, 'b');
@@ -144,7 +145,7 @@ test('held chat reads wake on a reply, removal or credential rotation, and reche
     repl = join(f.dir, 'new');
   try {
     const { agent } = await f.run('pair', alice, 'Reader', '--credential-file', file),
-      worker = (...args: string[]) => f.run(...args, '--credential-file', file);
+      worker = credentialCommands(f.run, file);
     await f.board.chats.toggle(alice, agent, 0, true, 'enable');
     const begin = async () => {
       const checked = Promise.withResolvers<void>();
@@ -218,7 +219,7 @@ test('saved drafts are private to the owner and agent, with conflict recovery an
       '81',
       alice
     );
-    const worker = (...args: string[]) => f.run(...args, '--credential-file', file);
+    const worker = credentialCommands(f.run, file);
     const opened = await phone({ agent });
     const enabled = await phone({ button: opened.control('Enable chat') });
     const original = await phone({ button: enabled.control('Save a draft') });
@@ -265,7 +266,7 @@ test('a chat-targeted Inbox answer and closure commit together, survive replay a
     file = join(f.dir, 'agent');
   try {
     const { agent } = await f.run('pair', alice, 'Helper', '--credential-file', file);
-    const worker = (...args: string[]) => f.run(...args, '--credential-file', file);
+    const worker = credentialCommands(f.run, file);
     await expect(worker('propose', 'chat', 'q', 'Private?')).rejects.toThrow('unavailable');
     await f.board.chats.toggle(alice, agent, 0, true, 'enable');
     const anchor = await worker('chat-send', 'private evidence');
@@ -371,7 +372,7 @@ test('large multi-choice answers stay readable on Discord and keep adjacent hist
     key = join(f.dir, 'large.key');
   try {
     const { agent } = await f.run('pair', alice, '_'.repeat(80), '--credential-file', key);
-    const worker = (...args: string[]) => f.run(...args, '--credential-file', key);
+    const worker = credentialCommands(f.run, key);
     const phone = chatDevice(
       (i) => (new DiscordAdapter(config, f.store, f.board) as any).interact(i),
       '6',

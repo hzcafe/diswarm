@@ -1,9 +1,10 @@
+import { boardCommands, credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync, existsSync, copyFileSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MessageFlags } from 'discord.js';
-import { boardCli, BoardService } from '../src/board-service.js';
+import { BoardService } from '../src/board-service.js';
 import { Database } from 'bun:sqlite';
 import { verifyNotesBackup } from '../src/board-notes-backup.js';
 import { BoardNotes } from '../src/board-notes.js';
@@ -42,7 +43,7 @@ function fixture(enabled = true) {
     channel,
     recordAfter: boundary
   });
-  const run = (...args: string[]) => boardCli(dir, args).then(JSON.parse);
+  const run = boardCommands(dir);
   async function interaction(
     kind: 'command' | 'button' | 'modal' | 'select',
     customId = '',
@@ -188,7 +189,7 @@ test('credentialed worker and host CLI preserve UTF-8, optimistic revisions, rec
     const file = join(f.dir, 'notes.md'),
       key = join(f.dir, 'agent.key');
     const { agent } = await f.run('pair', alice, 'reviewer', '--credential-file', key);
-    const worker = (...args: string[]) => f.run(...args, '--credential-file', key);
+    const worker = credentialCommands(f.run, key);
     const save = (v: number, request: string, ...auth: string[]) =>
       f.run('save-notes', f.task.id, boundary, String(v), '--file', file, '--request-id', request, ...auth);
     await expect(worker('notes', f.task.id)).rejects.toThrow('unavailable');

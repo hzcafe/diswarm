@@ -1,3 +1,4 @@
+import { sha256Hex, sha256Json } from './digest.js';
 import { registryPath } from './install.js';
 import { recoverAuthorCorrection } from './board-author-correction.js';
 import { verifiedReview,hasNativeWorkers, workerLauncher } from './board-supervised-claims.js';
@@ -31,7 +32,6 @@ import { readPublicationExport, type PublishedCopy } from './board-publication.j
 import { publicationEditSteps, recoverPublishedEdit, recoverPublishedReply } from './board-publication-recovery.js';
 import { reactionName } from './board-emoji.js';
 import {
-  identity,
   nativeActor,
   nativeCheckpoint,
   taskLog as log,
@@ -43,11 +43,10 @@ import {
   type Mapping,
   type Source
 } from './board-task-stage.js';
-import { TaskBoard, type BoardFact, type Task } from './board.js';
+import { TaskBoard, type BoardFact } from './board.js';
 import { Store } from './store.js';
 
 type Authority = Awaited<ReturnType<typeof openBoardAuthority>>;
-const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 async function fileDigest(path: string) {
   const sum = createHash('sha256');
   for await (const chunk of createReadStream(path)) sum.update(chunk);
@@ -492,7 +491,7 @@ class ReverseProjection {
           copy.post !== local().channel ||
           copy.boundary !== local().recordAfter ||
           copy.adoption !== this.board.snapshotDiscussion(local()).after ||
-          copy.textSha256 !== hash(m.text) ||
+          copy.textSha256 !== sha256Hex(m.text) ||
           m.deleted ||
           !m.noSync
         )
@@ -553,7 +552,7 @@ class ReverseProjection {
               parent?.message
             );
             first = last = entry;
-            this.publishedCopies.set(m.id, { ...publication, entry, textSha256: hash(m.text) });
+            this.publishedCopies.set(m.id, { ...publication, entry, textSha256: sha256Hex(m.text) });
             this.publications.delete(m.id);
           } else
             entry = add(
@@ -625,7 +624,7 @@ class ReverseProjection {
               original
             );
             this.edits.delete(row.idx);
-            if (edit.after) copy.textSha256 = hash(m.text);
+            if (edit.after) copy.textSha256 = sha256Hex(m.text);
             break;
           }
           if (e.type === 'message.edited')
@@ -743,7 +742,7 @@ class ReverseProjection {
               !request ||
               request.actor !== actor ||
               prior.owner !== actor ||
-              hash(request.command) !== request.digest
+              sha256Hex(request.command) !== request.digest
             )
               throw incompatible('the assignment has no verified owner request');
             const command = JSON.parse(request.command),
@@ -865,7 +864,7 @@ class ReverseProjection {
         row.actor !== prior.owner ||
         receipt.actor !== prior.owner ||
         receipt.event !== 'discord-scope:' + seq ||
-        hash(receipt.command) !== receipt.digest ||
+        sha256Hex(receipt.command) !== receipt.digest ||
         command.action !== 'assign' ||
         !fact.scope ||
         !prior.assignee ||
@@ -926,7 +925,7 @@ async function replay(
     const publications = await readPublicationExport(receiptFile, store, source.forum, range.nativeOrigin);
     const confirmedPublications = publications.size;
     const confirmedEdits = Array.from(publications.values()).reduce((n, c) => n + (c.edits?.length ?? 0), 0);
-    const publicationDigest = confirmedEdits ? hash(JSON.stringify([...publications.values()])) : null;
+    const publicationDigest = confirmedEdits ? sha256Json([...publications.values()]) : null;
     const projection = new ReverseProjection(store, source, range.nativeOrigin, raw, mappings, discussion, publications,
       transferred ? historyPartition(source.forum,transferred.ticket) : undefined);
     const uploads = await recoverUploads(fork, native, store.db, source.forum, range.nativeOrigin, projection.actor);
@@ -1100,9 +1099,7 @@ export async function recoverBoardTasks(
     await copyBoardDatabase(sourceDir, build);
     const dbPath = registryPath(build),
       wal = dbPath + '-wal';
-    const baseDigest = hash(
-      JSON.stringify([await fileDigest(dbPath), (await present(wal)) ? await fileDigest(wal) : null])
-    );
+    const baseDigest = sha256Json([await fileDigest(dbPath), (await present(wal)) ? await fileDigest(wal) : null]);
     const anchor = join(work, 'anchor'),
       fork = join(work, 'writer');
     await copyRegular(original, anchor);
@@ -1159,7 +1156,7 @@ export async function recoverBoardTasks(
     }
     await rm(work, { recursive: true });
     const registrySha256 = await fileDigest(dbPath);
-    const directory = join(parent, 'recovered-tasks-' + report.forum + '-' + hash(JSON.stringify(report)));
+    const directory = join(parent, 'recovered-tasks-' + report.forum + '-' + sha256Json(report));
     await writeFile(join(build, 'recovery.json'), JSON.stringify({ ...report, registrySha256 }, null, 2) + '\n', {
       mode: 0o600,
       flag: 'wx'

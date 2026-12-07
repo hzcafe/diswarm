@@ -14,7 +14,7 @@ export const button = (label: string, action: string, key: string) =>
     .setLabel(label)
     .setStyle(ButtonStyle.Secondary)
     .setCustomId('dx:space:' + action + ':' + key);
-export const row = (...items: ButtonBuilder[]) => new ActionRowBuilder<ButtonBuilder>().addComponents(items);
+export { buttonRow as row } from './components.js';
 export const select = (label: string, action: string, key: string, values: string[]) =>
   new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
     new StringSelectMenuBuilder()

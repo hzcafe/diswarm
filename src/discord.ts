@@ -1,3 +1,4 @@
+import { sha256Hex } from './digest.js';
 import { interactProfile } from './discord-profiles.js';
 import { enrollmentCommand, interactEnrollment } from './discord-enrollment.js';
 import { guestCommand, interactGuests } from './discord-guests.js';
@@ -15,7 +16,7 @@ import { interactCorrection } from './discord-reply-corrections.js';
 import { isDeepStrictEqual } from 'node:util';
 import { currentPublication } from './board-publication.js';
 import { ActionRowBuilder, ApplicationCommandType, ChannelType, Client, ComponentType,
-  Events, GatewayDispatchEvents, GatewayIntentBits, MessageFlags, ModalBuilder, Partials, Routes, type APIUser, type DMChannel, SlashCommandBuilder, TextInputBuilder,
+  Events, GatewayDispatchEvents, GatewayIntentBits, MessageFlags, ModalBuilder, Partials, PermissionFlagsBits, Routes, type APIUser, type DMChannel, SlashCommandBuilder, TextInputBuilder,
   TextInputStyle, type APIMessageComponent, type APIUnfurledMediaItem,
   type ButtonInteraction, type ChatInputCommandInteraction, type Interaction, type Message, type ModalSubmitInteraction, type TextChannel, type ThreadChannel } from 'discord.js';
 import { basename } from 'node:path';
@@ -292,6 +293,23 @@ export class DiscordAdapter implements ChatPort {
     this.recovery = this.recoverInbox().finally(() => { this.recovery = undefined; });
     return this.recovery;
   }
+  async hasUserInputAfter(channelId: string, cursor: string, owner: string): Promise<boolean> {
+    const channel = await this.channel(channelId, false, true);
+    const me = channel.guild.members.me ?? await channel.guild.members.fetchMe();
+    if (!channel.permissionsFor(me)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory]))
+      throw Error('Discord message history is unavailable.');
+    const after = BigInt(cursor);
+    const isInput = (msg: Message) => msg.author.id === owner && !msg.author.bot && !msg.webhookId
+      && BigInt(msg.id) > after && Boolean(msg.content.trim() || msg.attachments.size);
+    for (;;) {
+      const page = await channel.messages.fetch({ after: cursor, limit: 100, cache: false });
+      for (const msg of page.values()) {
+        if (isInput(msg)) return true;
+        if (BigInt(msg.id) > BigInt(cursor)) cursor = msg.id;
+      }
+      if (page.size < 100) return this.buffered.get(channelId)?.some(isInput) ?? false;
+    }
+  }
   private async recoverInbox(): Promise<void> {
     try {
       const results = await Promise.allSettled(this.store.bindings().filter(b => !b.parentThreadId).map(async binding => {
@@ -562,6 +580,13 @@ export class DiscordAdapter implements ChatPort {
       if (sub === 'steer' || sub === 'stop') return this.interactTurnControl(interaction, sub);
     }
     try {
+      if (interaction.isButton() && interaction.customId.startsWith('dx:cancel-continue:')) {
+        const token = interaction.customId.slice('dx:cancel-continue:'.length);
+        await interaction.deferUpdate();
+        await this.bridge!.serial(async () => this.bridge!.cancelContinuation(channelId, interaction.user.id, token));
+        void this.bridge!.flush();
+        return;
+      }
       if (interaction.isChatInputCommand() ? interaction.options.getSubcommand() === 'model' : interaction.customId.startsWith('dx:model:')) {
         await this.interactModel(interaction); return;
       }
@@ -917,7 +942,7 @@ export class DiscordAdapter implements ChatPort {
           if (!this.store.goalCard(control.threadId)?.limited) input.budget = interaction.fields.getTextInputValue('budget');
           if (control.action === 'create') input.objective = interaction.fields.getTextInputValue('objective');
         }
-        await bridge.goalAction(channelId, interaction.user.id, control.threadId, control.version, control.action, input,
+        await bridge.goalAction(channelId, interaction.user.id, control.threadId, control.version, control.action, { ...input, interactionId: interaction.id },
           newGoalReply ? { id: interaction.id, edit: reply } : undefined);
       });
     } catch (error) {
@@ -1293,7 +1318,7 @@ export class DiscordAdapter implements ChatPort {
       const url = seen.url && discordMediaURL(seen.url);
       if (!url || !new URL(url).pathname.startsWith('/attachments/' + current.channelId + '/' + seen.id + '/')) return;
       const bytes=await downloadBoardAttachment({name:file.name,url,size:file.size,contentType:null},file.size);
-      if(bytes.length!==file.size || new Bun.CryptoHasher('sha256').update(bytes).digest('hex')!==file.hash)return;
+      if(bytes.length!==file.size || sha256Hex(bytes)!==file.hash)return;
     }
     return this.fileReceipt(current.channelId, current, prepared.delivery, prepared.files, undefined, false);
   }

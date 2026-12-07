@@ -1,3 +1,4 @@
+import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { profilePhone } from '../scripts/swarm-profile-fixture.js';
@@ -11,7 +12,7 @@ test('Discord and the worker CLI keep the exact parent, canonical root, particip
   const name = 'project',
     path = 'work',
     key = join(f.dir, 'worker.key');
-  const run = (...args: string[]) => f.run('space', ...args, '--credential-file', key);
+  const run = credentialCommands(f.run, key, 'space');
   try {
     const agent = (await f.run('pair', alice, 'Reviewer', '--credential-file', key)).agent;
     const spaces = f.board.spaces!;

@@ -185,7 +185,7 @@ export class BoardService {
     publicationTable(store);
     this.plans = new BoardPlans(store, this);
     this.browser = new BoardBrowser(store, this);
-    this.assigned = new BoardAssignedWork(store, this);
+    this.assigned = new BoardAssignedWork(this);
     this.decisions = new BoardDecisions(store, this, this.postAccess, this.flush, sendNotice);
     this.enrollmentInvites = new BoardEnrollmentInvites(store,this,config?.allowedUserIds??[],config?.boardOperatorUserIds??[]);
     this.agentAccess = new BoardAgentAccess(store,this,config?.boardOperatorUserIds ?? [],config?.allowedUserIds ?? []);

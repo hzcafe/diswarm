@@ -1,5 +1,5 @@
+import { sha256Json } from './digest.js';
 import type { Database } from 'bun:sqlite';
-import { createHash } from 'node:crypto';
 import type { FactoryFeedback } from './factory-feedback.js';
 import type { GitHubAppTarget, GitHubHTTP } from './github-app.js';
 import { GitHubRejection, PublicationThrottled } from './github-app.js';
@@ -43,25 +43,21 @@ type ScopeCheck = (
 ) => Promise<ReplyScope>;
 const denied = () => Error('This GitHub reply or its permission is unavailable in this post.');
 const scopeKey = (s: ReplyScope) =>
-  createHash('sha256')
-    .update(
-      JSON.stringify([
-        s.mapping,
-        s.channel,
-        s.task,
-        s.boundary,
-        s.app.repository,
-        s.app.repositoryId,
-        s.app.installationId,
-        s.app.appId,
-        s.app.botUserId,
-        s.app.privateKeyFile,
-        s.item.kind,
-        s.item.number,
-        s.item.externalId
-      ])
-    )
-    .digest('hex');
+  sha256Json([
+    s.mapping,
+    s.channel,
+    s.task,
+    s.boundary,
+    s.app.repository,
+    s.app.repositoryId,
+    s.app.installationId,
+    s.app.appId,
+    s.app.botUserId,
+    s.app.privateKeyFile,
+    s.item.kind,
+    s.item.number,
+    s.item.externalId
+  ]);
 const message = (r: FactoryReply) =>
   r.body + '\n\n— Discord member ' + r.author + '\n\n<!-- diswarm:reply ' + r.id + ' -->';
 export class FactoryReplies {

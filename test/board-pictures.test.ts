@@ -1,3 +1,4 @@
+import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -12,7 +13,7 @@ test('worker pictures survive restart, original upload retries and concurrent ed
   const f = fixture(undefined, { allowedUserIds: [alice, bob, mod], boardOperatorUserIds: [mod] });
   const key = join(f.dir, 'worker.key'),
     path = join(f.dir, 'upload');
-  const worker = (...args: string[]) => f.run(...args, '--credential-file', key);
+  const worker = credentialCommands(f.run, key);
   const phone = (member: string) =>
     profilePhone(
       () => f.board,
@@ -119,7 +120,7 @@ test('withdrawing the originating channel blocks a pending upload, cached pictur
     founder = { member: alice },
     space = 'artwork',
     path = 'portraits';
-  const worker = (...args: string[]) => f.run(...args, '--credential-file', key);
+  const worker = credentialCommands(f.run, key);
   try {
     const { agent } = await worker('pair', bob, 'Artist'),
       actor = 'agent:' + agent;

@@ -1,8 +1,0 @@
-{
-  "name": "diswarm",
-  "description": "Claude Code integrations for the self-hosted Diswarm Discord bridge.",
-  "owner": { "name": "Diswarm" },
-  "plugins": [
-    { "name": "diswarm", "source": "./plugins/claude-channel", "description": "Connect a Claude Code session to its Diswarm Discord thread." }
-  ]
-}

@@ -38,7 +38,7 @@ try {
   });
   await copyFile(binary, join(directory, 'diswarm'));
   await symlink('diswarm', join(directory, 'discordex'));
-  for (const file of ['README.md', 'docs', '.claude-plugin', 'plugins', '.env.example', 'diswarm.config.example.json']) {
+  for (const file of ['README.md', 'docs', '.env.example', 'diswarm.config.example.json']) {
     await cp(file, join(directory, file), { recursive: true });
   }
   const archive = join(outputDir, name + '.tar.gz');

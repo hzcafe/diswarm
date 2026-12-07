@@ -1,9 +1,10 @@
+import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { verifyReaderAgent } from '../scripts/swarm-reader-fixture.js';
 import { openBoardConnection } from '../src/board-connect.js';
-import { alice, bob, forum, config, fixture } from './board-navigation-fixture.js';
+import { alice, bob, config, fixture } from './board-navigation-fixture.js';
 
 const operator = '333333333333333333';
 
@@ -75,14 +76,14 @@ test('reader survives restart, loses authority on Discord or operator removal, a
     const { schedule } = await scheduled.json();
     const { panel } = await f.board.agentAccess.preview(operator, agent, 'make-reader');
     await f.board.agentAccess.confirm(operator, panel, 'reader');
-    const cli = (...args: string[]) => f.run(...args, '--credential-file', key);
+    const cli = credentialCommands(f.run, key);
     await f.restart();
     expect((await cli('space', 'access', name, lane)).can).toEqual(['read']);
     const replacement = join(f.dir, 'replacement');
     const rotation = await f.run('prepare-rotation', agent, '--credential-file', replacement);
     f.board.decisions.rotation(operator, rotation.request, true);
     await expect(cli('space', 'history', name, lane)).rejects.toThrow('unavailable');
-    const current = (...args: string[]) => f.run(...args, '--credential-file', replacement);
+    const current = credentialCommands(f.run, replacement);
     const history = () => current('space', 'history', name, lane);
     f.access(async (id) => id !== operator);
     await expect(history()).rejects.toThrow('unavailable');

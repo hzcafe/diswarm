@@ -1,3 +1,4 @@
+import { discordButton as button, buttonRow as row } from './components.js';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle,
   type ButtonInteraction, type ModalSubmitInteraction } from 'discord.js';
 import { approvalReviewText, reviewOptions, safeElicitationUrl } from './approval-options.js';
@@ -12,8 +13,6 @@ interface Review {
   answers: Record<string,string>; question: number; form?: string;
 }
 const perPage = 4;
-const button = (id: string, label: string, style = ButtonStyle.Secondary) => new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
-const row = (buttons: ButtonBuilder[]) => new ActionRowBuilder<ButtonBuilder>().addComponents(buttons);
 
 function reviewPages(text: string): string[] {
   const pages: string[] = [];
@@ -114,7 +113,7 @@ export class DiscordApprovalReviews {
         if (type === 'answer' && v.question + fields.length < packet.params!.questions.length) {
           const next = v.question + fields.length;
           await i.update({ content: 'Answers held privately. Continue with question ' + (next + 1) + '.',
-            components: [row([button('dx:review:' + v.id + ':answer', 'Continue answering', ButtonStyle.Primary)])] });
+            components: [row(button('dx:review:' + v.id + ':answer', 'Continue answering', ButtonStyle.Primary))] });
           v.question = next; v.form = undefined; return;
         }
         await this.submit(bridge, i, v, type); return;
@@ -138,10 +137,10 @@ export class DiscordApprovalReviews {
       : [];
     if (!last) actions.push(button(prefix + 'next-' + v.page, 'Next page', ButtonStyle.Primary));
     if (last && options.length > perPage) actions.push(button(prefix + 'more-' + v.choicePage, 'More choices'));
-    const components = actions.length ? [row(actions)] : [];
+    const components = actions.length ? [row(...actions)] : [];
     const p = packet.params!;
     const url = packet.method === 'mcpServer/elicitation/request' && p.mode === 'url' && safeElicitationUrl(p.url);
-    if (last && url && url.length <= 512) components.push(row([new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(url).setLabel('Open provider')]));
+    if (last && url && url.length <= 512) components.push(row(new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(url).setLabel('Open provider')));
     const note = p.mode === 'openai/userVerification' ? 'The provider requires its own identity check. Discord can decline or cancel this request.'
       : p.questions?.some((q: Question) => q.isSecret) ? 'Only you see this form. Discord processes the text you enter.'
       : last && !options.length ? 'Use the stop command in this thread to interrupt the active turn.' : '';

@@ -1,9 +1,10 @@
+import { boardCommands, credentialCommands } from './board-cli-fixture.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { APIEmbed, REST } from 'discord.js';
-import { boardCli, type BoardService } from '../src/board-service.js';
+import { type BoardService } from '../src/board-service.js';
 import type { Config } from '../src/config.js';
 import { profilePhone } from './swarm-profile-fixture.js';
 import { verifyPrivateForumBodies } from './swarm-chat-fixture.js';
@@ -30,8 +31,7 @@ export async function verifyForumComposer(
     actor = 'agent:' + proof.agent,
     human = 'discord:' + owner;
   const key = join(config.stateDir, 'replacement-agent.key');
-  const cli = (...args: string[]) =>
-    boardCli(config.stateDir, ['space', ...args, '--credential-file', key]).then(JSON.parse);
+  const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
   const user = profilePhone(() => board, config, proof.channel, owner),
     viewer = profilePhone(() => board, config, proof.channel, guest);
   const lane = () => user({ command: 'space', strings: { board: proof.board, path: proof.path } });

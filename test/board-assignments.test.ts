@@ -1,9 +1,10 @@
+import { boardCommands, credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/store.js';
-import { boardCli, BoardService } from '../src/board-service.js';
+import { BoardService } from '../src/board-service.js';
 import { DiscordAdapter } from '../src/discord.js';
 import type { Config } from '../src/config.js';
 import type { DecisionAccess } from '../src/board-decisions.js';
@@ -19,7 +20,7 @@ function fixture() {
     board.listen(dir); return board;
   };
   let board = start();
-  const run = (...args:string[])=>boardCli(dir,args).then(JSON.parse);
+  const run = boardCommands(dir);
   let seq = 100;
   const mobile = async (kind:'open'|'pick'|'page', post:string, opt:{ user?:string; control?:string; choice?:string; request?:string }={}) => {
     let reply:any;
@@ -102,7 +103,7 @@ test('a Discord assignment is independent of an Inbox grant, binds the exact own
     await f.restart();
     expect(await a.run('claim','--ready','--request-id','receipt')).toEqual(leases[0]);
     const replacement=join(f.dir,'new.key'), rotation=await f.run('prepare-rotation',a.agent,'--credential-file',replacement);
-    const agent=(...args:string[])=>f.run(...args,'--credential-file',replacement);
+    const agent = credentialCommands(f.run, replacement);
     const after=f.board.tasks.lastSequence();
     const listening=a.run('wait',String(after),task.id).then(()=>false,e=>String(e).includes('unavailable'));
     await Bun.sleep(20);

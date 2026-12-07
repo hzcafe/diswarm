@@ -1,3 +1,4 @@
+import { boardCommands } from '../scripts/board-cli-fixture.js';
 import { expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,7 +10,7 @@ import { boardCli, BoardService } from '../src/board-service.js';
 import { BoardInbox } from '../src/board-inbox.js';
 import { DiscordAdapter } from '../src/discord.js';
 import type { Config } from '../src/config.js';
-import { ChannelType, Events, GatewayDispatchEvents, MessageType, type Message } from 'discord.js';
+import { ChannelType, GatewayDispatchEvents, MessageType, type Message } from 'discord.js';
 
 const token = () => randomBytes(32).toString('base64url');
 
@@ -95,7 +96,7 @@ test('an adopted Discord conversation survives a restart and hands verified evid
     id, content, guildId: 'guild', channel: thread, channelId: thread.id, type: MessageType.Reply,
     author: { id: user, bot: false }, attachments: new Map(), reference: { messageId: '98' }, editedTimestamp
   }) as unknown as Message<true>;
-  const run = (...args: string[]) => boardCli(dir, args).then(JSON.parse);
+  const run = boardCommands(dir);
   let store = new Store(db);
   const open = () => {
     const discord = new DiscordAdapter(config, store);
@@ -167,7 +168,7 @@ test('workers claim ready tasks by trusted creator and replay the same lease aft
   const dir = mkdtempSync(join(tmpdir(), 'board-ready-'));
   const db = join(dir, 'board.sqlite');
   let store = new Store(db), board = new BoardService(store, 'forum', () => {});
-  const run = (...args: string[]) => boardCli(dir, args).then(JSON.parse);
+  const run = boardCommands(dir);
   const claim = ['claim', '--ready', '--profile', 'reviewer', '--from', 'discord:42', '--request-id', 'take-next'];
   try {
     board.listen(dir);

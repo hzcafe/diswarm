@@ -1,3 +1,4 @@
+import { sha256Hex } from './digest.js';
 import type { Approval } from './store.js';
 import { approvalControls, approvalDetails, terminalInputReview, type ApprovalAction } from './approvals.js';
 import { reviewOptions } from './approval-options.js';
@@ -6,7 +7,7 @@ import { fileReferences } from './file-references.js';
 import type { Binding, Button, Delivery, Item, Packet, SessionResponse, TurnState } from './types.js';
 
 export function deliveryNonce(key: string): string {
-  return new Bun.CryptoHasher('sha256').update(key).digest('hex').slice(0, 24);
+  return sha256Hex(key).slice(0, 24);
 }
 
 export function compact(text: string, max = 1800): string {
@@ -65,9 +66,10 @@ export function turnResponse(state: TurnState, waiting = false): SessionResponse
 
 export function responseDelivery(binding: Binding, response: SessionResponse): Delivery {
   const styles = { working: ['Working', 'info'], waiting: ['Waiting for your response', 'warning'],
-    complete: ['Complete', 'success'], interrupted: ['Interrupted', 'warning'], failed: ['Failed', 'danger'], reply: ['Reply', 'neutral'] } as const;
+    usageLimited: ['Usage limited', 'warning'],
+    complete: ['Complete', 'success'], interrupted: ['Interrupted', 'warning'], failed: ['Failed', 'danger'] } as const;
   const [status, tone] = styles[response.status];
-  const active = response.status === 'working' || response.status === 'waiting';
+  const active = response.status === 'working' || response.status === 'waiting' || response.status === 'usageLimited';
   let content = response.text;
   if (active) {
     content = compact(content, 1500);
@@ -78,6 +80,8 @@ export function responseDelivery(binding: Binding, response: SessionResponse): D
   const provider = binding.parentThreadId ? compact(binding.label, 40) : binding.harness?.name ?? 'Codex';
   const delivery = card(content, { title: binding.label, hideHeader: true, tone,
     footer: [provider, model && compact(model.name, 70), model?.effort, status].filter(Boolean).join(' · ') });
+  if (response.status === 'usageLimited' && response.cancelContinuation)
+    delivery.buttons = [{ id: 'dx:cancel-continue:' + response.cancelContinuation, label: 'Cancel', style: 'secondary' }];
   if (!active) {
     const references = fileReferences(response.text);
     if (references.length) delivery.artifactRequest = { cwd: binding.cwd, references };

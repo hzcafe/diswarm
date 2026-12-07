@@ -1,3 +1,4 @@
+import { sha256Hex } from './digest.js';
 import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
 import { basename, extname, isAbsolute, relative, resolve } from 'node:path';
@@ -16,7 +17,6 @@ const sensitive = (path: string) => path.split('/').some(part =>
   /^(?:\.git|\.ssh|\.aws|\.gnupg|\.azure)$|^\.env(?:$|[.-])|(?:^|[._-])(?:credentials?|secrets?|tokens?|passwords?|private[-_]?keys?|id_rsa)(?:$|[._-])/i.test(part));
 export const safeName = (path: string) => basename(path).replace(/[^a-zA-Z0-9_.-]/g, '_').slice(-100).replace(/^SPOILER_/i, '') || 'file';
 export class BoardEvidenceFull extends Error {}
-const digest = (input: string | Buffer) => new Bun.CryptoHasher('sha256').update(input).digest('hex');
 
 export function artifactKind(path: string, bytes: Buffer): Artifact['kind'] {
   const ext = extname(path).toLowerCase();
@@ -58,7 +58,7 @@ export async function readSharedFile(path: string, roots: string[], limit: numbe
       throw new Error('changed while being read');
     }
     const bytes = data.subarray(0, length);
-    return { bytes, result: { path: opened, artifact: { hash: digest(bytes), name: safeName(path), size: length, kind: artifactKind(path, bytes) } } };
+    return { bytes, result: { path: opened, artifact: { hash: sha256Hex(bytes), name: safeName(path), size: length, kind: artifactKind(path, bytes) } } };
   } finally { await file.close(); }
 }
 
@@ -86,7 +86,7 @@ export class Artifacts {
       const path = resolve(request.cwd, reference.startsWith('~/') ? resolve(homedir(), reference.slice(2)) : reference);
       const label = safeName(path);
       if (artifacts.length >= this.options.maxFiles) { notes.push('Additional files omitted: attachment count limit.'); break; }
-      const id = digest(`${deliveryKey}\0${request.cwd}\0${path}`);
+      const id = sha256Hex(`${deliveryKey}\0${request.cwd}\0${path}`);
       let snapshot: Snapshot;
       const saved = this.store.artifactResult(id);
       if (saved) snapshot = JSON.parse(saved);

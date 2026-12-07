@@ -1,5 +1,5 @@
+import { sha256Hex, sha256Json } from './digest.js';
 import type { Database } from 'bun:sqlite';
-import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { BoardEventView } from '@vercel/board';
 import { boardPrincipal, gatewayObserver, type openBoardAuthority } from './board-authority.js';
@@ -26,13 +26,12 @@ const principal = boardPrincipal(gatewayObserver);
 const by = { actor: principal, principal, profile: null };
 const author = { id: 'discordex:event:gateway', handle: 'gateway', name: 'Discord Gateway', avatar: null, isBot: true };
 const registration = { watch: {}, sync: [{ key: 'discordex', platform: 'discord' }] };
-const hash = (data: string) => createHash('sha256').update(data).digest('hex');
 const registryPayload = {
   owner: principal,
   principal: { id: principal, kind: 'person', handle: gatewayObserver, facts: { issuer: 'host', iss: '', claims: {} } },
   url: null,
   ...registration,
-  hash: hash(JSON.stringify([['sync', [['discordex', 'discord']]]])).slice(0, 32)
+  hash: sha256Json([['sync', [['discordex', 'discord']]]]).slice(0, 32)
 };
 
 export function observerReceipt(journal: Database) {
@@ -50,7 +49,7 @@ export function observerReceipt(journal: Database) {
     !isDeepStrictEqual(JSON.parse(row.payload), registryPayload)
   )
     throw new Error('Unexpected native Gateway observer registration.');
-  return hash(JSON.stringify(row));
+  return sha256Json(row);
 }
 
 // A first import can lose its acknowledgement after registering. Every accepted import binds the same
@@ -84,7 +83,7 @@ export function checkRemoval(
   if (
     receipt.actor !== 'discord' ||
     receipt.request !== 'discord-delete:' + c.source.message ||
-    hash(receipt.command) !== receipt.digest ||
+    sha256Hex(receipt.command) !== receipt.digest ||
     !/^discord:\d{1,20}$/.test(c.author) ||
     !/^\d{1,20}$/.test(c.source.message) ||
     task.id !== c.id ||

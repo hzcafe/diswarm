@@ -1,6 +1,6 @@
+import { sha256Hex, sha256Json } from './digest.js';
 import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
-import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { MessageView } from '@vercel/board';
 import { detectMediaFormat } from './inbound-media.js';
@@ -11,7 +11,6 @@ import type { Artifact, Delivery, UploadedFile } from './types.js';
 import { taskLog, type Mapping, type Source } from './board-task-stage.js';
 
 type Authority = Awaited<ReturnType<typeof openBoardAuthority>>;
-const hash = (v: string | Uint8Array) => createHash('sha256').update(v).digest('hex');
 const snowflake = (v: unknown): v is string => typeof v === 'string' && /^[1-9]\d{0,19}$/.test(v);
 const invalid = (s: string) => new Error('Cannot stage task discussion: ' + s + '.');
 type FileSource = Pick<Artifact, 'name' | 'size' | 'hash' | 'kind'> & { type: string; discordId?: string };
@@ -42,7 +41,7 @@ export type DiscussionCopy = Omit<Entry, 'text' | 'files'> & {
 };
 export type Discussion = { copies: DiscussionCopy[]; deferred: Deferred[]; authorTombstones?: true };
 const key = (forum: string, e: Pick<Entry, 'task' | 'boundary' | 'message' | 'revision'>) =>
-  'dx-discussion-' + hash(JSON.stringify([forum, e.task, e.boundary, e.message, e.revision]));
+  'dx-discussion-' + sha256Json([forum, e.task, e.boundary, e.message, e.revision]);
 function labels(e: Omit<Entry, 'text' | 'files'>) {
   let prefix = 'discord.';
   for (let n = 1; Object.keys(e.labels).some((key) => key.startsWith(prefix)); n++) prefix = 'discordex.copy' + n + '.';
@@ -60,7 +59,7 @@ function blob(db: Database, f: FileSource) {
   const bytes = db
     .query<{ content: Uint8Array }, [string]>('SELECT content FROM artifact_blobs WHERE hash=?')
     .get(f.hash)?.content;
-  if (bytes && (bytes.length !== f.size || hash(bytes) !== f.hash))
+  if (bytes && (bytes.length !== f.size || sha256Hex(bytes) !== f.hash))
     throw invalid('retained bytes disagree with the recorded file');
   return bytes;
 }
@@ -289,7 +288,7 @@ export function discussionPlan(db: Database, source: Source, parked?: Discussion
         const fullText = delivery.file;
         if (
           fullText &&
-          !uploaded.some((f) => f.hash === hash(fullText.content) && f.name === fullText.name && snowflake(f.id))
+          !uploaded.some((f) => f.hash === sha256Hex(fullText.content) && f.name === fullText.name && snowflake(f.id))
         ) {
           skip('missing full-text Discord attachment receipt');
           continue;
@@ -408,7 +407,7 @@ export function discussionPlan(db: Database, source: Source, parked?: Discussion
     deferred,
     bindings,
     authorTombstones,
-    fingerprint: hash(JSON.stringify([entries, deferred, ...(authorTombstones ? ['author-tombstones'] : [])]))
+    fingerprint: sha256Json([entries, deferred, ...(authorTombstones ? ['author-tombstones'] : [])])
   };
 }
 
@@ -510,7 +509,7 @@ export async function stageDiscussion(
     }
     messages.set(e.post + '/' + e.message, m.id);
     const { text, ...info } = e;
-    copies.push({ ...info, files, native: m.id, textSha256: hash(text) });
+    copies.push({ ...info, files, native: m.id, textSha256: sha256Hex(text) });
   }
   if (!isDeepStrictEqual((await uploadIds(dir)).sort(), [...allFiles].sort()))
     throw invalid('unexpected parked file inventory');
@@ -540,7 +539,7 @@ export async function stageDiscussion(
           c.native !== m.id ||
           m.deleted !== !!c.withdrawn ||
           !m.noSync ||
-          hash(m.text) !== c.textSha256 ||
+          sha256Hex(m.text) !== c.textSha256 ||
           m.by.actor !== boardPrincipal(c.actor) ||
           m.re !== map.upstream ||
           m.editedAt ||

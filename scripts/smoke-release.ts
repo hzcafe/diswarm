@@ -4,8 +4,6 @@ import { Store } from '../src/store.js';
 import { copyFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
 const name = `diswarm-${process.platform}-${process.arch}`;
 const binary = resolve('dist/releases', name);
@@ -53,13 +51,6 @@ try {
     } finally {await notes.close();await board.close();store.close();}
     let previousStage:string|undefined;
     for (const executable of [standalone, join(temp, name, 'diswarm')]) {
-      const client = new Client({ name: 'release-channel-check', version: '1' });
-      try {
-        await client.connect(new StdioClientTransport({ command: executable, args: ['harness', 'claude-channel', join(socketDir, 'offline.sock')],
-          cwd, env: { CLAUDE_CODE_SESSION_ID: crypto.randomUUID() } }));
-        if (!client.getServerCapabilities()?.experimental?.['claude/channel'] || !(await client.listTools()).tools.some(t => t.name === 'reply'))
-          throw Error('Packaged Claude channel did not advertise its reply tool');
-      } finally { await client.close(); }
       const bundle = join(import.meta.dir,'../test/fixtures/msgboard-public-channel.zip');
       const archive = await Bun.$`${executable} board prepare-history ${bundle}`.cwd(cwd).env({PATH:'/usr/bin:/bin',HOME:cwd}).json();
       if (archive.counts.messages!==3 || archive.counts.bytes!==40 || archive.digest.length!==64)

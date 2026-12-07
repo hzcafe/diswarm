@@ -1,10 +1,10 @@
+import { sha256Hex } from './digest.js';
 import { Database } from 'bun:sqlite';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { Store } from './store.js';
 import { taskLog } from './board-task-stage.js';
 
-const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 type Change = { idx: number; kind: string; message: number | null; ref: string | null; text: string | null };
 type Notice = {
   message: number;
@@ -33,7 +33,7 @@ export class ChannelMentions {
   capture(space: string, path: string, targets: Map<string, string>) {
     if (!targets.size) return undefined;
     const contents = JSON.stringify([...targets].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
-    const hash = digest(contents);
+    const hash = sha256Hex(contents);
     return this.store.db
       .query<{ ref: string }, string[]>(
         `INSERT INTO board_channel_mention_sets(space,ref,path,digest,targets) VALUES(?,?,?,?,?)
@@ -52,7 +52,7 @@ export class ChannelMentions {
       >('SELECT bodyHash FROM board_channel_mention_messages WHERE space=? AND message=?')
       .get(space, message);
     if (!previous && !row.ref) return;
-    const bodyHash = row.text === null ? null : digest(row.text);
+    const bodyHash = row.text === null ? null : sha256Hex(row.text);
     if (row.kind === 'message.edited' && previous?.bodyHash === bodyHash) return;
     if (!row.ref) {
       this.store.db.query('DELETE FROM board_channel_mentions WHERE space=? AND message=?').run(space, message);

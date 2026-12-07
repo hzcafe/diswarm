@@ -1,10 +1,11 @@
+import { boardCommands, credentialCommands } from './board-cli-fixture.js';
 import assert from 'node:assert/strict';
 import { randomUUID, createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { MessageFlags, type REST } from 'discord.js';
 import { openBoardConnection } from '../src/board-connect.js';
 import { boardPrincipal } from '../src/board-authority.js';
-import { boardCli, type BoardService } from '../src/board-service.js';
+import type { BoardService } from '../src/board-service.js';
 import { interactSpaces } from '../src/discord-spaces.js';
 import { chatDevice, verifyPrivateForumBodies } from './swarm-chat-fixture.js';
 import type { Config } from '../src/config.js';
@@ -29,13 +30,7 @@ export async function verifyForumSpaces(
     channel,
     owner
   );
-  const worker = (...args: string[]) =>
-    boardCli(config.stateDir, [
-      'space',
-      ...args,
-      '--credential-file',
-      join(config.stateDir, 'replacement-agent.key')
-    ]).then(JSON.parse);
+  const worker = credentialCommands(boardCommands(config.stateDir), join(config.stateDir, 'replacement-agent.key'), 'space');
   const list = await phone({ command: 'space' });
   assert.equal(list.flags, MessageFlags.Ephemeral);
   const create = await phone({ button: list.control('Create Board') });

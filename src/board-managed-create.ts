@@ -1,5 +1,5 @@
+import { sha256Hex } from './digest.js';
 import type { Database } from 'bun:sqlite';
-import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { MessageView } from '@vercel/board';
 import { boardPrincipal } from './board-authority.js';
@@ -153,7 +153,7 @@ export function recordNativeCreation(
         break;
       case 'task.claimed':
         if (
-          p.token !== createHash('sha256').update(token).digest('hex') ||
+          p.token !== sha256Hex(token) ||
           p.epoch !== 1 ||
           !Number.isSafeInteger(Date.parse(p.until)) ||
           p.until !== task.claim?.until

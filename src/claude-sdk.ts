@@ -1,32 +1,24 @@
-import { createHash } from 'node:crypto';
+import { claudeSdkModule, denyPermission, Inbox, seededUuid } from './claude-query.js';
 import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { CanUseTool, ModelInfo, Options, PermissionResult, Query, SDKMessage, SDKSessionInfo, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { approvalControls } from './approvals.js';
-import { reviewOptions } from './approval-options.js';
+import type { CanUseTool, ModelInfo, Options, PermissionResult, Query, SDKMessage, SDKRateLimitInfo, SDKSessionInfo, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import { decisionOffered, publishApprovalCard } from './permission-relay.js';
 import { statusUsageReport, type HarnessStatus } from './harness-status.js';
 import { Goals, type GoalBackend } from './goals.js';
 import { Models, type ModelCatalog, type ModelOption } from './models.js';
-import { approvalDelivery, compact, inline } from './render.js';
+import { compact, inline } from './render.js';
 import { usageReportCard } from './usage.js';
+import { maxUsageContinuations, UsageContinuations, type UsageContinuation } from './usage-continuations.js';
 import type { ApprovalResponse, SessionHarness, TurnControl } from './session-harness.js';
 import type { Bridge } from './bridge.js';
 import type { Approval, SteerStatus, Store } from './store.js';
 import type { Binding, SessionResponse, ThreadGoal } from './types.js';
+import type { ClaudeSdkConfig } from './harness-config.js';
+export type { ClaudeSdkConfig };
 
 export const claudeSdkHarness = { id: 'claude-sdk', name: 'Claude Code SDK' } as const;
-export interface ClaudeSdkConfig {
-  ownerUserId: string;
-  /** Absolute path to the `claude` executable. Required in compiled releases. */
-  executable?: string;
-  permissionMode?: 'default' | 'acceptEdits' | 'plan' | 'dontAsk' | 'bypassPermissions';
-  /** Let sessions run, or be switched to, bypassPermissions: every tool runs without asking. */
-  allowBypassPermissions?: true;
-  /** Permission rules that run without asking, such as `Bash` or `Bash(npm test:*)`, as with `claude --allowedTools`. */
-  allowedTools?: string[];
-}
-
+const otherClaudeHarnesses = ['claude-swarm', 'claude'];
 /** The subset of `@anthropic-ai/claude-agent-sdk` this harness uses. Tests supply a fake. */
 export interface ClaudeSdkPort {
   query(prompt: AsyncIterable<SDKUserMessage>, options: Options): Promise<Query>;
@@ -52,34 +44,12 @@ async function openInClaudeProcess(sessionId: string): Promise<boolean> {
 }
 
 export function claudeSdkPort(config: ClaudeSdkConfig): ClaudeSdkPort {
-  let sdk: Promise<typeof import('@anthropic-ai/claude-agent-sdk')> | undefined;
-  const load = () => sdk ??= import('@anthropic-ai/claude-agent-sdk');
-  // A compiled release cannot resolve the SDK's bundled CLI, so it uses `claude` from PATH.
-  const executable = config.executable ?? (import.meta.path.startsWith('/$bunfs') ? Bun.which('claude') ?? undefined : undefined);
+  const { load, query } = claudeSdkModule(config.executable);
   return {
-    async query(prompt, options) {
-      return (await load()).query({ prompt, options: { ...options, ...(executable ? { pathToClaudeCodeExecutable: executable } : {}) } });
-    },
+    query,
     async listSessions(options) { return (await load()).listSessions(options); },
     openElsewhere: openInClaudeProcess,
   };
-}
-
-/** Async input stream for streaming-input mode. */
-class Inbox implements AsyncIterable<SDKUserMessage> {
-  private items: SDKUserMessage[] = [];
-  private wake?: () => void;
-  private closed = false;
-  push(message: SDKUserMessage): void { if (!this.closed) { this.items.push(message); this.wake?.(); } }
-  close(): void { this.closed = true; this.wake?.(); }
-  async *[Symbol.asyncIterator]() {
-    for (;;) {
-      while (this.items.length) yield this.items.shift()!;
-      if (this.closed) return;
-      await new Promise<void>(resolve => { this.wake = resolve; });
-      this.wake = undefined;
-    }
-  }
 }
 
 interface Live {
@@ -97,6 +67,10 @@ interface Live {
   steers: Map<string, string>;
   /** Message uuids of the turn now running, from its `system/init` until its result. */
   turn: string[];
+  latest?: { uuid: string; cursor: string };
+  resetsAt?: number;
+  limitedTurn?: { uuid: string; inputId: string; attempt: number };
+  rateErrors: Set<string>;
   interrupting: boolean;
   closed: boolean;
   selected?: { model: string; effort: string | null };
@@ -127,8 +101,7 @@ const discordHeader = /^\[Discord: [^\n]*\]\n/;
 
 /** A deterministic RFC 4122-shaped ID for one Discord input. */
 export function messageUuid(inputId: string): string {
-  const h = createHash('sha256').update('diswarm-input:' + inputId).digest('hex');
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${((parseInt(h[16]!, 16) & 3) | 8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+  return seededUuid('diswarm-input:' + inputId);
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -198,24 +171,39 @@ export class ClaudeSdkSessions implements SessionHarness {
   /** Goals set with Claude's `/goal`, tracked from the command until Claude lets the session stop. */
   private goalRuns = new Map<string, GoalRun | null>();
   private store: Store;
+  private waits: UsageContinuations;
+  private stopped = false;
 
-  constructor(private host: Pick<Bridge, 'bindSession' | 'eligible' | 'flush' | 'serial' | 'store' | 'config'>,
+  constructor(private host: Pick<Bridge, 'bindSession' | 'eligible' | 'flush' | 'serial' | 'store' | 'config' | 'hasUserInputAfter'>,
     private sdk: ClaudeSdkPort, private settings: ClaudeSdkConfig, private log: (text: string) => void = console.error) {
     this.owner = settings.ownerUserId;
     this.store = host.store;
+    this.waits = new UsageContinuations(this.store, wait => void this.resumeAtReset(wait).catch(error => this.log('Usage continuation: ' + error)));
     this.models = new Models(this.modelCatalog());
     this.goals = new Goals(this.store, this.goalBackend());
   }
 
   status(): string { return this.lives.size + ' running sessions'; }
   start(): void {
-    for (const b of this.store.bindings()) if (b.harness?.id === this.id) this.retire(b);
+    this.stopped = false;
+    for (const b of this.store.bindings()) if (this.owns(b)) {
+      const wait = this.waits.get(b.threadId);
+      if (wait) {
+        if (!this.matches(b, wait)) this.waits.forget(wait);
+        else if (wait.phase === 'dispatched') this.unconfirmed(b, wait);
+        else if (!this.settings.autoContinueAtUsageLimit) this.endWait(b, wait, 'Automatic continuation was turned off.');
+        else this.waits.arm(wait);
+      }
+      this.retire(b);
+    }
     if (this.host.config.autoDiscover) {
       this.discovery = setInterval(() => void this.discover(), discoveryMs);
       void this.discover();
     }
   }
   stop(): void {
+    this.stopped = true;
+    this.waits.stop();
     if (this.discovery) clearInterval(this.discovery);
     this.discovery = undefined;
     for (const live of [...this.lives.values()]) this.close(live, 'Diswarm stopped.');
@@ -261,9 +249,12 @@ export class ClaudeSdkSessions implements SessionHarness {
     return sessions.filter(s => s.cwd && uuid.test(s.sessionId) && !this.foreign(s.sessionId))
       .map(s => ({ id: s.sessionId, cwd: s.cwd!, name: s.customTitle || compact(s.summary, 80), status: { type: this.lives.has(this.id + '/' + s.sessionId) ? 'active' : 'notLoaded' } }));
   }
-  /** A native session already linked through another harness, such as Claude Code Channels. */
+  /**
+   * A Claude session that another Claude harness already owns: a swarm worker, or a thread linked
+   * through the removed Channels harness. Codex IDs are a separate namespace.
+   */
   private foreign(nativeId: string): boolean {
-    return this.store.bindings().some(b => b.harness && b.harness.id !== this.id && b.harness.nativeId === nativeId);
+    return this.store.bindings().some(b => b.harness && otherClaudeHarnesses.includes(b.harness.id) && b.harness.nativeId === nativeId);
   }
   async link(nativeId: string): Promise<Binding> {
     if (!uuid.test(nativeId)) throw Error('Claude session IDs are UUIDs.');
@@ -286,7 +277,7 @@ export class ClaudeSdkSessions implements SessionHarness {
       if (await this.sdk.openElsewhere(nativeId)) throw Error('This Claude session is open in another Claude process.');
       const inbox = new Inbox();
       const session: Live = { key: binding.threadId, nativeId, epoch: crypto.randomUUID(), inbox, pending: new Map(), steers: new Map(), turn: [], interrupting: false,
-        closed: false, approvals: new Map(), inputs: new Map(), query: undefined as unknown as Query };
+        closed: false, rateErrors: new Set(), approvals: new Map(), inputs: new Map(), query: undefined as unknown as Query };
       const canUseTool: CanUseTool = (tool, input, options) => this.permission(session, tool, input, options);
       // Restore the settings this thread last ran with or chose from Discord.
       const effort = ['low', 'medium', 'high', 'xhigh', 'max'].find(e => e === binding.reasoningEffort) as Options['effort'];
@@ -330,7 +321,10 @@ export class ClaudeSdkSessions implements SessionHarness {
     // The bridge owns this progress, so a repeated working or waiting text is a real update.
     const source = inputId.startsWith(bridgeTurn) ? { turnId: inputId.slice(bridgeTurn.length) } : { messageId: inputId };
     try { this.store.publishResponse(binding, source, response, true); }
-    catch (error) { this.log('Claude SDK response for ' + inputId + ': ' + error); }
+    catch (error) {
+      if (this.store.db.inTransaction) throw error;
+      this.log('Claude SDK response for ' + inputId + ': ' + error);
+    }
   }
   /**
    * Message uuids this SDK message belongs to, in send order: its own `user_message_uuids`,
@@ -345,6 +339,97 @@ export class ClaudeSdkSessions implements SessionHarness {
   /** True while an unanswered steer will carry this input's answer. */
   private awaitingSteer(live: Live, inputId: string): boolean { return [...live.steers.values()].includes(inputId); }
   private running(live: Live): boolean { return live.turn.length > 0 || live.pending.size > 0 || live.steers.size > 0; }
+  private matches(binding: Binding, wait: UsageContinuation): boolean {
+    return this.owns(binding) && binding.harness?.owner === this.owner && wait.owner === this.owner
+      && binding.threadId === wait.threadId && wait.threadId === this.id + '/' + binding.harness.nativeId
+      && binding.channelId === wait.channelId && binding.cwd === wait.cwd && this.host.eligible(binding)
+      && this.host.config.allowedUserIds.includes(this.owner);
+  }
+  private endWait(binding: Binding, wait: UsageContinuation, text: string): void {
+    this.store.db.transaction(() => {
+      this.waits.forget(wait);
+      this.publish(binding, wait.inputId, { status: 'interrupted', text, model: this.model(binding) });
+      this.changeGoal(binding, 'paused');
+    })();
+    void this.host.flush();
+  }
+  private unconfirmed(binding: Binding, wait: UsageContinuation): void {
+    this.endWait(binding, wait, 'Diswarm lost contact after dispatching the continuation. Claude may already have acted. Check the session before continuing.');
+  }
+  private cancelWaiting(binding: Binding, text: string): boolean {
+    const live = this.lives.get(binding.threadId);
+    if (live?.limitedTurn) {
+      this.publish(binding, live.limitedTurn.inputId, { status: 'interrupted', text, model: this.model(binding) });
+      live.limitedTurn = undefined;
+      this.changeGoal(binding, 'paused');
+      void this.host.flush();
+      return true;
+    }
+    const wait = this.waits.get(binding.threadId);
+    if (wait?.phase !== 'waiting') return false;
+    this.endWait(binding, wait, text);
+    return true;
+  }
+  cancelContinuation(binding: Binding, token: string): void {
+    const wait = this.waits.get(binding.threadId);
+    if (!wait || wait.phase !== 'waiting' || wait.token !== token || !this.matches(binding, wait))
+      throw Error('This automatic continuation is no longer pending.');
+    this.endWait(binding, wait, 'Automatic continuation cancelled.');
+  }
+  private scheduleLimitedTurn(live: Live, binding: Binding): void {
+    const turn = live.limitedTurn;
+    if (!turn || !live.resetsAt || live.latest?.uuid !== turn.uuid) return;
+    const wait = this.waits.schedule(binding, turn.inputId, live.latest.cursor, live.resetsAt, turn.attempt);
+    if (!wait) return;
+    live.limitedTurn = undefined;
+    this.publish(binding, turn.inputId, { status: 'usageLimited', model: this.model(binding), cancelContinuation: wait.token,
+      text: `Usage limit reached. Continuing automatically <t:${Math.ceil(wait.resetsAt / 1000)}:R> (attempt ${wait.attempt} of ${maxUsageContinuations}).` });
+  }
+  private updateReset(live: Live, binding: Binding, info: SDKRateLimitInfo): void {
+    const reset = info.resetsAt;
+    live.resetsAt = info.status === 'rejected' && !info.errorCode && typeof reset === 'number'
+      ? (reset > 1e11 ? reset : reset * 1000) : undefined;
+    const changed = this.store.db.transaction(() => {
+      const wait = this.waits.get(binding.threadId);
+      if (wait?.phase === 'waiting' && info.status === 'rejected' && live.resetsAt !== wait.resetsAt && live.latest) {
+        this.waits.forget(wait);
+        live.limitedTurn = { uuid: live.latest.uuid, inputId: wait.inputId, attempt: wait.attempt };
+        this.publish(binding, wait.inputId, { status: 'usageLimited', text: 'Claude updated the usage limit. Send a message to continue.', model: this.model(binding) });
+      }
+      if (!live.limitedTurn) return false;
+      this.scheduleLimitedTurn(live, binding);
+      return true;
+    })();
+    if (changed) void this.host.flush();
+  }
+  private async resumeAtReset(wait: UsageContinuation): Promise<void> {
+    if (this.stopped) return;
+    let history: 'clear' | 'newer' | 'unknown';
+    try { history = await this.host.hasUserInputAfter(wait.channelId, wait.cursor, wait.owner) ? 'newer' : 'clear'; }
+    catch { history = 'unknown'; }
+    await this.host.serial(async () => {
+      if (this.stopped) return;
+      const current = this.waits.get(wait.threadId);
+      if (current?.token !== wait.token || current.phase !== 'waiting') return;
+      const binding = this.store.binding(wait.threadId);
+      if (!binding || !this.matches(binding, wait)) { this.waits.forget(wait); return; }
+      if (history === 'unknown') return this.endWait(binding, wait, 'Diswarm could not verify recent Discord messages. Send a message to continue.');
+      const superseded = 'A newer message superseded the automatic continuation.';
+      if (history === 'newer' || this.waits.hasNewerInput(wait)) return this.endWait(binding, wait, superseded);
+      let live: Live;
+      try { live = await this.ensure(binding); }
+      catch (error) { return this.endWait(binding, wait, 'Could not reopen the Claude session. ' + String(error)); }
+      if (this.stopped) { this.close(live, 'Diswarm stopped.'); return; }
+      if (this.running(live) || this.waits.hasNewerInput(wait)) return this.endWait(binding, wait, superseded);
+      if (!this.waits.claim(wait)) return;
+      live.latest = { uuid: wait.token, cursor: wait.cursor };
+      live.pending.set(wait.token, wait.inputId);
+      live.inbox.push({ type: 'user', uuid: wait.token, parent_tool_use_id: null,
+        message: { role: 'user', content: 'Continue the interrupted task from where you left off.' } });
+      this.publish(binding, wait.inputId, { status: 'usageLimited', text: 'Reset reached. Waiting for Claude to start the continuation.', model: this.model(binding) });
+      void this.host.flush();
+    });
+  }
   private saveStatus(live: Live, update: (status: HarnessStatus) => void): void {
     const status: HarnessStatus = structuredClone(this.statuses.get(live.key) ?? { reportedAt: Math.floor(Date.now() / 1000) });
     update(status);
@@ -369,6 +454,7 @@ export class ClaudeSdkSessions implements SessionHarness {
         this.store.saveBinding(current);
       }
       const target = live.turn.at(-1);
+      if (current && target) this.changeGoal(current, 'active', live.turn);
       if (current && target && !live.approvals.size) { this.publish(current, this.inputFor(live, target), { status: 'working', text: 'Working…', model: this.model(current) }); void this.host.flush(); }
       return;
     }
@@ -376,6 +462,8 @@ export class ClaudeSdkSessions implements SessionHarness {
       // The typed fields carry utilization only near a limit; the CLI also sends every window
       // under the undocumented `unifiedWindows`, read here defensively.
       const info = message.rate_limit_info as typeof message.rate_limit_info & { unifiedWindows?: unknown };
+      if (this.settings.autoContinueAtUsageLimit && binding && message.session_id === live.nativeId)
+        this.updateReset(live, binding, info);
       const reported: Array<[string, unknown, unknown]> = [[info.rateLimitType ?? '', info.utilization, info.resetsAt]];
       if (info.unifiedWindows && typeof info.unifiedWindows === 'object') {
         for (const [id, w] of Object.entries(info.unifiedWindows as Record<string, unknown>)) {
@@ -415,6 +503,11 @@ export class ClaudeSdkSessions implements SessionHarness {
     }
     if (message.type === 'assistant' && message.parent_tool_use_id === null) {
       const [target] = this.targets(live, message.user_message_uuids, message.user_message_uuid).slice(-1);
+      if (target) {
+        if (message.error === 'rate_limit') live.rateErrors.add(target);
+        else live.rateErrors.delete(target);
+        this.changeGoal(binding, 'active', [target]);
+      }
       if (target) this.publish(binding, this.inputFor(live, target), { status: 'working', text: activity(message), model: this.model(binding) });
       void this.host.flush();
       return;
@@ -422,7 +515,12 @@ export class ClaudeSdkSessions implements SessionHarness {
     if (message.type === 'result') {
       const targets = this.targets(live, message.user_message_uuids, message.user_message_uuid);
       live.turn = [];
+      const httpLimit = message.subtype === 'success' && message.is_error && message.api_error_status === 429;
       const failed = message.is_error || message.subtype !== 'success';
+      const last = targets.at(-1);
+      const limitFailure = httpLimit || ((message.subtype === 'success' || message.subtype === 'error_during_execution')
+        && failed && !!last && live.rateErrors.has(last));
+      for (const target of targets) live.rateErrors.delete(target);
       const text = message.subtype === 'success' ? message.result || live.localOutput || '' : '';
       live.localOutput = undefined;
       // An interrupt that lands after Claude finished leaves a normal answer; show it as complete.
@@ -437,21 +535,35 @@ export class ClaudeSdkSessions implements SessionHarness {
         live.steers.delete(uuid);
         if (!inputs.includes(inputId)) inputs.push(inputId);
       }
-      inputs.forEach((inputId, i) => {
-        // The steer aborted this turn and runs next; its answer will complete the card.
-        if (this.awaitingSteer(live, inputId)) return this.publish(binding, inputId, { status: 'working', text: 'Steering…', model: this.model(binding) });
-        this.publish(binding, inputId, i === inputs.length - 1 ? { status, text, model: this.model(binding), ...(error ? { error } : {}) }
-          : { status: 'complete', text: 'Answered together with a later message in this thread.', model: this.model(binding) });
-      });
-      live.interrupting = false;
-      const prior = this.store.tokenUsage(binding.threadId);
+      const priorUsage = this.store.tokenUsage(binding.threadId);
       const u = message.usage;
       const input = u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
       if (Number.isSafeInteger(input) && Number.isSafeInteger(u.output_tokens)) {
-        const total = { inputTokens: (prior?.total.inputTokens ?? 0) + input, outputTokens: (prior?.total.outputTokens ?? 0) + u.output_tokens, totalTokens: 0 };
+        const total = { inputTokens: (priorUsage?.total.inputTokens ?? 0) + input, outputTokens: (priorUsage?.total.outputTokens ?? 0) + u.output_tokens, totalTokens: 0 };
         total.totalTokens = total.inputTokens + total.outputTokens;
         this.store.saveTokenUsage(binding.threadId, { total, reportedAt: Math.floor(Date.now() / 1000) });
       }
+      const prior = this.settings.autoContinueAtUsageLimit && last ? this.waits.get(binding.threadId) : null;
+      this.store.db.transaction(() => {
+        if (last) this.changeGoal(binding, 'active', targets);
+        if (prior && targets.includes(prior.token)) this.waits.forget(prior);
+        inputs.forEach((inputId, i) => {
+          // The steer aborted this turn and runs next; its answer will complete the card.
+          if (this.awaitingSteer(live, inputId)) return this.publish(binding, inputId, { status: 'working', text: 'Steering…', model: this.model(binding) });
+          if (this.settings.autoContinueAtUsageLimit && i === inputs.length - 1 && last && last === live.latest?.uuid && !live.interrupting && limitFailure) {
+            this.changeGoal(binding, 'usageLimited', targets);
+            const count = prior?.token === last ? prior.attempt : 0;
+            if (count >= maxUsageContinuations) return this.publish(binding, inputId, { status: 'failed', text: 'Usage limit reached after three automatic continuations. Send a message to continue.', model: this.model(binding) });
+            live.limitedTurn = { uuid: last, inputId, attempt: count + 1 };
+            this.scheduleLimitedTurn(live, binding);
+            if (live.limitedTurn) this.publish(binding, inputId, { status: 'usageLimited', text: 'Usage limit reached. No automatic continuation is scheduled. Send a message to continue.', model: this.model(binding) });
+            return;
+          }
+          this.publish(binding, inputId, i === inputs.length - 1 ? { status, text, model: this.model(binding), ...(error ? { error } : {}) }
+            : { status: 'complete', text: 'Answered together with a later message in this thread.', model: this.model(binding) });
+        });
+      })();
+      live.interrupting = false;
       this.settleGoal(live, binding, targets, interrupted || failed);
       const window = Object.values(message.modelUsage ?? {}).map(m => m.contextWindow).find(n => Number.isSafeInteger(n) && n > 0);
       this.saveStatus(live, s => {
@@ -463,11 +575,10 @@ export class ClaudeSdkSessions implements SessionHarness {
   }
 
   private permission(live: Live, tool: string, input: Record<string, unknown>, options: Parameters<CanUseTool>[2]): Promise<PermissionResult> {
-    const deny = (message: string): PermissionResult => ({ behavior: 'deny', message });
     return new Promise<PermissionResult>(resolve => {
       void this.host.serial(async () => {
         const binding = this.binding(live);
-        if (live.closed || !binding || options.signal.aborted) return resolve(deny('The Discord session is unavailable.'));
+        if (live.closed || !binding || options.signal.aborted) return resolve(denyPermission('The Discord session is unavailable.'));
         const approval = this.store.addApproval(live.epoch, { id: options.toolUseID, ...this.request(binding, tool, input, options) }, binding.channelId);
         live.approvals.set(approval.token, resolve);
         live.inputs.set(approval.token, input);
@@ -478,11 +589,11 @@ export class ClaudeSdkSessions implements SessionHarness {
           live.inputs.delete(approval.token);
           if (!live.approvals.delete(approval.token)) return;
           if (this.store.approvalState(approval.token, 'expired')) this.publishApproval(approval.token, binding);
-          resolve(deny('The request was cancelled.'));
+          resolve(denyPermission('The request was cancelled.'));
           if (!live.closed) this.resumeWorking(live, binding);
         }), { once: true });
         void this.host.flush();
-      }).catch(() => resolve(deny('Diswarm could not relay this permission request.')));
+      }).catch(() => resolve(denyPermission('Diswarm could not relay this permission request.')));
     });
   }
   /**
@@ -534,9 +645,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     if (!live.approvals.size && target) this.publish(binding, this.inputFor(live, target), { status: 'working', text: 'Working…', model: this.model(binding) });
   }
   private publishApproval(token: string, b: Binding): void {
-    const delivery = approvalDelivery(this.store.approval(token)!, b);
-    this.store.enqueue('approval:' + token, b.channelId, delivery);
-    this.store.revise('approval:' + token, delivery);
+    publishApprovalCard(this.store, this.store.approval(token)!, b, b.channelId);
   }
 
   readonly approvals = {
@@ -545,8 +654,7 @@ export class ClaudeSdkSessions implements SessionHarness {
       const live = this.lives.get(binding.threadId);
       const resolve = live?.approvals.get(approval.token);
       const packet = JSON.parse(approval.packet);
-      const offered = response.privateReview === undefined ? approvalControls(approval).some(o => o === response.action)
-        : response.privateReview === approval.packet && reviewOptions(packet).some(o => o.action === response.action);
+      const offered = decisionOffered(approval, response, packet);
       if (!live || live.closed || !resolve || live.epoch !== approval.epoch || approval.threadId !== binding.threadId || approval.state !== 'pending'
           || !offered || (this.owner !== response.actor))
         throw Error('This permission cannot be answered from this thread.');
@@ -566,6 +674,9 @@ export class ClaudeSdkSessions implements SessionHarness {
     if (!this.owns(binding) || !this.host.eligible(binding)) return;
     const ready = this.store.readyInputs(binding.threadId).filter(i => i.state === 'new');
     if (!ready.length) return;
+    const wait = this.waits.get(binding.threadId);
+    if (this.lives.get(binding.threadId)?.limitedTurn || (wait?.phase === 'waiting' && this.waits.hasNewerInput(wait)))
+      this.cancelWaiting(binding, 'A newer message superseded the automatic continuation.');
     const live = await this.ensure(binding);
     for (const input of ready) {
       const images = (JSON.parse(input.images) as { url: string }[]).flatMap(image => {
@@ -573,6 +684,7 @@ export class ClaudeSdkSessions implements SessionHarness {
         return match ? [{ type: 'image' as const, source: { type: 'base64' as const, media_type: match[1] as 'image/png', data: match[2]! } }] : [];
       });
       const id = messageUuid(input.id);
+      live.latest = { uuid: id, cursor: input.id };
       this.store.inputState(input.id, 'submitting', live.epoch);
       live.pending.set(id, input.id);
       // Claude runs a slash command only when it starts the message, so a known command goes without the sender header.
@@ -628,6 +740,11 @@ export class ClaudeSdkSessions implements SessionHarness {
     try { live.query.close(); } catch { /* Already closed. */ }
     const binding = this.store.binding(live.key);
     if (binding) {
+      const wait = this.waits.get(binding.threadId);
+      if (wait?.phase === 'dispatched') {
+        live.pending.delete(wait.token);
+        this.unconfirmed(binding, wait);
+      }
       // Inputs Claude already acknowledged end with the reason; unacknowledged ones become uncertain.
       for (const inputId of new Set([...live.pending.values(), ...live.steers.values()])) {
         if (this.store.input(inputId)?.state === 'delivered') this.publish(binding, inputId, { status: 'failed', text: '', error: reason, model: this.model(binding) });
@@ -641,6 +758,7 @@ export class ClaudeSdkSessions implements SessionHarness {
   }
 
   async stopTurn(binding: Binding): Promise<SteerStatus> {
+    if (this.cancelWaiting(binding, 'Automatic continuation cancelled.')) return 'Accepted';
     const live = this.lives.get(binding.threadId);
     if (!live || live.closed || !this.running(live)) throw Error('No Claude turn is running in this thread.');
     live.interrupting = true;
@@ -657,6 +775,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     this.steered.add(request.interactionId);
     if (this.steered.size > 500) this.steered.delete(this.steered.values().next().value!);
     const id = messageUuid('steer:' + request.interactionId);
+    live.latest = { uuid: id, cursor: request.interactionId };
     live.steers.set(id, this.inputFor(live, current));
     // Claude reads the steer only after an open permission request is answered, so the steer declines it.
     for (const [token, resolve] of live.approvals) {
@@ -673,10 +792,12 @@ export class ClaudeSdkSessions implements SessionHarness {
   }
 
   /** Send a prompt the bridge makes itself, such as `/goal …` from the goal card. Its card is keyed by the turn. */
-  private async command(binding: Binding, text: string): Promise<string> {
+  private async command(binding: Binding, text: string, interactionId?: string): Promise<string> {
     if (!this.owns(binding) || !this.host.eligible(binding)) throw Error('This project is outside the configured projectRoots');
+    this.cancelWaiting(binding, 'A new session command superseded the automatic continuation.');
     const live = await this.ensure(binding);
     const id = crypto.randomUUID();
+    live.latest = interactionId ? { uuid: id, cursor: interactionId } : undefined;
     live.pending.set(id, bridgeTurn + id);
     live.inbox.push({ type: 'user', uuid: id as `${string}-${string}-${string}-${string}-${string}`, parent_tool_use_id: null,
       message: { role: 'user', content: [{ type: 'text', text }] } });
@@ -687,7 +808,11 @@ export class ClaudeSdkSessions implements SessionHarness {
   /** A `/goal` sent to Claude, from the goal card or typed in the thread, starts or ends the tracked goal. */
   private noteGoalCommand(binding: Binding, argument: string, trigger: string, publish = true): void {
     if (!argument) return;
-    if (/^(clear|stop|off|reset|none|cancel)$/i.test(argument)) this.goalRuns.set(binding.threadId, null);
+    if (/^(clear|stop|off|reset|none|cancel)$/i.test(argument)) {
+      this.goalRuns.set(binding.threadId, null);
+      const live = this.lives.get(binding.threadId);
+      if (live?.latest?.uuid === trigger) live.latest = undefined;
+    }
     else {
       const now = Math.floor(Date.now() / 1000);
       this.goalRuns.set(binding.threadId, { trigger, tokensAtStart: this.store.tokenUsage(binding.threadId)?.total.totalTokens ?? 0,
@@ -704,7 +829,20 @@ export class ClaudeSdkSessions implements SessionHarness {
     const now = Math.floor(Date.now() / 1000);
     const used = Math.max(0, (this.store.tokenUsage(binding.threadId)?.total.totalTokens ?? 0) - run.tokensAtStart);
     return { ...run.goal, tokensUsed: run.goal.status === 'active' ? used : run.goal.tokensUsed,
-      timeUsedSeconds: run.goal.status === 'active' ? Math.max(0, now - run.goal.createdAt) : run.goal.timeUsedSeconds, updatedAt: now };
+      timeUsedSeconds: run.goal.status === 'active' ? run.goal.timeUsedSeconds + Math.max(0, now - run.goal.updatedAt) : run.goal.timeUsedSeconds, updatedAt: now };
+  }
+  private changeGoal(binding: Binding, status: 'active' | 'usageLimited' | 'paused', targets?: string[]): void {
+    const existing = this.goalRuns.get(binding.threadId);
+    const previous = existing === undefined ? this.store.goalCard(binding.threadId)?.goal : existing?.goal;
+    if (existing === undefined && !previous) this.goalRuns.set(binding.threadId, null);
+    if (!previous || previous.status === status || previous.status === 'complete' || previous.status === 'blocked') return;
+    if (existing?.trigger && !targets?.includes(existing.trigger)) return;
+    const goal = this.currentGoal(binding)!;
+    const now = Math.floor(Date.now() / 1000);
+    const updated = { ...goal, status, updatedAt: now };
+    this.goalRuns.set(binding.threadId, { goal: updated,
+      tokensAtStart: (this.store.tokenUsage(binding.threadId)?.total.totalTokens ?? 0) - goal.tokensUsed });
+    this.goals.updated(binding, updated);
   }
   /**
    * While a goal is active, Claude's goal check blocks every stop until it judges the condition met
@@ -735,17 +873,17 @@ export class ClaudeSdkSessions implements SessionHarness {
     return {
       name: 'Claude', epoch: 'claude', connected: true, limited: true,
       get: async binding => this.currentGoal(binding),
-      set: async (binding, change) => {
+      set: async (binding, change, interactionId) => {
         const objective = change.objective?.trim();
         if (!objective) throw Error('Claude goals can only be created or cleared.');
-        const id = await this.command(binding, '/goal ' + objective);
+        const id = await this.command(binding, '/goal ' + objective, interactionId);
         this.noteGoalCommand(binding, objective, id, false);
         return this.currentGoal(binding)!;
       },
-      clear: async binding => {
+      clear: async (binding, interactionId) => {
         const goal = this.currentGoal(binding);
         const had = !!goal && goal.status !== 'complete';
-        const id = await this.command(binding, '/goal clear');
+        const id = await this.command(binding, '/goal clear', interactionId);
         this.noteGoalCommand(binding, 'clear', id, false);
         return had;
       },

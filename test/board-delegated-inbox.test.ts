@@ -1,3 +1,4 @@
+import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { fixture, alice, bob, config } from './board-navigation-fixture.js';
@@ -74,7 +75,7 @@ test('delegation checks quote grants, changed sources, human drafts, grant and c
     const make = async (name: string) => {
       const key = join(f.dir, name),
         { agent } = await f.run('pair', alice, name, '--credential-file', key);
-      return { agent, run: (...args: string[]) => f.run(...args, '--credential-file', key) };
+      return { agent, run: credentialCommands(f.run, key) };
     };
     const author = await make('author'),
       helper = await make('helper');

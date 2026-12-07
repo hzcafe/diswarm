@@ -1,3 +1,4 @@
+import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { renameSync } from 'node:fs';
@@ -13,7 +14,7 @@ test('named upstream Boards start closed, resolve hierarchy and membership indep
       twinKey = join(f.dir, 'twin.key');
     const { agent } = await f.run('pair', bob, 'lane-worker', '--credential-file', key);
     await f.run('pair', alice, 'lane-worker', '--credential-file', twinKey);
-    const cli = (...args: string[]) => f.run('space', ...args, '--credential-file', key);
+    const cli = credentialCommands(f.run, key, 'space');
     const spaces = () => f.board.spaces!;
     await expect(spaces().create(member, 'first')).rejects.toThrow('unavailable');
     const first = await spaces().create(admin, 'FIRST'),
@@ -160,7 +161,7 @@ test('native history and channel cursors, long paths, and a rotating credential 
       key = join(f.dir, 'reader'),
       nextKey = join(f.dir, 'replacement');
     const { agent } = await f.run('pair', bob, 'reader', '--credential-file', key),
-      cli = (...args: string[]) => f.run('space', ...args, '--credential-file', key);
+      cli = credentialCommands(f.run, key, 'space');
     await b.create(admin, 'page');
     await b.grant(admin, 'page', '*', 'agent:' + agent, 'reader', 'grant');
     for (let n = 0; n < 14; n++) await b.channel(admin, 'page', 'work/c' + String(n).padStart(2, '0'), false, 'c' + n);

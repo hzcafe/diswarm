@@ -1,3 +1,4 @@
+import { boardCommands, credentialCommands } from './board-cli-fixture.js';
 import { downloadBoardAttachment } from '../src/inbound-media.js';
 import { openBoardConnection } from '../src/board-connect.js';
 import assert from 'node:assert/strict';
@@ -6,7 +7,7 @@ import { Routes, type REST, type APIMessage } from 'discord.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Config } from '../src/config.js';
-import { boardCli, type BoardService } from '../src/board-service.js';
+import type { BoardService } from '../src/board-service.js';
 import { interactProfile } from '../src/discord-profiles.js';
 import { interactSearch } from '../src/discord-search.js';
 import { interactSpaces } from '../src/discord-spaces.js';
@@ -74,8 +75,7 @@ export async function verifyForumProfiles(
     target = 'agent:' + proof.agent,
     key = join(config.stateDir, 'replacement-agent.key'),
     hidden = 'private/profile-notes';
-  const worker = (...args: string[]) =>
-    boardCli(config.stateDir, [...args, '--credential-file', key]).then(JSON.parse);
+  const worker = credentialCommands(boardCommands(config.stateDir), key);
   const guest = profilePhone(() => board, config, proof.channel, viewer),
     admin = profilePhone(() => board, config, proof.channel, owner);
   const access = await spaces.grant(founder, proof.board, proof.path, target, 'writer', 'profile-patch');

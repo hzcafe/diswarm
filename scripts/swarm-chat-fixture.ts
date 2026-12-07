@@ -1,8 +1,9 @@
+import { boardCommands, credentialCommands } from './board-cli-fixture.js';
 import assert from 'node:assert/strict';
 import { randomUUID, createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { MessageFlags, Routes, type REST, type APIMessage } from 'discord.js';
-import { boardCli, type BoardService } from '../src/board-service.js';
+import type { BoardService } from '../src/board-service.js';
 import { interactDecisions } from '../src/discord-decisions.js';
 import { interactAgentChat } from '../src/discord-agent-chat.js';
 import type { Store } from '../src/store.js';
@@ -109,7 +110,7 @@ export async function verifyForumChat(
 ) {
   const mobile = chatDevice((input) => interactAgentChat(input, board), guild, forum, channel, owner);
   const key = join(dir, 'replacement-agent.key'),
-    worker = (...args: string[]) => boardCli(dir, [...args, '--credential-file', key]).then(JSON.parse);
+    worker = credentialCommands(boardCommands(dir), key);
   const denied = await worker('chat-read').then(
     () => false,
     (e) => /unavailable/.test(e.message)

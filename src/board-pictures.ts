@@ -1,3 +1,4 @@
+import { sha256Hex } from './digest.js';
 import { createHash } from 'node:crypto';
 import { crc32, deflateSync } from 'node:zlib';
 import sharp from 'sharp';
@@ -13,7 +14,6 @@ type Change = { bytes: Buffer } | { seed: number } | { remove: true };
 type Editor = { credential: string } | { member: string; profile: () => Promise<ParticipantProfile> };
 type Format = 'png' | 'jpeg' | 'gif' | 'webp';
 type StoredPicture = { revision: number; seed: number; format: Format | null; sha256: string | null };
-const hash = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 
 // A small, symmetric raster generated from the actor's seed. The PNG has one RGB scanline filter per row.
 function pattern(seed: number) {
@@ -141,7 +141,7 @@ export class BoardPictures {
     return {
       name: 'picture.' + picture.format,
       bytes: Buffer.from(bytes),
-      sha256: picture.sha256 ?? hash(Buffer.from(bytes)),
+      sha256: picture.sha256 ?? sha256Hex(Buffer.from(bytes)),
       type: 'image/' + picture.format
     };
   }
@@ -182,7 +182,7 @@ export class BoardPictures {
     const format = 'bytes' in change ? await uploadedFormat(change.bytes) : null;
     if ('seed' in change && (!Number.isInteger(change.seed) || change.seed < 0 || change.seed > 0xffffffff))
       throw Error('Use a pattern number from 0 to 4294967295.');
-    const sha = 'bytes' in change ? hash(change.bytes) : null;
+    const sha = 'bytes' in change ? sha256Hex(change.bytes) : null;
     const operation = sha ?? ('seed' in change ? 'pattern:' + change.seed : 'remove');
     await check();
     const db = this.store.db;

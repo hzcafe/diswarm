@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { sha256Json } from './digest.js';
+import { randomUUID } from 'node:crypto';
 import type { Store } from './store.js';
 import type { BoardService } from './board-service.js';
 
@@ -200,11 +201,7 @@ export class BoardAgentAccess {
   }
   // Bind a confirmation to the credential too. A concurrent rotation can replace it without changing suspension.
   private revision(row: Status) {
-    return createHash('sha256')
-      .update(
-        JSON.stringify([row.agent, row.version, row.digest, ...(row.ownerVersion ? [row.ownerVersion] : [])])
-      )
-      .digest('hex');
+    return sha256Json([row.agent, row.version, row.digest, ...(row.ownerVersion ? [row.ownerVersion] : [])]);
   }
   async preview(member: string, agent: string, action: AgentAccessAction, reason = '') {
     await this.access(member, 'write');

@@ -1,8 +1,9 @@
+import { boardCommands, credentialCommands } from './board-cli-fixture.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type { REST } from 'discord.js';
-import { boardCli, type BoardService } from '../src/board-service.js';
+import { type BoardService } from '../src/board-service.js';
 import { openBoardConnection } from '../src/board-connect.js';
 import type { Config } from '../src/config.js';
 import type { Store } from '../src/store.js';
@@ -27,8 +28,7 @@ export async function verifyForumReadPositions(
     path = 'reads/' + task.slice(0, 8);
   const marker = 'Private read positions ' + task,
     key = join(config.stateDir, 'replacement-agent.key');
-  const cli = (...args: string[]) =>
-    boardCli(config.stateDir, ['space', ...args, '--credential-file', key]).then(JSON.parse);
+  const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
   await s.channel(reader, name, path, true, 'read-channel');
   const grant = await s.grant(reader, name, path, target, 'writer', 'read-writer');
   const root = (await s.post(reader, name, path, marker, 'read-root')).id;

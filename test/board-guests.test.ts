@@ -1,3 +1,4 @@
+import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { openBoardConnection } from '../src/board-connect.js';
@@ -26,7 +27,7 @@ test('guest invitations limit channel history, worker writes, lookup, existing S
     await spaces().grant(founder, name, '*', id, 'writer', 'broad-agent');
     await spaces().channel(guest, name, 'guest-created', false, 'create-before-restriction');
     expect((await spaces().channelInfo(guest, name, 'guest-created')).canArchive).toBe(true);
-    const cli = (...args: string[]) => f.run('space', ...args, '--credential-file', key);
+    const cli = credentialCommands(f.run, key, 'space');
     const outside = await openBoardConnection(f.dir, name, 'outside', key);
     connections.push(outside);
     const sdk = (conn: typeof outside, route: string, body?: unknown) =>

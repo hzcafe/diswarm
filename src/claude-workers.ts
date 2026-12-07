@@ -1,12 +1,12 @@
+import { claudeSdkModule, denyPermission, Inbox, seededUuid } from './claude-query.js';
 import { EventEmitter } from 'node:events';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { CanUseTool, Options, PermissionResult, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { approvalControls } from './approvals.js';
-import { reviewOptions } from './approval-options.js';
+import { decisionOffered, publishApprovalCard } from './permission-relay.js';
 import type { Bridge } from './bridge.js';
 import type { ClaudeSdkConfig } from './claude-sdk.js';
 import type { WorkerModel } from './models.js';
-import { approvalDelivery, compact } from './render.js';
+import { compact } from './render.js';
 import { sessionKey, type ApprovalResponse, type SessionHarness } from './session-harness.js';
 import type { Approval } from './store.js';
 import { WorkerSettingsMismatch, workerMarker, type WorkerSpec } from './swarm-provider.js';
@@ -44,39 +44,18 @@ export interface ClaudeWorkerSdk {
 }
 
 export function claudeWorkerSdk(config: Pick<ClaudeSdkConfig, 'executable'>): ClaudeWorkerSdk {
-  let sdk: Promise<typeof import('@anthropic-ai/claude-agent-sdk')> | undefined;
-  const load = () => sdk ??= import('@anthropic-ai/claude-agent-sdk');
-  const executable = config.executable ?? (import.meta.path.startsWith('/$bunfs') ? Bun.which('claude') ?? undefined : undefined);
+  const { load, query } = claudeSdkModule(config.executable);
   return {
-    async query(prompt, options) {
-      return (await load()).query({ prompt, options: { ...options, ...(executable ? { pathToClaudeCodeExecutable: executable } : {}) } });
-    },
+    query,
     async saved(sessionId, cwd) { return Boolean(await (await load()).getSessionInfo(sessionId, { dir: cwd })); },
   };
 }
 
 /** A deterministic session UUID for one swarm worker. */
 export function workerSession(workerId: string): string {
-  const h = createHash('sha256').update('diswarm-worker:' + workerId).digest('hex');
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${((parseInt(h[16]!, 16) & 3) | 8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+  return seededUuid('diswarm-worker:' + workerId);
 }
 const turnId = (clientId: string) => workerSession('turn:' + clientId);
-
-class Inbox implements AsyncIterable<SDKUserMessage> {
-  private items: SDKUserMessage[] = [];
-  private wake?: () => void;
-  private closed = false;
-  push(message: SDKUserMessage): void { if (!this.closed) { this.items.push(message); this.wake?.(); } }
-  close(): void { this.closed = true; this.wake?.(); }
-  async *[Symbol.asyncIterator]() {
-    for (;;) {
-      while (this.items.length) yield this.items.shift()!;
-      if (this.closed) return;
-      await new Promise<void>(resolve => { this.wake = resolve; });
-      this.wake = undefined;
-    }
-  }
-}
 
 interface WorkerRow { thread: string; worker: string; cwd: string; session: string }
 interface TurnRow { turn: string; thread: string; client: string; status: Turn['status']; items: string; error: string | null }
@@ -305,10 +284,9 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
   }
 
   private permission(run: Running, tool: string, input: Record<string, unknown>, options: Parameters<CanUseTool>[2]): Promise<PermissionResult> {
-    const deny = (message: string): PermissionResult => ({ behavior: 'deny', message });
     const binding = this.binding(run.thread);
     if (this.closed || run.interrupting || !binding || options.signal.aborted || this.stopped(run.thread, run.turn))
-      return Promise.resolve(deny('This worker cannot request permissions now.'));
+      return Promise.resolve(denyPermission('This worker cannot request permissions now.'));
     return new Promise<PermissionResult>(resolve => {
       try {
         const request = { tool: compact(tool, 256), description: compact(options.title ?? options.decisionReason ?? 'Use ' + tool, 16384),
@@ -321,13 +299,13 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
         options.signal.addEventListener('abort', () => {
           if (!run.approvals.delete(approval.token)) return;
           if (this.host.store.approvalState(approval.token, 'expired')) this.publishApproval(approval.token);
-          resolve(deny('The request was cancelled.'));
+          resolve(denyPermission('The request was cancelled.'));
           this.resume(run);
         }, { once: true });
         void this.host.flush();
       } catch (error) {
         this.log('Claude worker approval: ' + error);
-        resolve(deny('Diswarm could not relay this permission request.'));
+        resolve(denyPermission('Diswarm could not relay this permission request.'));
       }
     });
   }
@@ -338,9 +316,7 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
     const approval = this.host.store.approval(token);
     const binding = approval && this.host.store.binding(approval.threadId);
     if (!approval || !binding) return;
-    const delivery = approvalDelivery(approval, binding);
-    this.host.store.enqueue('approval:' + token, binding.channelId, delivery);
-    this.host.store.revise('approval:' + token, delivery);
+    publishApprovalCard(this.host.store, approval, binding, binding.channelId);
   }
   private approvalRun(binding: Binding, approval: Approval): Running | undefined {
     if (approval.epoch !== this.epoch || approval.threadId !== binding.threadId || this.closed) return;
@@ -354,8 +330,7 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
       throw Error('This worker no longer holds an active task.');
     }
     const resolve = run && this.approvalRun(binding, approval) && run.approvals.get(approval.token);
-    const offered = response.privateReview === undefined ? approvalControls(approval).some(o => o === response.action)
-      : response.privateReview === approval.packet && reviewOptions(JSON.parse(approval.packet)).some(o => o.action === response.action);
+    const offered = decisionOffered(approval, response);
     if (!run || !resolve || approval.state !== 'pending' || (response.action !== 'accept' && response.action !== 'decline') || !offered)
       throw Error('This permission cannot be answered from this thread.');
     if (!this.host.store.approvalState(approval.token, 'submitted', response.receipt)) throw Error('This permission was already handled.');

@@ -1,7 +1,8 @@
+import { sha256Hex, sha256Json } from './digest.js';
 import { checkReplyTip } from './board-reply-tip.js';
 import { isDeepStrictEqual } from 'node:util';
 import { BoardActivity } from './board-activity.js';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { Store } from './store.js';
 import { checkExpectedLabels, changedLabels, planLabels, type Labels, type LabelEdits, type TaskFilter } from './board-labels.js';
 import { BoardReactions, type ReactionChange } from './board-reactions.js';
@@ -67,7 +68,6 @@ export type BoardCommand =
 type Row = { seq: number; root: string; actor: string; fact: string };
 type View = Task & { proof: string | null };
 const leaseMs = 15 * 60_000;
-const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
 export function foldBoardTask(task: View | undefined, row: Row, fact: BoardFact): View {
   if (fact.type === 'message.posted') return {
@@ -681,8 +681,8 @@ export class TaskBoard {
       .get(this.forum, actor, request);
     if (!prior) return;
     if (
-      prior.digest !== digest(JSON.stringify(input)) &&
-      (legacyInput === undefined || prior.digest !== digest(JSON.stringify(legacyInput)))
+      prior.digest !== sha256Json(input) &&
+      (legacyInput === undefined || prior.digest !== sha256Json(legacyInput))
     )
       throw new Error('Request ID already used for another action');
     return JSON.parse(prior.response);
@@ -696,7 +696,7 @@ export class TaskBoard {
         if (result === undefined) return result;
         this.store.db
           .query('INSERT INTO board_requests VALUES (?,?,?,?,?)')
-          .run(this.forum, actor, request, digest(JSON.stringify(input)), JSON.stringify(result));
+          .run(this.forum, actor, request, sha256Json(input), JSON.stringify(result));
         return result;
       })
       .immediate();
@@ -1105,7 +1105,7 @@ export class TaskBoard {
       return this.append(
         task.id,
         actor,
-        { type: 'task.claimed', until: this.now() + leaseMs, epoch: task.epoch + 1, proof: digest(command.token) },
+        { type: 'task.claimed', until: this.now() + leaseMs, epoch: task.epoch + 1, proof: sha256Hex(command.token) },
         task
       );
     }
@@ -1113,7 +1113,7 @@ export class TaskBoard {
       task.state !== 'claimed' ||
       task.holder !== actor ||
       task.epoch !== command.epoch ||
-      task.proof !== digest(command.token) ||
+      task.proof !== sha256Hex(command.token) ||
       task.until! <= this.now()
     )
       throw new Error('This claim is no longer yours');

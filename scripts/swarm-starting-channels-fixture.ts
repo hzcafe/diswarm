@@ -1,8 +1,9 @@
+import { boardCommands } from './board-cli-fixture.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Config } from '../src/config.js';
-import { boardCli, type BoardService } from '../src/board-service.js';
+import { type BoardService } from '../src/board-service.js';
 import { interactEnrollment } from '../src/discord-enrollment.js';
 import { openBoardConnection } from '../src/board-connect.js';
 import { chatDevice } from './swarm-chat-fixture.js';
@@ -64,7 +65,7 @@ export async function verifyStartingChannels(
 ) {
   assert(proof.protocol);
   const phone = invitationPhone(() => board, config.guildId, board.tasks.forum, post, member);
-  const cli = (...args: string[]) => boardCli(config.stateDir, args).then(JSON.parse);
+  const cli = boardCommands(config.stateDir);
   const file = (name: string) => join(config.stateDir, name);
   const invite = file('starting-invite.key'),
     key = file('starting-worker.key'),

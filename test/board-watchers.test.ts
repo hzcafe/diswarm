@@ -1,3 +1,4 @@
+import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { verifyForumWatchers } from '../scripts/swarm-watcher-fixture.js';
@@ -23,7 +24,7 @@ async function setup() {
   const key = join(f.dir, 'manager.key');
   const { agent } = await f.run('pair', bob, 'manager', '--credential-file', key);
   const grant = await spaces().grant(owner, name, lane, 'agent:' + agent, 'manager', 'manage-lane');
-  const cli = (...args: string[]) => f.run('space', ...args, '--credential-file', key);
+  const cli = credentialCommands(f.run, key, 'space');
   const client = await openBoardConnection(f.dir, name, lane, key);
   const get = async (path: string) => {
     const r = await fetch(client.url + path, { headers: { authorization: 'Bearer ' + client.token } });

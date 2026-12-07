@@ -1,3 +1,4 @@
+import { boardCommands } from '../scripts/board-cli-fixture.js';
 import { expect, spyOn, test } from 'bun:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -226,7 +227,7 @@ test('native task discussion records Discord evidence and exact replies once thr
     await board.close();
     store.close();
   };
-  const run = (...args: string[]) => boardCli(state, args).then(JSON.parse);
+  const run = boardCommands(() => state);
   const receive = (msg: Message) =>
     (DiscordAdapter.prototype as any).receive.call({ bridge: {}, config, boardInbox: inbox, store }, msg);
   const pending = () =>

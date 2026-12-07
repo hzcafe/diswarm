@@ -1,3 +1,4 @@
+import { boardCommands } from '../scripts/board-cli-fixture.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { installIssueWork } from '../src/factory-triage.js';
 import { FixtureRepository, scriptedFactoryInteraction } from '../scripts/swarm-factory-fixture.js';
@@ -27,6 +28,13 @@ import { candidateFile, discussionFile, prepareWorkerCheckout, reviewerFile } fr
 import { defaultArtifacts, swarmLaunchVersion, type Config } from '../src/config.js';
 import type { ChatPort, Delivery, RequestId, Turn } from '../src/types.js';
 import { reviewedCommandReceipts } from '../scripts/swarm-approval-receipts.js';
+
+async function closeSwarmFixture(f: { swarm: Swarm; bridge: Bridge; board: BoardService; store: Store }) {
+  await f.swarm.close();
+  await f.bridge.stop();
+  await f.board.close();
+  f.store.close();
+}
 
 const actor = '11111111111111111', other = '22222222222222222';
 test('reviewed prerequisite checkouts preserve binary changes and reject conflicts, corrupt evidence and a dirty recovery', async () => {
@@ -851,7 +859,7 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
     });
     codex.emit('notification', { method: 'turn/completed', params: { threadId: thread, turn } });
   };
-  const cli = (...args: string[]) => boardCli(state, args).then(JSON.parse);
+  const cli = boardCommands(state);
   try {
     await cli('create', 'seed');
     await cli('drain');
@@ -1867,12 +1875,7 @@ for (const writer of ['source', 'native'])
         return { store, bridge, board, swarm };
       };
       let f = open();
-      const close = async () => {
-        await f.swarm.close();
-        await f.bridge.stop();
-        await f.board.close();
-        f.store.close();
-      };
+      const close = () => closeSwarmFixture(f);
       const wait = async <T,>(read: () => T | undefined | null | false): Promise<T> => {
         const end = Date.now() + 10000;
         while (true) {
@@ -1885,7 +1888,7 @@ for (const writer of ['source', 'native'])
           await Bun.sleep(15);
         }
       };
-      const cli = (...args: string[]) => boardCli(state, args).then(JSON.parse);
+      const cli = boardCommands(state);
       const card = async (
         user: string,
         channel: string,
@@ -2286,13 +2289,8 @@ for (const writer of ['source', 'native']) {
         return { store, bridge, board, swarm };
       };
       let f = open();
-      const close = async () => {
-        await f.swarm.close();
-        await f.bridge.stop();
-        await f.board.close();
-        f.store.close();
-      };
-      const cli = (...args: string[]) => boardCli(state, args).then(JSON.parse);
+      const close = () => closeSwarmFixture(f);
+      const cli = boardCommands(state);
       const phone = async (
         command: string,
         channel: string,
@@ -2662,12 +2660,7 @@ for (const writer of ['source', 'native'])
         return { store, bridge, board, swarm };
       };
       let f = open();
-      const close = async () => {
-        await f.swarm.close();
-        await f.bridge.stop();
-        await f.board.close();
-        f.store.close();
-      };
+      const close = () => closeSwarmFixture(f);
       const restart = async () => {
         await close();
         f = open();
@@ -3279,12 +3272,7 @@ for (const writer of ['source', 'native'] as const)
         return { store, bridge, board, swarm };
       };
       let f = open();
-      const close = async () => {
-        await f.swarm.close();
-        await f.bridge.stop();
-        await f.board.close();
-        f.store.close();
-      };
+      const close = () => closeSwarmFixture(f);
       const phone = async (
         command: string,
         args: Record<string, string> = {},
@@ -3673,12 +3661,7 @@ for (const writer of ['source', 'native'] as const)
         return { store, bridge, board, swarm };
       };
       let f = open();
-      const close = async () => {
-        await f.swarm.close();
-        await f.bridge.stop();
-        await f.board.close();
-        f.store.close();
-      };
+      const close = () => closeSwarmFixture(f);
       const phone = async (
         post: string,
         command: string,

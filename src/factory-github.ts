@@ -1,4 +1,5 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { sha256Hex } from './digest.js';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { Factory, FactoryConflict, type FactoryEvent, type FactoryItem } from './factory.js';
@@ -421,7 +422,7 @@ export function serveFactory(factory: Factory, config: FactoryConfig) {
       }
       const unreadable = [...keys.values()].includes(null);
       if (!valid.length) return result(unreadable ? 503 : 403);
-      const digest = createHash('sha256').update(raw).digest('hex');
+      const digest = sha256Hex(raw);
       if (grant) {
         const all = name === 'installation';
         if (

@@ -381,6 +381,31 @@ test('Discord history recovery paginates, filters bot/unauthorized messages, and
   } finally { await adapter.close(); await bridge.stop(); store.close(); }
 });
 
+test('the continuation history check pages past bot replies and finds an attachment from the session owner', async () => {
+  const store = new Store(':memory:');
+  const adapter = new DiscordAdapter({ guildId: 'guild', channelId: 'parent', allowedUserIds: ['owner'], approverUserIds: [],
+    autoDiscover: false, projectRoots: [], socketPath: '/unused', stateDir: '/unused' }, store);
+  const records = Array.from({ length: 105 }, (_, i) => ({ id: String(101 + i), content: '',
+    author: { id: i === 102 ? 'other' : 'owner', bot: i < 100 }, webhookId: i === 101 ? 'webhook' : null,
+    attachments: new Map(i === 100 ? [] : [['file', {}]]) }));
+  const cursors: string[] = [];
+  let permitted = true;
+  adapter.client.channels.fetch = (async () => ({ isThread: () => true, guildId: 'guild', parentId: 'parent',
+    guild: { members: { me: {} } }, permissionsFor: () => ({ has: () => permitted }), messages: {
+    fetch: async ({ after }: { after: string }) => {
+      cursors.push(after);
+      return new Map(records.filter(m => BigInt(m.id) > BigInt(after)).slice(0, 100).reverse().map(m => [m.id, m]));
+    } } })) as any;
+  try {
+    expect(await adapter.hasUserInputAfter('100', '100', 'owner')).toBe(true);
+    expect(cursors).toEqual(['100', '200']);
+    expect(await adapter.hasUserInputAfter('100', '205', 'owner')).toBe(false);
+    permitted = false;
+    await expect(adapter.hasUserInputAfter('100', '205', 'owner')).rejects.toThrow('history is unavailable');
+    expect(store.inputs()).toHaveLength(0);
+  } finally { await adapter.close(); store.close(); }
+});
+
 test('non-text warnings deduplicate concurrent receipt, recovery, and restart while failed replies can retry', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'discordex-non-text-'));
   const path = join(dir, 'state.sqlite');

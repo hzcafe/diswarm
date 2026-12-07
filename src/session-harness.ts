@@ -38,6 +38,7 @@ export interface SessionHarness {
     decide(binding: Binding, approval: Approval, response: ApprovalResponse): Promise<void>;
   };
   stopTurn?(binding: Binding, request: TurnControl): Promise<SteerStatus>;
+  cancelContinuation?(binding: Binding, token: string): void;
   steer?(binding: Binding, request: TurnControl): Promise<SteerStatus>;
   goals?: Pick<Goals, 'show' | 'form' | 'act'>;
   models?: Pick<Models, 'open' | 'act'>;
@@ -52,7 +53,7 @@ export function sessionKey(provider: string, nativeId: string): string {
 }
 
 const features = { goals: 'Goal controls', models: 'Model controls', usage: 'Account usage', steer: 'Steering',
-  stopTurn: 'Turn interruption', approvals: 'Permission decisions', permissionMode: 'Permission mode controls' } as const;
+  stopTurn: 'Turn interruption', cancelContinuation: 'Scheduled continuation cancellation', approvals: 'Permission decisions', permissionMode: 'Permission mode controls' } as const;
 
 export function capability<K extends keyof typeof features>(provider: SessionHarness, key: K): SessionHarness & Required<Pick<SessionHarness, K>> {
   if (!provider[key]) throw Error(features[key] + ' is unavailable through the ' + provider.name + ' harness.');

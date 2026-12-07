@@ -1,3 +1,4 @@
+import { sha256Hex, sha256Json } from './digest.js';
 import {
   authorBinding,
   correctionCopyDigest,
@@ -57,7 +58,7 @@ import {
 import { historyIndex, historyPartition, indexedThrough, indexManagedHistory } from './board-managed-history.js';
 import { auxiliaryVerifier, confirmedAlarm, deliverExpiry, type Expiry } from './board-lease-clock.js';
 import { Database } from 'bun:sqlite';
-import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import type { MessageView } from '@vercel/board';
 import { boardPrincipal, openBoardAuthority, principalPrefix } from './board-authority.js';
@@ -112,7 +113,6 @@ type Access = {
   nativeOrigin: string;
   copies: readonly DiscussionCopy[];
 };
-const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const isSettlement = (action: string) => ['renew', 'release', 'complete', 'fail', 'ask'].includes(action);
 
 async function verifyEvidence(ctx: Access, actor: string, files: ManagedReply['files']) {
@@ -460,7 +460,7 @@ export class ManagedTaskWriter {
         ctx.ticket,
         actor,
         request,
-        hash(JSON.stringify(input)),
+        sha256Json(input),
         JSON.stringify({ ...command, token: undefined }),
         boundary
       );
@@ -481,11 +481,11 @@ export class ManagedTaskWriter {
           [string, string, string, string]
         >('SELECT digest FROM board_managed_reply_inputs WHERE forum=? AND ticket=? AND actor=? AND request=?')
         .get(this.forum, ctx.ticket, actor, request);
-      if (draft && draft.digest !== hash(JSON.stringify(command)))
+      if (draft && draft.digest !== sha256Json(command))
         throw new Error('Request ID already used for another action');
       return;
     }
-    if (row.digest !== hash(JSON.stringify(command))) throw new Error('Request ID already used for another action');
+    if (row.digest !== sha256Json(command)) throw new Error('Request ID already used for another action');
     return JSON.parse(row.response);
   }
   private async reconcile(ctx: Access) {
@@ -593,7 +593,7 @@ export class ManagedTaskWriter {
         bound.tip.revision !== command.previous ||
         bound.revision !== command.revision ||
         !isDeepStrictEqual(bound.files, command.files) ||
-        pending.digest !== hash(JSON.stringify(correctionInput(selection, command.previous, command.text)))
+        pending.digest !== sha256Json(correctionInput(selection, command.previous, command.text))
       )
         throw new Error('The native correction lost the original contributor or accepted revision.');
       const row = events[0]!;
@@ -792,7 +792,7 @@ export class ManagedTaskWriter {
           fact.by.profile !== (who.profile ?? null)) ||
       ((action === 'expire' || (managedWorkerActions.includes(action) && action !== 'ask')) &&
         fact.epoch !== expectedEpoch) ||
-      (action === 'claim' && fact.token !== hash(claimCredential(this.secret, pending.actor, command.id))) ||
+      (action === 'claim' && fact.token !== sha256Hex(claimCredential(this.secret, pending.actor, command.id))) ||
       (command.action === 'cancel' && fact.reason !== command.reason?.trim()) ||
       ((command.action === 'fail' || command.action === 'ask') && fact.reason !== command.result?.trim()) ||
       (command.action === 'complete' && fact.result !== (command.result ?? ''))
@@ -1112,7 +1112,7 @@ export class ManagedTaskWriter {
             ctx.ticket,
             actor,
             request,
-            hash(JSON.stringify(command)),
+            sha256Json(command),
             JSON.stringify(command),
             boundary,
             event,
@@ -1281,7 +1281,7 @@ export class ManagedTaskWriter {
               ctx.ticket,
               actor,
               request,
-              hash(JSON.stringify(command)),
+              sha256Json(command),
               JSON.stringify(command),
               JSON.stringify(next)
             );
@@ -1531,8 +1531,8 @@ export class ManagedTaskWriter {
         const frozen = await replyInputs(
           this.store,
           [this.forum, ctx.ticket, actor, request],
-          hash(JSON.stringify(input)),
-          { channel: source.channel, boundary: task.recordAfter, observation: hash(JSON.stringify(entry)) },
+          sha256Json(input),
+          { channel: source.channel, boundary: task.recordAfter, observation: sha256Json(entry) },
           async () => uploads,
           this.limits
         );
@@ -1665,7 +1665,7 @@ export class ManagedTaskWriter {
       const uploads = await replyInputs(
         this.store,
         [this.forum, ctx.ticket, actor, request],
-        hash(JSON.stringify(input)),
+        sha256Json(input),
         binding,
         files,
         limits

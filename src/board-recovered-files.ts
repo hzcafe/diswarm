@@ -1,3 +1,4 @@
+import { sha256Hex } from './digest.js';
 import { discordFileId, type BoardEntry } from './board.js';
 import type { Artifact } from './types.js';
 import type { Database } from 'bun:sqlite';
@@ -7,7 +8,6 @@ import { join } from 'node:path';
 import type { Attachment } from '@vercel/board';
 import { boardPrincipal, type openBoardAuthority } from './board-authority.js';
 
-const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const fileId = /^[A-Za-z0-9_][A-Za-z0-9_-]{21}$/;
 const unavailable = () => new Error('Recovered file unavailable.');
 const invalid = (why: string) =>
@@ -113,13 +113,13 @@ export async function verifiedNativeUpload(dir: string, native: Authority, id: s
   const owner = actor(meta.uploadedBy);
   if (boardPrincipal(owner) !== meta.uploadedBy) throw invalid('the original uploader is not a principal');
   const response = await native.request(owner, '/attachments/' + id);
-  const digest = sha256(bytes);
+  const digest = sha256Hex(bytes);
   if (
     !response.ok ||
     response.headers.get('content-length') !== String(meta.size) ||
     response.headers.get('content-type') !== meta.type ||
     !response.headers.get('content-disposition')?.endsWith("filename*=UTF-8''" + encodeURIComponent(meta.name)) ||
-    sha256(new Uint8Array(await response.arrayBuffer())) !== digest
+    sha256Hex(new Uint8Array(await response.arrayBuffer())) !== digest
   )
     throw invalid('uploader read-back differs from the local blob');
   return { owner, name: meta.name as string, type: meta.type as string, bytes, digest };
@@ -244,7 +244,7 @@ export function readRecoveredFile(
     )
     .get(forum, origin, id, actor, Number(host));
   if (!file) throw unavailable();
-  if (file.bytes.length !== file.size || sha256(file.bytes) !== file.sha256)
+  if (file.bytes.length !== file.size || sha256Hex(file.bytes) !== file.sha256)
     throw invalid('restored file checksum differs');
   return { name: file.name, bytes: Buffer.from(file.bytes), sha256: file.sha256 };
 }

@@ -1,3 +1,4 @@
+import { sha256Hex } from './digest.js';
 import { defaultArtifacts, type ArtifactConfig } from './config.js';
 import type { Delivery, UploadFile } from './types.js';
 import { presentDelivery } from './references.js';
@@ -54,7 +55,7 @@ export function prepareUploads(delivery: Delivery, artifacts: UploadFile[] = [],
     if (presented.file) {
       const data = Buffer.from(presented.file.content);
       files.unshift({ name: presented.file.name, data, size: data.length, kind: 'file',
-        hash: new Bun.CryptoHasher('sha256').update(data).digest('hex') });
+        hash: sha256Hex(data) });
     }
     return { delivery: { ...presented, artifactNotes: [...new Set(notes)] }, files };
   }

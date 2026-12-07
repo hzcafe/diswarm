@@ -5,7 +5,7 @@ import type { Binding, Button, CodexPort, Delivery, GoalCardState, GoalStatus, T
 
 export type GoalAction = 'create' | 'pause' | 'resume' | 'budget' | 'clear' | 'refresh';
 export interface GoalReply { id: string; edit(delivery: Delivery): Promise<string> }
-export interface GoalInput { objective?: string; budget?: string }
+export interface GoalInput { objective?: string; budget?: string; interactionId?: string }
 export interface GoalChange { objective?: string; status?: 'active' | 'paused'; tokenBudget?: number | null }
 /** The agent that owns the goal. Claude goals offer only create and clear, with no budget or pause. */
 export interface GoalBackend {
@@ -14,8 +14,8 @@ export interface GoalBackend {
   readonly connected: boolean;
   readonly limited?: true;
   get(binding: Binding): Promise<ThreadGoal | null>;
-  set(binding: Binding, change: GoalChange): Promise<ThreadGoal>;
-  clear(binding: Binding): Promise<boolean>;
+  set(binding: Binding, change: GoalChange, interactionId?: string): Promise<ThreadGoal>;
+  clear(binding: Binding, interactionId?: string): Promise<boolean>;
 }
 
 export function codexGoals(codex: CodexPort): GoalBackend {
@@ -108,7 +108,8 @@ export function goalCard(binding: Binding, state: GoalCardState, ended?: 'Cleare
     } else {
       lines.push(`-# ${number.format(goal.tokensUsed)} tokens used · ${elapsed(goal.timeUsedSeconds)}${state.limited ? '' : ' · No token budget'}`);
     }
-    if (!final && goal.status === 'paused') lines.push('-# Current work may still be running. Use `/diswarm stop` to interrupt it.');
+    if (!final && goal.status === 'paused') lines.push(state.limited ? '-# Send a message to continue working on this goal.'
+      : '-# Current work may still be running. Use `/diswarm stop` to interrupt it.');
     if (!final && goal.status === 'budgetLimited') lines.push('-# Increase or remove the budget, then choose Resume.');
     if (!final && goal.status === 'blocked' && state.limited) lines.push('-# Claude stopped after its goal check kept the turn going too many times in a row. Send a message to continue, or create a new goal.');
     if (final === 'Complete' && state.limited) lines.push('-# Claude’s goal check let the session stop: the condition was met or judged unreachable. The last reply says which.');
@@ -180,6 +181,7 @@ export class Goals {
     const previous = this.store.goalCard(binding.threadId);
     if (previous || force) this.publish(binding, previous?.goal ?? null, { force: true, unavailable: message });
   }
+  updated(binding: Binding, goal: ThreadGoal): void { this.publish(binding, goal); }
   private async fetchGoal(binding: Binding): Promise<ThreadGoal | null> {
     const epoch = this.codex.epoch;
     if (!this.codex.connected) throw new Error(this.codex.name + ' is reconnecting');
@@ -222,12 +224,12 @@ export class Goals {
     let goal: ThreadGoal;
     try {
       if (action === 'clear') {
-        const cleared = await this.codex.clear(binding);
+        const cleared = await this.codex.clear(binding, input.interactionId ?? reply?.id);
         if (epoch !== this.codex.epoch || !this.codex.connected) throw new Error(this.codex.name + ' disconnected during the goal action');
         this.publish(binding, null, { force: true });
         return cleared ? 'Goal cleared. Use `/diswarm stop` to interrupt a running turn.' : 'There was no goal to clear.';
       }
-      goal = await this.codex.set(binding, params);
+      goal = await this.codex.set(binding, params, input.interactionId ?? reply?.id);
       if (epoch !== this.codex.epoch || !this.codex.connected) throw new Error(this.codex.name + ' disconnected during the goal action');
     } catch (error) {
       // Never replay a mutation after an uncertain reply. Read the daemon again.

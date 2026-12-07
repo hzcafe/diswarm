@@ -1,7 +1,7 @@
+import { sha256Hex, sha256Json } from './digest.js';
 import type { Database } from 'bun:sqlite';
 import { taskLog } from './board-task-stage.js';
 import { refreshRecoveredCopy, linkRecoveredFiles } from './board-recovered-files.js';
-import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { MessageView } from '@vercel/board';
 import { boardPrincipal } from './board-authority.js';
@@ -48,9 +48,7 @@ export type AuthorCorrection = {
   files: ManagedReply['files'];
 };
 export const observation = (actor: string, command: AuthorCorrection) =>
-  createHash('sha256')
-    .update(JSON.stringify([actor, command]))
-    .digest('hex');
+  sha256Json([actor, command]);
 export function authorDelivery(
   delivery: Delivery | undefined,
   forum: string,
@@ -120,21 +118,17 @@ export type CorrectionCopy = {
   message: string | null;
 };
 export function correctionCopyDigest(forum: string, ticket: string, copy: CorrectionCopy) {
-  return createHash('sha256')
-    .update(
-      JSON.stringify([
-        forum,
-        ticket,
-        copy.entry,
-        copy.id,
-        copy.event,
-        copy.post,
-        copy.boundary,
-        copy.message,
-        JSON.parse(copy.payload)
-      ])
-    )
-    .digest('hex');
+  return sha256Json([
+    forum,
+    ticket,
+    copy.entry,
+    copy.id,
+    copy.event,
+    copy.post,
+    copy.boundary,
+    copy.message,
+    JSON.parse(copy.payload)
+  ]);
 }
 export function verifyCorrectionCopy(
   store: Store,
@@ -233,7 +227,7 @@ export function authorBinding(
       staged.delivery?.generation !== copy.row.generation ||
       frozen.revision !== staged.revision ||
       frozen.removed !== !!staged.withdrawn ||
-      createHash('sha256').update(frozen.text).digest('hex') !== staged.textSha256 ||
+      sha256Hex(frozen.text) !== staged.textSha256 ||
       (copy.delivery.boardTask!.replyTo ?? null) !== staged.replyTo
     )
       throw invalid();
@@ -458,9 +452,7 @@ export function recoverAuthorCorrection(
     receipt.message !== command.message ||
     receipt.entry !== JSON.parse(receipt.response).seq ||
     receipt.digest !==
-      createHash('sha256')
-        .update(JSON.stringify(correctionInput(selection, command.previous, command.text)))
-        .digest('hex')
+      sha256Json(correctionInput(selection, command.previous, command.text))
   )
     throw invalid();
   const before: Delivery = JSON.parse(copy.payload);

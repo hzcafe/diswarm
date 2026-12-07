@@ -1,5 +1,5 @@
+import { sha256Hex } from './digest.js';
 import type { Database } from 'bun:sqlite';
-import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,7 +40,6 @@ type IssueOrigin = {
   channel: string; boundary: string; mapping: string; number: number; externalId: number;
   work: string; scope: string; command: string; title: string; body: string;
 };
-const digest = (value: Buffer | string) => createHash('sha256').update(value).digest('hex');
 
 export class PipelinePulls {
   constructor(
@@ -179,7 +178,7 @@ export class PipelinePulls {
           read: () => this.board.readEvidence(dep.task, dep.entry, dep.hash)
         }));
         const bytes = await this.board.readEvidence(r.task, candidate.entry, candidate.hash);
-        if (digest(bytes) !== candidate.hash) throw new PublicationDenied('The saved candidate digest changed.');
+        if (sha256Hex(bytes) !== candidate.hash) throw new PublicationDenied('The saved candidate digest changed.');
         let head: string;
         try {
           const prepared = await prepareWorkerCheckout(
@@ -253,7 +252,7 @@ export class PipelinePulls {
       '',
       '    ' + verdict.summary.replace(/\r\n?/g, '\n').replaceAll('\n', '\n    ')
     ].join('\n');
-    const hash = digest(body);
+    const hash = sha256Hex(body);
     let comment = await github.findComment(number, stamp, body, guard);
     if (saved.verdict && (saved.reviewer !== r.worker || saved.verdict !== hash))
       throw new PublicationDenied('Another verdict is already recorded for this candidate.');

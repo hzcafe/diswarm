@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Json } from './digest.js';
 import { z } from 'zod';
 import {
   linearGraphQL,
@@ -240,9 +240,7 @@ export class LinearProjection {
       if (previous?.removed) return;
       const text = item.text.slice(0, 10000).replace(/[\uD800-\uDBFF]$/u, '');
       const keys = Object.keys(item.labels ?? {}).sort();
-      const digest = createHash('sha256')
-        .update(JSON.stringify([text, keys.map((k) => [k, item.labels![k]])]))
-        .digest('hex');
+      const digest = sha256Json([text, keys.map((k) => [k, item.labels![k]])]);
       let message = previous?.message ?? (await find(item.id));
       if (message && previous && (previous.updated > item.updated || previous.digest === digest)) {
         if (item.updated > previous.updated) save(item.id, message, item.updated, digest, previous.labels, 0);
@@ -266,9 +264,7 @@ export class LinearProjection {
           text,
           labels: item.labels,
           noSync: true,
-          id: createHash('sha256')
-            .update(JSON.stringify(['diswarm-linear', space, key, thread, item.id]))
-            .digest('hex')
+          id: sha256Json(['diswarm-linear', space, key, thread, item.id])
         });
         if (!receipt.message) throw Error('Board declined the Linear import.');
         message = receipt.message;

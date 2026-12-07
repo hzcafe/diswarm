@@ -1,4 +1,5 @@
-import { createHash, createHmac } from 'node:crypto';
+import { sha256Hex } from './digest.js';
+import { createHmac } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { openBoardAuthority } from './board-authority.js';
@@ -52,7 +53,7 @@ async function finish(
   if (
     uploadId(secret, forum, ticket, f) !== f.native ||
     !nativeFileName(f.name) ||
-    createHash('sha256').update(f.bytes).digest('hex') !== f.hash
+    sha256Hex(f.bytes) !== f.hash
   )
     throw new Error('The pending Discord upload changed.');
   if (!complete(writer, f.native)) {

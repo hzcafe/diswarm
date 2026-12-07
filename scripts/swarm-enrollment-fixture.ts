@@ -1,7 +1,8 @@
+import { boardCommands } from './board-cli-fixture.js';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
-import { boardCli, type BoardService } from '../src/board-service.js';
+import { type BoardService } from '../src/board-service.js';
 import type { Config } from '../src/config.js';
 import { interactEnrollment } from '../src/discord-enrollment.js';
 import { chatDevice } from './swarm-chat-fixture.js';
@@ -30,7 +31,7 @@ export async function verifyForumEnrollment(
     post,
     owner
   );
-  const cli = (...args: string[]) => boardCli(config.stateDir, args).then(JSON.parse);
+  const cli = boardCommands(config.stateDir);
   const file = (name: string) => join(config.stateDir, name);
   const invite = file('enrollment-invitation.key'),
     key = file('enrollment-worker.key');

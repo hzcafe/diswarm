@@ -1,7 +1,8 @@
+import { discordButton as button, buttonRow as row } from './components.js';
 import type { Config } from './config.js';
 import { discordNotFound } from './chat.js';
 import {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, ComponentType, type Client, Routes, type APIUser, PermissionFlagsBits, escapeMarkdown, MessageFlags, ModalBuilder, SlashCommandSubcommandGroupBuilder,
+  ActionRowBuilder, ButtonBuilder, ChannelType, ComponentType, type Client, Routes, type APIUser, PermissionFlagsBits, escapeMarkdown, MessageFlags, ModalBuilder, SlashCommandSubcommandGroupBuilder,
   StringSelectMenuBuilder, TextInputBuilder, TextInputStyle, type ButtonInteraction, type ChatInputCommandInteraction,
   type InteractionEditReplyOptions, type ModalSubmitInteraction, type StringSelectMenuInteraction
 } from 'discord.js';
@@ -70,8 +71,6 @@ export const decisionCommands = () => new SlashCommandSubcommandGroupBuilder().s
 
 type Input = ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction;
 type View = Awaited<ReturnType<BoardDecisions['open']>>;
-const button = (id: string, label: string) => new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(ButtonStyle.Secondary);
-const row = (...buttons: ButtonBuilder[]) => new ActionRowBuilder<ButtonBuilder>().addComponents(buttons);
 const menu = (id: string, label: string, options: { label: string; value: string }[], max = 1) =>
   new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(new StringSelectMenuBuilder().setCustomId(id).setPlaceholder(label).setMaxValues(max).addOptions(options));
 

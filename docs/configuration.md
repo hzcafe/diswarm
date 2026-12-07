@@ -8,7 +8,7 @@ For a first paired task, follow [Run your first swarm](first-swarm.md). For an e
 
 ## Coding agent harnesses
 
-Codex is enabled by default. To link a local Claude Code session, configure its Discord owner and start the session with the Diswarm channel. The harness guide includes the Claude-only configuration, supported controls, and local adapter protocol. [Connect a coding agent](harnesses.md)
+Codex is enabled by default. To link a local Claude Code session, configure its Discord owner under `harnesses.claudeSdk`. The harness guide covers session linking and the available controls. [Connect a coding agent](harnesses.md)
 
 ## Configuration reference
 

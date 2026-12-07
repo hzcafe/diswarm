@@ -75,7 +75,6 @@ export interface ModelCatalog {
   list(current: Settings, epoch: string): Promise<ModelOption[]>;
   apply(binding: Binding, choice: { model: string; effort: string | null }, epoch: string): Promise<void>;
 }
-export type ModelSettings = Settings;
 
 export function codexModelCatalog(codex: CodexPort, eligible: (thread: Thread) => boolean): ModelCatalog {
   const check = (epoch: string) => {

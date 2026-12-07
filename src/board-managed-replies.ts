@@ -1,3 +1,4 @@
+import { sha256Hex, sha256Json } from './digest.js';
 import { verifyCorrectionCopy, type CorrectionCopy, type AuthorCorrection } from './board-author-correction.js';
 import { replyTip } from './board-reply-tip.js';
 import { taskLog } from './board-task-stage.js';
@@ -5,7 +6,6 @@ import type { Database } from 'bun:sqlite';
 import { detectMediaFormat } from './inbound-media.js';
 import { artifactKind, BoardEvidenceFull } from './artifacts.js';
 import { confirmedFiles } from './board-publication.js';
-import { createHash } from 'node:crypto';
 import { stageDiscordUpload, discordUploadTable } from './board-managed-uploads.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -73,7 +73,7 @@ export function discordObservationMatches(
   const input = { action: 'discord-post', task, source: identity };
   return (
     request === 'discord-message:' + source.message + ':' + (source.editedAt ?? 0) &&
-    createHash('sha256').update(JSON.stringify(input)).digest('hex') === digest
+    sha256Json(input) === digest
   );
 }
 // Keep the visible Discord identity on the canonical native message. The snapshot digest binds
@@ -101,7 +101,7 @@ export function replyContent(c: ManagedReply) {
       'discord.post': source.channel,
       'discord.message': source.message,
       'discord.boundary': c.boundary!,
-      'discord.snapshot': createHash('sha256').update(snapshot).digest('hex'),
+      'discord.snapshot': sha256Hex(snapshot),
       ...(source.replyTo ? { 'discord.reply-to': source.replyTo } : {})
     }
   };
@@ -219,7 +219,7 @@ function validateUpload(file: UploadFile, limits: ArtifactConfig) {
     size !== data.length ||
     !size ||
     size > Math.min(4 * 1024 * 1024, limits.maxFileBytes, limits.maxTotalBytes) ||
-    createHash('sha256').update(data).digest('hex') !== hash
+    sha256Hex(data) !== hash
   )
     throw new Error('The evidence exceeds the native upload limit or has invalid metadata.');
 }

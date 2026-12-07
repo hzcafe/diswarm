@@ -1,3 +1,4 @@
+import { buttonRow as row } from './components.js';
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -47,7 +48,6 @@ export async function interactNotes(input: Input, board: BoardService | undefine
         .setCustomId(id(name, arg))
         .setLabel(label)
         .setStyle(primary ? ButtonStyle.Primary : ButtonStyle.Secondary);
-    const row = (...buttons: ButtonBuilder[]) => new ActionRowBuilder<ButtonBuilder>().addComponents(buttons);
     const version = input.isChatInputCommand()
       ? (input.options.getInteger('version') ?? undefined)
       : input.isStringSelectMenu()

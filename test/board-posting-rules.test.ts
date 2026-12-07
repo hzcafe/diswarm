@@ -1,3 +1,4 @@
+import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { fixture, alice, bob, config } from './board-navigation-fixture.js';
@@ -25,7 +26,7 @@ async function setup() {
       return { status: r.status, data: await r.json() };
     };
   }
-  const cli = (...args: string[]) => f.run('space', ...args, '--credential-file', key);
+  const cli = credentialCommands(f.run, key, 'space');
   return {
     f,
     owner,

@@ -1,5 +1,6 @@
+import { sha256Hex, sha256Json } from './digest.js';
 import { Database } from 'bun:sqlite';
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { lstat, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join, sep } from 'node:path';
@@ -37,7 +38,6 @@ type Receipt = {
   boundary: string;
   adoption: number;
 };
-const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const unavailable = () => new Error('The original task post or native reply is unavailable for publication.');
 export function publicationTable(store: Store) {
   store.db.exec(`CREATE TABLE IF NOT EXISTS board_native_publications(
@@ -63,7 +63,7 @@ export function confirmedFiles(
   if (delivery.file)
     expected.unshift({
       name: delivery.file.name,
-      hash: createHash('sha256').update(delivery.file.content).digest('hex')
+      hash: sha256Hex(delivery.file.content)
     });
   const raw = store.getMeta(attachmentReceiptKey(post, message, delivery));
   if (raw == null && delivery.boardTask?.contributor?.correction?.ticket) return;
@@ -117,7 +117,7 @@ export function publicationDigest(
   artifacts: Artifact[],
   replyTo?: string
 ) {
-  return hash([binding, actor, event, text, attachments, artifacts, replyTo ?? null]);
+  return sha256Json([binding, actor, event, text, attachments, artifacts, replyTo ?? null]);
 }
 function receiptSignature(secret: string, forum: string, origin: string, copies: PublishedCopy[]) {
   return createHmac('sha256', secret)
@@ -411,7 +411,7 @@ export async function publishNativeReply(
         return prior;
       }
       if (revision !== undefined) throw new Error('Publish the original reply before selecting a correction.');
-      const request = 'native-publication-' + hash([origin, native]);
+      const request = 'native-publication-' + sha256Json([origin, native]);
       const publication = { origin, native, recordAfter: binding.boundary, adoption: binding.adoption };
       const { seq } = board.post(
         actor,

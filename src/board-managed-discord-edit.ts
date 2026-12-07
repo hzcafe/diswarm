@@ -1,5 +1,5 @@
+import { sha256Json } from './digest.js';
 import type { MessageView } from '@vercel/board';
-import { createHash } from 'node:crypto';
 import { linkRecoveredFiles } from './board-recovered-files.js';
 import { isDeepStrictEqual } from 'node:util';
 import { boardPrincipal } from './board-authority.js';
@@ -28,9 +28,7 @@ export const editBody = (c: DiscordEdit) => {
   return c.replacesFiles && !body.trim() ? '' : body;
 };
 export const editObservation = (actor: string, c: DiscordEdit) =>
-  createHash('sha256')
-    .update(JSON.stringify([actor, c]))
-    .digest('hex');
+  sha256Json([actor, c]);
 
 export function discordEditFact(
   c: DiscordEdit,

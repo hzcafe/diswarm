@@ -2,7 +2,6 @@ import { registryPath } from '../src/install.js';
 import { historyPartition } from '../src/board-managed-history.js';
 import { writerHandoff } from '../src/board-writer-park.js';
 import { Database } from 'bun:sqlite';
-import { join } from 'node:path';
 import { approvalActions } from '../src/approvals.js';
 import { readConfig } from '../src/config.js';
 import type { Packet } from '../src/types.js';

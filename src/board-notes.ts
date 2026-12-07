@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex, sha256Json } from './digest.js';
 import { openBoardAuthority,principalPrefix } from './board-authority.js';
 import { join } from 'node:path';
 import type { MessageView } from '@vercel/board';
@@ -6,10 +6,9 @@ import type { BoardService } from './board-service.js';
 import type { Store } from './store.js';
 
 export const maxNoteBytes = 200_000;
-const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const mismatchedBackup = () =>
   new Error('The notes receipt and upstream history disagree. Restore the matching Board backup.');
-const blank = { version: 0, author: null, date: null, bytes: 0, digest: hash('') };
+const blank = { version: 0, author: null, date: null, bytes: 0, digest: sha256Hex('') };
 export type NoteVersion = Omit<typeof blank, 'author' | 'date'> & { author: string | null; date: string | null };
 export type Note = NoteVersion & { body: string };
 export type NotesAccess = {
@@ -72,7 +71,7 @@ export async function readNoteBody(message: MessageView, download: (id: string) 
     if (!response.ok) throw new Error('The note attachment is unavailable.');
     data = Buffer.from(await response.arrayBuffer());
   }
-  if (data.length !== info.bytes || hash(data) !== info.digest) throw new Error('The saved note failed verification.');
+  if (data.length !== info.bytes || sha256Hex(data) !== info.digest) throw new Error('The saved note failed verification.');
   return decodeNote(data);
 }
 
@@ -185,7 +184,7 @@ export class BoardNotes {
       // Saving an identical body acknowledges the existing version. Other saves advance the base by one.
       if (
         version !== receipt.version ||
-        ![version, version - 1].some((base) => hash(JSON.stringify([base, digest])) === receipt.input)
+        ![version, version - 1].some((base) => sha256Json([base, digest]) === receipt.input)
       )
         throw mismatchedBackup();
     }
@@ -244,9 +243,9 @@ export class BoardNotes {
     await this.checkBackup(access);
     const scope = this.scope(access),
       actor = access.actor,
-      digest = hash(data);
-    const key = hash(JSON.stringify([actor, request])),
-      input = hash(JSON.stringify([base, digest]));
+      digest = sha256Hex(data);
+    const key = sha256Json([actor, request]),
+      input = sha256Json([base, digest]);
     const prior = this.store.db
       .query<
         { input: string; version: number },
@@ -298,7 +297,7 @@ export class BoardNotes {
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({
               channel: scope,
-              id: 'discordex-note-' + hash(JSON.stringify([scope, version])),
+              id: 'discordex-note-' + sha256Json([scope, version]),
               noSync: true,
               text: JSON.stringify({ version, bytes: data.length, digest, inline }),
               labels: { version: String(version), request: key },

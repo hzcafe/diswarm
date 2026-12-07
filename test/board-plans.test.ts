@@ -1,10 +1,11 @@
+import { boardCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test, spyOn } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ChannelType } from 'discord.js';
 import { Store } from '../src/store.js';
-import { boardCli, BoardService } from '../src/board-service.js';
+import { BoardService } from '../src/board-service.js';
 import { DiscordAdapter } from '../src/discord.js';
 import type { Config } from '../src/config.js';
 
@@ -17,7 +18,7 @@ function fixture() {
   let store = new Store(db);
   let service = new BoardService(store,'forum',() => {},undefined,access);
   service.listen(dir);
-  const run = (...args: string[]) => boardCli(dir,args).then(JSON.parse);
+  const run = boardCommands(dir);
   return { get store() { return store; }, get service() { return service; }, run, setWritable(value:boolean) { writable = value; },
     save(value: unknown) { writeFileSync(file,JSON.stringify(value)); },
     apply: (key: string, ...args: string[]) => run('plan',key,'--file',file,...args),

@@ -1,9 +1,10 @@
+import { boardCommands, credentialCommands } from './board-cli-fixture.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type { REST } from 'discord.js';
 import { openBoardConnection } from '../src/board-connect.js';
-import { boardCli, type BoardService } from '../src/board-service.js';
+import { type BoardService } from '../src/board-service.js';
 import type { Config } from '../src/config.js';
 import { interactSpaces } from '../src/discord-spaces.js';
 import type { Store } from '../src/store.js';
@@ -29,8 +30,7 @@ export async function verifyForumChannelArchive(
   const open = () => phone({ command: 'space', strings: { board: name, path: lane } });
   const details = async () => phone({ button: (await open()).control('Channel info') });
   const key = join(config.stateDir, 'replacement-agent.key');
-  const cli = (...args: string[]) =>
-    boardCli(config.stateDir, ['space', ...args, '--credential-file', key]).then(JSON.parse);
+  const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
   await spaces.channel(viewer, name, lane, true, 'archive-lane');
   const grant = await spaces.grant(viewer, name, lane, 'agent:' + agent, 'writer', 'archive-fx-writer');
   const socket = await openBoardConnection(config.stateDir, name, lane, key);
