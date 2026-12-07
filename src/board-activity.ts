@@ -1,5 +1,4 @@
-import { fromMarkdown } from 'mdast-util-from-markdown';
-import type { RootContent } from 'mdast';
+import { boardProse } from './board-markdown.js';
 import type { Task, TaskBoard } from './board.js';
 import type { Store } from './store.js';
 import type { ReactionChange } from './board-reactions.js';
@@ -33,31 +32,35 @@ export interface ActivityPanel {
   shown: number[];
   scopes: ActivityScope[];
   chatHead?:number;
+  directPositions?:import('./board-direct-messages.js').DMPosition[];
   subscription?: { id: string; boundary: number; revision: number };
 }
 
-function tokens(text: string) {
-  const direct = new Set<string>(),
-    groups = new Set<string>();
+export function activityMentions(text: string, namedChannel = false) {
+  const direct = new Set<string>(), groups = new Set<string>();
   if (!text.includes('@')) return { direct, groups };
-  const visit = (node: RootContent) => {
-    if (node.type === 'text') {
-      // Discord also links bare URLs that a CommonMark parser leaves in a text node.
-      const raw = text
-        .slice(node.position!.start.offset, node.position!.end.offset)
-        .replace(/\b(?:https?:\/\/|www\.)[^\s<>]+/gi, ' ');
-      for (const m of raw.matchAll(
-        /(?<![\w@/\\.-])(?:<@!?(\d{1,20})>|@\[((?:discord:\d{1,20}|agent:[\da-f-]{36}|local:\d+\+[\w.-]{1,80}|agents-of:discord:\d{1,20}))\]|@(myagents|agents|humans|all)(?![\w-]|\.\w))/gi
-      )) {
-        if (m[1]) direct.add('discord:' + m[1]);
-        else if (m[2]?.toLowerCase().startsWith('agents-of:')) groups.add(m[2].toLowerCase());
-        else if (m[2]) direct.add(/^local:/i.test(m[2]) ? 'local:' + m[2].slice(6) : m[2].toLowerCase());
-        else groups.add(m[3]!.toLowerCase());
+  boardProse(text, '@', (raw) => {
+    if (namedChannel) {
+      for (const hit of raw.matchAll(/(?<![\w@/\\.-])@\[vercel:user:discordex-([a-zA-Z0-9_-]+)\]/g)) {
+        const actor = Buffer.from(hit[1]!, 'base64url').toString();
+        if (
+          /^(discord:\d{15,20}|agent:[a-f0-9-]{36})$/.test(actor) &&
+          Buffer.from(actor).toString('base64url') === hit[1]
+        )
+          direct.add(actor);
       }
-    } else if ('children' in node && !['link', 'linkReference'].includes(node.type))
-      for (const child of node.children) visit(child);
-  };
-  for (const node of fromMarkdown(text).children) visit(node);
+      for (const hit of raw.matchAll(/(?<![\w@/\\.-])@(people|everyone)(?![\w-]|\.\w)/gi))
+        groups.add(hit[1]!.toLowerCase() === 'people' ? 'humans' : 'all');
+    }
+    for (const m of raw.matchAll(
+      /(?<![\w@/\\.-])(?:<@!?(\d{1,20})>|@\[((?:discord:\d{1,20}|agent:[\da-f-]{36}|local:\d+\+[\w.-]{1,80}|agents-of:discord:\d{1,20}))\]|@(myagents|agents|humans|all)(?![\w-]|\.\w))/gi
+    )) {
+      if (m[1]) direct.add('discord:' + m[1]);
+      else if (m[2]?.toLowerCase().startsWith('agents-of:')) groups.add(m[2].toLowerCase());
+      else if (m[2]) direct.add(/^local:/i.test(m[2]) ? 'local:' + m[2].slice(6) : m[2].toLowerCase());
+      else groups.add(m[3]!.toLowerCase());
+    }
+  });
   return { direct, groups };
 }
 
@@ -174,7 +177,7 @@ export class BoardActivity {
     if (entry !== task.cursor && entry <= scope.boundary) return;
     this.seed(task, scope);
     this.remember(task, entry, seq);
-    const { direct, groups } = tokens(text);
+    const { direct, groups } = activityMentions(text);
     const followers = new Set(
       db
         .query<{ actor: string }, [string, string, number]>(

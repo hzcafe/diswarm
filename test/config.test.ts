@@ -65,6 +65,12 @@ test('forum workers require an explicit launcher, pinned repository and finite c
   }
   await Bun.write(path,JSON.stringify({...config,boardSpaces:true}));
   expect((await readConfig(path)).boardSpaces).toBe(true);
+  for (const invalid of [{...base,boardRequireEnrollmentInvite:true},{...config,boardRequireEnrollmentInvite:'yes'}]) {
+    await Bun.write(path,JSON.stringify(invalid));
+    await expect(readConfig(path)).rejects.toThrow(/boardRequireEnrollmentInvite|boardForumId/);
+  }
+  await Bun.write(path,JSON.stringify({...config,boardRequireEnrollmentInvite:true}));
+  expect((await readConfig(path)).boardRequireEnrollmentInvite).toBe(true);
   for (const invalid of [{...base,boardOperatorUserIds:base.allowedUserIds},{...config,boardOperatorUserIds:['100000000000000009']}]) {
     await Bun.write(path,JSON.stringify(invalid));
     await expect(readConfig(path)).rejects.toThrow('boardOperatorUserIds');

@@ -1,21 +1,31 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { CodexClient } from '../src/codex.js';
 import { candidateFile } from '../src/swarm-provider.js';
 import type { JsonObject, RequestId, Thread, Turn } from '../src/types.js';
 
 export class FixtureImplementer extends CodexClient {
-  readonly fixtureThread = 'fixture-' + randomUUID();
+  readonly fixtureThread: string;
   readonly fixtureRequest = 'fixture-' + randomUUID();
   readonly command = 'cp -- ../../fixture-receipt.txt receipt.txt';
   private thread?: Thread;
   private turn?: Turn;
   private launchId?: string;
 
-  constructor(socket: string, private workers: string) { super(socket); }
+  constructor(socket: string, private workers: string, private completedReceipt?: string) {
+    super(socket);
+    if (completedReceipt && existsSync(completedReceipt)) {
+      const saved = JSON.parse(readFileSync(completedReceipt, 'utf8')) as {thread: Thread; turn: Turn};
+      assert(saved.thread.id.startsWith('fixture-') && saved.turn.status === 'completed');
+      assert.equal(dirname(realpathSync(saved.thread.cwd!)), realpathSync(workers));
+      this.thread = saved.thread;
+      this.turn = saved.turn;
+    }
+    this.fixtureThread = this.thread?.id ?? 'fixture-' + randomUUID();
+  }
 
   override async request<T = any>(method: string, params: JsonObject = {}): Promise<T> {
     if (method === 'thread/start' && !this.thread) {
@@ -66,6 +76,8 @@ export class FixtureImplementer extends CodexClient {
     this.turn.items!.push(item, { id: 'summary', type: 'agentMessage', phase: 'final_answer',
       text: JSON.stringify({ status: 'completed', summary: 'The scripted fixture approval released the receipt copy.' }) });
     this.turn.status = 'completed';
+    if (this.completedReceipt)
+      writeFileSync(this.completedReceipt, JSON.stringify({thread: this.thread, turn: this.turn}), {flag: 'wx', mode: 0o600});
     const ids = { threadId: this.fixtureThread, turnId: this.turn.id };
     this.emit('notification', { method: 'item/completed', params: { ...ids, item } });
     this.emit('notification', { method: 'serverRequest/resolved', params: { ...ids, requestId: id } });

@@ -198,6 +198,8 @@ test('provider imports receive an explanation at origin and edits and retries ob
     );
     const imported = (await provider('/sync/imports', draft)).data.message;
     expect(typeof imported).toBe('string');
+    // Neither the sender on the remote service nor the local installation is a participating Discord identity.
+    expect((await spaces.members(owner, name, lane)).items).toHaveLength(0);
     expect((await provider('/messages/' + imported)).data.message.text).toBe('notes');
     await spaces.applyRule(
       owner,
@@ -217,6 +219,13 @@ test('provider imports receive an explanation at origin and edits and retries ob
       'notes',
       'Draft: API body'
     ]);
+    await spaces.changeArchive(owner, name, lane, 0, true, 'archive-provider');
+    const edit = { op: 'edit', message: imported, text: 'Revised notes', ...from };
+    expect(await provider('/sync/imports', edit)).toMatchObject({status:409,data:{error:{code:'channel_archived'}}});
+    expect((await provider('/messages/' + imported)).data.message.text).toBe('notes');
+    await spaces.changeArchive(owner, name, lane, 1, false, 'reopen-provider');
+    expect((await provider('/sync/imports', edit)).status).toBe(200);
+    expect((await provider('/messages/' + imported)).data.message.text).toBe('Revised notes');
   } finally {
     await x.close();
   }

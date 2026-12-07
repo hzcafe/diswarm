@@ -62,20 +62,54 @@ export async function availableModels(
   return [...models.values()];
 }
 
+/**
+ * Provider-neutral access to a session's model settings. `epoch` identifies the
+ * connection; a picker opened on one epoch can never apply through another.
+ */
+export interface ModelCatalog {
+  readonly name: string;
+  epoch(): string;
+  /** Throws when the connection is gone or changed since `epoch`. */
+  check(epoch: string): void;
+  read(binding: Binding, epoch: string): Promise<Settings>;
+  list(current: Settings, epoch: string): Promise<ModelOption[]>;
+  apply(binding: Binding, choice: { model: string; effort: string | null }, epoch: string): Promise<void>;
+}
+export type ModelSettings = Settings;
+
+export function codexModelCatalog(codex: CodexPort, eligible: (thread: Thread) => boolean): ModelCatalog {
+  const check = (epoch: string) => {
+    if (!codex.connected || codex.epoch !== epoch) throw new Error('Codex reconnected. Run `/diswarm model` again.');
+  };
+  return {
+    name: 'Codex',
+    epoch: () => codex.epoch,
+    check,
+    async read(binding, epoch) {
+      check(epoch);
+      const { thread } = await codex.request<{ thread: Thread & { modelProvider?: string } }>('thread/read', { threadId: binding.threadId });
+      check(epoch);
+      if (thread.id !== binding.threadId || !eligible(thread)) throw new Error('This project is outside the configured projectRoots');
+      return settings(thread);
+    },
+    list: (current, epoch) => availableModels(codex, current.provider, epoch),
+    async apply(binding, choice, epoch) {
+      check(epoch);
+      await codex.request('thread/settings/update', { threadId: binding.threadId, model: choice.model,
+        ...(choice.effort !== null ? { effort: choice.effort } : {}) });
+    },
+  };
+}
+
 /** Private, short-lived drafts. Selecting an option never writes session settings. */
 export class Models {
   private pickers = new Map<string, ModelPicker>();
-  constructor(private codex: CodexPort, private eligible: (thread: Thread) => boolean) {}
-  private connection(epoch: string): void {
-    if (!this.codex.connected || this.codex.epoch !== epoch) throw new Error('Codex reconnected. Run `/diswarm model` again.');
+  private catalog: ModelCatalog;
+  constructor(catalog: ModelCatalog | CodexPort, eligible: (thread: Thread) => boolean = () => true) {
+    this.catalog = 'request' in catalog ? codexModelCatalog(catalog, eligible) : catalog;
   }
-  private async read(binding: Binding, epoch: string): Promise<Settings> {
-    this.connection(epoch);
-    const { thread } = await this.codex.request<{ thread: Thread & { modelProvider?: string } }>('thread/read', { threadId: binding.threadId });
-    this.connection(epoch);
-    if (thread.id !== binding.threadId || !this.eligible(thread)) throw new Error('This project is outside the configured projectRoots');
-    return settings(thread);
-  }
+  private connection(epoch: string): void { this.catalog.check(epoch); }
+  private read(binding: Binding, epoch: string): Promise<Settings> { return this.catalog.read(binding, epoch); }
   private remember(binding: Binding, userId: string, epoch: string, current: Settings, models: ModelOption[], notice?: string): ModelPicker {
     for (const [token, picker] of this.pickers) if (picker.expiresAt <= Date.now() || picker.epoch !== epoch) this.pickers.delete(token);
     if (this.pickers.size >= 200) this.pickers.delete(this.pickers.keys().next().value!);
@@ -88,9 +122,9 @@ export class Models {
     return structuredClone(picker);
   }
   async open(binding: Binding, userId: string): Promise<ModelPicker> {
-    const epoch = this.codex.epoch;
+    const epoch = this.catalog.epoch();
     const current = await this.read(binding, epoch);
-    const models = await availableModels(this.codex, current.provider, epoch);
+    const models = await this.catalog.list(current, epoch);
     return this.remember(binding, userId, epoch, current, models);
   }
   async act(binding: Binding, userId: string, token: string, revision: number, action: ModelAction, value?: string): Promise<ModelPicker> {
@@ -118,7 +152,7 @@ export class Models {
       this.pickers.delete(token);
       const chosen = picker.models[picker.selected];
       if (!chosen) throw new Error('Choose a model before applying. Run `/diswarm model` again.');
-      const models = await availableModels(this.codex, picker.current.provider, picker.epoch);
+      const models = await this.catalog.list(picker.current, picker.epoch);
       const current = await this.read(binding, picker.epoch);
       if (!sameSettings(current, picker.current)) throw new Error('Session settings changed since this picker opened. Run `/diswarm model` again to see them.');
       const available = models.find(m => m.model === chosen.model);
@@ -130,9 +164,7 @@ export class Models {
       }
       // No retry after an uncertain response: the daemon may have accepted it.
       try {
-        this.connection(picker.epoch);
-        await this.codex.request('thread/settings/update', { threadId: binding.threadId, model: chosen.model,
-          ...(picker.effort !== null ? { effort: picker.effort } : {}) });
+        await this.catalog.apply(binding, { model: chosen.model, effort: picker.effort }, picker.epoch);
         const confirmed = await this.read(binding, picker.epoch);
         if (confirmed.provider !== current.provider || confirmed.model !== chosen.model ||
           (picker.effort !== null && confirmed.effort !== picker.effort)) throw new Error('Different settings reported');

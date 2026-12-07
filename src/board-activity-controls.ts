@@ -6,6 +6,7 @@ import {
   type ActivityView,
   type FollowMode
 } from './board-activity.js';
+import type { AssignmentAudience } from './board-assigned-work.js';
 import type { BoardService } from './board-service.js';
 
 export const activityCommands = ['activity', 'activity-read', 'activity-follow', 'activity-wait', 'activity-poll'];
@@ -88,7 +89,11 @@ export class ActivityControls {
     const panel = saved?.kind === 'activity' ? saved : undefined;
     if (cursor && !streaming && !panel) throw stale();
     if (action === 'activity' && panel && (panel.view !== view || panel.next === null)) throw stale();
-    const run = (scopes: ActivityScope[]) => {
+    const agent = credential ? actor.slice('agent:'.length) : undefined;
+    const ticket = agent && (streaming || (action === 'activity' && !cursor)) ? this.board.presence.begin() : undefined;
+    const direct=member && target==='all' && !streaming && (!panel || panel.directPositions) ?
+      await this.board.directMessages?.prepareAttention(member,panel?.directPositions) : undefined;
+    const run = (scopes: ActivityScope[], audience?: AssignmentAudience) => {
       signal?.throwIfAborted();
       const head = tasks.lastSequence(target === 'all' ? undefined : target);
       const point = streaming ? this.resume(viewer, target, scopes, cursor!, head) : undefined;
@@ -122,6 +127,7 @@ export class ActivityControls {
         return tasks.write(actor, request, { action, target, arg, cursor }, () => {
           const result=log.mark(actor, allowed, panel, arg === 'all');
           if(member && arg==='all' && panel.chatHead!==undefined)result.marked+=this.board.chats.markAll(member,panel.chatHead);
+          if(arg==='all' && direct) result.marked+=direct(true).unread;
           return result;
         });
       }
@@ -130,11 +136,21 @@ export class ActivityControls {
         before = panel?.next ?? null;
       const filter = point?.view ?? view;
       const result = log.page(actor, active, filter, ceiling, before, point?.after);
-      if (action === 'activity-wait' && !result.items.length) return undefined;
+      const observe = (held: boolean) => {
+        if (agent && ticket && audience) {
+          this.board.presence.observe(agent, ticket, { kind: 'activity', task: target, filter, audience },
+            point?.after ?? null, result.items.length > 0, held);
+        }
+      };
+      if (action === 'activity-wait' && !result.items.length) {
+        observe(true);
+        return undefined;
+      }
       const last = result.items.at(-1)?.event ?? null,
         post = target === 'all' ? tasks.inThread(context) : tasks.get(target);
       const sub = post && scopes.some((s) => s.id === post.id) ? log.subscription(actor, post) : undefined;
       const chat=member && target==='all'?this.board.chats.attention(member,undefined,panel?.chatHead):undefined;
+      const dm=direct?.();
       const capture: ActivityPanel = {
         kind: 'activity',
         view: filter,
@@ -142,18 +158,20 @@ export class ActivityControls {
         head: ceiling,
         next: !streaming && result.more ? last : null,
         chatHead:chat?.head,
+        directPositions:dm?.positions,
         shown: result.items.map((i) => i.event),
         scopes: active,
         subscription: sub ? { id: sub.id, boundary: sub.boundary, revision: sub.revision } : undefined
       };
       const handle = streaming && !result.items.length ? null : browser.save(actor, context, capture);
       const checkpoint = this.checkpoint(viewer, target, active, streaming && result.more ? last! : ceiling, filter);
-      return { ...result, unread:result.unread+(chat?.unread??0),chatUnread:chat?.unread, subscription: sub, panel: handle, next: capture.next === null ? null : handle, checkpoint };
+      observe(false);
+      return { ...result, unread:result.unread+(chat?.unread??0)+(dm?.unread??0),dmUnread:dm?.unread,chatUnread:chat?.unread, subscription: sub, panel: handle, next: capture.next === null ? null : handle, checkpoint };
     };
     const check = async () => {
       if (credential) {
         if (target === 'all') throw new Error('An enrolled worker reads Activity for one assigned task.');
-        return assigned.withActivity(credential, target, () => run([log.scope(tasks.get(target))]));
+        return assigned.withActivity(credential, target, (_, audience) => run([log.scope(tasks.get(target))], audience));
       }
       if (member) return browser.withActivityScopes(member, context, target, run);
       const ids = target === 'all' ? log.roots(actor) : [target];
@@ -162,7 +180,11 @@ export class ActivityControls {
     if (action === 'activity-wait') {
       if (credential && target === 'all') throw new Error('An enrolled worker reads Activity for one assigned task.');
       const keys = credential ? assigned.watchKeys(actor, target) : [target === 'all' ? 'commit' : 'commit:' + target];
-      return this.board.watch(keys, signal ?? new AbortController().signal, check);
+      try {
+        return await this.board.watch(member?[...keys,'member:'+member]:keys, signal ?? new AbortController().signal, check);
+      } finally {
+        if (agent && ticket) this.board.presence.endWait(agent, ticket);
+      }
     }
     return check();
   }

@@ -1,5 +1,5 @@
 import { Store } from './store.js';
-import { turnDelivery } from './render.js';
+import { turnResponse } from './render.js';
 import type { Binding, Item, Packet, Turn, TurnState } from './types.js';
 
 export function fullTurnItems(turn: Turn): Item[] | undefined {
@@ -24,7 +24,7 @@ export class TurnCards {
       const packet: Packet = JSON.parse(a.packet);
       return a.threadId === binding.threadId && packet.params?.turnId === state.turn.id;
     });
-    this.store.publishTurn(binding, state, turnDelivery(binding, state, waiting));
+    this.store.publishTurn(binding, state, turnResponse(state, waiting));
   }
   start(binding: Binding, turn: Turn): void {
     const state = this.store.turnState(binding.threadId, turn.id) ?? this.initial(turn.id);

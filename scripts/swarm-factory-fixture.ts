@@ -59,6 +59,31 @@ export class FixtureRepository {
   identity() {
     return { id: this.id, full_name: this.config.repository };
   }
+  successor() {
+    return execFileSync(
+      'git',
+      [
+        '-C',
+        this.directory,
+        '-c',
+        'user.name=Factory fixture',
+        '-c',
+        'user.email=fixture@localhost',
+        '-c',
+        'commit.gpgSign=false',
+        'commit-tree',
+        'HEAD^{tree}',
+        '-p',
+        this.head,
+        '-m',
+        'Advance fixture PR'
+      ],
+      {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' }
+      }
+    ).trim();
+  }
   item(number: number, time: number, kind: 'issue' | 'pull_request' = 'issue') {
     const stamp = new Date(time).toISOString();
     return {
@@ -94,6 +119,110 @@ export class FixtureRepository {
         : {})
     };
   }
+  workflow(numbers: number[], time: number, head = this.head) {
+    const stamp = new Date(time).toISOString();
+    return {
+      installation: { id: this.installation },
+      repository: this.identity(),
+      sender: { id: 379 },
+      action: 'completed',
+      workflow_run: {
+        id: 501,
+        workflow_id: 12,
+        path: '.github/workflows/test.yml',
+        status: 'completed',
+        conclusion: 'failure',
+        run_number: 1,
+        run_attempt: 1,
+        created_at: stamp,
+        updated_at: stamp,
+        head_sha: head,
+        head_repository: this.identity(),
+        pull_requests: numbers.map((number) => ({
+          id: 1000 + number,
+          number,
+          head: { sha: head, repo: this.identity() },
+          base: { repo: this.identity() }
+        }))
+      }
+    };
+  }
+  deployment(number:number,time:number,sha=this.head,deploymentId=41,statusId=81,state='success') {
+    const stamp=new Date(time).toISOString(), reported=new Date(time+1000).toISOString();
+    const repo='https://api.github.com/repos/'+this.config.repository, url=repo+'/deployments/'+deploymentId;
+    const actor={id:442,login:'fixture-deployer'};
+    return {
+      installation:{id:this.installation},repository:this.identity(),action:'created',sender:actor,
+      deployment:{id:deploymentId,sha,ref:'feature-'+number,created_at:stamp,creator:actor,environment:'preview',
+        repository_url:repo,url},
+      deployment_status:{id:statusId,created_at:reported,creator:actor,state,environment:'preview',
+        url:url+'/statuses/'+statusId,deployment_url:url,repository_url:repo,environment_url:'https://preview.example.test/deployments/'+deploymentId},
+      workflow_run:{...this.workflow([number],time,sha).workflow_run,head_branch:'feature-'+number,url:repo+'/actions/runs/501'}
+    };
+  }
+  review(number: number, opened: number, head: string | null = this.head) {
+    const pr = this.item(number, opened, 'pull_request');
+    return {
+      installation: pr.installation,
+      repository: pr.repository,
+      sender: { id: 412, login: 'fixture-reviewer' },
+      pull_request: pr.pull_request,
+      action: 'submitted',
+      review: {
+        id: 901,
+        user: { id: 412, login: 'fixture-reviewer' },
+        state: 'approved',
+        body: 'Reviewed the change.',
+        commit_id: head,
+        submitted_at: new Date(opened + 1000).toISOString()
+      }
+    };
+  }
+  comment(number: number, opened: number) {
+    const stamp = new Date(opened + 2000).toISOString();
+    const user = { id: 35613825, login: 'vercel[bot]', type: 'Bot' };
+    let body = '[vc]: #fixture\n| Project | Deployment |\n| :--- | :--- |\n';
+    body +=
+      '| [preview](https://vercel.com/fixture/preview) | ![Building](https://vercel.com/static/status/building.svg) |';
+    return {
+      installation: { id: this.installation },
+      repository: this.identity(),
+      sender: user,
+      action: 'created',
+      issue: {
+        id: 90000 + number,
+        number,
+        created_at: new Date(opened).toISOString(),
+        pull_request: { url: 'https://api.github.com/repos/' + this.config.repository + '/pulls/' + number }
+      },
+      comment: { id: 701, user, body, created_at: stamp, updated_at: stamp }
+    };
+  }
+  inline(number: number, opened: number) {
+    const pr = this.review(number, opened);
+    const stamp = new Date(opened + 4000).toISOString();
+    return {
+      installation: pr.installation,
+      repository: pr.repository,
+      sender: pr.sender,
+      pull_request: pr.pull_request,
+      action: 'created',
+      comment: {
+        id: 701,
+        user: pr.sender,
+        body: 'Keep the receipt here.',
+        created_at: stamp,
+        updated_at: stamp,
+        path: 'src/receipts.ts',
+        line: 12 as number | null,
+        original_line: 11,
+        side: 'RIGHT',
+        commit_id: this.head,
+        original_commit_id: this.head,
+        in_reply_to_id: 700
+      }
+    };
+  }
   headers(name: string, bytes: string, id: string = randomUUID()) {
     return {
       'content-type': 'application/json',
@@ -124,9 +253,11 @@ export async function scriptedFactoryInteraction(
   customId?: string,
   request: string = randomUUID()
 ) {
+  const form = command === 'issue-form' || command === 'ci-form';
+  let modalId: string | undefined;
   let content = '',
     flags: number | undefined;
-  let controls: { custom_id: string; label: string }[] = [];
+  let controls: { custom_id: string; label: string; url?:string }[] = [];
   const respond = (v: any) => {
     content = typeof v === 'string' ? v : v.content;
     controls = (v.components ?? []).flatMap((row: any) => row.toJSON().components);
@@ -141,17 +272,21 @@ export async function scriptedFactoryInteraction(
     id: request,
     customId,
     isChatInputCommand: () => !customId,
-    isButton: () => !!customId,
-    isModalSubmit: () => false,
+    isButton: () => !!customId && !form,
+    isModalSubmit: () => form,
+    fields: { getTextInputValue: (key: string) => String(values[key] ?? '') },
+    showModal: async (modal: { toJSON(): { custom_id: string } }) => { modalId = modal.toJSON().custom_id; },
     isStringSelectMenu: () => false,
     options: {
       getSubcommandGroup: () => (command === 'create' ? 'task' : 'factory'),
       getSubcommand: () => command,
       getInteger: (key: string) => values[key] ?? null,
       getString: (key: string) => values[key] ?? null,
+      getUser: (key: string) => values[key] ? {id:String(values[key])} : null,
       getBoolean: () => false
     },
     deferUpdate: async () => {
+      assert(!/^dx:factory:(subject|openissue):/.test(customId ?? ''), 'A public starter must open a new private response');
       flags = 64;
     },
     deferReply: async (v: any) => {
@@ -160,6 +295,6 @@ export async function scriptedFactoryInteraction(
     reply: async (v: any) => respond(v),
     editReply: async (v: any) => respond(v)
   });
-  if (command !== 'create') assert.equal(flags, 64, 'Factory interactions must be private');
-  return { content, controls };
+  if (command !== 'create' && !modalId) assert.equal(flags, 64, 'Factory interactions must be private');
+  return { content, controls, ...(modalId && { modalId }) };
 }

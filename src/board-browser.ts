@@ -19,7 +19,7 @@ export type ReplyDraft = { kind:'replyDraft'; task:string; boundary:string; afte
 export type CorrectionDraft = ReplySelection & {kind:'correction'; revision:number; text?:string; confirm?:true};
 export type RunGuidanceDraft = {kind:'runGuidance'; run:string; position:number; after:number; text:string};
 export type RunSteerTarget = {kind:'runSteer';run:string;worker:string;thread:string;turn:string;session:string;task:string;position:number;role:string};
-type Control = RunSteerTarget | RunGuidanceDraft | CorrectionDraft | ReplyDraft | Page | Editor | ActivityPanel | ChatPanel | SpacePanel | {kind:'noteHistory';boundary:string;before:string}
+type Control = import('./discord-profiles.js').ProfilePanel | {kind:'guestRoster';name:string;target:string;after:number} | import('./board-guests.js').GuestPanel | {kind:'inboxDelegate';grant:string;enabled:boolean;version:number;accessVersion:number} | import('./board-member-access.js').MemberChange | {kind:'memberAccessList';after:string} | import('./board-enrollment-invites.js').EnrollmentInviteControl | import('./board-agent-access.js').AccessList | import('./board-agent-access.js').AgentAccessPanel | import('./board-direct-messages.js').DMPanel | import('./board-channel-reads.js').ReadCapture | import('./board-mention-picker.js').MentionPageCursor | RunSteerTarget | RunGuidanceDraft | CorrectionDraft | ReplyDraft | Page | Editor | ActivityPanel | ChatPanel | SpacePanel | {kind:'noteHistory';boundary:string;before:string}
   | {kind:'search';query:SearchQuery;position:SearchPosition} | {kind:'directory';text:string;after:string};
 
 const unavailable = () => new Error('The displayed task is no longer available. Refresh the queue.');
@@ -34,6 +34,7 @@ export class BoardBrowser {
       CREATE INDEX IF NOT EXISTS board_plan_task_id ON board_plan_items(forum,id);`);
   }
   save(member: string, channel: string, value: Control) {
+    this.board.memberAccess.assertActor(/^\d{15,20}$/.test(member)?'discord:'+member:member);
     const token = randomUUID();
     this.store.db.query('DELETE FROM board_browser_controls WHERE expires<?').run(Date.now());
     this.store.db.query('INSERT INTO board_browser_controls VALUES (?,?,?,?,?,?)').run(this.board.tasks.forum,token,member,channel,Date.now()+86400_000,JSON.stringify(value));
@@ -153,6 +154,37 @@ export class BoardBrowser {
     if(target!=='all' && !scopes.length)throw new Error('This task post is unavailable.');
     return apply(scopes);
   }
+  async withRecordedTasks<T>(member:string, read:(tasks:Task[])=>Promise<()=>T>, signal?:AbortSignal) {
+    const forum=this.board.tasks.forum, writer=this.board.discussionPartition();
+    const forumAccess=async()=>{
+      signal?.throwIfAborted();
+      if(!await this.board.postAccess(member,forum,'read')) throw Error('Board analytics are unavailable here.');
+      this.board.checkOpen();
+      if(this.board.discussionPartition()!==writer || this.board.writerHandoff()?.state==='sealed') throw Error('The task writer changed. Reopen analytics.');
+    };
+    await forumAccess();
+    const checked:{channel:string;id:string;binding:Binding[]}[]=[],cache=new Map<string,boolean>();
+    for(const task of this.board.recordingTasks()) {
+      signal?.throwIfAborted();
+      if(!task.channel || !task.recordAfter) continue;
+      const binding=this.scope(task);
+      if(binding && await this.allowed(member,binding,'read',cache)) checked.push({channel:task.channel,id:task.id,binding});
+    }
+    await forumAccess();
+    const visible=()=>checked.flatMap(({channel,id,binding})=>{
+      const current=this.board.inThread(channel);
+      return current?.id===id && JSON.stringify(this.scope(current))===JSON.stringify(binding)?[current]:[];
+    });
+    const tasks=visible(), included=new Set(tasks.map(t=>t.id));
+    const result=await read(tasks);
+    cache.clear();
+    for(const entry of checked) if(included.has(entry.id) && !await this.allowed(member,entry.binding,'read',cache))
+      throw Error('Board access changed. Reopen analytics.');
+    await forumAccess();
+    if(visible().filter(t=>included.has(t.id)).length!==tasks.length) throw Error('The task binding changed. Reopen analytics.');
+    signal?.throwIfAborted();
+    return result();
+  }
   async searchMember(member:string,channel:string,query:SearchQuery,cursor?:string) {
     if(!await this.board.postAccess(member,channel,'read')) throw new Error('Open Board search in the task forum.');
     await this.prepareSearch();
@@ -172,6 +204,7 @@ export class BoardBrowser {
     return this.searchResult(actor,channel,query,allowed,position,clock);
   }
   load(member: string, channel: string, token: string): Control {
+    this.board.memberAccess.assertActor(/^\d{15,20}$/.test(member)?'discord:'+member:member);
     const row = this.store.db.query<{data:string},[string,string,string,string,number]>(
       'SELECT data FROM board_browser_controls WHERE forum=? AND token=? AND member=? AND channel=? AND expires>?')
       .get(this.board.tasks.forum,token,member,channel,Date.now());
@@ -185,7 +218,7 @@ export class BoardBrowser {
       JOIN board_plans p USING(forum,actor,name) WHERE i.forum=? AND i.id=?`).get(this.board.tasks.forum,task.id);
     if (origin?.origin) {
       const source: TaskScope = JSON.parse(origin.origin);
-      const parent = this.board.tasks.inThread(source.channel);
+      const parent = this.board.inThread(source.channel);
       if (parent?.id !== source.task || parent.recordAfter !== source.recordAfter) return;
       channels.set(source.channel,source.recordAfter);
     }

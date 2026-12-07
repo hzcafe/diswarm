@@ -94,7 +94,7 @@ export class RunParticipation {
       return existing.id;
     }
     const identity = this.db
-      .query<{ owner: string }, string[]>('SELECT owner FROM board_agents WHERE forum=? AND agent=?')
+      .query<{ owner: string }, string[]>('SELECT owner FROM board_enabled_agents WHERE forum=? AND agent=?')
       .get(this.forum, agent);
     if (!identity || !this.bridge.config.allowedUserIds.includes(identity.owner)) throw unavailable();
     const same = this.db

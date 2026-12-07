@@ -7,7 +7,7 @@ const routes: Record<string, RegExp[]> = {
   GET: [
     /^\/$/,
     /^\/(me|channels|actors|messages|threads|tasks|schemas|schedules|events|openapi\.json)$/,
-    /^\/(messages|posts|attachments|schemas)\/[^/]+$/,
+    /^\/(messages|posts|attachments|schemas|avatars)\/[^/]+$/,
     /^\/tasks\/batch\/[^/]+$/
   ],
   POST: [
@@ -147,7 +147,10 @@ export async function boardProtocol(board: BoardService, spaces: BoardSpaces, re
   if (!token) return error(401, 'unauthorized', 'Supply an enrolled agent credential.');
   let agent: string;
   try {
-    agent = board.decisions.agentIdentity(token);
+    const observer = board.decisions.readerEnrollment(token);
+    if (observer && (req.method !== 'GET' || req.headers.has('x-discordex-integration'))) return unavailable();
+    agent = observer?.agent ?? board.decisions.agentIdentity(token);
+    if (!observer) board.presence.seen(agent);
   } catch {
     return unavailable();
   }
@@ -232,7 +235,7 @@ export async function boardProtocol(board: BoardService, spaces: BoardSpaces, re
       }
       return Response.json(api, { headers: { 'cache-control': 'no-store' } });
     }
-    if (path === '/attachments') return await run(path, await req.arrayBuffer());
+    if (path === '/attachments') return await board.health.during('uploads',async()=>run(path, await req.arrayBuffer()));
     const raw = await req.text();
     let data;
     try {

@@ -141,23 +141,23 @@ export async function interactTaskHistory(
 
 export function taskBrowserCommands(group: SlashCommandSubcommandGroupBuilder,notes=true) {
   if (notes) notesCommand(group);
-  group.addSubcommand(c => c.setName('reply').setDescription('Review the latest task message and compose a reply'));
-  group.addSubcommand(c=>c.setName('history').setDescription('Read recent task changes and earlier entries in this post')
-    .addIntegerOption(o=>o.setName('entry').setDescription('Read one recorded entry in full').setMinValue(1)));
-  return group.addSubcommand(c => c.setName('list').setDescription('Browse tasks or take eligible work in your private queue')
-    .addBooleanOption(o=>o.setName('ready').setDescription('Show only ready work you can take'))
-    .addStringOption(o=>o.setName('labels').setDescription('Filter by key=value labels, separated by commas'))
-    .addStringOption(o=>o.setName('from').setDescription('Additional trusted task owner IDs for the ready queue, separated by spaces'))
+  group.addSubcommand(c => c.setName('reply').setDescription('Read and reply to the latest task message'));
+  group.addSubcommand(c=>c.setName('history').setDescription('Browse this task’s history')
+    .addIntegerOption(o=>o.setName('entry').setDescription('Read a full entry').setMinValue(1)));
+  return group.addSubcommand(c => c.setName('list').setDescription('Browse tasks or claim from your queue')
+    .addBooleanOption(o=>o.setName('ready').setDescription('Show claimable work'))
+    .addStringOption(o=>o.setName('labels').setDescription('Comma-separated key=value labels'))
+    .addStringOption(o=>o.setName('from').setDescription('Space-separated trusted owner IDs'))
     .addStringOption(o=>o.setName('state').setDescription('Task state').addChoices(...taskStates.map(value=>({name:value,value}))))
     .addStringOption(o=>o.setName('by').setDescription('Exact task owner ID'))
-    .addStringOption(o=>o.setName('for').setDescription('Exact assignee ID, or pool for unassigned work'))
-    .addStringOption(o=>o.setName('post').setDescription('Exact linked Discord post ID'))
-    .addIntegerOption(o=>o.setName('after').setDescription('Start the task list after this creation cursor').setMinValue(0)))
-    .addSubcommand(c=>c.setName('labels').setDescription('Inspect and edit labels on this task or one recorded reply')
-      .addIntegerOption(o=>o.setName('entry').setDescription('Sequence of a recorded reply').setMinValue(1)))
-    .addSubcommand(c=>c.setName('reactions').setDescription('See who reacted to this task or one recorded message')
-      .addStringOption(o=>o.setName('message').setDescription('Paste a message ID or link from this task post'))
-      .addIntegerOption(o=>o.setName('entry').setDescription('Recorded reply sequence').setMinValue(1)));
+    .addStringOption(o=>o.setName('for').setDescription('Assignee ID or pool'))
+    .addStringOption(o=>o.setName('post').setDescription('Linked post ID'))
+    .addIntegerOption(o=>o.setName('after').setDescription('Creation cursor for next page').setMinValue(0)))
+    .addSubcommand(c=>c.setName('labels').setDescription('Edit task or reply labels')
+      .addIntegerOption(o=>o.setName('entry').setDescription('Reply sequence').setMinValue(1)))
+    .addSubcommand(c=>c.setName('reactions').setDescription('See who reacted to a task or reply')
+      .addStringOption(o=>o.setName('message').setDescription('Message ID or link from this post'))
+      .addIntegerOption(o=>o.setName('entry').setDescription('Reply sequence').setMinValue(1)));
 }
 
 export const discordLabelPairs = (value: string|null) => value ? value.split(',').map(pair=>pair.trim()) : undefined;

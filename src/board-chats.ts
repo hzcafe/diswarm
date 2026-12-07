@@ -247,9 +247,13 @@ export class BoardChats {
         .query<
           { seq: number; message: string; text: string },
           [string, string, string, number]
-        >('SELECT position AS seq,CAST(position AS TEXT) AS message,substr(body,1,120) AS text FROM board_chat_messages WHERE forum=? AND owner=? AND agent=? AND position=?')
+        >('SELECT position AS seq,CAST(position AS TEXT) AS message,body AS text FROM board_chat_messages WHERE forum=? AND owner=? AND agent=? AND position=?')
         .get(this.forum, owner, agent, seq) ?? undefined
     );
+  }
+  hasConsent(owner: string, agent: string, generation: number) {
+    const p = this.pair(agent);
+    return Boolean(p.enabled && p.owner === owner && p.generation === generation);
   }
   async decisionAccess(owner: string, agent: string, mode: 'read' | 'write', anchor?: string) {
     const pair = this.pair(agent);
@@ -323,16 +327,25 @@ export class BoardChats {
     if (action === 'chat-seen') return this.mark(reader, agent, undefined, values.map(position));
     if ((action === 'chat-read' && values.length <= 1) || (action === 'chat-wait' && values.length === 1)) {
       const after = position(values[0] ?? '0'),
-        generation = this.pair(agent).generation;
+        generation = this.pair(agent).generation,
+        ticket = this.board.presence.begin();
       const read = () =>
         this.access(reader, agent, 'read', generation, (p, actor) => {
           signal.throwIfAborted();
           const result = this.page(p, actor, action === 'chat-wait' ? 'incoming' : 'after', after);
+          const matching = action === 'chat-wait' ? result.items.length > 0 : Boolean(this.store.db.query(
+            'SELECT 1 FROM board_chat_messages WHERE forum=? AND owner=? AND agent=? AND position>? AND author!=? LIMIT 1'
+          ).get(this.forum, p.owner, agent, after, actor));
+          this.board.presence.observe(agent, ticket, { kind: 'chat', generation }, values.length ? after : null,
+            matching, action === 'chat-wait' && !matching);
           return action === 'chat-read' || result.items.length ? result : undefined;
         });
-      return action === 'chat-wait'
-        ? this.board.watch(['chat:' + agent, 'credential:agent:' + agent], signal, read)
-        : read();
+      if (action === 'chat-read') return read();
+      try {
+        return await this.board.watch(['chat:' + agent, 'credential:agent:' + agent], signal, read);
+      } finally {
+        this.board.presence.endWait(agent, ticket);
+      }
     }
     throw new Error('Use chat-read [AFTER], chat-send MESSAGE, chat-seen POSITION…, or chat-wait AFTER.');
   }

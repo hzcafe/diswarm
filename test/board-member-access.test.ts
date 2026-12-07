@@ -1,0 +1,229 @@
+import { expect, test } from 'bun:test';
+import { join } from 'node:path';
+import { MessageType } from 'discord.js';
+import { fixture, alice, bob, forum, config } from './board-navigation-fixture.js';
+import { verifyMemberAccess } from '../scripts/swarm-member-access-fixture.js';
+import { BoardInbox } from '../src/board-inbox.js';
+import { DiscordBoardReactions } from '../src/discord-reactions.js';
+import { DiscordAdapter } from '../src/discord.js';
+
+const operator = '333333333333333333',
+  cfg = {
+    ...config,
+    channelId: 'sessions',
+    boardDirectMessages: true,
+    allowedUserIds: [alice, bob, operator],
+    boardOperatorUserIds: [operator, alice]
+  };
+const snow = (ms: number, serial = 0) => String(((BigInt(ms) - 1420070400000n) << 22n) | BigInt(serial));
+
+test('member suspension cascades through worker credentials and controls, preserves independent disables and persists across restart', async () => {
+  const f = fixture(undefined, cfg);
+  try {
+    const key = join(f.dir, 'primary.key'),
+      disabled = join(f.dir, 'disabled.key'),
+      other = join(f.dir, 'other.key');
+    const { agent } = await f.run('pair', alice, 'primary', '--credential-file', key);
+    const sibling = await f.run('pair', alice, 'disabled', '--credential-file', disabled);
+    await f.run('pair', bob, 'other', '--credential-file', other);
+    const disable = await f.board.agentAccess.preview(alice, sibling.agent, 'disable');
+    await f.board.agentAccess.confirm(alice, disable.panel, 'disable-first');
+    const receipt = await verifyMemberAccess(f.board, { ...cfg, stateDir: f.dir }, forum, alice, operator, agent, key);
+    expect(receipt).toMatchObject({ membersAreDistinct: true, version: 2 });
+    await expect(f.run('presence', '--credential-file', disabled)).rejects.toThrow();
+    const oldAgentControl = await f.board.agentAccess.preview(operator, agent, 'suspend');
+    const suspend = await f.board.memberAccess.preview(operator, alice, true);
+    const reciprocal = await f.board.memberAccess.preview(alice, operator, true);
+    const panel = f.board.browser.save('discord:' + alice, forum, reciprocal.panel);
+    await f.board.memberAccess.confirm(operator, suspend.panel, 'suspend-2');
+    expect((await f.board.agentAccess.list(operator, 'suspended')).items.map((x) => x.agent)).toContain(agent);
+    expect((await f.board.agentAccess.inspect(operator, agent)).ownerSuspended).toBe(true);
+    await expect(f.board.agentAccess.preview(operator, agent, 'reinstate')).rejects.toThrow();
+    await expect(f.board.memberAccess.confirm(alice, reciprocal.panel, 'cannot-evict')).rejects.toThrow();
+    await expect(f.board.memberAccess.preview(operator, operator, true)).rejects.toThrow();
+    await expect(f.board.memberAccess.inspect(bob, alice)).rejects.toThrow();
+    await expect(f.run('presence', '--credential-file', other)).resolves.toBeDefined();
+    await f.restart();
+    expect((await f.board.memberAccess.inspect(operator, alice)).suspended).toBe(true);
+    await expect(f.run('presence', '--credential-file', key)).rejects.toThrow();
+    const resume = await f.board.memberAccess.preview(operator, alice, false);
+    await f.board.memberAccess.confirm(operator, resume.panel, 'resume-2');
+    await expect(f.run('presence', '--credential-file', key)).resolves.toBeDefined();
+    await expect(f.run('presence', '--credential-file', disabled)).rejects.toThrow();
+    await expect(f.board.agentAccess.confirm(operator, oldAgentControl.panel, 'obsolete')).rejects.toThrow();
+    expect(() => f.board.browser.load('discord:' + alice, forum, panel)).toThrow();
+    await expect(f.board.memberAccess.confirm(alice, reciprocal.panel, 'still-expired')).rejects.toThrow();
+  } finally {
+    await f.close();
+  }
+});
+
+test('forum recovery excludes suspended creations and edits, holds older work without blocking an unrelated member, and bounds reaction reconstruction', async () => {
+  const f = fixture(undefined, cfg),
+    channel = '90',
+    task = f.root('Forum intake', channel),
+    all = new Map<string, any>();
+  const thread: any = {
+    id: channel,
+    parentId: forum,
+    isThread: () => true,
+    messages: {
+      fetch: async ({ message, after }: { message?: string; after?: string }) =>
+        message ? all.get(message) : new Map([...all].filter(([id]) => BigInt(id) > BigInt(after!)))
+    }
+  };
+  const msg = (id: string, owner: string, body: string) => ({
+    id,
+    author: { id: owner },
+    guildId: cfg.guildId,
+    channelId: channel,
+    channel: thread,
+    attachments: new Map(),
+    type: MessageType.Default,
+    content: body,
+    editedTimestamp: null
+  });
+  const make = () =>
+    new BoardInbox(
+      f.board,
+      f.store,
+      cfg,
+      async () => thread,
+      async (work) => work()
+    );
+  let inbox = make();
+  try {
+    const before = snow(Date.now() - 2000),
+      existing = snow(Date.now() - 1500);
+    const visible = msg(existing, alice, 'original');
+    all.set(existing, visible);
+    await inbox.receive(visible as any);
+    const proposal = await f.board.memberAccess.preview(operator, alice, true);
+    await f.board.memberAccess.confirm(operator, proposal.panel, 'suspend');
+    const at = f.board.memberAccess.status(alice).at,
+      hidden = snow(at, 1),
+      foreign = snow(at, 2);
+    all.set(before, msg(before, alice, 'late older contribution'));
+    all.set(hidden, msg(hidden, alice, 'forbidden'));
+    all.set(foreign, msg(foreign, bob, 'unrelated'));
+    await inbox.receive(all.get(before));
+    await inbox.receive(all.get(hidden));
+    await inbox.receive(all.get(foreign));
+    expect(f.board.tasks.source(channel, before)).toBeFalsy();
+    expect(f.board.tasks.source(channel, foreign)).toBeTruthy();
+    expect(f.store.db.query('SELECT count(*) n FROM board_pending_messages').get()).toEqual({ n: 1 });
+    await inbox.close();
+    await f.restart();
+    inbox = make();
+    await f.board.memberAccess.confirm(
+      operator,
+      (await f.board.memberAccess.preview(operator, alice, false)).panel,
+      'resume'
+    );
+    await inbox.retryPending();
+    expect(f.board.tasks.source(channel, before)).toBeTruthy();
+    const changed = { ...visible, editedTimestamp: at, content: 'edit made during suspension' };
+    all.set(existing, changed);
+    await inbox.receive(changed as any);
+    await inbox.scan(task);
+    expect(f.board.tasks.source(channel, hidden)).toBeFalsy();
+    expect(f.board.tasks.events(0, task.id, true).map((e) => e.text)).not.toContain(changed.content);
+    const later = snow(f.board.memberAccess.status(alice).at + 1, 7);
+    const editedLate = {
+      ...all.get(hidden),
+      content: 'created during suspension and edited later',
+      editedTimestamp: f.board.memberAccess.status(alice).at + 1
+    };
+    await inbox.receive(editedLate);
+    expect(f.board.tasks.source(channel, hidden)).toBeFalsy();
+    const delivered = msg(later, alice, 'current contribution');
+    all.set(later, delivered);
+    await inbox.receive(delivered as any);
+    expect(f.board.tasks.source(channel, later)).toBeTruthy();
+    const snapshot = new DiscordBoardReactions(f.store, f.board, cfg, async (_channel, id) => [
+      { member: 'discord:' + alice, copy: id, emoji: 'thumbs_up', kind: 'normal' }
+    ]);
+    await snapshot.refresh(channel, existing);
+    await snapshot.refresh(channel, later);
+    const marks = (id: string) => f.board.tasks.reactions.copy(task.id, f.board.tasks.source(channel, id)!.seq, id);
+    expect(marks(existing)).toHaveLength(0);
+    expect(marks(later)).toHaveLength(1);
+    snapshot.close();
+  } finally {
+    await inbox.close();
+    await f.close();
+  }
+});
+
+test('a suspended member can use an ordinary session command while Board buttons, slash commands and autocomplete deny access', async () => {
+  const f = fixture(undefined, cfg);
+  try {
+    await f.board.memberAccess.confirm(
+      operator,
+      (await f.board.memberAccess.preview(operator, alice, true)).panel,
+      'suspend'
+    );
+    let calls = 0;
+    const adapter: any = new DiscordAdapter(cfg, f.store, f.board);
+    adapter.bridge = {
+      usage: async () => {
+        calls++;
+        return { text: 'Account usage available' };
+      }
+    };
+    let reply: any;
+    const interaction = (group: string | null) => ({
+      user: { id: alice },
+      channelId: cfg.channelId,
+      guildId: cfg.guildId,
+      commandName: 'diswarm',
+      isButton: () => false,
+      isChatInputCommand: () => true,
+      isStringSelectMenu: () => false,
+      isModalSubmit: () => false,
+      options: { getSubcommandGroup: () => group, getSubcommand: () => (group ? 'agent-access' : 'usage') },
+      deferReply: async () => {},
+      editReply: async (r: any) => {
+        reply = r;
+      },
+      reply: async (r: any) => {
+        reply = r;
+      }
+    });
+    await adapter.interact(interaction('board'));
+    expect(reply.content).toContain('suspended');
+    await adapter.interact({
+      ...interaction(null),
+      isChatInputCommand: () => false,
+      isButton: () => true,
+      customId: 'dx:ops:old'
+    });
+    expect(reply.content).toContain('suspended');
+    await adapter.interact({
+      ...interaction('run'),
+      isAutocomplete: () => true,
+      respond: async (v: any) => {
+        reply = v;
+      }
+    });
+    expect(reply).toEqual([]);
+    await adapter.interact(interaction(null));
+    expect(calls).toBe(1);
+    const before = f.board.memberAccess.status(alice).at;
+    await f.board.memberAccess.confirm(
+      operator,
+      (await f.board.memberAccess.preview(operator, alice, false)).panel,
+      'resume'
+    );
+    await adapter.interact({
+      ...interaction(null),
+      isChatInputCommand: () => false,
+      isButton: () => true,
+      customId: 'dx:ops:old',
+      message: { flags: { has: () => true }, createdTimestamp: before }
+    });
+    expect(reply.content).toContain('Reopen');
+  } finally {
+    await f.close();
+  }
+});

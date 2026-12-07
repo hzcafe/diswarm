@@ -14,7 +14,7 @@ import type { MessageView } from '@vercel/board';
 import type { Store } from './store.js';
 import type { ArtifactConfig } from './config.js';
 import type { BoardEntry, Task, TaskScope } from './board.js';
-import type { Artifact, Delivery, UploadFile } from './types.js';
+import type { Artifact, Delivery, PRCheckDelivery, UploadFile } from './types.js';
 import { boardPrincipal, type openBoardAuthority } from './board-authority.js';
 import { nativeFileName, uploadIds, verifiedNativeUpload } from './board-recovered-files.js';
 import { historyPartition } from './board-managed-history.js';
@@ -23,7 +23,7 @@ import { card } from './render.js';
 
 type Native = Awaited<ReturnType<typeof openBoardAuthority>>;
 export interface ManagedReply {
-  audit?:true;
+  audit?:true | PRCheckDelivery;
   after?: { entry: number; native: string };
   action: 'post';
   id: string;
@@ -417,7 +417,8 @@ export function replyDelivery(
         entry: seq,
         scopedNonce: true,
         managedReply: { origin, native, recordAfter: c.boundary, marker },
-        ...(c.audit && /^discord:\d{1,20}$/.test(actor) ? {audit:{member:actor.slice(8),recordAfter:c.boundary,marker}} : {}),
+        ...(c.audit && /^discord:\d{1,20}$/.test(actor) ? {audit:{member:actor.slice(8),recordAfter:c.boundary,marker,
+          ...(c.audit !== true && {checkIn:c.audit})}} : {}),
         ...(c.after && /^discord:\d{1,20}$/.test(actor)
           ? { contributor: { member: actor.slice(8), recordAfter: c.boundary, marker } }
           : {}),

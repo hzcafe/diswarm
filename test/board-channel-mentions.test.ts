@@ -1,0 +1,216 @@
+import { openBoardConnection } from '../src/board-connect.js';
+import { test, expect } from 'bun:test';
+import { join } from 'node:path';
+import type { REST } from 'discord.js';
+import { alice, bob, config, fixture } from './board-navigation-fixture.js';
+import { verifyForumChannelMentions } from '../scripts/swarm-channel-mentions-fixture.js';
+const options = { boardSpaces: true, boardOperatorUserIds: [alice] },
+  owner = { member: alice },
+  writer = { member: bob };
+test('a Discord group notice opens the reviewed file, and SDK retries, edits and departures keep the original audience', async () => {
+  const f = fixture(undefined, options),
+    name = 'reviews';
+  try {
+    const task = f.root('Group mentions', '81');
+    await f.board.spaces!.create(owner, name);
+    const { agent } = await f.run('pair', alice, 'reviewer', '--credential-file', join(f.dir, 'replacement-agent.key'));
+    const rest = { get: async () => [{ id: '1', content: 'public' }] } as unknown as REST;
+    const g = await verifyForumChannelMentions(
+      f.board,
+      f.store,
+      { ...config, ...options, stateDir: f.dir },
+      rest,
+      '81',
+      alice,
+      name,
+      task.id,
+      agent,
+      Buffer.from('patch')
+    );
+    await f.restart();
+    expect((await f.board.spaces!.mentions(owner, name)).items).toMatchObject([
+      { message: g.message, reason: 'direct', seen: false, version: g.version }
+    ]);
+    expect((await f.board.spaces!.download(owner, name, g.lane, g.message, g.file)).bytes.toString()).toBe('patch');
+  } finally {
+    await f.close();
+  }
+}, 20000);
+
+test('an eligible nonparticipant receives a direct mention and code or URLs never address the roster', async () => {
+  const f = fixture(undefined, options),
+    b = () => f.board.spaces!,
+    name = 'scope',
+    path = 'a';
+  try {
+    await b().create(owner, name);
+    await b().channel(owner, name, path, true, 'private');
+    const grant = await b().grant(owner, name, path, 'discord:' + bob, 'writer', 'allow');
+    const marker = '@[discord:' + bob + ']';
+    await b().post(
+      owner,
+      name,
+      path,
+      '`' + marker + '` https://example.com/@all [@all](https://example.com) @people',
+      'literals'
+    );
+    expect((await b().mentions(writer, name)).items).toHaveLength(0);
+    const first = (await b().post(owner, name, path, 'direct ' + marker, 'direct')).id;
+    await f.restart();
+    const item = (await b().mentions(writer, name)).items[0]!;
+    expect(item).toMatchObject({ message: first, reason: 'direct', seen: false });
+    await b().memberChange(owner, name, path, 'discord:' + bob, true, { expected: 0, request: 'join' });
+    await b().post(owner, name, path, '@humans @everyone ' + marker, 'precedence');
+    const all = (await b().mentions(writer, name)).items;
+    expect(all.map((m) => m.reason)).toEqual(['direct', 'direct']);
+    await b().revoke(owner, name, grant.id, 'withdraw');
+    await expect(b().openMention(writer, name, path, first, item.version)).rejects.toThrow('unavailable');
+  } finally {
+    await f.close();
+  }
+});
+
+test('native batches and rejected edits publish only committed audiences and delete withdraws a notice', async () => {
+  const f = fixture(undefined, options),
+    b = () => f.board.spaces!,
+    name = 'native',
+    path = 'work',
+    key = join(f.dir, 'agent.key');
+  try {
+    await b().create(owner, name);
+    await b().channel(owner, name, path, true, 'private');
+    const { agent } = await f.run('pair', bob, 'worker', '--credential-file', key);
+    await b().grant(owner, name, path, 'agent:' + agent, 'writer', 'access');
+    const c = await openBoardConnection(f.dir, name, path, key);
+    try {
+      const post = (route: string, body: unknown) =>
+        fetch(c.url + route, {
+          method: 'POST',
+          headers: { authorization: 'Bearer ' + c.token, 'content-type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+      const batch = { channel: path, id: 'batch', tasks: [{ text: '@humans do this' }, { text: '@all then this' }] };
+      const response = await post('/tasks/batch', batch);
+      expect(response.status).toBe(201);
+      const { tasks } = await response.json();
+      const first = tasks[0].id,
+        second = tasks[1].id;
+      const list = async () => (await b().mentions(owner, name, path)).items;
+      expect((await list()).map((m) => [m.message, m.reason])).toEqual([
+        [second, 'all'],
+        [first, 'humans']
+      ]);
+      const edit = (text: string, revision?: number) => post('/messages/' + first + '/edit', { text, revision });
+      const opened = (await list()).find((m) => m.message === first)!;
+      await b().openMention(owner, name, path, first, opened.version);
+      expect((await edit('removed @all', Number(first) + 555)).status).toBe(409);
+      expect((await list())[1]).toMatchObject({ message: first, seen: true, version: opened.version });
+      expect((await edit('@humans revised', Number(first))).ok).toBe(true);
+      const retained = (await list())[1]!;
+      expect(retained).toMatchObject({ message: first, seen: true, arrival: opened.arrival, reason: 'humans' });
+      await expect(b().openMention(owner, name, path, first, opened.version)).rejects.toThrow('changed');
+      await b().memberChange(owner, name, path, 'discord:' + alice, false, { expected: 1, request: 'leave' });
+      expect((await edit('@humans revised')).ok).toBe(true);
+      expect((await list())[1]).toMatchObject({ message: first, seen: true, version: retained.version });
+      expect((await post('/messages/' + first + '/delete', {})).ok).toBe(true);
+      expect((await list()).map((m) => m.message)).toEqual([second]);
+      await expect(b().openMention(owner, name, path, first, retained.version)).rejects.toThrow();
+      expect((await post('/tasks/batch', batch)).ok).toBe(true);
+      expect((await list()).map((m) => m.message)).toEqual([second]);
+    } finally {
+      await c.close();
+    }
+  } finally {
+    await f.close();
+  }
+}, 20000);
+
+test('scheduled group delivery selects the members present when the runner dispatches after restart', async () => {
+  const f = fixture(undefined, options),
+    b = () => f.board.spaces!,
+    name = 'timer',
+    path = 'dispatch';
+  try {
+    await b().create(owner, name);
+    await b().channel(owner, name, path, true, 'open');
+    await b().grant(owner, name, path, 'discord:' + bob, 'reader', 'gate');
+    const draft = { text: '@humans scheduled', at: new Date(Date.now() + 3500).toISOString(), noSync: true };
+    await b().schedule(owner, name, path, undefined, draft, 'schedule-first');
+    expect((await b().mentions(writer, name, path)).items).toEqual([]);
+    await b().memberChange(owner, name, path, 'discord:' + bob, true, { expected: 0, request: 'join' });
+    await f.restart();
+    const deadline = Date.now() + 12000;
+    let delivered;
+    do {
+      [delivered] = await b().schedules(owner, name, path, undefined, true);
+      if (delivered?.state === 'done') break;
+      await Bun.sleep(80);
+    } while (Date.now() < deadline);
+    expect(delivered).toMatchObject({ state: 'done', sent: 1 });
+    expect((await b().mentions(writer, name, path)).items).toMatchObject([
+      { message: delivered!.last, reason: 'humans', seen: false }
+    ]);
+  } finally {
+    await f.close();
+  }
+}, 20000);
+
+test('personal pages skip revoked channels across native scan pages and recheck old private controls', async () => {
+  const f = fixture(undefined, options),
+    b = () => f.board.spaces!,
+    name = 'permission pages';
+  try {
+    await b().create(owner, name);
+    const visible = 'review',
+      hidden = 'withdrawn',
+      marker = '@[discord:' + bob + ']';
+    await b().channel(owner, name, visible, true, 'create-visible');
+    await b().channel(owner, name, hidden, true, 'create-hidden');
+    await b().grant(owner, name, visible, 'discord:' + bob, 'reader', 'read-visible');
+    const revoke = await b().grant(owner, name, hidden, 'discord:' + bob, 'reader', 'read-hidden');
+    const expected: string[] = [];
+    for (let i = 0; i < 14; i++) {
+      expected.unshift((await b().post(owner, name, visible, marker + ' visible ' + i, 'visible-' + i)).id);
+    }
+    for (let i = 0; i < 17; i++) await b().post(owner, name, hidden, marker + ' hidden ' + i, 'hidden-' + i);
+    const before = await b().mentions(writer, name);
+    expect(before.items).toHaveLength(12);
+    const stale = before.items[0]!;
+    await b().revoke(owner, name, revoke.id, 'withdraw');
+    const first = await b().mentions(writer, name);
+    expect(first.items.map((m) => m.message)).toEqual(expected.slice(0, 12));
+    expect(first.next).toBe(String(first.items[11]!.arrival));
+    await f.restart();
+    const last = await b().mentions(writer, name, undefined, first.next!);
+    expect(last.items.map((m) => m.message)).toEqual(expected.slice(12));
+    expect(last.next).toBeNull();
+    await expect(b().openMention(writer, name, stale.path, stale.message, stale.version)).rejects.toThrow(
+      'unavailable'
+    );
+  } finally {
+    await f.close();
+  }
+}, 20000);
+
+test('a mismatched native log or missing private audience stops mention recovery', async () => {
+  const f = fixture(undefined, options),
+    b = () => f.board.spaces!,
+    name = 'restore';
+  try {
+    const { id } = await b().create(owner, name);
+    await b().channel(owner, name, 'review', true, 'private');
+    await b().grant(owner, name, 'review', 'discord:' + bob, 'reader', 'access');
+    await b().post(owner, name, 'review', '@[discord:' + bob + '] read this', 'address');
+    const original = await b().mentions(writer, name);
+    expect(original.items).toHaveLength(1);
+    const db = f.store.db;
+    db.query('UPDATE board_channel_mention_progress SET position=position+100 WHERE space=?').run(id);
+    await expect(b().mentions(writer, name)).rejects.toThrow('older than its mention registry');
+    db.query('DELETE FROM board_channel_mention_progress WHERE space=?').run(id);
+    db.query('DELETE FROM board_channel_mention_sets WHERE space=?').run(id);
+    await expect(b().mentions(writer, name)).rejects.toThrow('snapshot is missing');
+    expect(db.query('SELECT position FROM board_channel_mention_progress WHERE space=?').get(id)).toBeNull();
+  } finally {
+    await f.close();
+  }
+});

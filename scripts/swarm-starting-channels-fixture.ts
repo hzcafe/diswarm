@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Config } from '../src/config.js';
+import { boardCli, type BoardService } from '../src/board-service.js';
+import { interactEnrollment } from '../src/discord-enrollment.js';
+import { openBoardConnection } from '../src/board-connect.js';
+import { chatDevice } from './swarm-chat-fixture.js';
+
+export function invitationPhone(
+  board: () => BoardService,
+  guild: string,
+  forum: string,
+  post: string,
+  member: string
+) {
+  return chatDevice(
+    async (i) => {
+      if (i.isButton() || i.isStringSelectMenu() || i.isChatInputCommand()) await interactEnrollment(i, board());
+    },
+    guild,
+    forum,
+    post,
+    member
+  );
+}
+export async function chooseStartingChannel(
+  phone: ReturnType<typeof invitationPhone>,
+  id: string,
+  board: string,
+  path: string,
+  rights: 'read' | 'write'
+) {
+  const pick = async (card: Awaited<ReturnType<typeof phone>>, label: string, option: string) => {
+    const menu = card.controls.find((c: any) => c.placeholder === label);
+    const item = menu?.options.find((o: any) => o.label === option);
+    assert(item, 'Missing ' + option + ' in ' + label + ' ' + JSON.stringify(card.embeds));
+    return phone({ select: card.control(label), values: [item.value] });
+  };
+  const home = await phone({ command: 'invitations', strings: { id } });
+  const selected = await phone({ button: home.control('Starting channels') });
+  const boards = await phone({ button: selected.control('Choose channels') });
+  const paths = await pick(boards, 'Named Boards', board);
+  const access = await pick(paths, 'Choose a channel', path);
+  const edited = await phone({ button: access.control(rights === 'read' ? 'Invite to read' : 'Invite to write') });
+  assert(edited.embeds[0]?.description.includes(path));
+  return edited;
+}
+
+export async function verifyStartingChannels(
+  board: BoardService,
+  config: Config,
+  post: string,
+  manager: string,
+  member: string,
+  proof: {
+    task: string;
+    board: string;
+    path: string;
+    protocol?: { reply: string; file: string };
+    reviewedPatchSha256: string;
+  },
+  patch: Buffer
+) {
+  assert(proof.protocol);
+  const phone = invitationPhone(() => board, config.guildId, board.tasks.forum, post, member);
+  const cli = (...args: string[]) => boardCli(config.stateDir, args).then(JSON.parse);
+  const file = (name: string) => join(config.stateDir, name);
+  const invite = file('starting-invite.key'),
+    key = file('starting-worker.key'),
+    next = file('starting-second.key');
+  const spaces = board.spaces!,
+    secondBoard = 'studio',
+    notes = 'work/notes',
+    hidden = 'work/private';
+  const founder = { member: manager },
+    target = 'discord:' + member;
+  await spaces.create(founder, secondBoard);
+  await spaces.channel(founder, secondBoard, notes, false, 'notes');
+  await spaces.channel(founder, secondBoard, hidden, true, 'private');
+  let n = 0;
+  const guest = async (
+    name: string,
+    action: 'restrict' | 'invite-read' | 'invite-write' | 'withdraw',
+    path = ''
+  ) => {
+    const { panel } = await spaces.guestAccess(manager, name, target, action, path);
+    await spaces.guestAccess(manager, name, target, action, path, { panel: panel!, request: 'setup-' + ++n });
+  };
+  await guest(proof.board, 'restrict');
+  await guest(proof.board, 'invite-read', proof.path);
+  await guest(secondBoard, 'restrict');
+  await guest(secondBoard, 'invite-write', notes);
+  const draft = await cli('enrollment', 'prepare', member, '3', 'never', '--invite-file', invite);
+  const prior = await phone({ command: 'invitations', strings: { id: draft.id } });
+  await chooseStartingChannel(phone, draft.id, proof.board, proof.path, 'read');
+  await chooseStartingChannel(phone, draft.id, secondBoard, notes, 'write');
+  assert((await phone({ button: prior.control('Activate invitation') })).content.includes('changed'));
+  const prepared = await phone({ command: 'invitations', strings: { id: draft.id } });
+  assert((await phone({ button: prepared.control('Activate invitation') })).content.includes('Active'));
+  const worker = (k: string, ...args: string[]) => cli('space', ...args, '--credential-file', k);
+  const enroll = (k: string, name: string) =>
+    cli('enrollment', 'join', name, '--invite-file', invite, '--credential-file', k);
+  await guest(proof.board, 'withdraw', proof.path);
+  await assert.rejects(enroll(key, 'first'), /unavailable/i);
+  assert.equal((await board.enrollmentInvites.inspect(manager, draft.id)).used, 0);
+  assert(!board.decisions.knownEnrollment((await readFile(key, 'utf8')).trim()));
+  await guest(proof.board, 'invite-read', proof.path);
+  const first = await enroll(key, 'first');
+  assert.deepEqual((await worker(key, 'channels', proof.board)).items, [proof.path]);
+  assert.deepEqual((await worker(key, 'channels', secondBoard)).items, [notes]);
+  await worker(
+    key,
+    'file',
+    proof.board,
+    proof.path,
+    proof.protocol.reply,
+    proof.protocol.file,
+    '--output',
+    file('starting-read-back.patch')
+  );
+  assert((await readFile(file('starting-read-back.patch'))).equals(patch));
+  await assert.rejects(worker(key, 'post', proof.board, proof.path, 'unauthorized write'), /unavailable/i);
+  await worker(key, 'post', secondBoard, notes, 'Verified ' + proof.reviewedPatchSha256);
+  await assert.rejects(worker(key, 'history', secondBoard, hidden), /unavailable/i);
+  const bridge = await openBoardConnection(config.stateDir, proof.board, proof.path, key);
+  try {
+    await guest(proof.board, 'withdraw', proof.path);
+    assert(!(await fetch(bridge.url + '/me', { headers: { authorization: 'Bearer ' + bridge.token } })).ok);
+    assert.equal((await enroll(key, 'first')).agent, first.agent);
+    await guest(proof.board, 'invite-read', proof.path);
+    assert(!(await fetch(bridge.url + '/me', { headers: { authorization: 'Bearer ' + bridge.token } })).ok);
+  } finally {
+    await bridge.close();
+  }
+  const another = await enroll(next, 'second');
+  await worker(
+    next,
+    'file',
+    proof.board,
+    proof.path,
+    proof.protocol.reply,
+    proof.protocol.file,
+    '--output',
+    file('starting-second.patch')
+  );
+  assert((await readFile(file('starting-second.patch'))).equals(patch));
+  assert.equal((await board.enrollmentInvites.inspect(member, draft.id)).used, 2);
+  return {
+    task: proof.task,
+    post,
+    owner: member,
+    id: draft.id,
+    first: first.agent,
+    second: another.agent,
+    board: proof.board,
+    path: proof.path,
+    secondBoard,
+    notes,
+    hidden,
+    message: proof.protocol.reply,
+    file: proof.protocol.file,
+    sha256: proof.reviewedPatchSha256,
+    bytes: patch.length
+  };
+}

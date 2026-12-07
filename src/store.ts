@@ -1,7 +1,8 @@
 import { Database } from 'bun:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { Binding, Delivery, GoalCardState, InputImage, Item, Packet, TokenUsageSnapshot, TurnState } from './types.js';
+import type { Binding, Delivery, GoalCardState, InputImage, Item, Packet, SessionResponse, TokenUsageSnapshot, TurnState } from './types.js';
+import { responseDelivery } from './render.js';
 
 export interface Outgoing { key: string; channel: string; payload: string; message: string | null; attempts: number; revision: number; generation: number; partial: number; firstSendRevision: number | null }
 export const retryDelay = (attempts: number) => Math.min(300_000, 1000 * 2 ** Math.min(attempts, 8));
@@ -76,6 +77,10 @@ export class Store {
       );
       CREATE INDEX IF NOT EXISTS inputs_pending ON inputs(threadId) WHERE state != 'delivered';
       CREATE INDEX IF NOT EXISTS inputs_preparing ON inputs(threadId) WHERE state = 'preparing';
+      CREATE TABLE IF NOT EXISTS response_receipts (
+        responseKey TEXT NOT NULL, status TEXT NOT NULL, digest TEXT NOT NULL,
+        PRIMARY KEY(responseKey, status, digest)
+      );
       CREATE TABLE IF NOT EXISTS pending_steers (
         id TEXT PRIMARY KEY, threadId TEXT NOT NULL, turnId TEXT NOT NULL, payload TEXT NOT NULL
       );
@@ -110,6 +115,12 @@ export class Store {
         // been used as early as revision 1, including before a lost response.
         if (column === 'firstSendRevision') this.db.exec('UPDATE outbox SET firstSendRevision = 1 WHERE message IS NULL');
       }
+    }
+    for (const row of this.db.query<{ key: string; moveKey: string }, []>(`SELECT key, json_extract(value, '$.move.key') AS moveKey
+      FROM meta WHERE key GLOB 'goal-card:*' AND json_extract(value, '$.move.key') IS NOT NULL`).all()) {
+      this.db.query('DELETE FROM outbox WHERE key = ? AND message IS NULL').run(row.moveKey);
+      this.revise(row.moveKey, { content: 'Run `/diswarm goal` to see the current goal.' });
+      this.db.query("UPDATE meta SET value = json_remove(value, '$.move') WHERE key = ?").run(row.key);
     }
   }
   getMeta(key: string): string | null { return this.db.query<{ value: string }, [string]>('SELECT value FROM meta WHERE key = ?').get(key)?.value ?? null; }
@@ -160,33 +171,19 @@ export class Store {
     return this.db.query<{ message: string | null }, [string]>('SELECT message FROM outbox WHERE key = ?').get(key)?.message ?? null;
   }
   publishGoal(binding: Binding, state: GoalCardState, delivery: Delivery | null,
-    retired?: { key: string; delivery: Delivery }, moving?: Delivery): void {
+    retired?: { key: string; delivery: Delivery }, replyId?: string): void {
     this.db.transaction(() => {
       if (retired) {
-        this.publishLatest(retired.key, binding.channelId, retired.delivery);
-        const move = this.goalCard(binding.threadId)?.move;
-        if (move) {
-          // A clear or replacement can arrive before the requested copy is sent.
-          const discarded = this.db.query('DELETE FROM outbox WHERE key = ? AND message IS NULL AND firstSendRevision IS NULL').run(move.key);
-          if (!discarded.changes) this.publishLatest(move.key, binding.channelId, retired.delivery);
-        }
+        const unsent = replyId && this.db.query('DELETE FROM outbox WHERE key = ? AND message IS NULL AND firstSendRevision IS NULL').run(retired.key).changes;
+        if (!unsent) this.publishLatest(retired.key, binding.channelId, retired.delivery);
       }
       this.setMeta(`goal-card:${binding.threadId}`, JSON.stringify(state));
-      if (state.deliveryKey && delivery) this.publishLatest(state.deliveryKey, binding.channelId, delivery);
-      if (state.move && moving) this.publishLatest(state.move.key, binding.channelId, moving);
+      if (!state.deliveryKey || !delivery) return;
+      if (replyId) {
+        this.db.query('INSERT INTO outbox (key, channel, payload, message, pending) VALUES (?, ?, ?, ?, 0)')
+          .run(state.deliveryKey, binding.channelId, JSON.stringify(delivery), replyId);
+      } else this.publishLatest(state.deliveryKey, binding.channelId, delivery);
     })();
-  }
-  private finishGoalMove(row: Outgoing): void {
-    const threadId = row.key.split(':')[1]!;
-    const state = this.goalCard(threadId);
-    if (!state?.deliveryKey || state.move?.key !== row.key) return;
-    this.publishLatest(state.deliveryKey, row.channel, {
-      content: '↪ Goal card moved further down.', card: { title: 'Session goal', compact: true, hideHeader: true, tone: 'neutral' },
-    });
-    state.deliveryKey = row.key;
-    state.version = state.move.version;
-    delete state.move;
-    this.setMeta(`goal-card:${threadId}`, JSON.stringify(state));
   }
   private claimContext(context: string): void {
     const previous = this.getMeta('context');
@@ -224,10 +221,6 @@ export class Store {
         refresh.add(`attached:${binding.threadId}`);
         const goal = this.goalCard(binding.threadId);
         if (goal?.deliveryKey) refresh.add(goal.deliveryKey);
-        if (goal?.move) {
-          delete goal.move;
-          this.setMeta(`goal-card:${binding.threadId}`, JSON.stringify(goal));
-        }
         const turns = this.db.query<{ turnId: string; json: string }, [string]>('SELECT turnId, json FROM turn_cards WHERE threadId = ?').all(binding.threadId);
         for (const turn of turns) if ((JSON.parse(turn.json) as TurnState).turn.status === 'inProgress') {
           refresh.add(`turn:${binding.threadId}:${turn.turnId}`);
@@ -319,8 +312,7 @@ export class Store {
       // later messages in this channel. Keep the original desired payload.
       this.db.query('UPDATE outbox SET pending = ?, partial = ?, attempts = ?, nextAttempt = ? WHERE key = ?')
         .run(retryAttachments ? 1 : 0, retryAttachments ? 1 : 0, retryAttachments ? row.attempts + 1 : 0,
-          retryAttachments ? this.retryAt(row) : /^(turn|goal):/.test(row.key) ? Date.now() + 1000 : 0, row.key);
-      if (!retryAttachments && row.key.startsWith('goal:')) this.finishGoalMove(row);
+          retryAttachments ? this.retryAt(row) : /^(turn|goal|harness-reply):/.test(row.key) ? Date.now() + 1000 : 0, row.key);
     })();
   }
   private retryAt(row: Outgoing): number { return Date.now() + retryDelay(row.attempts); }
@@ -333,16 +325,6 @@ export class Store {
       if (!this.currentDelivery(row)) return false;
       this.db.query('UPDATE outbox SET blocked = 1, partial = 0, failure = ? WHERE key = ?').run(reason.slice(0, 1000), row.key);
       if (row.key.startsWith('approval:')) this.db.query("UPDATE approvals SET reviewDelivery = 'unavailable' WHERE token = ? AND state = 'pending'").run(row.key.slice('approval:'.length));
-      if (row.key.startsWith('goal:')) {
-        const threadId = row.key.split(':')[1]!;
-        const state = this.goalCard(threadId);
-        if (state?.move?.key === row.key) {
-          delete state.move;
-          this.setMeta(`goal-card:${threadId}`, JSON.stringify(state));
-          if (row.message) this.revise(row.key, { content: 'Move canceled. Use `/diswarm goal` for the current card.',
-            card: { title: 'Session goal', compact: true, hideHeader: true } });
-        }
-      }
       return true;
     })();
   }
@@ -363,8 +345,7 @@ export class Store {
   }
   recreateMessage(row: Outgoing): void {
     this.db.transaction(() => {
-      const moving = row.key.startsWith('goal:') && this.goalCard(row.key.split(':')[1]!)?.move?.key === row.key;
-      if (!moving && !this.canRecreateDelivery(row.key)) {
+      if (!this.canRecreateDelivery(row.key)) {
         this.db.query('UPDATE outbox SET message = NULL, pending = 0, generation = generation + 1 WHERE key = ? AND channel = ? AND generation = ?')
           .run(row.key, row.channel, row.generation);
         return;
@@ -378,6 +359,9 @@ export class Store {
   approval(token: string): Approval | undefined { return this.db.query<Approval, [string]>('SELECT * FROM approvals WHERE token = ?').get(token) ?? undefined; }
   pendingApprovals(): Approval[] { return this.db.query<Approval, []>("SELECT * FROM approvals WHERE state IN ('pending', 'submitted', 'uncertain')").all(); }
   addApproval(epoch: string, packet: Packet, channel: string): Approval {
+    return this.db.transaction(() => this.recordApproval(epoch, packet, channel))();
+  }
+  private recordApproval(epoch: string, packet: Packet, channel: string): Approval {
     const rpcId = JSON.stringify(packet.id);
     const existing = this.db.query<Approval, [string, string]>('SELECT * FROM approvals WHERE epoch = ? AND rpcId = ?').get(epoch, rpcId);
     if (existing) {
@@ -385,9 +369,21 @@ export class Store {
       // Submitted and terminal requests must never be reopened by ordinary item updates.
       if (existing.state === 'uncertain') this.db.query("UPDATE approvals SET state = 'pending', reviewDelivery = 'pending' WHERE token = ?").run(existing.token);
       const old: Packet = JSON.parse(existing.packet);
-      for (const field of ['command', 'cwd', 'discordexDiff', 'permissions']) old.params![field] ??= packet.params?.[field];
-      this.updateApprovalPacket(existing.token, old);
-      return this.approval(existing.token)!;
+      if (existing.state !== 'pending' && existing.state !== 'uncertain') return existing;
+      // Replays can fill omitted review details. A different callback, scope, or set
+      // of choices must invalidate even a quick button already visible in Discord.
+      const fields = Object.entries(packet.params ?? {}).filter(([, value]) => value != null);
+      const enrichable = ['command', 'cwd', 'discordexDiff', 'permissions'];
+      const changed = old.method !== packet.method || existing.channel !== channel || fields.some(([key, value]) =>
+        (old.params![key] != null || !enrichable.includes(key))
+        && JSON.stringify(old.params![key]) !== JSON.stringify(value))
+        || Object.keys(old.params!).some(key => !enrichable.includes(key) && old.params![key] != null && packet.params?.[key] == null);
+      if (!changed) {
+        for (const [key, value] of fields) old.params![key] ??= value;
+        this.updateApprovalPacket(existing.token, old);
+        return this.approval(existing.token)!;
+      }
+      this.db.query("UPDATE approvals SET state='expired', epoch=? WHERE token=?").run('superseded:' + existing.token, existing.token);
     }
     const token = crypto.randomUUID();
     this.db.query('INSERT INTO approvals (token, epoch, rpcId, threadId, channel, packet) VALUES (?, ?, ?, ?, ?, ?)')
@@ -424,6 +420,10 @@ export class Store {
       : Boolean(this.db.query('SELECT 1 FROM inputs WHERE id = ? AND threadId = ?').get(id, threadId));
   }
   input(id: string): Input | undefined { return this.db.query<Input, [string]>('SELECT * FROM inputs WHERE id = ?').get(id) ?? undefined; }
+  requireOfferedInput(id: string, threadId: string): void {
+    const offered = this.db.query("SELECT 1 FROM inputs WHERE id = ? AND threadId = ? AND state IN ('queued','unknown','delivered','submitting')").get(id, threadId);
+    if (!offered) throw Error('This message was not offered to this session.');
+  }
   inputPreparation(id: string) {
     return this.db.query<Pick<Input, 'state' | 'source' | 'retryUntil' | 'threadId'>, [string]>(
       'SELECT state, source, retryUntil, threadId FROM inputs WHERE id = ?').get(id);
@@ -477,13 +477,13 @@ export class Store {
       ? this.db.query<Input, [string]>('SELECT * FROM inputs WHERE threadId = ? ORDER BY rowid').all(threadId)
       : this.db.query<Input, []>('SELECT * FROM inputs ORDER BY rowid').all();
   }
-  inputState(id: string, state: InputState, queueId: string | null = null): void {
+  inputState(id: string, state: InputState, queueId: string | null = null, retainPreviews = false): void {
     this.db.transaction(() => {
       if (state === 'delivered') this.db.query(`UPDATE inbound_media SET retainedAt = ? WHERE hash IN
         (SELECT hash FROM inbound_media_refs WHERE inputId = ?) AND EXISTS
         (SELECT 1 FROM inputs WHERE id = ? AND state != 'delivered')`).run(Date.now(), id, id);
       this.db.query(`UPDATE inputs SET state = ?, queueId = COALESCE(?, queueId),
-        images = CASE WHEN ? = 'delivered' THEN '[]' ELSE images END WHERE id = ?`).run(state, queueId, state, id);
+        images = CASE WHEN ? THEN '[]' ELSE images END WHERE id = ?`).run(state, queueId, state === 'delivered' && !retainPreviews, id);
     })();
   }
   bindInputMediaTurn(id: string, turnId: string): void {
@@ -498,11 +498,42 @@ export class Store {
     const row = this.db.query<{ json: string }, [string, string]>('SELECT json FROM turn_cards WHERE threadId = ? AND turnId = ?').get(threadId, turnId);
     return row ? JSON.parse(row.json) : undefined;
   }
-  publishTurn(binding: Binding, state: TurnState, delivery: Delivery): void {
+  publishTurn(binding: Binding, state: TurnState, response: SessionResponse | Delivery): void {
     this.db.transaction(() => {
       this.db.query('INSERT OR REPLACE INTO turn_cards VALUES (?, ?, ?)').run(binding.threadId, state.turn.id, JSON.stringify(state));
-      this.publishLatest(`turn:${binding.threadId}:${state.turn.id}`, binding.channelId, delivery);
+      if ('content' in response) this.publishLatest(`turn:${binding.threadId}:${state.turn.id}`, binding.channelId, response);
+      else this.publishResponse(binding, { turnId: state.turn.id }, response);
     })();
+  }
+  /**
+   * `repeatProgress` lets a harness that owns its progress (not a replaying adapter) show the
+   * same working or waiting text again, such as returning to "Working…" after an approval.
+   */
+  publishResponse(binding: Binding, source: { turnId: string } | { messageId: string }, response: SessionResponse, repeatProgress = false): void {
+    const key = 'turnId' in source ? `turn:${binding.threadId}:${source.turnId}` : 'harness-reply:' + source.messageId;
+    const active = response.status === 'working' || response.status === 'waiting';
+    this.db.transaction(() => {
+      if ('messageId' in source) this.requireOfferedInput(source.messageId, binding.threadId);
+      if (active && this.db.query("SELECT 1 FROM response_receipts WHERE responseKey = ? AND status IN ('complete','interrupted','failed')").get(key)) return;
+      if ('messageId' in source) {
+        // Earlier releases stored the first unphased reply's digest under its outbox key.
+        // Compare text only: the same reply may now carry the model reported since the upgrade.
+        const legacy = response.status === 'reply' && !response.error && this.getMeta(key);
+        if (legacy && legacy === new Bun.CryptoHasher('sha256').update(response.text).digest('hex')) return;
+        const digest = new Bun.CryptoHasher('sha256')
+          .update(JSON.stringify([response.text, response.model?.name, response.model?.effort, response.error])).digest('hex');
+        if (!(repeatProgress && active) && !this.recordResponse(key, response.status, digest)) return;
+        const id = source.messageId;
+        this.inputState(id, 'delivered', null, active);
+        this.revise('uncertain:' + id, { content: 'The session replied to Discord message ' + id + '.' });
+      } else if (!active && response.status !== 'reply') {
+        this.recordResponse(key, response.status, '');
+      }
+      this.publishLatest(key, binding.channelId, responseDelivery(binding, response));
+    })();
+  }
+  private recordResponse(key: string, status: SessionResponse['status'], digest: string): boolean {
+    return !!this.db.query('INSERT OR IGNORE INTO response_receipts (responseKey,status,digest) VALUES (?,?,?)').run(key, status, digest).changes;
   }
   private publishLatest(key: string, channelId: string, delivery: Delivery): void {
     // Coalesce edits without resetting rate-limit cooldowns or failure backoff.

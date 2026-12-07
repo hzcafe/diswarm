@@ -1,0 +1,278 @@
+import { ChannelType } from 'discord.js';
+import { boardPrincipal } from '../src/board-authority.js';
+import { DiscordAdapter } from '../src/discord.js';
+import { interactSpaces } from '../src/discord-spaces.js';
+import { chatDevice } from '../scripts/swarm-chat-fixture.js';
+import { test, expect } from 'bun:test';
+import { join } from 'node:path';
+import type { REST } from 'discord.js';
+import { alice, bob, config, fixture } from './board-navigation-fixture.js';
+import { verifyForumRecipientPicker } from '../scripts/swarm-recipient-picker-fixture.js';
+
+const opts = { boardSpaces: true, boardOperatorUserIds: [alice], allowedUserIds: [alice, bob] };
+test('picker delivery, departed agent, replay, file and original private search survive restart', async () => {
+  const f = fixture(async (kind, id) => (kind === 'actor' ? [id === bob ? 'Bob' : 'Alice'] : []), opts),
+    name = 'release',
+    owner = { member: alice };
+  try {
+    const task = f.root('Picker', '81');
+    await f.board.spaces!.create(owner, name);
+    const { agent } = await f.run('pair', alice, 'reviewer', '--credential-file', join(f.dir, 'replacement-agent.key'));
+    const rest = { get: async () => [{ id: '1', content: 'public' }] } as unknown as REST;
+    const result = await verifyForumRecipientPicker(
+      f.board,
+      f.store,
+      { ...config, ...opts, stateDir: f.dir },
+      rest,
+      '81',
+      alice,
+      name,
+      task.id,
+      agent,
+      Buffer.from('patch')
+    );
+    await f.restart();
+    expect((await f.board.spaces!.mentions(owner, name, result.lane)).items.map((m) => m.message)).toEqual([
+      result.answer
+    ]);
+    expect((await f.board.spaces!.candidates(owner, name, result.lane, 'reviewer')).items).toEqual([]);
+    expect(
+      (await f.board.spaces!.download(owner, name, result.lane, result.message, result.file)).bytes.toString()
+    ).toBe('patch');
+  } finally {
+    await f.close();
+  }
+}, 30000);
+
+const owner = { member: alice },
+  carol = '333333333333333333';
+test('search resolves a readable nonparticipant by display name or handle while selection binds its immutable actor', async () => {
+  const aliases = new Map([
+    [bob, ['Lumi', 'silver']],
+    [carol, ['Other', 'green']]
+  ]);
+  const f = fixture(async (_, id) => aliases.get(id) ?? [], { ...opts, allowedUserIds: [alice, bob, carol] });
+  const b = () => f.board.spaces!,
+    name = 'people',
+    path = 'reviews',
+    target = 'discord:' + bob;
+  try {
+    await b().create(owner, name);
+    await b().channel(owner, name, path, true, 'channel');
+    const grant = await b().grant(owner, name, path, target, 'reader', 'read');
+    expect((await b().candidates(owner, name, path)).items).toEqual([]);
+    expect((await b().candidates(owner, name, path, 'green')).items).toEqual([]);
+    const result = await b().candidates(owner, name, path, '@SILV');
+    expect(result.items).toEqual([{ target, name: 'Lumi', joined: false, yours: false, kind: 'person' }]);
+    await b().grant(owner, name, path, 'discord:' + carol, 'reader', 'second');
+    aliases.set(bob, ['Renamed', 'blue']);
+    aliases.set(carol, ['Lumi', 'silver']);
+    expect((await b().candidates(owner, name, path, 'silver')).items[0]?.target).toBe('discord:' + carol);
+    const accepted = await b().post(owner, name, path, 'Review', 'stable', target);
+    expect((await b().mentions({ member: bob }, name, path)).items[0]?.message).toBe(accepted.id);
+    expect((await b().mentions({ member: carol }, name, path)).items).toEqual([]);
+    await b().revoke(owner, name, grant.id, 'lost');
+    await expect(b().post(owner, name, path, 'New', 'after-revocation', target)).rejects.toThrow('unavailable');
+    await f.restart();
+    expect((await b().post(owner, name, path, 'Review', 'stable', target)).id).toBe(accepted.id);
+    expect((await b().history(owner, name, path)).items.map((m) => m.id)).toEqual([accepted.id]);
+    await expect(b().post(owner, name, path, 'Review', 'stable', 'discord:' + carol)).rejects.toThrow(
+      'different input'
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('autocomplete uses the same eligible recipients as the app, checks both the forum and interaction post, and fences option submissions', async () => {
+  let hide = false;
+  const f = fixture(async (_, id) => {
+    if (id === bob && hide) f.access(async (who) => who !== bob);
+    return [id === bob ? 'Design lead' : 'Owner'];
+  }, opts);
+  const b = f.board.spaces!,
+    name = 'autocomplete',
+    path = 'work';
+  try {
+    await b.create(owner, name);
+    await b.channel(owner, name, path, true, 'room');
+    await b.grant(owner, name, path, 'discord:' + bob, 'reader', 'read');
+    const local = { ...config, ...opts },
+      phone = chatDevice((i) => interactSpaces(i, f.board, local), local.guildId, local.boardForumId!, '81', alice);
+    const adapter = new DiscordAdapter(local, f.store, f.board);
+    const suggestions = async (user = alice, channel = '81', parent = local.boardForumId, search = 'design') => {
+      let choices: { name: string; value: string }[] | undefined;
+      await (adapter as any).interact({
+        isAutocomplete: () => true,
+        commandName: 'diswarm',
+        guildId: local.guildId,
+        channelId: channel,
+        user: { id: user },
+        channel: { isThread: () => channel !== local.boardForumId, parentId: parent },
+        options: {
+          getFocused: () => ({ name: 'recipient', value: search }),
+          getSubcommandGroup: () => 'board',
+          getSubcommand: () => 'space',
+          getString: (k: string) => (k === 'board' ? name : path)
+        },
+        respond: async (v: typeof choices) => {
+          choices = v;
+        }
+      });
+      return choices!;
+    };
+    expect((await suggestions()).map((c) => c.value)).toEqual(['discord:' + bob]);
+    const selected = await phone({ command: 'space', strings: { board: name, path, recipient: 'discord:' + bob } });
+    expect(selected.content).toContain('Design lead');
+    expect(await suggestions(carol)).toEqual([]);
+    expect(await suggestions(alice, '82', 'unrelated')).toEqual([]);
+    f.access(async (_who, channel) => channel !== '81');
+    expect(await suggestions()).toEqual([]);
+    f.access(async () => true);
+    hide = true;
+    expect(await suggestions()).toEqual([]);
+    expect(
+      (await phone({ command: 'space', strings: { board: name, path, recipient: 'discord:' + bob } })).content
+    ).toContain('unavailable');
+    expect((await b.history(owner, name, path)).items).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('owned agents lead, groups remain available and the next page is bound to reader, search and channel', async () => {
+  const f = fixture(undefined, opts),
+    b = () => f.board.spaces!,
+    name = 'ranks',
+    path = 'review';
+  try {
+    await b().create(owner, name);
+    await b().channel(owner, name, path, true, 'review');
+    await b().channel(owner, name, 'other', false, 'other');
+    const agents: string[] = [];
+    for (let i = 0; i < 15; i++) {
+      const { agent } = await f.run(
+        'pair',
+        i === 0 ? bob : alice,
+        'review-' + ('0' + i).slice(-2),
+        '--credential-file',
+        join(f.dir, 'key-' + i)
+      );
+      const target = 'agent:' + agent;
+      agents.push(target);
+      await b().grant(owner, name, path, target, 'reader', 'grant-' + i);
+      await b().memberChange(owner, name, path, target, true, { expected: 0, request: 'join-' + i });
+    }
+    const page = await b().candidates(owner, name, path);
+    expect(page.items.map((m) => m.target)).toEqual(agents.slice(1, 13));
+    expect(page.groups.map((g) => g.target)).toEqual(['@myagents', '@all', '@agents', '@humans']);
+    await f.restart();
+    const next = await b().candidates(owner, name, path, '', page.next!);
+    expect(next.items.map((m) => m.target)).toEqual([agents[13]!, agents[14]!, agents[0]!]);
+    expect(next.next).toBeNull();
+    await expect(b().candidates(owner, name, path, 'other', page.next!)).rejects.toThrow();
+    await expect(b().candidates(owner, name, 'other', '', page.next!)).rejects.toThrow();
+    await b().grant(owner, name, path, 'discord:' + bob, 'reader', 'reader');
+    await expect(b().candidates({ member: bob }, name, path, '', page.next!)).rejects.toThrow();
+    await b().post(owner, name, path, 'Group', 'group', '@myagents');
+    const mine = await f.run('space', 'mentions', name, path, '--credential-file', join(f.dir, 'key-13'));
+    const other = await f.run('space', 'mentions', name, path, '--credential-file', join(f.dir, 'key-0'));
+    expect(mine.items).toMatchObject([{ reason: 'myagents' }]);
+    expect(other.items).toEqual([]);
+  } finally {
+    await f.close();
+  }
+}, 30000);
+
+test('a posting rule that strips the selected mention aborts publication and a retry can succeed once the rule is removed', async () => {
+  const f = fixture(undefined, opts),
+    b = f.board.spaces!,
+    name = 'rules',
+    path = 'work',
+    target = 'discord:' + bob;
+  try {
+    await b.create(owner, name);
+    await b.channel(owner, name, path, false, 'room');
+    await b.grant(owner, name, path, target, 'reader', 'grant');
+    const prefix = '@[' + boardPrincipal(target) + ']';
+    const rule = { id: 'strip', source: 'all', prefix, action: 'strip', value: '' };
+    await b.applyRule(owner, name, path, 0, rule, 'install');
+    const send = () => b.post(owner, name, path, 'hello', 'same', target);
+    await expect(send()).rejects.toThrow('recipient is unavailable');
+    expect((await b.history(owner, name, path)).items).toEqual([]);
+    await b.applyRule(owner, name, path, 1, { id: 'strip', action: 'remove' }, 'remove');
+    const sent = await send();
+    expect((await b.mentions({ member: bob }, name, path)).items[0]?.message).toBe(sent.id);
+  } finally {
+    await f.close();
+  }
+});
+
+test('the live interaction proves only the invoking member’s read permission and expires with autocomplete', async () => {
+  const f = fixture(async (_, id) => [id === bob ? 'Studio' : 'Owner'], opts),
+    b = f.board.spaces!,
+    name = 'proof',
+    path = 'private';
+  try {
+    await b.create(owner, name);
+    await b.channel(owner, name, path, true, 'create');
+    await b.grant(owner, name, path, 'discord:' + bob, 'reader', 'show-peer');
+    const { agent } = await f.run('pair', alice, 'studio-agent', '--credential-file', join(f.dir, 'key'));
+    const target = 'agent:' + agent;
+    await b.grant(owner, name, path, target, 'reader', 'show-own');
+    await b.memberChange(owner, name, path, target, true, { expected: 0, request: 'join' });
+    let senderChecks = 0,
+      peerChecks = 0;
+    f.access(async (who) => {
+      if (who === alice) {
+        senderChecks++;
+        return true;
+      }
+      peerChecks++;
+      return false;
+    });
+    const local = { ...config, ...opts },
+      adapter = new DiscordAdapter(local, f.store, f.board);
+    const choices = async (member: boolean, app: boolean, type: number = ChannelType.PublicThread) => {
+      let result: { value: string }[] = [];
+      await (adapter as any).interact({
+        commandName: 'diswarm',
+        isAutocomplete: () => true,
+        channelId: '81',
+        guildId: local.guildId,
+        user: { id: alice },
+        channel: { type, isThread: () => true, parentId: local.boardForumId },
+        memberPermissions: { has: () => member },
+        appPermissions: { has: () => app },
+        options: {
+          getSubcommandGroup: () => 'board',
+          getSubcommand: () => 'space',
+          getFocused: () => ({ name: 'recipient', value: 'studio' }),
+          getString: (k: string) => (k === 'board' ? name : path)
+        },
+        respond: async (v: typeof result) => {
+          result = v;
+        }
+      });
+      return result.map((r) => r.value);
+    };
+    expect(await choices(true, true)).toEqual([target]);
+    expect(senderChecks).toBe(0);
+    expect(peerChecks).toBeGreaterThan(0);
+    expect(await choices(false, true)).toEqual([]);
+    expect(await choices(true, false)).toEqual([]);
+    expect(await choices(true, true, ChannelType.PrivateThread)).toEqual([]);
+    const expired = new AbortController();
+    expired.abort();
+    await expect(
+      b.candidates(owner, name, path, 'studio', undefined, {
+        member: alice,
+        forum: config.boardForumId!,
+        verifiedRead: true,
+        signal: expired.signal
+      })
+    ).rejects.toThrow();
+  } finally {
+    await f.close();
+  }
+});

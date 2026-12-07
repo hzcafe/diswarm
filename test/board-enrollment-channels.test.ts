@@ -1,0 +1,170 @@
+import { expect, test } from 'bun:test';
+import { join } from 'node:path';
+import { invitationPhone, chooseStartingChannel } from '../scripts/swarm-starting-channels-fixture.js';
+import { alice, bob, config, fixture, forum } from './board-navigation-fixture.js';
+
+const manager = '333333333333333333',
+  otherOperator = '444444444444444444';
+test('a multi-Board invitation checks every authority before spending a slot and preserves guest withdrawal after a retry', async () => {
+  const f = fixture(undefined, {
+    allowedUserIds: [alice, bob, manager, otherOperator],
+    boardOperatorUserIds: [manager, otherOperator],
+    boardSpaces: true,
+    boardRequireEnrollmentInvite: true
+  });
+  const creator = { member: manager },
+    guest = 'discord:' + alice;
+  const phone = invitationPhone(() => f.board, config.guildId, forum, '81', alice),
+    staff = invitationPhone(() => f.board, config.guildId, forum, '81', otherOperator);
+  const src = join(f.dir, 'i.key'),
+    key = join(f.dir, 'worker.key'),
+    next = join(f.dir, 'next.key');
+  const worker = (k: string, ...args: string[]) => f.run('space', ...args, '--credential-file', k);
+  const enroll = (k: string, name: string) =>
+    f.run('enrollment', 'join', name, '--invite-file', src, '--credential-file', k);
+  const spaces = () => f.board.spaces!;
+  let serial = 0;
+  const access = async (
+    board: string,
+    action: 'withdraw' | 'restrict' | 'invite-read' | 'invite-write',
+    path = ''
+  ) => {
+    const r = await spaces().guestAccess(manager, board, guest, action, path);
+    await spaces().guestAccess(manager, board, guest, action, path, {
+      panel: r.panel!,
+      request: 'access-' + ++serial
+    });
+  };
+  try {
+    for (const name of ['alpha', 'beta']) {
+      await spaces().create(creator, name);
+      await spaces().channel(creator, name, 'scope', true, 'scope');
+      await spaces().channel(creator, name, 'hidden', true, 'hidden');
+      await access(name, 'restrict');
+      await access(name, 'invite-write', 'scope');
+    }
+    const { id } = await f.run('enrollment', 'prepare', alice, '2', 'never', '--invite-file', src);
+    const home = () => phone({ command: 'invitations', strings: { id } });
+    const old = (await home()).control('Activate invitation');
+    await chooseStartingChannel(phone, id, 'alpha', 'scope', 'read');
+    await chooseStartingChannel(phone, id, 'beta', 'scope', 'write');
+    expect((await phone({ button: old })).content).toContain('changed');
+    const oph = await staff({ command: 'invitations', strings: { id } });
+    const priv = await staff({ button: oph.control('Starting channels') });
+    expect(priv.embeds[0].description).toContain('Unavailable channels on this page · 2');
+    expect(priv.embeds[0].description).not.toContain('scope');
+    await access('beta', 'invite-read', 'scope');
+    const card = (await home()).control('Activate invitation');
+    expect((await phone({ button: card })).content).toContain('unavailable');
+    expect((await f.board.enrollmentInvites.inspect(alice, id)).state).toBe('pending');
+    await access('beta', 'invite-write', 'scope');
+    expect((await phone({ button: card })).content).toContain('Active');
+    await access('beta', 'withdraw', 'scope');
+    await expect(enroll(key, 'worker')).rejects.toThrow('unavailable');
+    expect((await f.board.enrollmentInvites.inspect(alice, id)).used).toBe(0);
+    await access('beta', 'invite-write', 'scope');
+    const first = await enroll(key, 'worker');
+    expect((await worker(key, 'channels', 'beta')).items).toEqual(['scope']);
+    await expect(worker(key, 'post', 'alpha', 'scope', 'denied')).rejects.toThrow();
+    await worker(key, 'post', 'beta', 'scope', 'allowed');
+    await expect(worker(key, 'history', 'beta', 'hidden')).rejects.toThrow();
+    await access('alpha', 'withdraw', 'scope');
+    await f.restart();
+    expect((await enroll(key, 'worker')).agent).toBe(first.agent);
+    await access('alpha', 'invite-read', 'scope');
+    await expect(worker(key, 'history', 'alpha', 'scope')).rejects.toThrow();
+    const second = await enroll(next, 'next');
+    expect(second.agent).not.toBe(first.agent);
+    expect((await worker(next, 'channels', 'alpha')).items).toEqual(['scope']);
+    expect((await f.board.enrollmentInvites.inspect(alice, id)).used).toBe(2);
+  } finally {
+    await f.close();
+  }
+}, 30000);
+
+test('a channel manager can enroll their worker on the managed path and remove it later', async () => {
+  const f = fixture(undefined, {
+    allowedUserIds: [alice, bob, manager],
+    boardOperatorUserIds: [manager],
+    boardSpaces: true
+  });
+  const founder = { member: manager },
+    spaces = f.board.spaces!;
+  const phone = invitationPhone(() => f.board, config.guildId, forum, '81', alice);
+  const src = join(f.dir, 'invite.key'),
+    key = join(f.dir, 'worker.key');
+  try {
+    await spaces.create(founder, 'studio');
+    await spaces.channel(founder, 'studio', 'owned', true, 'managed');
+    await spaces.channel(founder, 'studio', 'shared', false, 'shared');
+    await spaces.grant(founder, 'studio', 'owned', 'discord:' + alice, 'manager', 'manage-owned');
+    const { id } = await f.run('enrollment', 'prepare', alice, '1', 'never', '--invite-file', src);
+    const edited = await chooseStartingChannel(phone, id, 'studio', 'owned', 'write');
+    const legacy = {
+      kind: 'enrollmentInvite' as const,
+      id,
+      action: 'activate' as const,
+      state: 'pending' as const
+    };
+    await expect(f.board.enrollmentInvites.change(alice, legacy)).rejects.toThrow('changed');
+    expect(edited.embeds[0].description).toContain('owned');
+    const current = await phone({ command: 'invitations', strings: { id } });
+    expect((await phone({ button: current.control('Activate invitation') })).content).toContain('Active');
+    const { agent } = await f.run('enrollment', 'join', 'worker', '--invite-file', src, '--credential-file', key);
+    const worker = (...args: string[]) => f.run('space', ...args, '--credential-file', key);
+    expect((await worker('channels', 'studio')).items).toEqual(['owned']);
+    await worker('post', 'studio', 'owned', 'allowed');
+    const target = 'agent:' + agent;
+    await expect(spaces.guestAccess(alice, 'studio', target, 'restore')).rejects.toThrow();
+    await expect(spaces.guestAccess(alice, 'studio', target, 'invite-write', 'shared')).rejects.toThrow();
+    const { panel } = await spaces.guestAccess(alice, 'studio', target, 'withdraw', 'owned');
+    await spaces.guestAccess(alice, 'studio', target, 'withdraw', 'owned', { panel: panel!, request: 'withdraw' });
+    await expect(worker('history', 'studio', 'owned')).rejects.toThrow();
+  } finally {
+    await f.close();
+  }
+});
+
+test('a failed guest grant rolls back the worker, every grant and the invitation use together', async () => {
+  const f = fixture(undefined, { allowedUserIds: [alice], boardOperatorUserIds: [alice], boardSpaces: true });
+  const founder = { member: alice },
+    spaces = f.board.spaces!;
+  const phone = invitationPhone(() => f.board, config.guildId, forum, '81', alice);
+  const src = join(f.dir, 'invite.key'),
+    key = join(f.dir, 'worker.key'),
+    next = join(f.dir, 'other.key');
+  try {
+    const { id } = await f.run('enrollment', 'prepare', alice, '1', 'never', '--invite-file', src);
+    for (const name of ['zeta', 'alpha']) {
+      await spaces.create(founder, name);
+      await spaces.channel(founder, name, 'notes', true, 'notes');
+      await chooseStartingChannel(phone, id, name, 'notes', 'write');
+    }
+    const card = await phone({ command: 'invitations', strings: { id } });
+    expect((await phone({ button: card.control('Activate invitation') })).content).toContain('Active');
+    const joinWorker = (key: string, name: string) =>
+      f.run('enrollment', 'join', name, '--invite-file', src, '--credential-file', key);
+    f.store.db.exec(`CREATE TEMP TRIGGER abort_second_grant BEFORE INSERT ON board_guest_channels
+      WHEN EXISTS(SELECT 1 FROM board_guest_channels WHERE actor=NEW.actor AND space!=NEW.space)
+      BEGIN SELECT RAISE(ABORT,'fixture write failure'); END;`);
+    await expect(joinWorker(key, 'one')).rejects.toThrow();
+    for (const table of [
+      'board_agents',
+      'board_space_guests',
+      'board_guest_channels',
+      'board_guest_changes',
+      'board_invite_enrollments'
+    ]) {
+      expect(f.store.db.query<{ n: number }, []>('SELECT count(*) AS n FROM ' + table).get()?.n).toBe(0);
+    }
+    expect((await f.board.enrollmentInvites.inspect(alice, id)).used).toBe(0);
+    f.store.db.exec('DROP TRIGGER abort_second_grant');
+    const jobs = await Promise.allSettled([joinWorker(key, 'one'), joinWorker(next, 'two')]);
+    expect(jobs.filter((j) => j.status === 'fulfilled')).toHaveLength(1);
+    expect(jobs.find((j) => j.status === 'rejected')?.reason.message).toContain('used up');
+    expect((await f.board.enrollmentInvites.inspect(alice, id)).used).toBe(1);
+    expect(f.store.db.query<{ n: number }, []>('SELECT count(*) AS n FROM board_guest_channels').get()?.n).toBe(2);
+  } finally {
+    await f.close();
+  }
+});

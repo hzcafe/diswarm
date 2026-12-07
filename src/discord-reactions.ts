@@ -82,6 +82,7 @@ export class DiscordBoardReactions {
           if (!emoji || mark.emoji===emoji) this.board.tasks.recordReaction(target.id,target.entry,'discord',{...mark,on:false},'gateway');
         }
       } else if (actor && emoji) {
+        if(action==='add' && this.board.memberAccess.status(data.user_id!).suspended)return;
         const kind=data.type===1 || data.burst ? 'burst':'normal';
         this.board.tasks.recordReaction(target.id,target.entry,action==='add' ? actor : 'discord',
           {member:actor,copy:message,kind,emoji,on:action==='add'},'gateway');
@@ -113,7 +114,10 @@ export class DiscordBoardReactions {
           for (const old of this.board.tasks.reactions.copy(id,entry,message)) {
             if (!incoming.has(identity(old))) this.board.tasks.recordReaction(id,entry,'discord',{...old,on:false},'snapshot');
           }
-          for (const mark of marks) this.board.tasks.recordReaction(id,entry,'discord',{...mark,on:true},'snapshot');
+          for (const mark of marks) {
+            if(this.board.memberAccess.allowsSnapshotAdd(mark.member.slice(8),message))
+              this.board.tasks.recordReaction(id,entry,'discord',{...mark,on:true},'snapshot');
+          }
           if (missing && current.native) this.board.removeMessage(channel,message);
         },false);
       } while (reading.changed && !this.stopped);

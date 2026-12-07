@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Collection, ComponentType, ContainerComponent, Events, MessageFlags } from 'discord.js';
+import { ChannelType, Collection, ComponentType, ContainerComponent, Events, MessageFlags, type SlashCommandBuilder } from 'discord.js';
 import { DiscordAdapter } from '../src/discord.js';
 import { Bridge } from '../src/bridge.js';
 import { RpcError } from '../src/codex.js';
@@ -112,7 +112,7 @@ test('steer and stop show acceptance, rejection, and idle state on the original 
   } finally { await adapter.close(); await bridge.stop(); store.close(); }
 });
 
-test('goal setup is private, creation posts a fresh public card, and the command links to the current goal', async () => {
+test('goal commands render controls on their own public replies and goal updates edit the latest reply', async () => {
   const store = new Store(':memory:');
   const config: Config = { guildId: 'guild', channelId: 'parent', allowedUserIds: ['alice'], approverUserIds: ['alice'],
     autoDiscover: false, projectRoots: [], socketPath: '/unused', stateDir: '/unused' };
@@ -134,30 +134,29 @@ test('goal setup is private, creation posts a fresh public card, and the command
     edit: async (_channel: string, id: string, delivery: Delivery) => { edits.push({ id, delivery }); } };
   const bridge = new Bridge(config, codex, store, chat, () => {});
   (adapter as any).bridge = bridge;
-  let recent = ['goal-2'];
-  adapter.client.channels.fetch = (async () => ({ isThread: () => true, guildId: 'guild', parentId: 'parent',
-    messages: { fetch: async ({ limit }: { limit: number }) => new Set(recent.slice(0, limit)) } })) as any;
+  let nextId = 0;
   const interaction = (kind: 'command' | 'button' | 'modal', customId = '', values: Record<string, string> = {}, privateSource = false) => {
+    const id = 'response-' + ++nextId;
     const responses: { deferred?: any; updated?: boolean; edited?: any; deleted?: boolean; modal?: any; reply?: any; followUp?: any } = {};
-    const event = { isChatInputCommand: () => kind === 'command', isButton: () => kind === 'button', isModalSubmit: () => kind === 'modal',
+    const event = { id: String(nextId), isChatInputCommand: () => kind === 'command', isButton: () => kind === 'button', isModalSubmit: () => kind === 'modal',
       commandName: 'diswarm', guildId: 'guild', channelId: 'thread', user: { id: 'alice' }, customId,
       message: { flags: { has: (flag: number) => privateSource && flag === MessageFlags.Ephemeral } },
       options: { getSubcommand: () => 'goal' }, fields: { getTextInputValue: (key: string) => values[key] },
       deferred: false, replied: false,
-      deferReply: async (payload: any) => { event.deferred = true; responses.deferred = payload; },
+      deferReply: async (payload: any) => { event.deferred = true; responses.deferred = payload ?? {}; },
       deferUpdate: async () => { event.deferred = true; responses.updated = true; },
       followUp: async (payload: any) => { responses.followUp = payload; },
       deleteReply: async () => { responses.deleted = true; },
-      editReply: async (payload: any) => { responses.edited = payload; },
+      editReply: async (payload: any) => { responses.edited = payload; return { id }; },
       showModal: async (modal: any) => { event.replied = true; responses.modal = modal.toJSON(); },
       reply: async (payload: any) => { responses.reply = payload; },
     };
-    return { event, responses };
+    return { event, responses, id };
   };
   const control = (action: string) => `dx:goal:t1:${store.goalCard('t1')!.version}:${action}`;
   try {
     const command = interaction('command'); await (adapter as any).interact(command.event);
-    expect(command.responses.deferred.flags).toBe(MessageFlags.Ephemeral);
+    expect(command.responses.deferred).toEqual({});
     expect(sent).toHaveLength(0); expect(mutations).toHaveLength(0);
     expect(JSON.stringify(command.responses.edited)).toContain('Create goal');
     const createId = control('create');
@@ -166,9 +165,10 @@ test('goal setup is private, creation posts a fresh public card, and the command
     expect(button.responses.modal.custom_id).toBe(createId);
     expect(button.responses.modal.components).toHaveLength(2);
     expect(mutations).toHaveLength(0);
-    const submit = interaction('modal', createId, { objective: 'Ship it', budget: '10000' }, true);
+    const submit = interaction('modal', createId, { objective: 'Ship it', budget: '10000' });
     await (adapter as any).interact(submit.event);
-    expect(submit.responses).toEqual({ updated: true, deleted: true });
+    expect(submit.responses).toEqual({ updated: true });
+    expect(edits.at(-1)).toMatchObject({ id: command.id, delivery: { card: { subtitle: 'Active' } } });
     expect(mutations[0]).toEqual({ method: 'thread/goal/set', params: { threadId: 't1', origin: 'user', objective: 'Ship it', tokenBudget: 10000, status: 'active' } });
     const budgetId = control('budget');
     const edit = interaction('button', budgetId); await (adapter as any).interact(edit.event);
@@ -180,8 +180,8 @@ test('goal setup is private, creation posts a fresh public card, and the command
     const clear = interaction('button', control('clear')); await (adapter as any).interact(clear.event);
     expect(mutations.at(-1)).toEqual({ method: 'thread/goal/clear', params: { threadId: 't1', origin: 'user' } });
     store.db.query('UPDATE outbox SET nextAttempt = 0').run(); await bridge.flush();
-    expect(sent).toHaveLength(1);
-    expect(edits.at(-1)!.id).toBe('goal-1');
+    expect(sent).toHaveLength(0);
+    expect(edits.at(-1)!.id).toBe(command.id);
     expect(edits.at(-1)!.delivery.card?.subtitle).toBe('Cleared');
     expect(edits.at(-1)!.delivery.buttons).toEqual([]);
     expect(clear.responses).toEqual({ updated: true });
@@ -191,20 +191,32 @@ test('goal setup is private, creation posts a fresh public card, and the command
     expect(stale.responses.edited).toBeUndefined();
     const privateStale = interaction('modal', budgetId, { budget: '100' }, true); await (adapter as any).interact(privateStale.event);
     expect(privateStale.responses.followUp.flags & MessageFlags.Ephemeral).toBe(MessageFlags.Ephemeral);
+    const setup = interaction('command'); await (adapter as any).interact(setup.event);
     const next = interaction('modal', control('create'), { objective: 'Second goal', budget: '' });
     await (adapter as any).interact(next.event);
     const reopen = interaction('command'); await (adapter as any).interact(reopen.event);
-    expect(sent).toHaveLength(2);
-    expect(sent[1]!.content).toContain('Second goal');
-    expect(JSON.stringify(reopen.responses.edited)).toContain('https://discord.com/channels/guild/thread/goal-2');
-    recent = ['friend-5', 'friend-4', 'friend-3', 'friend-2', 'friend-1', 'goal-2'];
     const moved = interaction('command'); await (adapter as any).interact(moved.event);
-    expect(sent).toHaveLength(3);
-    expect(moved.responses.deleted).toBe(true);
-    expect(sent[2]!.buttons!.some(b => b.id === control('pause'))).toBe(true);
-    recent.unshift('goal-3');
-    await (adapter as any).interact(interaction('command').event);
-    expect(sent).toHaveLength(3);
+    for (const current of [reopen, moved]) {
+      expect(current.responses.deferred).toEqual({});
+      expect(JSON.stringify(current.responses.edited)).toContain('Second goal');
+      expect(JSON.stringify(current.responses.edited)).toContain('Pause');
+      expect(current.responses.followUp).toBeUndefined();
+      expect(current.responses.deleted).toBeUndefined();
+    }
+    expect(store.messageId(store.goalCard('t1')!.deliveryKey!)).toBe(moved.id);
+    await (adapter as any).interact(interaction('button', control('pause')).event);
+    store.db.query('UPDATE outbox SET nextAttempt = 0').run(); await bridge.flush();
+    expect(edits.at(-1)).toMatchObject({ id: moved.id, delivery: { card: { subtitle: 'Paused' } } });
+    Object.assign(goal!, { status: 'complete' });
+    const completed = interaction('command'); await (adapter as any).interact(completed.event);
+    expect(JSON.stringify(completed.responses.edited)).toContain('New goal');
+    const createNew = interaction('modal', control('create'), { objective: 'Third goal', budget: '' });
+    await (adapter as any).interact(createNew.event);
+    expect(JSON.stringify(createNew.responses.edited)).toContain('Third goal');
+    expect(store.messageId(store.goalCard('t1')!.deliveryKey!)).toBe(createNew.id);
+    store.db.query('UPDATE outbox SET nextAttempt = 0').run(); await bridge.flush();
+    expect(edits.find(e => e.id === completed.id)?.delivery.card?.subtitle).toBe('Complete');
+    expect(sent).toHaveLength(0);
   } finally { await adapter.close(); await bridge.stop(); store.close(); }
 });
 
@@ -243,6 +255,78 @@ test('usage is an ephemeral Components V2 card and an account read never occupie
     expect(edited.allowedMentions.parse).toEqual([]);
     expect(edited.files).toHaveLength(0);
   } finally { await adapter.close(); await bridge.stop(); store.close(); }
+});
+
+test('the full guild slash command fits Discord’s registration limit with a maximum-length PR target', async () => {
+  const store = new Store(':memory:');
+  store.db.exec(
+    "CREATE TABLE board_native_files(forum TEXT, owner TEXT); INSERT INTO board_native_files VALUES('forum','discord:123')"
+  );
+  const adapter = new DiscordAdapter(
+    {
+      guildId: 'guild',
+      channelId: 'parent',
+      boardForumId: 'forum',
+      boardNotes: true,
+      boardSpaces: true,
+      boardDirectMessages: true,
+      boardOperatorUserIds: ['operator'],
+      factory: {},
+      swarm: { pullRequests: { repository: 'owner/' + 'r'.repeat(85), baseBranch: 'release/long-branch-name' } }
+    } as Config,
+    store
+  );
+  type Field = {
+    name: string;
+    description?: string;
+    value?: string | number;
+    name_localizations?: Record<string, string> | null;
+    description_localizations?: Record<string, string> | null;
+    options?: Field[];
+    choices?: Field[];
+  };
+  function characters(field: Field): number {
+    const longest = (primary: string, variants?: Record<string, string> | null) =>
+      Math.max(primary.length, ...Object.values(variants ?? {}).map((s) => s.length));
+    return (
+      longest(field.name, field.name_localizations) +
+      longest(field.description ?? '', field.description_localizations) +
+      String(field.value ?? '').length +
+      [...(field.options ?? []), ...(field.choices ?? [])].reduce((sum, child) => sum + characters(child), 0)
+    );
+  }
+  let payload: Field | undefined;
+  adapter.client.login = async () => {
+    queueMicrotask(() => adapter.client.emit(Events.ClientReady, adapter.client as any));
+    return 'fixture';
+  };
+  adapter.client.channels.fetch = (async () => ({
+    type: ChannelType.GuildText,
+    guildId: 'guild',
+    guild: {
+      commands: {
+        fetch: async () => new Collection(),
+        create: (command: SlashCommandBuilder) => {
+          payload = command.toJSON() as Field;
+        }
+      }
+    }
+  })) as any;
+  try {
+    await adapter.login('fixture');
+    expect(payload?.name).toBe('diswarm');
+    const board = payload?.options?.find((group) => group.name === 'board');
+    expect(board?.options?.map((sub) => sub.name)).toEqual(
+      expect.arrayContaining(['guest', 'invitations', 'recovered-file', 'operations'])
+    );
+    expect(payload?.options?.map((group) => group.name)).toEqual(
+      expect.arrayContaining(['run', 'factory', 'task'])
+    );
+    expect(characters(payload!)).toBeLessThanOrEqual(8000);
+  } finally {
+    await adapter.close();
+    store.close();
+  }
 });
 
 test('a disabled Message Content Intent fails startup with an actionable error instead of hanging', async () => {
@@ -316,7 +400,7 @@ test('non-text warnings deduplicate concurrent receipt, recovery, and restart wh
     } };
   const setup = () => {
     const adapter = new DiscordAdapter(config, store);
-    (adapter as any).bridge = { eligible: () => true };
+    (adapter as any).bridge = { eligible: () => true, runtimes: { canUse: () => true } };
     adapter.client.channels.fetch = (async () => ({ isThread: () => true, guildId: 'guild', parentId: 'parent',
       messages: { fetch: async ({ after }: { after: string }) => new Map(after === '100' ? [['101', message]] : []) } })) as any;
     return adapter;
@@ -355,7 +439,7 @@ test('shutdown waits for live non-text replies and ignores late inputs after the
     store.saveBinding({ threadId: 't1', parentThreadId: null, channelId: '100', label: 'Project', cwd: '/work',
       since: 0, initialTurnId: null, checkpoint: null });
     const adapter = new DiscordAdapter({ guildId: 'guild', channelId: 'parent', allowedUserIds: ['alice'] } as Config, store);
-    (adapter as any).bridge = { eligible: () => true };
+    (adapter as any).bridge = { eligible: () => true, runtimes: { canUse: () => true } };
     let release!: () => void;
     let replies = 0;
     const message = { id: '101', guildId: 'guild', channelId: '100', content: '', author: { id: 'alice', bot: false },
@@ -414,7 +498,7 @@ test('shutdown does not advance recovery past fetched messages it has not receiv
   store.saveBinding({ threadId: 't1', parentThreadId: null, channelId: '100', label: 'Project', cwd: '/work',
     since: 0, initialTurnId: null, checkpoint: null });
   const adapter = new DiscordAdapter({ guildId: 'guild', channelId: 'parent' } as Config, store);
-  (adapter as any).bridge = { eligible: () => true };
+  (adapter as any).bridge = { eligible: () => true, runtimes: { canUse: () => true } };
   let fetched!: (messages: Map<string, any>) => void;
   const pending = new Promise<Map<string, any>>(resolve => { fetched = resolve; });
   let fetchStarted!: () => void;
@@ -731,7 +815,7 @@ test('Discord upload-limit failures deliver text with a notice instead of blocki
   } finally { await f.adapter.close(); f.store.close(); }
 });
 
-test.each(['size limit', 'Discord rejection'])('approval controls disappear when full review details are lost to %s', async failure => {
+test.each(['size limit', 'Discord rejection'])('a missing approval attachment leaves only the private review after %s', async failure => {
   const f = recoveryFixture();
   if (failure === 'size limit') f.config.artifacts = { ...defaultArtifacts, maxFileBytes: 10, maxTotalBytes: 12 };
   const payloads: any[] = [];
@@ -751,8 +835,8 @@ test.each(['size limit', 'Discord rejection'])('approval controls disappear when
     expect(sent.files).toHaveLength(0);
     expect(JSON.stringify(sent.components)).not.toContain('dx:prompt:accept');
     expect(JSON.stringify(sent.components)).not.toContain('/diswarm retry');
-    expect(JSON.stringify(sent.components)).toContain('Open this session in Codex on the host to review and respond');
-    expect(JSON.stringify(sent.components)).toContain(failure === 'size limit' ? 'exceed the attachment size limit' : 'Discord rejected the file');
+    expect(JSON.stringify(sent.components)).toContain('dx:review:prompt');
+    expect(JSON.stringify(sent.components)).toContain(failure === 'size limit' ? 'exceed the attachment size limit' : 'Discord rejected the approval attachment');
   } finally { await f.adapter.close(); f.store.close(); }
 });
 

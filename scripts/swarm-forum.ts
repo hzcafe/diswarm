@@ -32,7 +32,7 @@ export class PilotForum {
     return thread.id;
   }
 
-  async openPlanning(goal:string, scenario:'plan a change'|'review a repository'|'run with a token budget'|'review a Factory mapping'='plan a change') {
+  async openPlanning(goal:string, scenario:'plan a change'|'review a repository'|'run with a token budget'|'review a Factory mapping'|'triage a GitHub issue'='plan a change') {
     const t=await this.rest.post(Routes.threads(this.forum),{body:{
       name:'Automated swarm pilot · '+scenario,message:{content:goal,allowed_mentions:mentions}
     }}) as APIThreadChannel;
@@ -68,6 +68,10 @@ export class PilotForum {
     return this.read(channel, sent.id);
   }
 
+  analyticsQuestion(channel:string, agent:string) {
+    return this.send(channel,'analytics-question','Scripted analytics check for @[agent:'+agent+']. Please acknowledge the existing evidence. The task brief is unchanged.');
+  }
+
   async inputs(channel: string, fixture = false) {
     const starter = await this.read(channel, channel);
     assert.equal(starter.content, pilotBrief(fixture));
@@ -101,13 +105,16 @@ export class PilotForum {
     assert.equal(list.filter(m => JSON.stringify(m.components ?? []).includes(text)).length,1);
   }
 
-  async candidate(channel: string, message: string, receipt: UploadedFile, size: number) {
+  async candidate(channel: string, message: string, receipt: UploadedFile, size?: number) {
     const sent = await this.read(channel, message);
     const files = sent.components?.filter(c => c.type === ComponentType.Container)
       .flatMap(c => c.components.filter(item => item.type === ComponentType.File)) ?? [];
     const file = files.find(f => f.file.attachment_id === receipt.id);
     assert(file, 'The delivered card has no File component matching its stored upload receipt');
-    assert.equal(file.name, receipt.name); assert.equal(file.size, size);
+    assert.equal(file.name, receipt.name);
+    size ??= file.size;
+    assert(typeof size === 'number' && size > 0);
+    assert.equal(file.size, size);
     const attachment = sent.attachments.find(a => a.id === receipt.id);
     const url = [attachment?.url, file.file.url, file.file.proxy_url].find(u => u && discordMediaURL(u));
     assert(url && new URL(url).pathname.startsWith('/attachments/' + channel + '/' + receipt.id + '/'));

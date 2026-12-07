@@ -1621,7 +1621,7 @@ export class ManagedTaskWriter {
     limits: ArtifactConfig,
     files: () => Promise<UploadFile[]>,
     authorize: () => Promise<TaskScope | undefined>,
-    { incoming, after, audit }: { incoming?: ManagedReply['incoming']; after?: number; audit?:true } = {}
+    { incoming, after, audit }: Pick<ManagedReply,'incoming' | 'audit'> & {after?:number} = {}
   ) {
     return this.mounted(park, async (ctx) => {
       const scope = await authorize();

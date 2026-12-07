@@ -26,12 +26,15 @@ test('Bun client speaks WebSocket RPC over a Unix socket, including server reque
     const ready = new Promise<void>(resolve => client.once('ready', resolve)); client.start(); await ready;
     expect(await client.request('thread/loaded/list')).toEqual({ data: ['t1'] });
     expect(received.slice(0, 3).map(p => p.method)).toEqual(['initialize', 'initialized', 'thread/loaded/list']);
+    expect(received[0].params.capabilities.extensions).toEqual({ 'openai/form': {}, 'openai/elicitation': { form: {} } });
     expect(notifications[0].method).toBe('turn/started');
     expect(requests[0].id).toBe('approval');
     await client.respond('approval', { decision: 'decline' });
+    await client.respond('unsupported', undefined, { code: -32601, message: 'Unsupported request' });
     await expect(client.request('bad')).rejects.toBeInstanceOf(RpcError);
     await expect(client.request('never-replied')).rejects.toThrow('outcome may be unknown');
     expect(received.find(p => p.id === 'approval').result).toEqual({ decision: 'decline' });
+    expect(received.find(p => p.id === 'unsupported')).toEqual({ id: 'unsupported', error: { code: -32601, message: 'Unsupported request' } });
   } finally { client.stop(); await server.stop(true); rmSync(dir, { recursive: true, force: true }); }
 });
 

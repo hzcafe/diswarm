@@ -4,8 +4,8 @@ import { presentDelivery } from './references.js';
 import { card } from './render.js';
 import { unavailableReview } from './approvals.js';
 
-export const localReviewNotice = 'The full approval details exceed the attachment size limit, so approval buttons are unavailable here. Open this session in Codex on the host to review and respond.';
-export const rejectedReviewNotice = 'Discord rejected the file containing the full approval details. This request is still waiting. Open this session in Codex on the host to review and respond.';
+export const oversizedReviewNotice = 'The full approval details exceed the attachment size limit. Use the private review on the card to read them in Discord.';
+export const rejectedReviewNotice = 'Discord rejected the approval attachment. Use the private review on the card to read the request and respond.';
 export const retryingReviewNotice = 'The full approval details are temporarily unavailable. Diswarm is retrying automatically. Approval buttons will appear when the details arrive.';
 
 /** Remove only the notice added by our long-response renderer. */
@@ -19,8 +19,8 @@ export function prepareUploads(delivery: Delivery, artifacts: UploadFile[] = [],
   const notes = [...delivery.artifactNotes ?? []];
   let omitGenerated = false;
   const omit = (value: Delivery) => {
-    notes.push(`${value.file!.name}: exceeds the attachment size limit. Full text is available in the local Codex session.`);
-    if (value.file!.requiredForActions) notes.push(localReviewNotice);
+    if (value.approvalReview || value.file!.requiredForActions) notes.push(oversizedReviewNotice);
+    else notes.push(`${value.file!.name}: exceeds the attachment size limit. Full text is available in the local Codex session.`);
     omitGenerated = true;
     delivery = withoutGeneratedFile(delivery);
     return withoutGeneratedFile(value);

@@ -25,18 +25,18 @@ import type { SwarmRuns } from './swarm-runs.js';
 export function runCommands(g: SlashCommandSubcommandGroupBuilder, target?: PullRequestConfig) {
   const launchOptions = (sub: SlashCommandSubcommandBuilder) =>
     sub
-      .addStringOption(o => o.setName('model').setDescription('Codex model for every worker in this run').setMaxLength(100).setAutocomplete(true))
-      .addStringOption(o => o.setName('effort').setDescription('Reasoning effort for the chosen model').setMaxLength(100).setAutocomplete(true))
+      .addStringOption(o => o.setName('model').setDescription('Model for all workers').setMaxLength(100).setAutocomplete(true))
+      .addStringOption(o => o.setName('effort').setDescription('Worker reasoning effort').setMaxLength(100).setAutocomplete(true))
       .addIntegerOption((o) =>
         o
           .setName('budget-tokens')
-          .setDescription('Stop when owned turns report this many tokens in total')
+          .setDescription('Reported token limit')
           .setMinValue(1)
       )
       .addStringOption((o) =>
         o
           .setName('budget-usd')
-          .setDescription('Stop at this observed dollar amount on a priced Codex billing route')
+          .setDescription('Observed USD limit on priced routes')
           .setMaxLength(18)
       );
   const publication = (sub: SlashCommandSubcommandBuilder) =>
@@ -44,7 +44,7 @@ export function runCommands(g: SlashCommandSubcommandGroupBuilder, target?: Pull
       ? sub.addStringOption((o) =>
           o
             .setName('publish')
-            .setDescription('Publish candidate branches, draft PRs and independent review comments to GitHub')
+            .setDescription('Publish branches, draft PRs and reviews to GitHub')
             .addChoices({
               name: compact(target.repository + ' → ' + target.baseBranch, 100),
               value: pullRequestTarget(target)
@@ -53,30 +53,30 @@ export function runCommands(g: SlashCommandSubcommandGroupBuilder, target?: Pull
       : sub;
   return g
     .setName('run')
-    .setDescription('Coordinate supervised work in an adopted forum post')
+    .setDescription('Run agents in this task post')
     .addSubcommand((c) =>
-      launchOptions(c.setName('review').setDescription('Inspect a pinned repository with independent finders and verifiers')
-        .addIntegerOption((o) => o.setName('workers').setDescription('Maximum simultaneous workers').setMinValue(1))
-        .addIntegerOption((o) => o.setName('minutes').setDescription('Wall-clock limit for this review').setMinValue(1)))
+      launchOptions(c.setName('review').setDescription('Review pinned code with independent verification')
+        .addIntegerOption((o) => o.setName('workers').setDescription('Max concurrent workers').setMinValue(1))
+        .addIntegerOption((o) => o.setName('minutes').setDescription('Time limit in minutes').setMinValue(1)))
     )
     .addSubcommand((c) =>
-      c.setName('area').setDescription('Add a focused file or directory to an active Review')
+      c.setName('area').setDescription('Add a path to this Review')
         .addStringOption((o) => o.setName('id').setDescription('Run ID').setRequired(true))
-        .addStringOption((o) => o.setName('path').setDescription('Tracked path at the registered revision').setRequired(true))
-        .addStringOption((o) => o.setName('focus').setDescription('Question for the finder and verifier').setRequired(true).setMaxLength(500))
+        .addStringOption((o) => o.setName('path').setDescription('Tracked path at the pinned commit').setRequired(true))
+        .addStringOption((o) => o.setName('focus').setDescription('Review question').setRequired(true).setMaxLength(500))
     )
     .addSubcommand((c) =>
-      c.setName('report').setDescription('Read the verified findings from a completed Review')
+      c.setName('report').setDescription('Read verified Review findings')
         .addStringOption((o) => o.setName('id').setDescription('Run ID').setRequired(true))
     )
     .addSubcommand((c) =>
       launchOptions(publication(
         c
           .setName('plan')
-          .setDescription('Plan this goal, publish each task in this forum, and run and review the changes')
-          .addIntegerOption((o) => o.setName('workers').setDescription('Maximum simultaneous workers').setMinValue(1))
+          .setDescription('Plan, publish and review tasks for a goal')
+          .addIntegerOption((o) => o.setName('workers').setDescription('Max concurrent workers').setMinValue(1))
           .addIntegerOption((o) =>
-            o.setName('minutes').setDescription('Wall-clock limit for the whole Pipeline').setMinValue(1)
+            o.setName('minutes').setDescription('Pipeline time limit in minutes').setMinValue(1)
           )
       ))
     )
@@ -84,37 +84,37 @@ export function runCommands(g: SlashCommandSubcommandGroupBuilder, target?: Pull
       launchOptions(publication(
         c
           .setName('start')
-          .setDescription('Start a Pipeline for this task or a supplied work plan with independent reviews')
+          .setDescription('Run tasks with independent reviews')
           .addStringOption((o) =>
             o
               .setName('tasks')
-              .setDescription('Adopted task IDs separated by spaces, defaults to this task')
+              .setDescription('Space-separated task IDs (default: this task)')
               .setMaxLength(1900)
           )
           .addStringOption((o) =>
-            o.setName('agent').setDescription('Offer an enrolled worker a repository checkout for the first task')
+            o.setName('agent').setDescription('Agent to invite to the first checkout')
           )
           .addIntegerOption((o) =>
-            o.setName('workers').setDescription('Maximum simultaneous workers in this run').setMinValue(1)
+            o.setName('workers').setDescription('Max concurrent workers').setMinValue(1)
           )
           .addIntegerOption((o) =>
-            o.setName('minutes').setDescription('Wall-clock limit for the entire run').setMinValue(1)
+            o.setName('minutes').setDescription('Time limit in minutes').setMinValue(1)
           )
       ))
     )
     .addSubcommand((c) =>
       c
         .setName('add')
-        .setDescription('Add adopted tasks to your active Pipeline')
+        .setDescription('Add tasks to your Pipeline')
         .addStringOption((o) => o.setName('id').setDescription('Run ID from its card').setRequired(true))
         .addStringOption((o) =>
-          o.setName('tasks').setDescription('Adopted task IDs separated by spaces').setMaxLength(1900).setRequired(true)
+          o.setName('tasks').setDescription('Space-separated task IDs').setMaxLength(1900).setRequired(true)
         )
     )
     .addSubcommand((c) =>
       c
         .setName('invite')
-        .setDescription('Invite one enrolled worker to one planned task')
+        .setDescription('Invite a worker to a planned task')
         .addStringOption((o) => o.setName('id').setDescription('Run ID').setRequired(true))
         .addStringOption((o) => o.setName('task').setDescription('Planned task ID').setRequired(true))
         .addStringOption((o) => o.setName('agent').setDescription('Worker enrollment ID').setRequired(true))
@@ -122,13 +122,13 @@ export function runCommands(g: SlashCommandSubcommandGroupBuilder, target?: Pull
     .addSubcommand((c) =>
       c
         .setName('join')
-        .setDescription('View and manage your worker invitations for this run')
+        .setDescription('Manage run invitations')
         .addStringOption((o) => o.setName('id').setDescription('Run ID').setRequired(true))
     )
     .addSubcommand((c) =>
       c
         .setName('status')
-        .setDescription('Open the latest run in this post or a specific run')
+        .setDescription('Open this post’s latest run or a run by ID')
         .addStringOption((o) => o.setName('id').setDescription('Run ID from its card'))
     );
 }

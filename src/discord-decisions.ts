@@ -9,6 +9,7 @@ import {
   DecisionUnavailable, StaleDecision, defaultInbox, inboxFilters, inboxSorts, type DecisionAccess,
   type InboxLocation, type BoardDecisions
 } from './board-decisions.js';
+import { presenceListId } from './discord-presence.js';
 import { compact } from './render.js';
 
 export async function discordDecisionAccess(client: Client, config: Pick<Config, 'allowedUserIds' | 'boardForumId' | 'guildId'>, owner: string, id: string, mode: 'read' | 'write', message?: string): ReturnType<DecisionAccess> {
@@ -47,23 +48,25 @@ export async function discordThreadAccess(client: Client, config: Pick<Config,'a
   }
 }
 
-export const decisionCommands = () => new SlashCommandSubcommandGroupBuilder().setName('board').setDescription('Your Board agents and decisions')
-  .addSubcommand(c => c.setName('inbox').setDescription('Open your private decision Inbox')
+export const decisionCommands = () => new SlashCommandSubcommandGroupBuilder().setName('board').setDescription('Board agents and decisions')
+  .addSubcommand(c => c.setName('inbox').setDescription('Open your decision Inbox')
     .addStringOption(o => o.setName('view').setDescription('Which questions to show').addChoices(
       { name: 'Open', value: 'open' }, { name: 'Unread', value: 'unread' }, { name: 'Archived', value: 'archived' })))
-  .addSubcommand(c => c.setName('link-agent').setDescription('Let one of your agents propose private questions for this adopted post')
-    .addStringOption(o => o.setName('agent').setDescription('Enrollment ID returned by board pair').setRequired(true)))
-  .addSubcommand(c => c.setName('agents').setDescription('Show your agent grants and revocation IDs')
-    .addIntegerOption(o => o.setName('after').setDescription('Continue from the last cursor').setMinValue(0)))
-  .addSubcommand(c => c.setName('notices').setDescription('View or change your private Inbox DM digest')
-    .addIntegerOption(o => o.setName('minutes').setDescription('Minutes to batch new unread questions, or 0 to turn DMs off').setMinValue(0).setMaxValue(1440))
-    .addIntegerOption(o => o.setName('quiet-start').setDescription('Start of quiet hours in UTC, 0–23').setMinValue(0).setMaxValue(23))
-    .addIntegerOption(o => o.setName('quiet-end').setDescription('End of quiet hours in UTC, 0–23').setMinValue(0).setMaxValue(23))
-    .addBooleanOption(o => o.setName('clear-quiet').setDescription('Remove the quiet-hours window')))
-  .addSubcommand(c => c.setName('rotate').setDescription('Review a replacement credential for your agent')
-    .addStringOption(o => o.setName('request').setDescription('Request ID from board prepare-rotation').setRequired(true)))
+  .addSubcommand(c => c.setName('link-agent').setDescription('Allow your agent to ask questions from this post')
+    .addStringOption(o => o.setName('agent').setDescription('Agent enrollment ID').setRequired(true)))
+  .addSubcommand(c => c.setName('presence').setDescription('Inspect an agent’s request and polling history')
+    .addStringOption(o => o.setName('agent').setDescription('Agent ID')))
+  .addSubcommand(c => c.setName('agents').setDescription('List your grants and revocation IDs')
+    .addIntegerOption(o => o.setName('after').setDescription('Next-page cursor').setMinValue(0)))
+  .addSubcommand(c => c.setName('notices').setDescription('Manage your Inbox DM digest')
+    .addIntegerOption(o => o.setName('minutes').setDescription('Batch interval in minutes (0 disables DMs)').setMinValue(0).setMaxValue(1440))
+    .addIntegerOption(o => o.setName('quiet-start').setDescription('Quiet start hour (UTC, 0–23)').setMinValue(0).setMaxValue(23))
+    .addIntegerOption(o => o.setName('quiet-end').setDescription('Quiet end hour (UTC, 0–23)').setMinValue(0).setMaxValue(23))
+    .addBooleanOption(o => o.setName('clear-quiet').setDescription('Clear quiet hours')))
+  .addSubcommand(c => c.setName('rotate').setDescription('Review a replacement agent key')
+    .addStringOption(o => o.setName('request').setDescription('Rotation request ID').setRequired(true)))
   .addSubcommand(c => c.setName('revoke').setDescription('Revoke an agent grant')
-    .addStringOption(o => o.setName('grant').setDescription('Grant ID from the private agents list').setRequired(true)));
+    .addStringOption(o => o.setName('grant').setDescription('Grant ID from your list').setRequired(true)));
 
 type Input = ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction;
 type View = Awaited<ReturnType<BoardDecisions['open']>>;
@@ -80,6 +83,46 @@ function parseLocation(key: string): InboxLocation {
   if (!match) throw new Error('This Inbox page is unavailable.');
   return { filter: inboxFilters[Number(match[1])]!, sort: inboxSorts[Number(match[2])]!, direction: match[3] === '0' ? 'asc' : 'desc', page: parseInt(match[4]!, 36), ...(match[5] ? { afterId: parseInt(match[5], 36) } : {}) };
 }
+function sourceLabel(source: View['sources'][number], guild: string) {
+  if (source.task === 'chat') return 'Private chat · Message ' + source.seq;
+  const label = 'Evidence entry ' + source.seq;
+  return source.message ? '[' + label + '](https://discord.com/channels/' + guild + '/' + source.channel + '/' + source.message + ')' :
+    label + ' in <#' + source.channel + '>';
+}
+
+function evidencePages(item: View, guild: string) {
+  const sections = [escapeMarkdown(item.description)];
+  const quoted = new Set<View['sources'][number]>();
+  for (const block of item.blocks) {
+    if (block.type === 'text') sections.push(escapeMarkdown(block.text));
+    else {
+      const ref = block.source;
+      const source = item.sources.find(s => typeof ref === 'number'
+        ? s.seq === ref && s.channel === item.channel && (s.task === 'chat') === (item.destination === 'chat')
+        : s.seq === ref.seq && s.task === ref.task);
+      if (!source) continue;
+      quoted.add(source);
+      sections.push(sourceLabel(source, guild) + '\n' +
+        ('text' in source ? escapeMarkdown(String(source.text)) || '(attachment only)' : 'Source unavailable'));
+    }
+  }
+  for (const source of item.sources) if (!quoted.has(source))
+    sections.push(sourceLabel(source,guild) + ('removed' in source ? ' · unavailable' : ''));
+  const pages: string[] = [];
+  let page = '';
+  for (const section of sections.filter(Boolean)) {
+    if (page && page.length + section.length + 2 > 2700) { pages.push(page); page=''; }
+    if (page) page += '\n\n';
+    // Discord counts UTF-16 units. Preserve complete Unicode characters across page boundaries.
+    for (const ch of section) {
+      if (page.length + ch.length > 2700) { pages.push(page); page=''; }
+      page += ch;
+    }
+  }
+  if (page) pages.push(page);
+  return pages;
+}
+
 function detail(prefix: string, item: View, guild: string, location: InboxLocation): InteractionEditReplyOptions {
   const target = 'https://discord.com/channels/' + guild + '/' + item.channel;
   const chat = item.destination === 'chat';
@@ -94,12 +137,14 @@ function detail(prefix: string, item: View, guild: string, location: InboxLocati
     destination = 'Answer goes to <#' + item.channel + '>.';
   }
   const text = ['**' + escapeMarkdown(item.title) + '**', 'From ' + agent, destination];
-  const evidence = item.sources.map(source => {
-    if (chat) {
+  const paged = Boolean(item.description || item.blocks.length || item.sources.length > 5);
+  if (paged && item.description) text.push(compact(escapeMarkdown(item.description),180));
+  const evidence = paged ? [] : item.sources.map(source => {
+    if (source.task === 'chat') {
       const quote = 'text' in source ? ' · ' + compact(escapeMarkdown(String(source.text)), 120) : ' · unavailable';
       return 'Chat evidence · Message ' + source.seq + quote;
     }
-    return source.message ? '[Evidence entry ' + source.seq + '](' + target + '/' + source.message + ')' :
+    return source.message ? sourceLabel(source, guild) :
       'Evidence entry ' + source.seq + ('removed' in source ? ' · unavailable' : ' · recorded in task history');
   });
   if (item.answer) {
@@ -118,6 +163,7 @@ function detail(prefix: string, item: View, guild: string, location: InboxLocati
     controls.push(row(button(prefix + 'restore' + tail, 'Restore')));
   }
   const navigation = [button(prefix + 'browse:' + locationKey(location), 'Inbox'), button(prefix + 'arrange:' + item.id, 'Move'),button('dx:chat:open:'+item.agentId,'Chat with agent')];
+  if (paged) navigation.push(button(prefix + 'evidence' + tail + ':0', 'Read evidence'));
   if (item.projected?.retryable) navigation.push(button(prefix + 'retry' + tail, 'Retry delivery'));
   controls.push(row(...navigation));
   const embeds = item.draft ? [{ title: 'Unsent note', description: item.draft }] : [];
@@ -203,12 +249,19 @@ export async function interactDecisions(interaction: Input, decisions: BoardDeci
     let response: InteractionEditReplyOptions;
     if (interaction.isChatInputCommand() && action === 'link-agent') {
       const grant = await decisions.link(owner, interaction.options.getString('agent', true), interaction.channelId!, interaction.id);
-      response = { content: 'Linked ' + escapeMarkdown(grant.name) + ' to <#' + grant.channel + '>. Questions appear in your private Inbox. Grant ID `' + grant.grantId + '`.' };
+      const access=decisions.delegateControl(owner,grant.channel,grant.grantId);
+      response = { content: 'Linked ' + escapeMarkdown(grant.name) + ' to <#' + grant.channel + '>. Grant ID `' + grant.grantId + '`.\n' +
+        (access.enabled ? 'This agent can manage your other agents’ questions from this post when it can read every source.' :
+          'This agent can manage its own questions. You can also allow it to read, close, restore and reorder your other agents’ questions from this post when it can read every source.'),
+        components:[row(button(prefix+'delegate:'+access.token,access.enabled?'Remove Inbox delegation':'Allow Inbox delegation'))]};
+    } else if(action==='delegate' && interaction.isButton()) {
+      const enabled=await decisions.confirmDelegation(owner,interaction.channelId!,param!);
+      response={content:enabled?'Inbox delegation is enabled for this agent in this post. Only you can answer.':'Inbox delegation is off for this agent in this post.',components:[]};
     } else if (interaction.isChatInputCommand() && action === 'agents') {
       const found = await decisions.grants(owner, interaction.options.getInteger('after') ?? 0);
-      const lines = found.slice(0, 10).map(g => compact(escapeMarkdown(g.name), 64) + (g.channel ? ' · <#' + g.channel + '>' : ' · destination unavailable') + '\nGrant `' + g.grantId + '` · Agent `' + g.agent + '`');
+      const lines = found.slice(0, 10).map(g => compact(escapeMarkdown(g.name), 64) + (g.channel ? ' · <#' + g.channel + '>' : ' · destination unavailable') + (g.delegatesInbox ? ' · Inbox delegation enabled' : '') + '\nGrant `' + g.grantId + '` · Agent `' + g.agent + '`');
       if (found.length > 10) lines.push('Continue with `/diswarm board agents after:' + found[9]!.cursor + '`.');
-      response = { content: lines.join('\n') || 'You have no grants on this page.' };
+      response = { content: lines.join('\n') || 'You have no grants on this page.', components:[row(button(presenceListId(owner),'Agent presence'))] };
     } else if (action === 'notices' && interaction.isChatInputCommand()) {
       let p = decisions.notices.preferences(owner);
       const minutes = interaction.options.getInteger('minutes');
@@ -257,6 +310,19 @@ export async function interactDecisions(interaction: Input, decisions: BoardDeci
       const item = await decisions.open(owner, Number(interaction.values[0]));
       decisions.remember(owner, location, item.id);
       response = detail(prefix, item, interaction.guildId!, location);
+    } else if (action === 'evidence' && interaction.isButton()) {
+      const item = await decisions.inspect(owner,id);
+      if (item.version !== version) throw new Error('This question changed. Reopen it to review the current evidence.');
+      const pages = evidencePages(item,interaction.guildId!);
+      const page = Number(selected), key = prefix + 'evidence:' + id + ':' + version + ':';
+      if (!Number.isSafeInteger(page) || page < 0 || !pages[page]) throw new Error('This evidence page is unavailable.');
+      const buttons = [button(prefix + 'question:' + id, 'Question')];
+      if (page > 0) buttons.push(button(key + (page-1), 'Previous evidence'));
+      if (page + 1 < pages.length) buttons.push(button(key + (page+1), 'Next evidence'));
+      response = {content: '**' + escapeMarkdown(item.title) + '**', embeds: [{title: 'Evidence · ' + (page+1) + '/' + pages.length, description:pages[page]}],
+        components:[row(...buttons)]};
+    } else if (action === 'question' && interaction.isButton()) {
+      response = detail(prefix,await decisions.open(owner,id),interaction.guildId!,decisions.saved(owner).location);
     } else if (action === 'read' && interaction.isButton()) {
       const pick = interaction.message.components.flatMap(part => {
         const data = part.toJSON();

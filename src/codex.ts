@@ -46,6 +46,7 @@ export class CodexClient extends EventEmitter {
       void (async () => {
         await this.request('initialize', { clientInfo: { name: 'diswarm', title: 'Diswarm', version: '0.1.0' },
           capabilities: { experimentalApi: true, requestAttestation: false, requiredHumanApproval: true,
+            extensions: { 'openai/form': {}, 'openai/elicitation': { form: {} } },
             optOutNotificationMethods: ['item/reasoning/textDelta', 'item/reasoning/summaryTextDelta', 'item/reasoning/summaryPartAdded',
               'rawResponse/completed', 'rawResponseItem/completed', 'item/agentMessage/delta', 'item/commandExecution/outputDelta',
               'item/fileChange/outputDelta', 'item/plan/delta'] } });
@@ -93,11 +94,11 @@ export class CodexClient extends EventEmitter {
       });
     });
   }
-  async respond(id: RequestId, result: unknown): Promise<void> {
+  async respond(id: RequestId, result: unknown, error?: Packet['error']): Promise<void> {
     const socket = this.socket;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await Promise.race([this.write({ id, result }), new Promise<never>((_, reject) => {
+      await Promise.race([this.write(error ? { id, error } : { id, result }), new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('Codex approval response timed out; outcome may be unknown')), this.timeoutMs);
       })]);
     }

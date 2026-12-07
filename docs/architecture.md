@@ -9,9 +9,10 @@ Diswarm coordinates coding agents through Discord. Session threads carry prompts
 | Runtime | Support | Session and worker integration |
 | --- | --- | --- |
 | OpenAI Codex | Available | Diswarm connects to the local app-server daemon for discovery, turn events, approvals and supervised workers. |
-| Claude Code | Planned | Session discovery, permission prompts and supervised workers still need an implementation. |
+| Claude Code | Opt-in | A stdio MCP channel registers its native session ID and forwards replies and permission prompts over a private Unix socket. |
+| Other local harnesses | Extension interface | A configured adapter can register a session, exchange messages, and declare support for image previews and permission decisions. |
 
-The Discord commands, forum tasks, claims, review evidence and install configuration belong to Diswarm. The current session bridge consumes Codex protocol events. Adding Claude Code will require routing each session and worker to its originating runtime, including after a restart. Each runtime must identify which controls it supports before Diswarm offers actions such as steering, model selection or approvals.
+The Discord adapter owns the Discord connection. The bridge persists the originating harness and session ID with each thread. The Codex adapter uses the native app-server. Channel adapters register on a local socket and share the Discord inbox, outbox, file sharing and approval UI. The Board process runner can launch an operator-supplied program. The managed swarm supervisor relies on Codex for worker identity, checkout restrictions and review evidence. [Session contracts and capabilities](harnesses.md)
 
 ## Tech stack
 
@@ -119,7 +120,7 @@ The outbox records the revision it first attempted for each nonce. If a reply ch
 
 Uncertain incoming submissions are reconciled against the daemon queue and history; they are not blindly replayed. Ordinary messages received while disconnected stay in the local inbox. The adapter recovers available missed Discord messages independently per channel. A channel remains gated until its buffered backlog has drained; a slow history read does not buffer unrelated channels. Concurrent catch-up callers share the actual recovery promise. Deleted or unavailable messages cannot be recovered.
 
-Reconnects invalidate old approval controls. Only requests replayed by Codex receive fresh controls; resolution in the local client also removes Discord controls. See [approval behavior](configuration.md#approval-behavior) for supported decisions and local-only cases.
+Reconnects invalidate old approval controls. Only requests replayed by Codex receive fresh controls; resolution in the local client also removes Discord controls. See [approval behavior](configuration.md#approval-behavior) for decision types, private review and provider verification.
 
 State and transcripts remain on disk. Automatic pruning of conversation records is not implemented; the attachment cache limit does not bound the rest of the database. Deleting the state directory resets mappings and delivery history.
 
@@ -137,7 +138,7 @@ The bridge has several separate state machines. Their transitions use daemon evi
 | --- | --- |
 | Incoming messages | `preparing` reserves the position. A complete or best-effort snapshot becomes `new`, then `submitting`, then `queued` or `unknown`. Matching queue entries recover uncertain acceptance. Matching history marks an input `delivered`, including when another client consumed it. |
 | Approval lifecycle | `pending` → `submitted` → `resolved`. A failed write becomes `uncertain` while still on the same connection; only a fresh daemon request replay can restore `pending`. Disconnect expires unresolved prompts, and a fresh connection uses fresh tokens. Terminal prompts never reopen. Write errors/timeouts retire the socket to obtain authoritative replays; decisions are never automatically resent. |
-| Approval review details | `loading`, `ready`, or `unsupported`, derived from the request and known item details. Missing commands/diffs disable actions. Later item events, reconciliation, and same-ID replays fill missing details and revise the same prompt without replacing already reviewed action details. |
+| Approval review details | `loading`, `ready`, or `unsupported`, derived from the request and known item details. Missing commands or diffs disable grants. The private review can still offer a refusal. Later item events, reconciliation, and same-ID replays fill missing details and revise the same prompt without replacing already reviewed action details. |
 | Approval review delivery | Persisted `pending`, `ready`, or `unavailable`, independent of the lifecycle. Proposed cards use the shared eligibility rule; the adapter returns the actual review-delivery outcome. Receipts update readiness only for the current revision and channel generation. Clicks and modals require a pending request with ready details and a successfully delivered review. Temporary upload failures retain an automatic delivery retry; size/format rejections explain the specific limitation. |
 | Turn cards | `inProgress` becomes `completed`, `interrupted`, or `failed`. Completion and related approval resolution are applied before optional history hydration; hydration failures leave the history checkpoint unchanged for retry. Late activity cannot reopen a terminal turn; late completed assistant items can still repair its final text. |
 | Outbox | Pending delivery, retry backoff, partial delivery awaiting attachments, successful delivery, and quarantined rejection are distinct outcomes. A successful send or edit acknowledges only the revision that was sent. Partial receipts preserve the message ID and desired payload while scheduling a retry without blocking the channel. Changes made during delivery stay pending; stale receipts/failures cannot delay or overwrite a newer revision. Further progress updates preserve ordinary transient retry backoff; revised partial deliveries can proceed immediately. |
@@ -156,7 +157,7 @@ Empty messages without attachments have durable warning receipt markers. Concurr
 
 `/diswarm goal` manages the same persisted top-level session goal as the local Codex `/goal` interface. The bot reads `thread/goal/get`, writes `thread/goal/set`, and removes goals with `thread/goal/clear`. Explicit button and modal actions include `origin: "user"`; observing or rendering goal events never changes goal state.
 
-Diswarm publishes a new shared message for each goal it observes. An explicit creation, a goal appearing after an empty state, a change in the daemon’s creation timestamp, or a completed goal becoming active again starts a new card. Progress and budget events update the current card. Completion, replacement, and clearing preserve the previous objective and counters on a read-only card. Empty sessions offer creation privately through `/diswarm goal`. For an ongoing goal the command checks the five latest Discord messages. If the card is buried, it queues one replacement with its own control version. The original controls remain usable until Discord confirms delivery. SQLite then switches the live message and queues a compact move indicator on the old one in the same transaction.
+Diswarm publishes a new shared message for each goal it observes. An explicit creation, a goal appearing after an empty state, a change in the daemon’s creation timestamp, or a completed goal becoming active again starts a new card. Progress and budget events update the current card. Completion, replacement, and clearing preserve the previous objective and counters on a read-only card. Every `/diswarm goal` invocation renders the current state and controls in its original public interaction reply. Confirming that reply records its message ID and control version and retires the previous card in one SQLite transaction. Progress updates edit the recorded message. Creating a goal from an empty setup updates that reply in place. Creating from a completed goal uses the modal submission’s public reply and leaves the completed objective in the thread.
 
 Goal notifications trigger an authoritative read, and the regular sync recovers missed updates. SQLite records the current goal’s outbox key together with any final edit to the previous card. Pending deliveries survive restarts. A session linked before this change keeps its existing message for the same goal. When a Discord thread is recreated, the bridge restores only the current goal card.
 
@@ -172,7 +173,9 @@ Budget edits omit the objective and status to preserve usage accounting. Creatin
 | [`src/runner.ts`](../src/runner.ts) | Startup cancellation and ordered cleanup across service resources |
 | [`src/config.ts`](../src/config.ts) | Settings, environment defaults, and validation |
 | [`src/codex.ts`](../src/codex.ts) | Unix WebSocket transport, requests, notifications, heartbeat, and reconnects |
-| [`src/bridge.ts`](../src/bridge.ts) | Discovery, event handling, message routing, approvals, and recovery |
+| [`src/bridge.ts`](../src/bridge.ts) | Discord session bindings, durable input and output, command dispatch and deleted-thread recovery |
+| [`src/session-harness.ts`](../src/session-harness.ts) | Harness registration, session identity, permissions and optional control handlers |
+| [`src/codex-sessions.ts`](../src/codex-sessions.ts) | Codex discovery, native turns, approval responses and queue reconciliation |
 | [`src/discord.ts`](../src/discord.ts) | Discord Gateway/REST, slash commands, buttons, modals, and message catch-up |
 | [`src/board-service.ts`](../src/board-service.ts) | Task commands, the local worker socket, forum cards and evidence delivery |
 | [`src/swarm.ts`](../src/swarm.ts) | Worker admission, session binding, deadlines, interruption and paired handoff |

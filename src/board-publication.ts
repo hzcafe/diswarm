@@ -54,7 +54,7 @@ export function attachmentReceiptKey(post: string, message: string, delivery: De
     : 'attachments:' + post + ':' + message;
 }
 export function confirmedFiles(
-  store: Store,
+  store: Pick<Store, 'getMeta'>,
   post: string,
   message: string,
   delivery: Delivery

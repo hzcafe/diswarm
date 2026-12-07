@@ -8,6 +8,7 @@ export interface PlanPost {
   marker: string;
   origin: string;
   launcher: string;
+  buttons?: { id: string; label: string }[];
 }
 // begin() records the send attempt before the external write and returns false on replay.
 export type PublishPlanPost = (post: PlanPost, begin: () => boolean, authorize: () => Promise<void>) => Promise<string>;
@@ -28,6 +29,7 @@ function createChild(post: string, needs: string[], step: Step) {
 type StepRow = Step & { dependency: number | null; position: number; attempted: number; post: string | null; task: string | null };
 type Plan = { worker: string | null; thread: string | null; turn: string | null; document: string | null };
 export class InvalidPipelinePlan extends Error {}
+export class RejectedForumPost extends InvalidPipelinePlan {}
 export class UnconfirmedPlanPost extends Error {}
 export const taskLimit = (slots: number) => Math.min(20, Math.max(3, slots * 2));
 

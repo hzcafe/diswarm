@@ -139,6 +139,8 @@ export async function interactAgentChat(input: Input, board: BoardService | unde
         button(unreadOnly ? 'All agents' : after ? 'First page' : 'Refresh', 'list:0')
       );
       if (list.next !== null) nav.addComponents(button('More agents', (unreadOnly ? 'unread:' : 'list:') + list.next));
+      if(board.directMessages && (channel===forum || inTaskPost)) nav.addComponents(new ButtonBuilder().setLabel('Board DMs').setStyle(ButtonStyle.Secondary)
+        .setCustomId('dx:dm:list:'+controls.save(actor,channel,{kind:'dm'})));
       components.push(nav);
       await input.editReply({
         ...base,
@@ -179,6 +181,8 @@ export async function interactAgentChat(input: Input, board: BoardService | unde
       );
     else actions.addComponents(button(page.generation ? 'Restore agent access' : 'Enable chat', 'enable:' + token));
     actions.addComponents(button(page.hasDraft ? 'Edit saved draft' : 'Save a draft', 'draft:' + token));
+    if(board.directMessages && (channel===forum || inTaskPost)) actions.addComponents(new ButtonBuilder().setLabel('Peer messaging settings').setStyle(ButtonStyle.Secondary)
+      .setCustomId('dx:dm:settings:'+controls.save(actor,channel,{kind:'dm',agent})));
     const name = escapeMarkdown(page.name);
     await input.editReply({
       ...base,

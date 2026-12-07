@@ -137,6 +137,15 @@ export function reviewInstructions(role: ReviewRole, format?: 2) {
 function detail(value: unknown): value is string {
   return typeof value === 'string' && !!value.trim() && value.length <= 1200;
 }
+export async function gitLineCount(repository: string, entry: TreeEntry) {
+  if (entry.mode === '160000') return 1;
+  let count = 0, last = -1;
+  await gitOutput(repository, ['cat-file', 'blob', entry.oid], (chunk) => {
+    for (let at = chunk.indexOf(10); at !== -1; at = chunk.indexOf(10, at + 1)) count++;
+    if (chunk.length) last = chunk[chunk.length - 1]!;
+  });
+  return count + (last >= 0 && last !== 10 ? 1 : 0);
+}
 export async function checkedFindings(input: unknown, files: TreeEntry[], spec: WorkerSpec): Promise<Finding[]> {
   if (!Array.isArray(input) || input.length > 50) throw new InvalidReview('Each area accepts up to 50 cited findings.');
   const entries = new Map(files.map((f) => [f.id, f])),
@@ -154,15 +163,7 @@ export async function checkedFindings(input: unknown, files: TreeEntry[], spec: 
     )
       throw new InvalidReview('A finding has an invalid citation, severity or evidence.');
     if (!lines.has(entry.oid)) {
-      let count = 0,
-        last = -1;
-      if (entry.mode === '160000') count = 1;
-      else
-        await gitOutput(spec.cwd, ['cat-file', 'blob', entry.oid], (chunk) => {
-          for (let at = chunk.indexOf(10); at !== -1; at = chunk.indexOf(10, at + 1)) count++;
-          if (chunk.length) last = chunk[chunk.length - 1]!;
-        });
-      lines.set(entry.oid, count + (last >= 0 && last !== 10 ? 1 : 0));
+      lines.set(entry.oid, await gitLineCount(spec.cwd, entry));
     }
     if (f.line > lines.get(entry.oid)!)
       throw new InvalidReview('A finding cites a line outside its pinned Git object.');

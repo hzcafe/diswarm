@@ -13,6 +13,8 @@ import type { CodexPort, Thread } from './types.js';
 const exec = promisify(execFile);
 export interface WorkerSpec {
   id: string; cwd: string; repository: string; revision: string; permissionProfile?: string; codexExecutable?: string; readOnly?: true; reviewInMetadata?: true;
+  /** Absent for Codex. */
+  provider?: 'claude';
 }
 interface WorkerSettings {
   model?: string; reasoningEffort?: string | null;
@@ -20,9 +22,16 @@ interface WorkerSettings {
   approvalPolicy: string; approvalsReviewer: string;
 }
 
-export function workerSpec(config: SwarmConfig, id: string, readOnly = false): WorkerSpec {
+/**
+ * `review` marks a read-only Review run worker, which may use `reviewProvider`. Other read-only
+ * workers stay on Codex. `codexOnly` keeps a writable worker on Codex, for work whose acceptance
+ * reads Codex command records, such as regression receipts.
+ */
+export function workerSpec(config: SwarmConfig, id: string, readOnly = false, review = false, codexOnly = false): WorkerSpec {
+  const provider = readOnly ? (review ? config.reviewProvider : undefined) : (codexOnly ? undefined : config.implementerProvider);
   return { id, cwd: join(config.workspaceRoot, id), repository: config.repository, revision: config.revision,
-    permissionProfile: config.permissionProfile, codexExecutable: config.codexExecutable, ...(readOnly ? { readOnly: true } : {}) };
+    permissionProfile: config.permissionProfile, codexExecutable: config.codexExecutable, ...(readOnly ? { readOnly: true } : {}),
+    ...(provider ? { provider } : {}) };
 }
 
 export function candidateFile(id: string): string {
@@ -127,7 +136,8 @@ export async function prepareWorkerCheckout(spec: WorkerSpec, candidate?: { hash
 
 const workerSource = 'discordex-swarm/';
 export const isSwarmWorker = (thread: Thread) => thread.threadSource?.startsWith(workerSource) === true;
-const marker = (spec: WorkerSpec) => workerSource + spec.id;
+export const workerMarker = (spec: WorkerSpec) => workerSource + spec.id;
+const marker = workerMarker;
 export function ownsWorker(spec: WorkerSpec, thread: Thread): boolean {
   return thread.threadSource === marker(spec) && thread.cwd === spec.cwd && !thread.ephemeral && !thread.parentThreadId;
 }
@@ -154,7 +164,8 @@ export async function openWorkerSession(codex: CodexPort, spec: WorkerSpec, thre
       result.approvalPolicy !== settings.approvalPolicy || result.approvalsReviewer !== 'user') throw new WorkerSettingsMismatch('Codex did not confirm the requested worker identity and permissions');
   if (selection && (result.model !== selection.model || (selection.effort && result.reasoningEffort !== selection.effort)))
     throw new WorkerSettingsMismatch('Codex did not confirm the requested worker model and reasoning effort.');
-  return result.thread;
+  return { ...result.thread, model:result.model ?? result.thread.model,
+    reasoningEffort:result.reasoningEffort !== undefined ? result.reasoningEffort : result.thread.reasoningEffort };
 }
 
 export async function findWorker(codex: CodexPort, spec: WorkerSpec): Promise<Thread | undefined> {

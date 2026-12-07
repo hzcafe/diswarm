@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Bridge } from '../src/bridge.js';
 import { MissingMessageError } from '../src/chat.js';
 import { Store } from '../src/store.js';
-import { goalCard, parseGoalBudget, parseGoalControl } from '../src/goals.js';
+import { Goals, type GoalReply, goalCard, parseGoalBudget, parseGoalControl } from '../src/goals.js';
 import { discordPayload } from '../src/components.js';
 import type { Config } from '../src/config.js';
 import type { Binding, CodexPort, Delivery, GoalCardState, ThreadGoal } from '../src/types.js';
@@ -42,6 +42,7 @@ class GoalCodex extends EventEmitter implements CodexPort {
   }
   async respond(): Promise<void> {}
 }
+function response(edit: GoalReply['edit'], id = '100'): GoalReply { return { id, edit }; }
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
 function fixture(path = ':memory:') {
@@ -53,25 +54,30 @@ function fixture(path = ':memory:') {
   }, edit: async (_channel: string, id: string, delivery: Delivery) => { edits.push({ id, delivery }); } };
   const bridge = new Bridge(config, codex, store, chat, () => {});
   cleanup.push(() => store.close()); cleanup.push(() => bridge.stop());
+  const goals = new Goals(store, codex);
+  const read = () => goals.read(binding, true);
   const version = () => store.goalCard('root')!.version;
   const action = (type: Parameters<Bridge['goalAction']>[4], input?: Parameters<Bridge['goalAction']>[5], expected = version()) =>
     bridge.serial(() => bridge.goalAction('channel', 'alice', 'root', expected, type, input));
   const tick = async () => { store.db.query('UPDATE outbox SET nextAttempt = 0').run(); await bridge.flush(); };
-  return { store, codex, bridge, chat, sent, edits, version, action, tick };
+  return { store, codex, bridge, chat, sent, edits, version, action, tick, read };
 }
 
-test('checking an empty session privately never creates a public goal card', async () => {
+test('empty sessions stay silent until someone opens a setup reply', async () => {
   const f = fixture();
-  await f.bridge.sync(); await f.bridge.flush();
+  await f.bridge.sync(); await f.tick();
   expect(f.sent).toHaveLength(0);
-  await f.bridge.showGoal('channel', 'alice'); await f.tick();
-  expect(f.store.goalCard('root')!.deliveryKey).toBeNull();
-  await f.bridge.showGoal('channel', 'bob'); await f.tick();
+  await f.bridge.showGoal('channel', 'alice', response(async card => {
+    expect(card.buttons?.map(b => b.label)).toContain('Create goal');
+    return 'setup';
+  }));
+  await f.bridge.sync(); await f.tick();
+  expect(f.store.messageId(f.store.goalCard('root')!.deliveryKey!)).toBe('setup');
   expect(f.sent).toHaveLength(0); expect(f.edits).toHaveLength(0);
 });
 
 test('create, pause, resume, budget edits, and clear use explicit user RPCs and preserve accounting', async () => {
-  const f = fixture(); await f.bridge.showGoal('channel', 'alice'); await f.tick();
+  const f = fixture(); await f.read(); await f.tick();
   await f.action('create', { objective: 'Ship the feature', budget: '10000' });
   await f.tick();
   expect(f.codex.calls.find(c => c.method === 'thread/goal/set')!.params).toEqual({ threadId: 'root', origin: 'user', objective: 'Ship the feature', tokenBudget: 10000, status: 'active' });
@@ -99,22 +105,23 @@ test('create, pause, resume, budget edits, and clear use explicit user RPCs and 
 
 test('another contributor can operate goals, but unauthorized users, channels, and projects cannot', async () => {
   const f = fixture(); f.codex.goal = sample();
-  await f.bridge.showGoal('channel', 'alice');
+  const reply = response(async () => 'reply');
+  await f.bridge.showGoal('channel', 'alice', reply);
   await f.bridge.goalAction('channel', 'bob', 'root', f.version(), 'pause');
   expect(f.codex.goal!.status).toBe('paused');
   f.codex.calls = [];
-  await expect(f.bridge.showGoal('channel', 'eve')).rejects.toThrow('not configured');
-  await expect(f.bridge.showGoal('index', 'alice')).rejects.toThrow('linked Discord thread');
+  await expect(f.bridge.showGoal('channel', 'eve', reply)).rejects.toThrow('not configured');
+  await expect(f.bridge.showGoal('index', 'alice', reply)).rejects.toThrow('linked Discord thread');
   await expect(f.bridge.goalAction('channel', 'alice', 'another-thread', f.version(), 'clear')).rejects.toThrow('different session');
   f.store.saveBinding({ ...binding, cwd: '/private' });
-  await expect(f.bridge.showGoal('channel', 'alice')).rejects.toThrow('outside');
+  await expect(f.bridge.showGoal('channel', 'alice', reply)).rejects.toThrow('outside');
   expect(f.codex.calls).toHaveLength(0);
 });
 
 test('goal action receipts report the persisted status and an already-cleared goal', async () => {
   const f = fixture();
   f.codex.goal = sample({ status: 'paused' });
-  await f.bridge.showGoal('channel', 'alice');
+  await f.read();
   const request = f.codex.request.bind(f.codex);
   f.codex.request = async <T>(method: string, params?: any): Promise<T> => {
     if (method === 'thread/goal/set') {
@@ -134,7 +141,7 @@ test('goal action receipts report the persisted status and an already-cleared go
 });
 
 test('stale buttons and submitted modals cannot overwrite a replaced or edited goal', async () => {
-  const f = fixture(); f.codex.goal = sample(); await f.bridge.showGoal('channel', 'alice');
+  const f = fixture(); f.codex.goal = sample(); await f.read();
   const old = f.version();
   expect(f.bridge.goalForm('channel', 'alice', 'root', old, 'budget').goal!.tokenBudget).toBe(10000);
   f.codex.goal = sample({ objective: 'A different goal', createdAt: 200 });
@@ -148,7 +155,7 @@ test('stale buttons and submitted modals cannot overwrite a replaced or edited g
 
 test('resuming an exhausted goal requires a budget change and never resets usage accounting', async () => {
   const f = fixture(); f.codex.goal = sample({ status: 'budgetLimited', tokensUsed: 12000 });
-  await f.bridge.showGoal('channel', 'alice');
+  await f.read();
   await expect(f.action('resume')).rejects.toThrow('Increase or remove the budget');
   expect(f.codex.calls.some(c => c.method === 'thread/goal/set')).toBe(false);
   await f.action('budget', { budget: '20000' });
@@ -158,14 +165,14 @@ test('resuming an exhausted goal requires a budget change and never resets usage
 });
 
 test('live goal counters keep buttons valid and update the same card; stale notifications cannot resurrect or clear goals', async () => {
-  const f = fixture(); f.codex.goal = sample(); await f.bridge.showGoal('channel', 'alice'); await f.tick();
+  const f = fixture(); f.codex.goal = sample(); await f.read(); await f.tick();
   const old = f.version();
   f.codex.goal = sample({ tokensUsed: 4500, timeUsedSeconds: 125, updatedAt: 120 });
   await f.bridge.notification({ method: 'thread/goal/updated', params: { threadId: 'root', goal: sample() } });
   expect(f.version()).toBe(old);
   await f.tick(); expect(f.edits.at(-1)!.delivery.content).toContain('4,500 / 10,000');
   f.codex.goal.objective = 'Finish the revised migration';
-  await f.bridge.showGoal('channel', 'alice'); await f.tick();
+  await f.read(); await f.tick();
   expect(f.edits.at(-1)!.id).toBe('message-1');
   expect(f.edits.at(-1)!.delivery.content).toContain('revised migration');
   expect(f.sent).toHaveLength(1);
@@ -181,97 +188,90 @@ test('live goal counters keep buttons valid and update the same card; stale noti
   expect(f.edits.every(e => e.id === 'message-1')).toBe(true);
 });
 
-test('only an explicit request moves a buried goal, and concurrent requests share the handoff', async () => {
+test('each command takes over in its own reply and only the latest controls stay active', async () => {
   const f = fixture(); f.codex.goal = sample();
   await f.bridge.sync(); await f.tick();
-  const old = f.version();
-  const request = (user: string) => f.bridge.serial(() => f.bridge.showGoal('channel', user, async id => id !== 'message-1'));
-  f.codex.goal.tokensUsed = 4500;
-  await f.bridge.notification({ method: 'thread/goal/updated', params: { threadId: 'root' } });
-  await f.tick();
+  const initial = f.version();
+  const replies: Delivery[] = [];
+  const request = (user: string) => f.bridge.serial(() => f.bridge.showGoal('channel', user, response(async card => {
+    replies.push(card); return 'reply-' + user;
+  }, user === 'alice' ? '101' : '102')));
+  await Promise.all([request('alice'), request('bob')]); await f.tick();
+  expect(replies).toHaveLength(2);
   expect(f.sent).toHaveLength(1);
-  await Promise.all([request('alice'), request('bob')]); await f.tick(); await f.tick();
-  expect(f.sent).toHaveLength(2);
-  expect(f.sent[1]!.content).toContain('4,500 / 10,000');
-  expect(f.edits.at(-1)).toMatchObject({ id: 'message-1', delivery: { content: '↪ Goal card moved further down.' } });
-  expect(f.edits.at(-1)!.delivery.buttons ?? []).toEqual([]);
-  expect(f.version()).not.toBe(old);
-  await expect(f.action('clear', undefined, old)).rejects.toThrow('goal changed');
-  expect(() => f.bridge.goalForm('channel', 'alice', 'root', old, 'budget')).toThrow('out of date');
-  const pause = parseGoalControl(f.sent[1]!.buttons!.find(b => b.label === 'Pause')!.id);
-  await f.action('pause', undefined, pause.version); await f.tick();
-  expect(f.edits.at(-1)).toMatchObject({ id: 'message-2', delivery: { card: { subtitle: 'Paused' } } });
-  await request('alice'); await f.tick(); expect(f.sent).toHaveLength(2);
+  expect(f.edits.map(e => [e.id, e.delivery.content])).toEqual([
+    ['message-1', '↪ Goal card moved further down.'], ['reply-alice', '↪ Goal card moved further down.'],
+  ]);
+  const first = parseGoalControl(replies[0]!.buttons![0]!.id).version;
+  expect(f.version()).not.toBe(first);
+  const live = f.version();
+  await f.bridge.showGoal('channel', 'bob', response(async delivery => {
+    expect(delivery.content).toBe('↪ Goal card moved further down.');
+    return 'delayed-response';
+  }, '99'));
+  expect(f.version()).toBe(live);
+  await expect(f.action('clear', undefined, first)).rejects.toThrow('goal changed');
+  expect(() => f.bridge.goalForm('channel', 'alice', 'root', initial, 'budget')).toThrow('out of date');
+  await f.action('pause'); await f.tick();
+  expect(f.edits.at(-1)).toMatchObject({ id: 'reply-bob', delivery: { card: { subtitle: 'Paused' } } });
 });
 
-test('a failed move keeps the old controls live, and its retry picks up intervening goal edits', async () => {
+test('a rejected interaction reply leaves the current goal and its controls usable', async () => {
   const f = fixture(); f.codex.goal = sample();
-  await f.bridge.showGoal('channel', 'alice'); await f.tick();
+  await f.read(); await f.tick();
   const old = f.version();
-  const send = f.chat.send;
-  f.chat.send = async () => { throw new Error('Discord unavailable'); };
-  await f.bridge.showGoal('channel', 'alice', async () => false); await f.tick();
+  await expect(f.bridge.showGoal('channel', 'bob', response(async () => { throw new Error('Reply rejected'); }))).rejects.toThrow('Reply rejected');
   expect(f.version()).toBe(old);
-  expect(f.edits).toHaveLength(0);
-  await f.action('pause', undefined, old);
-  await f.tick(); expect(f.edits.at(-1)).toMatchObject({ id: 'message-1', delivery: { card: { subtitle: 'Paused' } } });
-  f.chat.send = send;
-  await f.tick(); await f.tick();
-  expect(f.sent[1]!.card?.subtitle).toBe('Paused');
-  expect(f.sent[1]!.buttons!.find(b => b.label === 'Resume')!.id).toContain(f.version());
-  expect(f.store.messageId(f.store.goalCard('root')!.deliveryKey!)).toBe('message-2');
-});
-
-test('clearing the goal before a move starts discards the queued copy', async () => {
-  const f = fixture(); f.codex.goal = sample();
-  await f.bridge.showGoal('channel', 'alice'); await f.tick();
-  await f.bridge.showGoal('channel', 'bob', async () => false);
-  await f.action('clear'); await f.tick();
+  await f.action('pause', undefined, old); await f.tick();
+  expect(f.edits.at(-1)).toMatchObject({ id: 'message-1', delivery: { card: { subtitle: 'Paused' } } });
   expect(f.sent).toHaveLength(1);
-  expect(f.edits.at(-1)).toMatchObject({ id: 'message-1', delivery: { card: { subtitle: 'Cleared' } } });
-  expect(f.store.goalCard('root')!.move).toBeUndefined();
 });
 
-test('a requested move survives restart and rebind restores only one live card', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'discordex-move-'));
+test('opening an undelivered goal uses the interaction without sending the queued standalone card', async () => {
+  const f = fixture(); f.codex.goal = sample();
+  await f.read();
+  await f.bridge.showGoal('channel', 'bob', response(async () => 'reply'));
+  await f.tick();
+  expect(f.store.messageId(f.store.goalCard('root')!.deliveryKey!)).toBe('reply');
+  expect(f.sent).toBeEmpty(); expect(f.edits).toBeEmpty();
+});
+
+test('reply ownership survives restart and thread replacement restores only the current card', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'diswarm-goal-reply-'));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, 'state.sqlite');
   const before = fixture(path); before.codex.goal = sample();
-  await before.bridge.showGoal('channel', 'alice'); await before.tick();
-  await before.bridge.showGoal('channel', 'bob', async () => false);
-  const pending = before.store.goalCard('root')!.move!;
-  await before.bridge.stop();
-  before.store.close();
-  const after = fixture(path); after.codex.goal = sample();
-  after.chat.send = async (_channel, delivery) => { after.sent.push(delivery); return 'recovered-message'; };
-  await after.bridge.sync(); await after.tick(); await after.tick();
-  expect(after.store.goalCard('root')!.deliveryKey).toBe(pending.key);
-  expect(after.sent).toHaveLength(1);
-  expect(after.edits.at(-1)).toMatchObject({ id: 'message-1', delivery: { content: '↪ Goal card moved further down.' } });
-  await after.bridge.showGoal('channel', 'bob', async () => false);
+  await before.read(); await before.tick();
+  await before.bridge.showGoal('channel', 'bob', response(async () => 'reply'));
+  await before.bridge.stop(); before.store.close();
+  const after = fixture(path); after.codex.goal = sample({ tokensUsed: 5000 });
+  await after.bridge.sync(); await after.tick();
+  expect(after.sent).toBeEmpty();
+  expect(after.edits.at(-1)).toMatchObject({ id: 'reply', delivery: { card: { subtitle: 'Active' } } });
   after.store.replaceChannel('channel', 'new-channel');
-  expect(after.store.goalCard('root')!.move).toBeUndefined();
-  expect(after.store.outgoing().filter(r => r.key.startsWith('goal:')).map(r => r.key)).toEqual([pending.key]);
+  expect(after.store.outgoing().filter(r => r.key.startsWith('goal:')).map(r => r.key)).toEqual([after.store.goalCard('root')!.deliveryKey!]);
 });
 
-test('a permanently rejected move leaves the old card available for another request', async () => {
-  const f = fixture(); f.codex.goal = sample();
-  await f.bridge.showGoal('channel', 'alice'); await f.tick();
-  const old = f.version();
-  const send = f.chat.send;
-  f.chat.send = async () => { throw Object.assign(new Error('Invalid payload'), { code: 50035 }); };
-  await f.bridge.showGoal('channel', 'alice', async () => false); await f.tick();
-  expect(f.store.goalCard('root')!.move).toBeUndefined();
-  expect(f.version()).toBe(old);
-  f.chat.send = send;
-  await f.bridge.showGoal('channel', 'alice', async () => false); await f.tick();
-  expect(f.version()).not.toBe(old);
+test('upgrading cancels pending standalone moves from the previous release', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'diswarm-goal-upgrade-'));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'state.sqlite');
+  const before = fixture(path); before.codex.goal = sample(); await before.read(); await before.tick();
+  const state = before.store.goalCard('root')!;
+  const move = { key: 'goal:root:old-move', version: 'old-version' };
+  before.store.enqueue(move.key, 'channel', goalCard(binding, state));
+  before.store.setMeta('goal-card:root', JSON.stringify({ ...state, move }));
+  await before.bridge.stop(); before.store.close();
+  const after = fixture(path);
+  await after.tick();
+  expect(after.store.goalCard('root')).toEqual(state);
+  expect(after.sent).toBeEmpty();
 });
 
 test('a new goal follows intervening chat, even with the same objective and creation timestamp', async () => {
   const f = fixture();
   f.codex.goal = sample({ createdAt: 200 });
-  await f.bridge.showGoal('channel', 'alice'); await f.tick();
+  await f.read(); await f.tick();
   const oldKey = f.store.goalCard('root')!.deliveryKey!;
   const oldPause = f.version();
   f.codex.goal.status = 'complete'; f.codex.goal.tokensUsed = 7000;
@@ -293,13 +293,13 @@ test('a new goal follows intervening chat, even with the same objective and crea
   await expect(f.action('pause', undefined, oldPause)).rejects.toThrow('goal changed');
   await f.action('pause'); await f.tick();
   expect(f.edits.at(-1)!.id).toBe('message-3');
-  await f.bridge.sync(); await f.bridge.showGoal('channel', 'bob'); await f.tick();
+  await f.bridge.sync(); await f.read(); await f.tick();
   expect(f.sent).toHaveLength(3);
 });
 
 test('external replacement retires the old objective and thread recovery restores only the current goal', async () => {
   const f = fixture(); f.codex.goal = sample();
-  await f.bridge.showGoal('channel', 'alice'); await f.tick();
+  await f.read(); await f.tick();
   f.codex.goal = sample({ objective: 'New objective', createdAt: 300 });
   await f.bridge.sync(); await f.tick();
   expect(f.sent).toHaveLength(2);
@@ -309,7 +309,7 @@ test('external replacement retires the old objective and thread recovery restore
   expect(retired.buttons).toEqual([]);
   const currentKey = f.store.goalCard('root')!.deliveryKey!;
   f.codex.goal = sample({ objective: 'Third objective', createdAt: 400 });
-  await f.bridge.showGoal('channel', 'bob');
+  await f.read();
   f.store.replaceChannel('channel', 'replacement');
   const pending = f.store.outgoing().filter(row => row.key.startsWith('goal:'));
   expect(pending.map(row => row.key)).toEqual([f.store.goalCard('root')!.deliveryKey!]);
@@ -319,10 +319,10 @@ test('external replacement retires the old objective and thread recovery restore
 
 test('removing an old goal message during replacement never reposts it below the new goal', async () => {
   const f = fixture(); f.codex.goal = sample();
-  await f.bridge.showGoal('channel', 'alice'); await f.tick();
+  await f.read(); await f.tick();
   f.chat.edit = async (channel, id) => { throw new MissingMessageError(channel, id); };
   f.codex.goal = sample({ createdAt: 400, objective: 'Current objective' });
-  await f.bridge.showGoal('channel', 'alice'); await f.tick(); await f.tick();
+  await f.read(); await f.tick(); await f.tick();
   expect(f.sent.map(d => d.content.split('\n')[0])).toEqual(['Finish the migration', 'Current objective']);
   expect(f.store.messageId(f.store.goalCard('root')!.deliveryKey!)).toBe('message-2');
 });
@@ -343,7 +343,7 @@ test('goal snapshots discovered during sync appear automatically and reconnects 
 });
 
 test('uncertain goal mutations are not retried automatically and refresh reconciles acceptance', async () => {
-  const f = fixture(); await f.bridge.showGoal('channel', 'alice');
+  const f = fixture(); await f.read();
   const old = f.version(); f.codex.failSetAfterCommit = true;
   await expect(f.action('create', { objective: 'Finish work' })).rejects.toThrow('Could not confirm');
   expect(f.store.goalCard('root')!.unavailable).toContain('could not be confirmed');
@@ -364,24 +364,24 @@ test('goal cards retain their Discord message across a database reopen and prese
   first.enqueue('goal:root', binding.channelId, goalCard(binding, { ...legacy, deliveryKey: 'goal:root' }));
   first.delivered(first.outgoing()[0]!, 'saved-message'); first.close();
   const f = fixture(path); f.codex.goal = sample({ tokensUsed: 4000 });
-  await f.bridge.showGoal('channel', 'alice'); await f.tick();
+  await f.read(); await f.tick();
   expect(f.sent).toHaveLength(0); expect(f.edits[0]!.id).toBe('saved-message');
   f.chat.edit = async () => { throw new Error('Discord unavailable'); };
-  f.codex.goal.tokensUsed = 4500; await f.bridge.showGoal('channel', 'alice'); await f.tick();
+  f.codex.goal.tokensUsed = 4500; await f.read(); await f.tick();
   const retry = f.store.db.query<{nextAttempt:number},[]>('SELECT nextAttempt FROM outbox').get()!.nextAttempt;
-  f.codex.goal.tokensUsed = 4600; await f.bridge.showGoal('channel', 'alice');
+  f.codex.goal.tokensUsed = 4600; await f.read();
   expect(f.store.db.query<{nextAttempt:number},[]>('SELECT nextAttempt FROM outbox').get()!.nextAttempt).toBe(retry);
 });
 
 test('invalid budgets and empty objectives never mutate goals, and completed goals can start fresh', async () => {
-  const f = fixture(); await f.bridge.showGoal('channel', 'alice');
+  const f = fixture(); await f.read();
   for (const budget of ['0', '-1', '1.5', '1e6', '100,000', '9007199254740992']) {
     expect(() => parseGoalBudget(budget)).toThrow('positive whole number');
     await expect(f.action('create', { objective: 'Do work', budget })).rejects.toThrow('positive whole number');
   }
   await expect(f.action('create', { objective: '   ' })).rejects.toThrow('objective');
   expect(f.codex.calls.some(c => c.method === 'thread/goal/set')).toBe(false);
-  f.codex.goal = sample({ status: 'complete' }); await f.bridge.showGoal('channel', 'alice');
+  f.codex.goal = sample({ status: 'complete' }); await f.read();
   await f.action('create', { objective: 'Finish the migration' });
   expect(f.codex.goal.status).toBe('active'); expect(f.codex.goal.tokensUsed).toBe(0);
 });

@@ -37,7 +37,7 @@ for (const autoDiscover of [true, false]) {
       expect(registered).toHaveLength(1);
       expect(registered[0]!.name).toBe('diswarm');
       const commands = registered[0]!.options ?? [];
-      expect(commands.map(command => command.name).sort()).toEqual(['goal', 'model', 'sessions', 'status', 'steer', 'stop', 'usage']);
+      expect(commands.map(command => command.name).sort()).toEqual(['goal', 'mode', 'model', 'sessions', 'status', 'steer', 'stop', 'usage']);
       const sessions = commands.find(command => command.name === 'sessions');
       if (sessions?.type !== ApplicationCommandOptionType.Subcommand) throw new Error('Missing sessions command');
       expect(sessions.options).toHaveLength(1);

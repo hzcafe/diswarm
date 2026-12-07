@@ -1,4 +1,5 @@
 import type { Database } from 'bun:sqlite';
+import { ownedPulls } from './factory-publications.js';
 
 export const factoryViews = ['repositories', 'recent', 'open-pulls'] as const;
 export type FactoryView = (typeof factoryViews)[number];
@@ -12,20 +13,59 @@ export type OverviewRow = {
   kind: string | null;
 };
 
-// IDs are the current mapping revisions for which the reader and the delegating operator passed
-// their Discord checks. Apply that same set before counting, sorting or paging in every view.
-export function factoryOverview(db: Database, ids: string[], now: number, view: FactoryView, page: number) {
+// JSON inputs contain the mappings and publication receipts authorized for this reader. Apply
+// the destination before counting or paging, so an unreachable pull cannot affect any result.
+const items = `WITH visible(id) AS (SELECT value FROM json_each(?1)),
+  routes AS (SELECT json_extract(value,'$.mapping') mapping,json_extract(value,'$.number') number,json_extract(value,'$.channel') channel FROM json_each(?2)),
+  items AS (SELECT i.*,c.repository,coalesce(r.channel,c.channel) channel FROM board_factory_items i
+    JOIN board_factory_changes c ON c.id=i.mapping
+    LEFT JOIN (${ownedPulls}) p ON p.mapping=i.mapping AND p.number=i.number
+    LEFT JOIN routes r ON r.mapping=i.mapping AND r.number=i.number
+    WHERE i.mapping IN visible AND (p.mapping IS NULL OR r.channel IS NOT NULL))`;
+const week = `, week AS (SELECT d.mapping,d.number,d.id,d.at FROM (SELECT * FROM board_factory_activity_deliveries
+  UNION ALL SELECT * FROM board_factory_deployment_activity) d
+  JOIN items i ON i.mapping=d.mapping AND i.number=d.number WHERE d.at BETWEEN ?3 AND ?4)`;
+type Destination = { mapping: string; number: number; channel: string };
+
+export function factoryStatus(db: Database, id: string, routes: Destination[], now: number) {
+  const scope = JSON.stringify([id]),
+    published = JSON.stringify(routes);
+  const counts = db
+    .query<
+      { events: number; subjects: number },
+      [string, string, number, number]
+    >(items + week + ' SELECT count(DISTINCT id) events,count(DISTINCT number) subjects FROM week')
+    .get(scope, published, now - 7 * 86400000, now)!;
+  const recent = db
+    .query<{ number: number }, string[]>(
+      items + ' SELECT number FROM items ORDER BY updated DESC,number DESC LIMIT 3'
+    )
+    .all(scope, published)
+    .map((i) => i.number);
+  return { week: counts, recent };
+}
+
+export function factoryOverview(
+  db: Database,
+  ids: string[],
+  routes: Destination[],
+  now: number,
+  view: FactoryView,
+  page: number
+) {
   const scope = JSON.stringify(ids),
+    published = JSON.stringify(routes),
     since = now - 7 * 86400000;
   const counts = db
-    .query<Counts, [string, number, number]>(
-      `WITH visible(id) AS (SELECT value FROM json_each(?)),
-    week AS (SELECT mapping,number FROM board_factory_deliveries WHERE mapping IN visible AND number IS NOT NULL AND at BETWEEN ? AND ?)
-    SELECT (SELECT count(*) FROM visible) repositories,(SELECT count(*) FROM week) events,
+    .query<Counts, [string, string, number, number]>(
+      items +
+        week +
+        `
+    SELECT (SELECT count(*) FROM visible) repositories,(SELECT count(*) FROM (SELECT DISTINCT mapping,id FROM week)) events,
       (SELECT count(*) FROM (SELECT DISTINCT mapping,number FROM week)) subjects,
-      (SELECT count(*) FROM board_factory_items WHERE mapping IN visible AND kind='pull' AND state='open') openPulls`
+      (SELECT count(*) FROM items WHERE kind='pull' AND state='open') openPulls`
     )
-    .get(scope, since, now)!;
+    .get(scope, published, since, now)!;
   const offset = (page - 1) * 5;
   let rows: OverviewRow[];
   if (view === 'repositories') {
@@ -37,24 +77,24 @@ export function factoryOverview(db: Database, ids: string[], now: number, view: 
       .all(scope, offset);
   } else if (view === 'open-pulls') {
     rows = db
-      .query<OverviewRow, [string, number]>(
-        `SELECT c.repository,c.channel,i.number,i.title,i.state,i.kind
-      FROM board_factory_changes c JOIN board_factory_items i ON i.mapping=c.id
-      WHERE c.id IN (SELECT value FROM json_each(?)) AND i.kind='pull' AND i.state='open'
-      ORDER BY i.updated DESC,c.repository,i.number LIMIT 6 OFFSET ?`
+      .query<OverviewRow, [string, string, number]>(
+        items +
+          `
+      SELECT repository,channel,number,title,state,kind FROM items WHERE kind='pull' AND state='open'
+      ORDER BY updated DESC,repository,number LIMIT 6 OFFSET ?3`
       )
-      .all(scope, offset);
+      .all(scope, published, offset);
   } else {
     rows = db
-      .query<OverviewRow, [string, number, number, number]>(
-        `WITH week AS (
-        SELECT mapping,number,max(at) latest FROM board_factory_deliveries
-        WHERE mapping IN (SELECT value FROM json_each(?)) AND number IS NOT NULL AND at BETWEEN ? AND ? GROUP BY mapping,number)
-        SELECT c.repository,c.channel,i.number,i.title,i.state,i.kind FROM week w JOIN board_factory_changes c ON c.id=w.mapping
-        JOIN board_factory_items i ON i.mapping=w.mapping AND i.number=w.number
-        ORDER BY w.latest DESC,c.repository,i.number LIMIT 6 OFFSET ?`
+      .query<OverviewRow, [string, string, number, number, number]>(
+        items +
+          week +
+          `
+      SELECT i.repository,i.channel,i.number,i.title,i.state,i.kind FROM items i JOIN week w
+      ON w.mapping=i.mapping AND w.number=i.number GROUP BY i.mapping,i.number
+      ORDER BY max(w.at) DESC,i.repository,i.number LIMIT 6 OFFSET ?5`
       )
-      .all(scope, since, now, offset);
+      .all(scope, published, since, now, offset);
   }
   return { counts, rows: rows.slice(0, 5), more: rows.length > 5 };
 }

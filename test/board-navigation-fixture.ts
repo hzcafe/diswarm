@@ -12,7 +12,7 @@ export const alice = '111111111111111111',
   bob = '222222222222222222',
   forum = '7';
 export const config = { guildId: '6', boardForumId: forum, allowedUserIds: [alice, bob] } as Config;
-export function fixture(lookup: (kind: 'actor' | 'post', id: string) => Promise<string[]> = async () => [], options?: Pick<Config, 'boardSpaces'|'boardOperatorUserIds'|'factory'> & Partial<Pick<Config,'allowedUserIds'>>) {
+export function fixture(lookup: (kind: 'actor' | 'post', id: string) => Promise<string[]> = async () => [], options?: Pick<Config, 'boardLinearSources'|'boardLinearWebhookPort'|'boardSpaces'|'boardDirectMessages'|'boardRequireEnrollmentInvite'|'boardOperatorUserIds'|'factory'> & Partial<Pick<Config,'allowedUserIds'>>, replyHTTP?:import('../src/github-app.js').GitHubHTTP, linearHTTP?:import('../src/board-linear.js').LinearRequest) {
   const dir = mkdtempSync(join(tmpdir(), 'dx-navigation-')),
     db = join(dir, 'discordex.sqlite');
   let store = new Store(db),
@@ -25,7 +25,7 @@ export function fixture(lookup: (kind: 'actor' | 'post', id: string) => Promise<
       options && {projectRoots:[],...options},
       (...args) => access(...args),
       undefined,
-      lookup
+      lookup, replyHTTP, linearHTTP
     );
     b.listen(dir);
     return b;
@@ -75,7 +75,7 @@ export function fixture(lookup: (kind: 'actor' | 'post', id: string) => Promise<
           getSubcommand: () => command,
           getInteger: (key: string) => command==='history' && key==='entry' && text ? Number(text) : null,
           getBoolean: (key: string) => key === 'here' && text === 'here',
-          getString: (key: string) => (key === 'query' ? text : sort)
+          getString: (key: string) => (key === 'profile' ? null : key === 'query' ? text : sort)
         },
         deferReply: async (v: any) => {
           flags = v.flags;

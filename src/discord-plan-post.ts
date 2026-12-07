@@ -11,7 +11,7 @@ import {
 import { discordToken } from './install.js';
 import type { Config } from './config.js';
 import { discordNotFound } from './chat.js';
-import { InvalidPipelinePlan, UnconfirmedPlanPost, type PipelineForum } from './pipeline-planner.js';
+import { InvalidPipelinePlan, RejectedForumPost, UnconfirmedPlanPost, type PipelineForum } from './pipeline-planner.js';
 
 type Threads = { threads: APIThreadChannel[]; has_more?: boolean };
 
@@ -92,15 +92,35 @@ export function discordPlanPublisher(client: Client, config: Config): PipelineFo
       if (begin()) {
         let t: APIThreadChannel;
         try {
-          t = (await writes
-            .setToken(token)
-            .post(Routes.threads(forum.id), {
-              body: { name: step.title, applied_tags: tags, message: { content, allowed_mentions: { parse: [] } } }
-            })) as APIThreadChannel;
+          t = (await writes.setToken(token).post(Routes.threads(forum.id), {
+            body: {
+              name: step.title,
+              applied_tags: tags,
+              message: {
+                content,
+                allowed_mentions: { parse: [] },
+                ...(step.buttons?.length
+                  ? {
+                      components: [
+                        {
+                          type: 1,
+                          components: step.buttons.map((b) => ({
+                            type: 2,
+                            style: 2,
+                            label: b.label,
+                            custom_id: b.id
+                          }))
+                        }
+                      ]
+                    }
+                  : {})
+              }
+            }
+          })) as APIThreadChannel;
         } catch (e) {
           const status = (e as { status?: number }).status;
-          if (status && status >= 400 && status < 500 && status !== 429)
-            throw new InvalidPipelinePlan('Discord rejected the planned forum post (HTTP ' + status + ').');
+          if (status && status >= 400 && status < 500 && ![408,425,429].includes(status))
+            throw new RejectedForumPost('Discord rejected the forum post (HTTP ' + status + ').');
           throw e;
         }
         if (!(await matches(t))) throw new Error('Discord has not confirmed the planned post’s starter.');

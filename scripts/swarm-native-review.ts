@@ -1,20 +1,96 @@
-import { registryPath } from '../src/install.js';
+import { discordToken, registryPath } from '../src/install.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { Database } from 'bun:sqlite';
+import { Client, ClientUser, Routes } from 'discord.js';
 import { readConfig } from '../src/config.js';
+import { discordDecisionAccess } from '../src/discord-decisions.js';
 import { writerHandoff } from '../src/board-writer-park.js';
 import { reviewedCommandReceipts } from './swarm-approval-receipts.js';
 import { observeProduction } from './swarm-isolation.js';
 import { join, resolve } from 'node:path';
 import type { Task } from '../src/board.js';
-import type { Store } from '../src/store.js';
+import { Store } from '../src/store.js';
 import type { DiscordAdapter } from '../src/discord.js';
-import type { BoardService } from '../src/board-service.js';
+import { BoardService } from '../src/board-service.js';
+import { publicationRepository } from './swarm-publication-feedback.js';
 import { PilotForum } from './swarm-forum.js';
 import { PilotForge } from './swarm-forge-fixture.js';
+
+async function restoredFactory(directory: string, input: string, forum: PilotForum, forge: PilotForge) {
+  const provider = publicationRepository(input, forge, true);
+  const config = {
+    allowedUserIds: [forum.bot],
+    boardOperatorUserIds: [forum.bot],
+    boardForumId: forum.forum,
+    guildId: forum.guild,
+    projectRoots: [],
+    factory: { port: 0, repositories: [provider.config] },
+    swarm: {
+      repository: forge.bare,
+      revision: forge.git('rev-parse', 'HEAD'),
+      launcherUserIds: [],
+      workspaceRoot: directory,
+      maxWorkers: 1,
+      timeoutMinutes: 8,
+      pullRequests: forge.config
+    }
+  };
+  const client = new Client({ intents: [] });
+  client.rest.setToken(discordToken()!);
+  try {
+    client.user = Reflect.construct(ClientUser as Function, [
+      client,
+      await client.rest.get(Routes.user('@me'))
+    ]);
+    await client.guilds.fetch(forum.guild);
+    const store = new Store(registryPath(directory));
+    try {
+      const board = new BoardService(
+        store,
+        forum.forum,
+        () => {},
+        config,
+        (user, post, mode, message) => discordDecisionAccess(client, config, user, post, mode, message)
+      );
+      return {
+        factory: board.factory!,
+        async deployment(mappingPost:string,origin:string,number:number,sha:string) {
+          // Add a signed callback to the recovered copy. The sealed pilot stays reproducible.
+          board.listen(directory);
+          const factory=board.factory!, repo=provider.config.repository;
+          const preview=await factory.deploymentPolicy(forum.bot,mappingPost,{repository:repo,enabled:true,request:'verify-deployment'});
+          const {change}=await factory.deploymentPolicy(forum.bot,mappingPost,{id:preview.change.id});
+          const opened=(Math.floor(change.reviewed!/1000)+1)*1000;
+          const callback=provider.deployment(number,opened,sha,301,302);
+          assert.equal(await provider.send(board.factoryPort!,'deployment_status',callback),204);
+          assert.equal(await provider.send(board.factoryPort!,'deployment_status',callback),204);
+          const detail=await factory.item(forum.bot,origin,repo,number,1,'deployments');
+          assert.equal(detail.publication?.channel,origin);
+          assert.deepEqual(detail.deployments.map(d=>[d.deploymentId,d.statusId,d.state,d.sha]),[[301,302,'success',sha]]);
+          await assert.rejects(factory.item(forum.bot,mappingPost,repo,number,1,'deployments'),/unavailable/);
+          return {id:301,status:302,sha,post:origin};
+        },
+        close: async () => {
+          try {
+            await board.close();
+          } finally {
+            store.close();
+            await client.destroy();
+          }
+        }
+      };
+    } catch (error) {
+      store.close();
+      throw error;
+    }
+  } catch (error) {
+    await client.destroy();
+    throw error;
+  }
+}
 
 type Context = { store: Store; adapter: DiscordAdapter; forum: PilotForum; version: string };
 export async function pressLaunch(ctx: Context, task: Task, mode: 'pair' | 'launch', interaction: string) {
@@ -149,6 +225,7 @@ if (import.meta.main) {
       assert.equal(verdict.message_reference?.message_id, r.candidateMessage);
       assert(verdict.content.includes(result.sha256));
       const guidance = result.runGuidance;
+      let recoveredDeployment;
       if (result.forgeReceipt) {
         assert.deepEqual(result.lostForgeAcknowledgements,['branch','pull','comment']);
         if (result.publicationRestarts) assert.deepEqual(result.publicationRestarts,result.lostForgeAcknowledgements);
@@ -162,10 +239,67 @@ if (import.meta.main) {
         const namespace = columns.some(c => c.name === 'namespace')
           ? copy.query<{namespace: string}, [string]>('SELECT namespace FROM board_pull_targets WHERE run=?').get(guidance.run)!.namespace
           : 'discordex';
-        const recovered = forge.readBack(guidance.run,r.task,worker.id,worker.turn,bytes,result.verdict,namespace);
-        assert.deepEqual(recovered,result.forgeReceipt);
-        assert.equal(receipt.number,recovered.pull); assert.equal(receipt.comment,recovered.comment); assert.equal(receipt.head,recovered.head);
-        assert.equal(forge.snapshot().pulls.length,1); assert.equal(forge.snapshot().comments.length,1);
+        const published = forge.readBack(
+          guidance.run,
+          r.task,
+          worker.id,
+          worker.turn,
+          bytes,
+          result.verdict,
+          namespace,
+          result.prFollow ? receipt.head : undefined
+        );
+        assert.deepEqual(published, result.forgeReceipt);
+        assert.equal(receipt.number, published.pull);
+        assert.equal(receipt.comment, published.comment);
+        assert.equal(receipt.head, published.head);
+        assert.equal(forge.snapshot().pulls.length, 1);
+        assert.equal(forge.snapshot().comments.length, 1);
+        if (result.prFollow) {
+          const follow = result.prFollow;
+          const saved = copy.query<{state:string;due:number;last:string},[string]>('SELECT state,due,last FROM board_pr_follows WHERE task=?').get(r.task);
+          assert(saved?.state==='merged' && saved.due===0 && JSON.parse(saved.last).head===follow.nextHead);
+          assert.equal(forge.git('rev-parse',published.branch),follow.nextHead);
+          assert.equal(follow.messages.length,3);
+          for (const [i,id] of follow.messages.entries()) {
+            const message=await forum.read(r.post,id);
+            assert(message.author.id===forum.bot && JSON.stringify(message.components).includes([published.head.slice(0,12),follow.nextHead.slice(0,12),'merged'][i]!));
+          }
+        }
+        const proof = result.publicationFeedback;
+        if (proof) {
+          const restored = await restoredFactory(recovered.directory, input, forum, forge);
+          try {
+            const repository = forge.config.repository;
+            const item = (post: string) =>
+              restored.factory.item(forum.bot, post, repository, published.pull, 1, 'feedback');
+            const { publication, feedback } = await item(r.post);
+            assert(publication);
+            assert.deepEqual(publication, { pullId: null, ...proof.origin });
+            assert.equal(publication.run, guidance.run);
+            assert.equal(publication.task, r.task);
+            assert.equal(publication.channel, r.post);
+            assert.equal(publication.hash, r.candidateHash);
+            assert.equal(publication.entry, r.entry);
+            assert.equal(publication.head, published.head);
+            assert.equal(publication.mapping, proof.mapping);
+            assert.equal(feedback.length, 1);
+            assert.equal(feedback[0]?.objectId, proof.callbacks.review);
+            assert.equal(feedback[0]?.head, published.head);
+            assert.equal(feedback[0]?.excerpt, 'Checked the published candidate.');
+            assert.equal(proof.mappingPost, result.nativeDependent.post);
+            assert.notEqual(proof.mappingPost, r.post);
+            await assert.rejects(item(proof.mappingPost), /unavailable/);
+            const overview = await restored.factory.overview(forum.bot, forum.forum, 'open-pulls', 1);
+            assert.deepEqual(
+              overview.rows.map((row) => [row.repository, row.number, row.channel]),
+              [[repository, published.pull, r.post]]
+            );
+            recoveredDeployment=await restored.deployment(proof.mappingPost,r.post,published.pull,published.head);
+          } finally {
+            await restored.close();
+          }
+        }
       }
       if (guidance) {
         assert.equal(guidance.post,r.post);
@@ -251,7 +385,11 @@ if (import.meta.main) {
           steerReceipt:steer?.message,
           guestPatch:joined?.message,
           forgeHead:result.forgeReceipt?.head,
+          prCheckIns: result.prFollow,
+          publicationPost:result.publicationFeedback?.origin.channel,
+          recoveredDeployment,
           isolation: isolation?.(jobs, [
+            ...(result.prFollow?.messages ?? []),
             r.post,
             ...(guidance?[guidance.card,guidance.guidanceMessage]:[]),
             ...(steer?[steer.message]:[]),

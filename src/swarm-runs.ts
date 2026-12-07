@@ -727,6 +727,7 @@ export class SwarmRuns {
     const prior = this.history.prior(id, target, member, digest);
     if (prior) return prior;
     this.currentSteerTarget(member, target, true);
+    if (target.thread.startsWith('claude-swarm/')) throw new Error('Steering is unavailable for Claude swarm workers.');
     const codex = this.bridge.codex,
       epoch = codex.epoch;
     const page = await codex.request<{ data: Turn[] }>('thread/turns/list', {

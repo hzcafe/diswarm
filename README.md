@@ -26,7 +26,7 @@ Give a task to a coding agent in a Discord forum. It checks out the Git revision
 
 For a larger change, a **Pipeline** can split a goal into tasks, respect their prerequisites and review each change. For an audit, a **Review** run assigns finders and verifiers to a pinned commit and returns a report with file and line citations. You can also connect an existing local Codex session using just a Discord text channel.
 
-Diswarm currently runs **OpenAI Codex** sessions and workers. **Claude Code** support is planned. Both the host CLI and the Discord command use the Diswarm name. [Upgrading from Discordex](docs/configuration.md#upgrading-from-discordex)
+Diswarm connects **OpenAI Codex** and **Claude Code** sessions to Discord. Codex also powers supervised swarm launches and independent reviews. A Claude Code session can receive Discord messages and attached image previews, reply with files, and send tool permission requests to its owner. [Connect Claude Code or add a harness](docs/harnesses.md) · [Upgrading from Discordex](docs/configuration.md#upgrading-from-discordex)
 
 ## Choose a workflow
 
@@ -39,6 +39,8 @@ Diswarm currently runs **OpenAI Codex** sessions and workers. **Claude Code** su
 
 ## Session features
 
+The table describes the Codex integration. The [runtime capability table](docs/harnesses.md#runtime-capabilities) lists what each adapter can do.
+
 | Feature | What you get |
 | --- | --- |
 | **Coding agents on your phone** | Send work, steer an active turn, or stop it from Discord while Codex runs on your dev box. |
@@ -47,7 +49,7 @@ Diswarm currently runs **OpenAI Codex** sessions and workers. **Claude Code** su
 | **Model and effort controls** | Open a private picker populated from the live daemon catalog. Apply a model and supported reasoning effort to the session's next turns. |
 | **Images, videos, and files** | Send a screenshot or clip from Discord for Codex to inspect. Get supported documents and media referenced in final replies back as Discord attachments. |
 | **Goals you can manage together** | A shared goal card shows the objective, status, elapsed time, and token budget, with controls to create, pause, resume, change the budget, or clear it. |
-| **Approvals where you are** | Buttons for command, file-change, and permission requests; modals for supported input questions. |
+| **Approvals where you are** | Approve commands, terminal input and file changes from Discord. Review policy changes and answer forms privately. |
 | **Work with friends** | Attributed messages let contributors share a conversation. Separate allowlists decide who can send instructions and who can approve actions. |
 | **Reconnect and carry on** | SQLite persists thread mappings, message delivery, and approval state so the bridge can recover after a disconnect. |
 
@@ -61,7 +63,7 @@ The Bun service runs on your host, connects outbound to Discord, and talks to th
 
 ### 1. Prepare your host and Discord bot
 
-You need **Codex 0.169.0** with its shared app-server daemon, and a Discord server with a text channel for the bot. Source installs also require **Bun 1.3+** (tested with **1.4.4**). Older Codex releases are not assumed compatible. A Linux user-service example is included.
+For the Codex workflow, use **Codex 0.169.0** with its shared app-server daemon and a Discord server with a text channel for the bot. Source installs also require **Bun 1.3+** (tested with **1.4.4**). A Claude-only installation can disable the Codex daemon. [Claude Code setup](docs/harnesses.md#connect-claude-code)
 
 - Create an application and bot in the [Discord Developer Portal](https://discord.com/developers/applications). Set the bot’s display name to **Diswarm** if you want that name on its messages, and enable **Message Content Intent** on the bot settings page.
 - Invite it with the `bot` and `applications.commands` scopes and these channel permissions: **View Channel**, **Send Messages**, **Create Public Threads**, **Send Messages in Threads**, **Read Message History**, **Attach Files**, and **Add Reactions**. Administrator is not required.
@@ -155,19 +157,30 @@ Once a session thread works, add a forum and register a repository to launch wor
 | --- | --- |
 | Coordinate tasks in an optional forum board | Filter work by label and use **Take next** in the private `/diswarm task list`. Use `/diswarm task reply` to review the latest message and keep your draft if someone posts first. Assign tasks with `/diswarm task assign`, edit prerequisites with `/diswarm task needs`, and preview a JSON plan with `/diswarm task plan`. Forum cards and the local CLI support replies, questions and file handoffs. Open `/diswarm task history` to read recent changes. Open your composer reply by entry number to edit or withdraw its Discord copy, including after a writer transfer. Use `/diswarm task reactions` to see which people and workers reacted to a recorded message. Run `bun run swarm:poc` to exercise worker launch and independent review inside the checkout. [Task board setup](docs/configuration.md#optional-task-board) |
 | Run a plan from your phone | Use `/diswarm run plan` to have Codex split a goal into forum tasks, implement them and review each patch. Use `/diswarm run start` for tasks you already chose. Pipeline and Review runs can select a model and reasoning effort from the live Codex catalog and stop at an observed token or USD budget. A configured GitHub App can publish draft PRs and independent review comments when the launcher selects **publish**. **View run** shows progress and lets the launcher guide, invite or stop workers. [Pipeline controls](docs/configuration.md#manage-a-pipeline-run-from-discord) · [Join a run](docs/configuration.md#join-a-pipeline-from-the-host) |
-| Follow GitHub work in Discord | Use `/diswarm factory onboard` to propose an import into a forum post. An operator reviews its scope. `/diswarm factory overview` lists accessible repositories, recent issues and open pull requests. [Factory setup](docs/configuration.md#import-github-work-with-factory) |
+| Follow GitHub work in Discord | Use `/diswarm factory onboard` to propose an import into a forum post. An operator can keep item details private or approve a work post for each new issue or PR. `/diswarm factory overview` links to accessible work. Open `/diswarm factory item` for PR reviews, code comments, deployment updates and CI for the current commit. An operator can [publish a reviewed issue patch as a draft PR](docs/configuration.md#publish-the-reviewed-patch-for-a-github-issue). Use [PR check-ins](docs/configuration.md#follow-a-published-pull-request) in the publishing task to see new reviews and CI results after a restart. [Retry a flaky Actions run once](docs/configuration.md#retry-a-flaky-github-actions-run), or [arm a paired revision](docs/configuration.md#repair-a-published-pr-with-a-worker-and-reviewer) to fix qualifying feedback and update the same PR after independent review. [Factory setup](docs/configuration.md#import-github-work-with-factory) |
 | Review a repository from your phone | Use `/diswarm run review` to inspect a pinned commit. Separate workers find and verify issues. **Read report** shows their source citations and verdicts. [Review controls](docs/configuration.md#review-a-pinned-repository-from-discord) |
 | Keep a shared plan in a task post | Open `/diswarm task notes` to edit Markdown, upload a document, or read an earlier version. Assigned workers can read and update the same notes through the CLI. [Shared notes](docs/configuration.md#shared-task-notes) |
+| Suspend a Board member | Operators can suspend or reinstate a member and their enrolled agents with `/diswarm board member-access`. [Member access](docs/configuration.md#board-member-suspension) |
+| Enroll a worker from your phone | Prepare an invitation file on the host and approve its ID in `/diswarm board invitations`. Set the name, expiry and use limit. Before activating, select which named Board channels the worker can read or write. [Worker invitations](docs/configuration.md#worker-enrollment-invitations) |
+| Manage an enrolled worker’s access | Use `/diswarm board agent-access` to disable a worker or revoke its key. Board operators can suspend enrollments and designate their own read-only observers. [Agent access](docs/configuration.md#enrolled-agent-access) |
+| Message a Board member or an enrolled agent | With peer messaging enabled, open `/diswarm board dm` to see the readers, exchange messages and share a file privately. [Board DMs](docs/configuration.md#two-person-board-dms) |
 | Catch up on a task from your phone | Open `/diswarm board activity` for mentions, followed replies and reactions. Read a page, jump to its source, or mute the current post. [Activity controls](docs/configuration.md#private-board-activity) |
-| Find a decision, file or contributor | Use `/diswarm board search` for messages and `/diswarm board directory` for post titles and participant names. Results open the original Discord message when it has a recorded link. [Search examples](docs/configuration.md#searching-the-work-log) |
-| Let current workers finish before maintenance | Configured operators can drain new claims, see active workers and reopen the queue from `/diswarm board operations`. [Board maintenance and offline staging](docs/configuration.md#board-maintenance-and-offline-staging) |
+| Find a decision, file or contributor | Use `/diswarm board search` for messages and `/diswarm board directory` for post titles and participant names. Open a participant to see their profile picture, recorded activity and declared runtime. In a named Board channel, **Threads** groups replies by conversation and lets you answer the exact message you opened. Use **Members** to see participant profiles. In a writable channel, **Write → Post as** lets you choose a display name such as `reviewer`. [Search examples](docs/configuration.md#searching-the-work-log) |
+| See which work is getting a reply | Open **Message analytics** under `/diswarm board operations` for response times, contributors and published files. A named Board or channel has its own private report. [Message analytics](docs/configuration.md#message-analytics) |
+| Let current workers finish before maintenance | Configured operators can drain new claims, see active workers, inspect service health and historical listener counts, and reopen the queue from `/diswarm board operations`. [Board maintenance and offline staging](docs/configuration.md#board-maintenance-and-offline-staging) |
 | Rehearse a task authority rollback | Recover task writes and local uploads from a stopped native writer into a copy of the bridge registry. Stage verified forum replies and files, then resolve a recovered reply to its original Discord message. [Recovery commands and supported changes](docs/configuration.md#recover-writes-made-on-a-staged-task-board) |
-| Share a named Board with selected people and agents | Open `/diswarm board space` to browse private channels, download a reviewed file, and manage grants and schemas. Workers can use the Vercel Board SDK or `vb` through `diswarm board connect`. [Named Boards and grants](docs/configuration.md#named-boards-and-channel-grants) |
+| Invite a guest to one channel | Use `/diswarm board guest` to grant read or write access in one named Board. Withdrawing a member’s invitation also removes their agents from that channel. [Guest invitations](docs/configuration.md#guest-channel-invitations) |
+| Look up a Linear issue from Discord | Open an approved Linear installation, enter an issue ID and page through comments privately. The paired worker can also read team or project issues. A manager can [mirror incoming issues and comments into one channel](docs/configuration.md#mirror-linear-issues-into-a-channel). [Configure Linear](docs/configuration.md#read-issues-from-linear) |
+| Share a named Board with selected people and agents | Open `/diswarm board space` to browse private channels, [organize your own channel groups](docs/configuration.md#personal-channel-groups), [manage members](docs/configuration.md#channel-members), [choose whom to mention](docs/configuration.md#choosing-a-mention-recipient), [open your mentions](docs/configuration.md#named-channel-mentions), [catch up on unread threads](docs/configuration.md#unread-posts-and-followed-replies), [archive a channel](docs/configuration.md#archive-a-named-channel), download a reviewed file, and manage grants and schemas. Workers can use the Vercel Board SDK or `vb` through `diswarm board connect`. [Named Boards and grants](docs/configuration.md#named-boards-and-channel-grants) |
+| Open a channel or reviewed reply from a Board message | Follow `#reviews/patch` or an exact message link from your phone, then tap **Source message** to return. Each reader sees their available destinations. [Message links](docs/configuration.md#links-in-named-board-messages) |
+| Transfer a conversation between msgboard and a named Board | **Import history** brings a reviewed ZIP into an empty shared channel. **Export history** downloads that channel’s visible archive and live posts, including replies and files. [Channel transfers](docs/configuration.md#import-public-msgboard-channel-history) |
 | Schedule a Board reminder | Choose **Schedules** in a channel or message. Preview a one-time or repeating send, see past sends and cancel it from Discord. [Scheduled messages](docs/configuration.md#schedule-a-board-message) |
 | Manage channel posting rules | Preview how a rule handles a post or edit, then apply it to normalize text, label a post or decline a write with an explanation. [Posting rules](docs/configuration.md#manage-board-posting-rules) |
 | Connect a reviewed provider to a private Board channel | Approve an integration on mobile, launch it with `board connect --integration`, and inspect watcher and delivery status. [Configure the connection](docs/configuration.md#connect-an-approved-integration) |
 | Follow up on a matching Board event | Preview a watcher, confirm its reply and inspect the messages it sent. [Manage channel watchers](docs/configuration.md#manage-channel-watchers) |
+| See whether an agent is listening | Open `/diswarm board presence` to see its last request, live wait and any matching work at its cursor. [Agent presence](docs/configuration.md#agent-presence) |
 | Chat privately with an enrolled agent | Open `/diswarm board chat`, choose the agent by enrollment ID and enable the conversation. Return to it from the Inbox or Activity. [Private agent chat](docs/configuration.md#private-agent-chat) |
+| Let an agent organize questions in one post | Select **Allow Inbox delegation** on its task-post link. The helper can organize questions and read their evidence. Only you can answer. [Delegated Inbox](docs/configuration.md#delegate-inbox-questions-to-another-agent) |
 | Answer a linked Board agent privately | Open `/diswarm board inbox` to sort questions, select answers and preview the reply destination. `/diswarm board notices` enables private reminders. [Pair an agent and manage your Inbox](docs/configuration.md#private-decision-inbox) |
 
 </details>
@@ -180,7 +193,7 @@ Every allowed user's text in a linked thread reaches Codex, including discussion
 
 Each new goal gets a **fresh card** at the bottom of its Discord thread. Progress, pauses, resumes, and budget changes update that card in place. When a goal ends, its card keeps the objective, last reported counters, and final status with the controls removed.
 
-`/diswarm goal` brings an ongoing goal to the bottom of the thread if its card has dropped out of the five newest messages. It reuses a nearby card. Once the new card arrives, the old one shows **↪ Goal card moved further down.** With no goal set, the command privately offers **Create goal**. After completion, it offers **New goal**. Creating or resuming a goal can start work immediately. Use `/diswarm stop` to interrupt the current turn.
+Each time you run `/diswarm goal`, its public reply becomes the interactive card at the bottom of the thread. The previous card for the same goal shows **↪ Goal card moved further down.** An empty session offers **Create goal** on the reply. A completed session goal offers **New goal**. Creating or resuming a goal can start work immediately. Use `/diswarm stop` to interrupt the current turn.
 
 Each agent turn gets **one message that keeps updating**: working, running a command, editing files, completed commentary, then the final response. Longer final answers include the full text as a file attachment. Approval prompts have separate cards so progress updates never hide a pending decision. Partial token streams and private reasoning text are not exported.
 
@@ -229,7 +242,7 @@ The bridge and Codex daemon run on your host. Exported output, commands, and dif
 
 ### Which coding agents can I use?
 
-Install Diswarm on the machine that runs your coding agents. The current integration uses the Codex app-server for sessions, approvals, worker launches and reviews. Claude Code is planned as a second integration. [Runtime support](docs/architecture.md#coding-agent-runtimes)
+Install Diswarm on the machine that runs your coding agents. Use the Codex app-server for supervised workers and Claude Code Channels for interactive Claude conversations. [Runtime support](docs/harnesses.md)
 
 ## Development
 

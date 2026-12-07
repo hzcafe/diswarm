@@ -54,7 +54,12 @@ test('published SDK and CLI use the same native Board, with exact lane grants an
         })
       ).status
     ).toBe(403);
+    const before = (await f.board.presence.detail(alice,agent)).seenAt;
+    if (before !== null) await Bun.sleep(5);
     const me = await (await request('/me')).json();
+    const observed = await f.board.presence.detail(alice, agent);
+    expect(observed.seenAt).toBeGreaterThan(before ?? 0);
+    expect(observed.poll).toBeNull();
     expect(me.actor).toBe(boardPrincipal('agent:' + agent));
     expect(Object.keys(me.can).filter((k) => me.can[k].length)).toEqual([lane]);
     const api = await (await request('/openapi.json')).json();

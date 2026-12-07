@@ -9,6 +9,7 @@ class AssignmentUnavailable extends Error {
   constructor() { super('This assignment or its original forum post is unavailable'); }
 }
 type Audience = {scope: TaskScope; owner: string; channel: string | null; boundary?: string};
+export type AssignmentAudience = Audience & { revision?: number; held: boolean };
 function sameAudience(a: Audience, b: Audience) {
   return a.owner === b.owner && a.channel === b.channel && a.boundary === b.boundary &&
     a.scope.task === b.scope.task && a.scope.channel === b.scope.channel && a.scope.recordAfter === b.scope.recordAfter;
@@ -23,7 +24,7 @@ export class BoardAssignedWork {
     try {view=this.board.scopedTask(id);} catch {throw new AssignmentUnavailable();}
     const held = view.state === 'claimed' && view.holder === actor && view.until! > Date.now();
     const scope = held ? view.leaseScope : view.assignee === actor ? view.assignmentScope : undefined;
-    if (!scope || !view.owner.startsWith('discord:')) throw new AssignmentUnavailable();
+    if (!scope || !view.owner.startsWith('discord:') || (actor.startsWith('agent:') && this.board.agentAccess.isDisabled(actor.slice(6)))) throw new AssignmentUnavailable();
     const origin = this.board.inThread(scope.channel);
     if (origin?.id !== scope.task || origin.recordAfter !== scope.recordAfter) throw new AssignmentUnavailable();
     return { scope,owner:view.owner.slice(8),channel:view.channel,boundary:view.recordAfter,revision:held ? view.epoch : view.assignmentRevision,held };
@@ -62,9 +63,27 @@ export class BoardAssignedWork {
       false
     );
   }
-  withActivity<T>(token:string,id:string,apply:(actor:string)=>T) {
-    const actor='agent:'+this.board.decisions.agentIdentity(token);
-    return this.authorized(token,actor,id,'read',()=>apply(actor),false);
+  withActivity<T>(token: string, id: string, apply: (actor: string, audience: AssignmentAudience) => T) {
+    const actor = 'agent:' + this.board.decisions.agentIdentity(token);
+    return this.authorized(token, actor, id, 'read', () => apply(actor, this.scope(actor, id)), false);
+  }
+  presenceBindingCurrent(agent: string, id: string, audience: AssignmentAudience) {
+    try {
+      const current = this.scope('agent:' + agent, id);
+      return sameAudience(current, audience) && current.revision === audience.revision && current.held === audience.held;
+    } catch (error) {
+      if (error instanceof AssignmentUnavailable) return false;
+      throw error;
+    }
+  }
+  async canSeePresence(agent: string, id: string, audience: AssignmentAudience, viewer: string, access = this.board.postAccess) {
+    if (!this.presenceBindingCurrent(agent, id, audience)) return false;
+    const channels = new Set([audience.scope.channel, ...(audience.channel ? [audience.channel] : [])]);
+    for (const member of new Set([audience.owner, viewer])) {
+      for (const channel of channels) if (!(await access(member, channel, 'read'))) return false;
+    }
+    this.board.checkOpen();
+    return this.presenceBindingCurrent(agent, id, audience);
   }
   notePost(actor:string,id:string) {
     const current=this.scope(actor,id);

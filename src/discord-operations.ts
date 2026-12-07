@@ -6,8 +6,58 @@ import {
   type ButtonInteraction,
   type ChatInputCommandInteraction
 } from 'discord.js';
+import { messageAnalyticsPanel } from './discord-analytics.js';
 import type { BoardService } from './board-service.js';
 import type { Config } from './config.js';
+
+const listenerWindows = { hour: 1, day: 24, week: 168 } as const;
+
+function listenerPanel(
+  history: Awaited<ReturnType<BoardService['listenerHistory']['report']>>,
+  window: keyof typeof listenerWindows,
+  forum: string,
+  member: string
+) {
+  const samples = history.series.reduce((n, b) => n + b.samples, 0);
+  const expected = history.series.reduce((n, b) => n + b.expectedSamples, 0);
+  const recent = history.series.findLast((b) => b.samples > 0);
+  const peak = history.series.reduce<number | null>(
+    (max, b) => (b.max === null ? max : Math.max(max ?? 0, b.max)),
+    null
+  );
+  const at = (time: number) => '<t:' + Math.floor(time / 1000) + ':R>';
+  const lines = [
+    '**Board listeners** · Last ' + { hour: 'hour', day: '24 hours', week: '7 days' }[window],
+    'Observed ' + samples + ' of ' + expected + ' minutes · ' + (expected - samples) + ' unobserved',
+    recent
+      ? 'Peak · ' +
+        peak +
+        ' visible · Latest sampled interval ' +
+        at(Math.max(history.from, recent.at)) +
+        ' · ' +
+        (recent.min === recent.max ? recent.min : recent.min + '–' + recent.max) +
+        ' visible'
+      : 'No samples in this window.',
+    '-# Counts enrolled agents that polled a currently visible scope in the preceding minute.'
+  ];
+  const button = (action: string, label: string, selected = false) =>
+    new ButtonBuilder()
+      .setCustomId(['dx', 'ops', action, forum, 0, member].join(':'))
+      .setLabel(label)
+      .setStyle(selected ? ButtonStyle.Primary : ButtonStyle.Secondary);
+  return {
+    content: lines.join('\n'),
+    allowedMentions: { parse: [] },
+    components: [
+      new ActionRowBuilder<ButtonBuilder>().addComponents(
+        button('hour', '1 hour', window === 'hour'),
+        button('day', '24 hours', window === 'day'),
+        button('week', '7 days', window === 'week'),
+        button('refresh', 'Operations')
+      )
+    ]
+  };
+}
 
 export async function interactOperations(
   input: ChatInputCommandInteraction | ButtonInteraction,
@@ -32,6 +82,69 @@ export async function interactOperations(
       const [, , action, target, revision, owner] = input.customId.split(':');
       if (target !== forum || owner !== member || !/^\d+$/.test(revision ?? ''))
         throw new Error('Open your own Board operations panel.');
+      if (action === 'health') {
+        const report = await board.serviceHealth(member),
+          storage = report.storage;
+        const bytes = (n: number | null) =>
+          n === null
+            ? 'unavailable'
+            : n >= 1024 ** 3
+              ? (n / 1024 ** 3).toFixed(1) + ' GiB'
+              : n >= 1024 ** 2
+                ? (n / 1024 ** 2).toFixed(1) + ' MiB'
+                : n + ' B';
+        const button = (action: string, label: string) =>
+          new ButtonBuilder()
+            .setCustomId(['dx', 'ops', action, forum, 0, member].join(':'))
+            .setLabel(label)
+            .setStyle(ButtonStyle.Secondary);
+        await input.editReply({
+          content: [
+            '**Board service health** · ' + (report.ready ? 'Ready' : 'Unavailable'),
+            'Uptime · ' +
+              Math.floor(report.uptimeSeconds / 60) +
+              ' min · SQLite ' +
+              (report.registryReadable ? 'responding' : 'unavailable'),
+            storage.kind === 'memory'
+              ? 'Registry · In memory'
+              : 'Registry · ' +
+                bytes(storage.databaseBytes) +
+                ' · WAL ' +
+                bytes(storage.walBytes) +
+                ' · Free ' +
+                bytes(storage.freeBytes),
+            'Visible agents holding a poll · ' + (report.visibleHeldAgents ?? 'unavailable'),
+            'Reports · ' +
+              report.reports.active +
+              ' running · ' +
+              report.reports.queued +
+              ' queued · ' +
+              report.reports.shed +
+              ' refused under load · ' +
+              report.reports.timedOut +
+              ' timed out',
+            '-# Report counters start with this runner. Replication is unconfigured on the local Board.'
+          ].join('\n'),
+          allowedMentions: { parse: [] },
+          components: [
+            new ActionRowBuilder<ButtonBuilder>().addComponents(
+              button('health', 'Refresh'),
+              button('refresh', 'Operations')
+            )
+          ]
+        });
+        return;
+      }
+      if (action?.startsWith('analytics-')) {
+        await input.editReply(await messageAnalyticsPanel(board, action, forum, member));
+        return;
+      }
+      if (action === 'hour' || action === 'day' || action === 'week') {
+        const now = Date.now();
+        const report = await board.listenerHistory.report(member, now - listenerWindows[action] * 3600000, now);
+        await input.editReply(listenerPanel(report, action, forum, member));
+        return;
+      }
       if (action === 'drain' || action === 'resume') {
         if (!(await board.postAccess(member, forum, 'write')))
           throw new Error('You need write access to manage this board.');
@@ -80,6 +193,9 @@ export async function interactOperations(
                 )
               ]
             : []),
+          button('analytics-7-summary', 'Message analytics', ButtonStyle.Secondary),
+          button('day', 'Listener history', ButtonStyle.Secondary),
+          button('health', 'Service health', ButtonStyle.Secondary),
           button('refresh', 'Refresh', ButtonStyle.Secondary)
         )
       ]

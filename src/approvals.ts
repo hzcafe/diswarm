@@ -1,14 +1,15 @@
 import type { Approval } from './store.js';
 import type { Delivery, Item, Packet } from './types.js';
 
-export type ApprovalAction = 'accept' | 'decline' | 'cancel' | 'answer';
+export type ApprovalAction = 'accept' | 'acceptForSession' | 'acceptEdits' | 'decline' | 'cancel' | 'answer';
 
 export function approvalDetails(packet: Packet): 'ready' | 'loading' | 'unsupported' {
   const p = packet.params ?? {};
   switch (packet.method) {
+    case 'harness/permission': return p.request?.preview?.trim() ? 'ready' : 'unsupported';
+    case 'harness/plan': return typeof p.plan === 'string' && p.plan.trim() ? 'ready' : 'unsupported';
     case 'item/commandExecution/requestApproval':
-      // A terminal-input callback cannot be reviewed using its parent command.
-      if (p.kind && !['command', 'humanCommand'].includes(p.kind)) return 'unsupported';
+      if (p.kind && !['command', 'humanCommand', 'writeStdin'].includes(p.kind)) return 'unsupported';
       return typeof p.command === 'string' && p.command.trim() ? 'ready' : 'loading';
     case 'item/fileChange/requestApproval': return p.discordexDiff ? 'ready' : 'loading';
     case 'item/permissions/requestApproval': return p.permissions ? 'ready' : 'loading';
@@ -16,6 +17,16 @@ export function approvalDetails(packet: Packet): 'ready' | 'loading' | 'unsuppor
       return p.questions?.length > 0 && p.questions.length <= 5 && !p.questions.some((q: any) => q.isSecret) ? 'ready' : 'unsupported';
     default: return 'unsupported';
   }
+}
+
+/** JSON escaping distinguishes actual keystrokes from literal text such as backslash-f. */
+export function terminalInputReview(command: string): string {
+  const quoted = JSON.stringify(command).replace(/[`\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g,
+    c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+  const controls = [...new Set([...command].filter(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127))];
+  const keys = controls.map(c => c === '\x7f' ? 'DEL' : 'Ctrl+' + String.fromCharCode(c.charCodeAt(0) + 64));
+  return ['**Input to the running terminal**', '```json\n' + quoted + '\n```',
+    keys.length ? 'Control keys in this input · ' + keys.join(', ') : ''].filter(Boolean).join('\n');
 }
 
 /** Fill missing review details; never replace an action already shown to an approver. */
@@ -36,6 +47,9 @@ export function enrichApproval(packet: Packet, item?: Item): Packet {
 
 // The subset of daemon decisions that Discord can safely collect and submit.
 export function approvalActions(packet: Packet): ApprovalAction[] {
+  // A harness may offer Claude's own session rule suggestion as "Approve for this session".
+  if (packet.method === 'harness/permission') return packet.params?.suggestions?.length ? ['accept', 'acceptForSession', 'decline'] : ['accept', 'decline'];
+  if (packet.method === 'harness/plan') return approvalDetails(packet) === 'ready' ? ['accept', 'acceptEdits', 'decline'] : ['decline'];
   if (approvalDetails(packet) !== 'ready') return [];
   const p = packet.params!;
   switch (packet.method) {
@@ -56,11 +70,14 @@ export function approvalActions(packet: Packet): ApprovalAction[] {
 
 /** Both rendered controls and click handling use this eligibility rule. */
 export function approvalControls(approval: Approval, delivery = approval.reviewDelivery ?? 'pending'): ApprovalAction[] {
-  return approval.state === 'pending' && delivery === 'ready' ? approvalActions(JSON.parse(approval.packet)) : [];
+  if (approval.state !== 'pending') return [];
+  const packet: Packet = JSON.parse(approval.packet);
+  return delivery === 'ready' || packet.method === 'harness/permission' || packet.method === 'harness/plan' ? approvalActions(packet) : [];
 }
 
 /** Losing a required review file is an explicit delivery outcome, not a formatting choice. */
 export function unavailableReview(delivery: Delivery): Delivery {
-  return { ...delivery, buttons: undefined,
+  const privateReview = delivery.buttons?.find(b => b.id.startsWith('dx:review:'));
+  return { ...delivery, buttons: privateReview ? [privateReview] : undefined,
     approvalReview: delivery.approvalReview && { ...delivery.approvalReview, state: 'unavailable' } };
 }

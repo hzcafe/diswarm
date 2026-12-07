@@ -28,6 +28,8 @@ export function chatDevice(
       body?: string;
       strings?: Record<string, string>;
       fields?: Record<string, string>;
+      selectedFields?: Record<string, string[]>;
+      upload?: {name:string;url:string;size:number;contentType:string|null};
       id?: string;
     } = {}
   ) => {
@@ -48,13 +50,14 @@ export function chatDevice(
       values: options.values ?? [options.agent],
       options: {
         getSubcommandGroup: () => 'board',
+        getUser: (key:string) => options.strings?.[key] ? {id:options.strings[key]} : null,
         getSubcommand: () => options.command ?? 'chat',
         getString: (key: string) =>
           options.strings?.[key] ??
           (key === 'view' ? options.view : key === 'agent' ? options.agent : undefined) ??
           null
       },
-      fields: { getTextInputValue: (key: string) => options.fields?.[key] ?? options.body ?? '' },
+      fields: { fields: new Map(Object.entries(options.selectedFields ?? {})), getStringSelectValues:(key:string)=>options.selectedFields?.[key] ?? [], getUploadedFiles: () => ({first:()=>options.upload}), getTextInputValue: (key: string) => options.fields?.[key] ?? (options.selectedFields && key !== 'body' ? '' : options.body) ?? '' },
       deferred: false,
       deferReply: async (v: any) => {
         flags = v.flags;

@@ -1,8 +1,9 @@
 import type { Approval } from './store.js';
-import { approvalControls, approvalDetails } from './approvals.js';
+import { approvalControls, approvalDetails, terminalInputReview, type ApprovalAction } from './approvals.js';
+import { reviewOptions } from './approval-options.js';
 import { basename } from 'node:path';
 import { fileReferences } from './file-references.js';
-import type { Binding, Button, Delivery, Item, Packet, TurnState } from './types.js';
+import type { Binding, Button, Delivery, Item, Packet, SessionResponse, TurnState } from './types.js';
 
 export function deliveryNonce(key: string): string {
   return new Bun.CryptoHasher('sha256').update(key).digest('hex').slice(0, 24);
@@ -23,6 +24,9 @@ export function card(content: string, presentation: NonNullable<Delivery['card']
   return { content: `${preview}\n\nFull text below.`, card: presentation, buttons, file: { name, content } };
 }
 export function sessionCard(binding: Binding): Delivery {
+  if (binding.harness && binding.harness.id !== 'codex') return card('Send a message here to reach the linked ' + binding.harness.name + ' session.', {
+    title: binding.label, subtitle: 'Connected · ' + basename(binding.cwd), tone: 'success',
+  });
   return card('Messages here queue work for this agent. Use `/diswarm steer` to guide an active turn, or `/diswarm stop` to interrupt it.', {
     title: binding.label, subtitle: `Connected · ${basename(binding.cwd)}${binding.parentThreadId ? ' · Subagent' : ''}`, tone: 'success',
   });
@@ -48,62 +52,89 @@ function activity(item: Item | undefined, completed: boolean): string {
   return 'Working…';
 }
 
-export function turnDelivery(binding: Binding, state: TurnState, waiting = false): Delivery {
+export function turnResponse(state: TurnState, waiting = false): SessionResponse {
   const { turn, completedItemIds, lastItemId } = state;
-  const active = turn.status === 'inProgress';
-  const status = active ? (waiting ? 'Waiting for your response' : 'Working')
-    : turn.status === 'completed' ? 'Complete' : turn.status === 'interrupted' ? 'Interrupted' : 'Failed';
-  const tone = active ? (waiting ? 'warning' : 'info') : turn.status === 'completed' ? 'success' : turn.status === 'interrupted' ? 'warning' : 'danger';
-  let content: string;
-  if (active) {
+  if (turn.status === 'inProgress') {
     const item = turn.items?.find(i => i.id === lastItemId);
-    content = waiting ? 'Waiting for your response…' : activity(item, Boolean(item && completedItemIds.includes(item.id)));
-    // Progress stays short and does not repeatedly upload full attachments.
+    return { status: waiting ? 'waiting' : 'working', model: state.model,
+      text: waiting ? 'Waiting for your response…' : activity(item, Boolean(item && completedItemIds.includes(item.id))) };
+  }
+  const text = (turn.items ?? []).filter(i => completedItemIds.includes(i.id) && visibleMessage(i) && i.phase !== 'commentary').map(i => i.text).join('\n\n');
+  return { status: turn.status === 'completed' ? 'complete' : turn.status, text, model: state.model, error: turn.error?.message };
+}
+
+export function responseDelivery(binding: Binding, response: SessionResponse): Delivery {
+  const styles = { working: ['Working', 'info'], waiting: ['Waiting for your response', 'warning'],
+    complete: ['Complete', 'success'], interrupted: ['Interrupted', 'warning'], failed: ['Failed', 'danger'], reply: ['Reply', 'neutral'] } as const;
+  const [status, tone] = styles[response.status];
+  const active = response.status === 'working' || response.status === 'waiting';
+  let content = response.text;
+  if (active) {
     content = compact(content, 1500);
     if ((content.match(/^```/gm)?.length ?? 0) % 2) content += '\n```';
-  } else {
-    content = (turn.items ?? []).filter(i => completedItemIds.includes(i.id) && visibleMessage(i) && i.phase !== 'commentary').map(i => i.text).join('\n\n');
-    if (turn.error?.message) content = [content, `Turn failed: ${turn.error.message}`].filter(Boolean).join('\n\n');
-    if (!content) content = turn.status === 'completed' ? 'Turn complete.' : turn.status === 'interrupted' ? 'Turn interrupted.' : 'Turn failed.';
-  }
-  const model = state.model;
-  const modelLabel = model ? compact(model.name, 70) : undefined;
+  } else if (response.error) content = [content, `Turn failed: ${response.error}`].filter(Boolean).join('\n\n');
+  if (!content) content = `Turn ${status.toLowerCase()}.`;
+  const model = response.model;
+  const provider = binding.parentThreadId ? compact(binding.label, 40) : binding.harness?.name ?? 'Codex';
   const delivery = card(content, { title: binding.label, hideHeader: true, tone,
-    footer: [binding.parentThreadId ? compact(binding.label, 40) : 'Codex', modelLabel, model?.effort, status].filter(Boolean).join(' · ') });
+    footer: [provider, model && compact(model.name, 70), model?.effort, status].filter(Boolean).join(' · ') });
   if (!active) {
-    const text = (turn.items ?? []).filter(i => completedItemIds.includes(i.id) && visibleMessage(i) && i.phase !== 'commentary').map(i => i.text).join('\n\n');
-    const references = fileReferences(text);
+    const references = fileReferences(response.text);
     if (references.length) delivery.artifactRequest = { cwd: binding.cwd, references };
   }
   return delivery;
 }
+export function turnDelivery(binding: Binding, state: TurnState, waiting = false): Delivery {
+  return responseDelivery(binding, turnResponse(state, waiting));
+}
 export function approvalDelivery(approval: Approval, binding?: Binding): Delivery {
   const packet: Packet = JSON.parse(approval.packet);
   const p = packet.params!;
-  const details = [p.reason, p.command ? `\`\`\`sh\n${p.command}\n\`\`\`` : '',
-    p.cwd ? `**Working directory**\n\`${p.cwd}\`` : '',
+  const stdin = packet.method === 'item/commandExecution/requestApproval' && p.kind === 'writeStdin';
+  const details = [p.reason, p.command ? (stdin ? terminalInputReview(p.command) : `\`\`\`sh\n${p.command}\n\`\`\``) : '',
+    p.cwd ? `**${stdin ? 'Terminal launch directory' : 'Working directory'}**\n\`${p.cwd}\`` : '',
     p.networkApprovalContext ? `**Network access**\n${JSON.stringify(p.networkApprovalContext)}` : '',
     p.additionalPermissions ? `**Additional permissions**\n${JSON.stringify(p.additionalPermissions)}` : '',
     p.permissions ? `**Requested permissions**\n${JSON.stringify(p.permissions)}` : ''].filter(Boolean);
-  if (packet.method === 'item/fileChange/requestApproval') details.push(p.discordexDiff || 'The proposed diff is unavailable. Review and answer in your local Codex client.');
-  if (p.questions) for (const q of p.questions) details.push(`**${q.question}**\n${(q.options ?? []).map((o: any) => `- **${o.label}** — ${o.description}`).join('\n')}`);
+  if (packet.method === 'harness/permission') {
+    const { tool, description, preview } = p.request;
+    if (approval.state === 'pending') details.push(preview.trim()
+      ? 'Approve once allows the entire tool call. The harness may shorten the preview.'
+      : 'The harness supplied no input preview. Approve once allows the entire tool call.');
+    const review = JSON.stringify({ tool, description, input_preview: preview }, null, 2)
+      .replace(/[`\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+    details.push('**Tool request**', '```json\n' + review + '\n```');
+    if (approval.state === 'pending' && typeof p.sessionRule === 'string' && p.sessionRule) {
+      details.push('Approve for this session also allows, until this Claude session ends: ' + inline(p.sessionRule));
+    }
+  }
+  if (packet.method === 'harness/plan') {
+    details.push(typeof p.plan === 'string' && p.plan.trim() ? p.plan.trim() : 'The plan text is missing, so only Keep planning is offered.');
+    if (approval.state === 'pending') details.push('-# Approving lets Claude leave plan mode and start. Auto-accept also lets it edit files without asking.');
+  }
+  if (packet.method === 'item/fileChange/requestApproval') details.push(p.discordexDiff || 'Waiting for the proposed diff.');
+  if (p.grantRoot) details.push('**Requested write root**\n' + p.grantRoot);
+  if (p.questions && !p.questions.some((q: any) => q.isSecret)) for (const q of p.questions) details.push(`**${q.question}**\n${(q.options ?? []).map((o: any) => `- **${o.label}** — ${o.description}`).join('\n')}`);
+  if (packet.method === 'mcpServer/elicitation/request') details.push('Input requested by ' + inline(p.serverName || 'MCP server') + '. Open the private review for details.');
   const review = approvalDetails(packet);
   // This is a proposed delivery. The receipt separately records whether Discord received the review.
   const actions = approvalControls(approval, 'ready');
   const permissions = packet.method === 'item/permissions/requestApproval';
-  const labels = { accept: permissions ? 'Allow for this turn' : 'Approve once', decline: permissions ? 'Deny' : 'Decline', cancel: 'Cancel turn', answer: 'Answer' };
+  const plan = packet.method === 'harness/plan';
+  const labels: Record<ApprovalAction, string> = { accept: stdin ? 'Send input once' : permissions ? 'Allow for this turn' : plan ? 'Approve plan' : 'Approve once',
+    acceptForSession: 'Approve for this session', acceptEdits: 'Approve and auto-accept edits',
+    decline: permissions ? 'Deny' : plan ? 'Keep planning' : 'Decline', cancel: 'Cancel turn', answer: 'Answer' };
   const buttons: Button[] = actions.map(action => ({ id: `dx:${approval.token}:${action}`, label: labels[action],
     style: action === 'accept' ? 'success' : action === 'cancel' ? 'secondary' : action === 'decline' ? 'danger' : 'primary' }));
   if (approval.state === 'pending' && !actions.length) {
     if (review === 'loading') {
       details.push('Waiting for the review details from Codex. Controls will appear when the details are available.');
-    } else if (packet.method === 'item/tool/requestUserInput') {
-      details.push('Answer this request in the local Codex client.');
-    } else if (['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(packet.method!)) {
-      details.push('Use the local Codex client for this approval type.');
-    } else details.push('This request type requires the local Codex client.');
-  } else if (approval.state !== 'pending') details.push(`**${approval.state === 'expired' ? 'Connection changed. Use a newly replayed prompt or the local client.' : approval.state === 'uncertain' ? 'Decision delivery could not be confirmed. Waiting for Codex to replay or resolve the request; the decision will not be sent again automatically.' : approval.state === 'submitted' ? 'Decision submitted; waiting for Codex.' : 'Resolved in Codex.'}**`);
-  const title = approval.state === 'pending' ? (packet.method === 'item/tool/requestUserInput' ? 'Your input is needed' : 'Approval needed')
+    } else if (reviewOptions(packet).length) details.push('Open the private review to respond.');
+    else details.push('Codex has supplied no supported decision for this request. Use the stop command in this thread to interrupt the active turn.');
+  } else if ((packet.method === 'harness/permission' || packet.method === 'harness/plan' || binding?.harness) && approval.state !== 'pending') {
+    details.push(approval.state === 'submitted' ? 'Decision submitted.' : approval.state === 'uncertain' ? 'Decision delivery is unconfirmed.' : 'This request is closed.');
+  } else if (approval.state !== 'pending') details.push(`**${approval.state === 'expired' ? 'Connection changed. Use the new card if Codex replays this request.' : approval.state === 'uncertain' ? 'Waiting for Codex to confirm or replay this request.' : approval.state === 'submitted' ? 'Decision submitted; waiting for Codex.' : 'Resolved in Codex.'}**`);
+  const title = approval.state === 'pending' ? (packet.method === 'item/tool/requestUserInput' ? 'Your input is needed' : plan ? 'Plan ready for review' : 'Approval needed')
     : approval.state === 'submitted' ? 'Response submitted' : approval.state === 'uncertain' ? 'Response unconfirmed' : approval.state === 'expired' ? 'Prompt expired' : 'Prompt resolved';
   const delivery = card(details.join('\n\n'), { title, subtitle: binding?.label ?? 'Codex',
     tone: approval.state === 'pending' ? 'warning' : approval.state === 'resolved' ? 'success' : 'neutral' }, 'approval.txt', buttons);
@@ -111,6 +142,10 @@ export function approvalDelivery(approval: Approval, binding?: Binding): Deliver
   // file targets, and network scope. Reference hiding is for ordinary output.
   delivery.preserveReferences = true;
   delivery.approvalReview = { token: approval.token, state: review === 'ready' ? 'ready' : 'unavailable' };
-  if (delivery.file && buttons.length) delivery.file.requiredForActions = true;
+  if (approval.state === 'pending' &&
+      (delivery.file || reviewOptions(packet).some(o => !actions.some(a => a === o.action)))) {
+    buttons.push({ id: 'dx:review:' + approval.token, label: 'Review privately', style: 'secondary' });
+  }
+  if (delivery.file && buttons.length && packet.method !== 'harness/permission') delivery.file.requiredForActions = true;
   return delivery;
 }

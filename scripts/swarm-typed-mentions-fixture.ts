@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import type { REST } from 'discord.js';
+import type { Config } from '../src/config.js';
+import type { Store } from '../src/store.js';
+import { boardCli, type BoardService } from '../src/board-service.js';
+import { openBoardConnection } from '../src/board-connect.js';
+import { boardPrincipal } from '../src/board-authority.js';
+import { interactSpaces } from '../src/discord-spaces.js';
+import { chatDevice, verifyPrivateForumBodies } from './swarm-chat-fixture.js';
+
+export async function verifyForumTypedMentions(
+  board: BoardService,
+  store: Store,
+  config: Config,
+  rest: REST,
+  post: string,
+  owner: string,
+  name: string,
+  task: string,
+  agent: string,
+  patch: Buffer
+) {
+  const spaces = board.spaces!,
+    reader = { member: owner },
+    lane = 'names/review-' + task.slice(0, 8);
+  const phone = chatDevice(
+    (i) => interactSpaces(i, board, config),
+    config.guildId,
+    config.boardForumId!,
+    post,
+    owner
+  );
+  const key = join(config.stateDir, 'replacement-agent.key');
+  const cli = (...args: string[]) =>
+    boardCli(config.stateDir, ['space', ...args, '--credential-file', key]).then(JSON.parse);
+  const marker = 'Private typed mention ' + task,
+    target = 'agent:' + agent;
+  const workerName = store.db
+    .query<{ name: string }, string[]>('SELECT name FROM board_agents WHERE forum=? AND agent=?')
+    .get(config.boardForumId!, agent)!.name;
+  const hash = createHash('sha256').update(patch).digest('hex');
+  await spaces.channel(reader, name, lane, true, 'names-review');
+  const grant = await spaces.grant(reader, name, lane, target, 'writer', 'names-worker');
+  assert.deepEqual((await spaces.candidates(reader, name, lane, workerName)).items, []);
+  const channel = await phone({ command: 'space', strings: { board: name, path: lane } });
+  const compose = await phone({ button: channel.control('Write') });
+  const send = () =>
+    phone({
+      submit: compose.modal.custom_id,
+      id: 'typed-worker-post',
+      fields: { body: marker + ' @' + workerName + ' ' + hash }
+    });
+  await send();
+  await send();
+  const notices = (await cli('mentions', name, lane)).items;
+  assert.equal(notices.length, 1);
+  const received = notices[0];
+  const original = await cli('read-mention', name, lane, received.message, String(received.version));
+  assert(original.text.includes('@[' + boardPrincipal(target) + ']') && original.text.includes(hash));
+  const [ownerName] = await board.directoryNames('actor', owner);
+  assert(ownerName, 'A current guild display name is needed for the return mention.');
+  const conn = await openBoardConnection(config.stateDir, name, lane, key);
+  let message: string, file: string;
+  try {
+    const headers = { authorization: 'Bearer ' + conn.token };
+    const upload = await fetch(conn.url + '/attachments', {
+      method: 'POST',
+      headers: { ...headers, 'x-board-filename': 'typed-review.patch' },
+      body: Buffer.from(patch)
+    });
+    assert.equal(upload.status, 201);
+    file = (await upload.json()).attachment.id;
+    const r = await fetch(conn.url + '/messages', {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        re: received.message,
+        id: 'typed-answer',
+        text: marker + ' @' + ownerName + ' reviewed patch',
+        attachments: [file],
+        noSync: true
+      })
+    });
+    const answer = await r.json();
+    assert(r.ok, JSON.stringify(answer.error));
+    assert(
+      answer.mentions.some(
+        (m: { actor: { id: string } | null }) => m.actor?.id === boardPrincipal('discord:' + owner)
+      )
+    );
+    message = answer.message.id;
+  } finally {
+    await conn.close();
+  }
+  const panel = await spaces.mentions(reader, name, lane);
+  assert.deepEqual(
+    panel.items.map((m) => m.message),
+    [message]
+  );
+  assert.deepEqual(Buffer.from((await spaces.download(reader, name, lane, message, file)).bytes), patch);
+  await spaces.revoke(reader, name, grant.id, 'names-withdraw');
+  await assert.rejects(cli('mentions', name, lane), /unavailable/);
+  await send();
+  const rows = (await spaces.history(reader, name, lane)).items;
+  assert.deepEqual(
+    rows.map((m) => m.id),
+    [received.message, message]
+  );
+  assert(!JSON.stringify(board.tasks.events(0, task)).includes(marker));
+  assert.equal(
+    store.db.query<{ n: number }, [string]>('SELECT count(*) n FROM outbox WHERE instr(payload,?)').get(marker)!.n,
+    0
+  );
+  const checkedPosts = await verifyPrivateForumBodies(rest, post, [marker]);
+  return {
+    task,
+    post,
+    board: name,
+    lane,
+    target,
+    workerName,
+    received: received.message,
+    version: received.version,
+    message,
+    file,
+    sha256: hash,
+    bytes: patch.length,
+    checkedPosts
+  };
+}

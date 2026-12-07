@@ -6,6 +6,10 @@ Follow the [quick start](../README.md#quick-start) to create your bot and make t
 
 For a first paired task, follow [Run your first swarm](first-swarm.md). For an existing deployment, jump to [worker settings](#launch-codex-workers-from-the-forum), [Pipeline runs](#manage-a-pipeline-run-from-discord), [repository reviews](#review-a-pinned-repository-from-discord), or [run budgets](#set-a-run-budget).
 
+## Coding agent harnesses
+
+Codex is enabled by default. To link a local Claude Code session, configure its Discord owner and start the session with the Diswarm channel. The harness guide includes the Claude-only configuration, supported controls, and local adapter protocol. [Connect a coding agent](harnesses.md)
+
 ## Configuration reference
 
 `DISWARM_CONFIG` selects the configuration file; the default is `./diswarm.config.json`. Bun automatically loads `.env` from the working directory. Put `DISWARM_DISCORD_TOKEN` there or supply it through the environment. The token is kept out of the JSON configuration and database.
@@ -25,6 +29,8 @@ Start from [`diswarm.config.example.json`](../diswarm.config.example.json) and [
 | `swarm` | Optional supervised workers for that forum. Registers the repository, pinned revision, checkout directory, launchers, worker capacity and timeout. [Worker settings](#launch-codex-workers-from-the-forum) |
 | `boardOperatorUserIds` | Optional contributor IDs allowed to drain and reopen this forum from Discord. Omit for local administration only. |
 | `factory` | Optional loopback GitHub webhook listener and registered repositories for reviewed imports. Requires `boardForumId` and at least one `boardOperatorUserIds` member. |
+| `boardDirectMessages` | Defaults to off. Enables two-person Board conversations in the configured forum. The two participants can write. Current Board operators and the human owners of participating agents can also read their history. |
+| `boardRequireEnrollmentInvite` | With a configured task forum, require the Discord owner to activate an invitation before a new worker can enroll. Defaults to off. [Enrollment and rollback](#worker-enrollment-invitations) |
 | `boardSpaces` | Set to `true` to enable named Boards in the configured forum. Members in `boardOperatorUserIds` can create them. Defaults to off. |
 | `boardNotes` | Defaults to `true` in the opt-in board forum. Set to `false` to turn off shared notes in Discord and the worker socket. |
 | `inbound` | Original-media download/cache limits, retention and preparation concurrency; see [inbound media](file-sharing.md#media-sent-from-discord) |
@@ -58,14 +64,97 @@ Add a `factory` section to the host configuration to enable the commands and the
 }
 ```
 
-The bridge listens on `127.0.0.1` at the configured port. If the port is occupied, the Board stays available and the listener retries every three seconds. Factory controls show its offline state. Use port zero for a disposable test. For an actual installation, forward the GitHub webhook through the host’s HTTPS endpoint to `POST /github`. Preserve the request bytes and GitHub headers. Subscribe to issues and pull requests, and forward the App’s installation and repository-access events. The receiver checks the SHA-256 signature, numeric repository and installation, and repository name. Set up redelivery of failed deliveries at the forwarding service or with the provider. An acknowledged retry retains one local action. [GitHub signature verification](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) · [GitHub event payloads](https://docs.github.com/en/webhooks/webhook-events-and-payloads)
+The bridge listens on `127.0.0.1` at the configured port. If the port is occupied, the Board stays available and the listener retries every three seconds. Factory controls show its offline state. Use port zero for a disposable test. For an actual installation, forward the GitHub webhook through the host’s HTTPS endpoint to `POST /github`. Preserve the request bytes and GitHub headers. Subscribe to issues and pull requests. For PR feedback, subscribe to pull request reviews, pull request review comments and issue comments. On GitHub the issue-comment event also carries the main PR conversation. To include GitHub Actions CI, subscribe to workflow runs with Actions read permission. Forward the App’s installation and repository-access events. The receiver checks the SHA-256 signature, numeric repository and installation, and repository name. Set up redelivery of failed deliveries at the forwarding service or with the provider. An acknowledged retry retains one local action. [GitHub signature verification](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) · [GitHub event payloads](https://docs.github.com/en/webhooks/webhook-events-and-payloads)
 
 1. Open an adopted forum post and use `/diswarm factory onboard repository:owner/name`. A contributor can propose a registration. A Board operator with write access can open `/diswarm factory status`, select the proposal and review the installation, destination, audience and import boundary.
+   To give each external issue or same-repository PR a work thread, choose **One forum post per issue or PR** in the optional **destination** field. The review names the forum and discloses which fields will be public. Each new task post shows the repository, item title and source link to everyone with forum access. Its **View GitHub activity** button opens private lifecycle history. On a PR, the member can also open CI results, reviews and comments. The approving operator owns the Board task. Replies enter its local work log. Task creation and GitHub publication have separate controls. Omitting **destination** keeps the private detail view in the original setup post.
 2. Choose **Approve mapping**. Diswarm admits subjects created from the next full second onward. It records issue changes and same-repository pull request changes, including close, reopen and merge, in the local registry. People with access to the post can inspect the title, state, PR head and attributed actions with `/diswarm factory item`. These controls grant inbound access only. Pipeline publication uses its own configured target. [Pipeline publication](#publish-pipeline-pull-requests)
+   For a PR, select **CI for current head** in the item command to see completed workflow results and open the exact run attempt. Failures appear first. A new commit starts with an empty view until its own results arrive. The receiver tracks success, failure, timeout and startup failure. Canceled or skipped runs leave the last recorded result in place.
+   Select **PR reviews and comments** for attributed review verdicts, code review replies and PR discussion. A GitHub source link opens each full item. A supplied review commit is labeled against the current head. An edited comment occupies one entry. For Vercel's deployment table the entry shows project names and reported statuses. Select the next page for more entries.
+   For a PR opened by a Pipeline, use the item command in the task post that published it. **Activity** identifies the candidate, and **PR reviews and comments** shows the feedback. This requires access to the repository’s setup post, the publishing task and the run’s original post. Signed feedback received before GitHub confirms the PR stays private. The overview links to the publishing task once the receipt is confirmed. Withdrawing the mapping or removing the configured publication target hides that route. [Publication recovery](swarm-delivery.md#feedback-on-a-pipeline-pull-request)
 3. Open `/diswarm factory overview` in the forum or an adopted post. **Recent work**, **Repositories** and **Open PRs** link back to accessible posts. The seven-day count uses the time each delivery was accepted. Repeated deliveries count once. Open PRs includes all still-open imported PRs in accessible mappings.
-4. To move a mapping, propose `/diswarm factory revoke` in its original post and approve the withdrawal, then onboard in the new post. Prior subjects stay with the retired mapping. Removing a repository from the installation or suspending the installation retires its approval. Resuming both provider grants allows a new proposal. The reader and approving operator must retain the relevant Discord post access.
+   For a mapping that creates posts, **Open PRs** and **Recent work** link directly to an accessible item post. The setup post’s **status** shows linked and waiting posts. If Discord loses the creation response, the bridge looks for the bot’s original starter in active and archived threads. A pending acknowledgement can remain visible while it searches.
+4. To move a mapping, propose `/diswarm factory revoke` in its original post and approve the withdrawal, then onboard in the new post. Prior subjects stay with the retired mapping. Removing a repository from the installation or suspending the installation retires its approval. Resuming both provider grants allows a new proposal. The reader and approving operator must retain the relevant Discord post access. Withdrawing a mapping stops pending publications and private Factory reads. Posts and work history already shared with the forum remain there.
 
 To disable the integration, remove `factory` and restart Diswarm. This stops the listener and removes its commands. Withdraw mappings first if they should stay retired after an otherwise identical configuration is restored. Preserve the latest stopped state directory and the host secret files according to your existing backup procedure. A native-writer rollback also needs the matching parked stage and sealed writer. [Factory acceptance and rollback](swarm-delivery.md#reviewed-github-imports)
+
+### Triage an imported GitHub issue
+
+On the host, enable swarm workers and set `triageCheckout` on the matching entry in `factory.repositories`. Give it an absolute local Git repository path and the full commit ID that the worker may inspect.
+
+```json
+{
+  "repository": "/srv/diswarm/sources/example-app",
+  "revision": "0123456789abcdef0123456789abcdef01234567"
+}
+```
+
+In the setup post, run `/diswarm factory onboard` and choose **One post per item, with worker triage for issues**. The operator reviews the commit and the audience before approving. This enables storage of signed descriptions for newly imported issues. A mapping approved for titles and links keeps its original scope. To use triage for future issues on that repository, withdraw that mapping and review a new one.
+
+In the issue’s own post, a configured swarm launcher selects **Triage issue** or runs `/diswarm factory triage`. **Start triage** sends the issue title and description to a read-only Codex checkout. Everyone with access to the linked worker session may see that input. The worker publishes a summary and source citations in the issue task. Questions can close with an answer. A bug or feature goes back to the task owner for reproduction evidence or a scope decision. The command requires no GitHub write credentials.
+
+Issue edits, lost source access and changes to the approved checkout invalidate outstanding work. Conflicting edits with the same GitHub timestamp require an unambiguous update before launch. Withdraw the Factory mapping to stop new imports and triage. Previously delivered Discord messages stay in their original posts.
+
+### Implement and independently review a triaged issue
+
+After a worker classifies the current report as a bug or feature, the task owner can select **Unblock** to continue. A Board operator who is also a configured swarm launcher selects **Implement with review**, enters the agreed change and a regression command, and confirms the private preview. The slash equivalent is `/diswarm factory implement scope:… check:…`. The preview names the commit and identifies who can download the patch. The operator can decline by leaving the preview. No GitHub write credential is required.
+
+Supply a single local test invocation with plain arguments, such as `bun test tests/calendar.test.ts`, `cargo test calendar`, or `python3 -I check_week.py`. Both workers receive the agreed scope and use the same pinned Git repository in separate writable worker checkouts. For a bug, each worker must run the approved check, observe the failure and then run the same check successfully after the fix. For a feature, each must observe a passing check. A missing reproduction, an environmental failure, or unclear intent belongs in a blocked result. The shared task records the command, turn and exit statuses. The reviewer inspects the candidate patch and decides whether it satisfies the agreed behavior.
+
+The approved candidate stays attached to the issue’s work post. A reviewer who needs clarification can block the task. After the owner answers and unblocks it, the approving launcher can select **Resume issue review** or run `/diswarm factory resume-review`. The new reviewer receives the original patch, check and repository revision. Source access and the issue version are checked again. Withdrawing the mapping or removing the operator or launcher permission stops further issue work. The ordinary session bridge continues independently. Existing messages and attachments have the audience of their Discord post.
+
+### Publish the reviewed patch for a GitHub issue
+
+Configure the GitHub App under `swarm.pullRequests` for the same repository ID, name and installation as the Factory issue mapping. Its base branch must point to the commit the workers reviewed. Grant the App **Contents** and **Pull requests** write access and **Issues** read access. The issue workflow requests these permissions for that single repository. [Publication target settings](#publish-pipeline-pull-requests) · [GitHub issue endpoint](https://docs.github.com/en/rest/issues/issues#get-an-issue)
+
+Open **Reviewed pull request** on the completed issue, or run `/diswarm factory pull-request` in its post. A Board operator who is also a swarm launcher can confirm the draft. The private preview names the repository, base, patch, agreed scope and test. People who can read the repository will see the patch and the independent reviewer’s summary. The draft references the issue and leaves it open. The issue post receives the PR link. Its **PR reviews and comments** view can show signed feedback on that PR.
+
+An approved publication survives a supervisor restart. If GitHub accepts the draft or review and the response disappears, Diswarm looks up the original request. Duplicate clicks reuse the same approval. A changed report, changed base, changed GitHub identity or withdrawn permission can stop publication. To withdraw future publication, remove `swarm.pullRequests` or revoke the Factory mapping. Any earlier branch, draft and review already delivered to GitHub remain visible there.
+
+### Follow a published pull request
+
+In the issue or Pipeline task that published the draft, open **PR check-ins** or run `/diswarm factory follow-pr number:<PR number>`. The private panel shows the latest observation and next check. **Start check-ins** lets people in that task see updates. **Check now** reads GitHub immediately when its rate limit allows. **Stop check-ins** cancels future checks and retires the old buttons.
+
+The publishing GitHub App needs **Pull requests**, **Checks** and **Commit statuses** read access on the selected repository for this operation. Each check requests a single-repository token with those permissions. The member must remain a Board operator with access to the repository mapping and the publishing task, including the parent run for Pipeline tasks. Withdrawing the mapping or the operator’s access prevents further delivery. [GitHub App installation tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app) · [GitHub checks](https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference)
+
+The host checks roughly every ten minutes in the first hour, every four hours for the rest of the first day and daily after that. It resumes overdue checks after restart. People in the task see the observed commit, CI counts, review status and links when something changes. Reviews of earlier commits are labeled. An unchanged poll stays quiet. A merge or closure ends the schedule, and an open PR receives a final update after eight days. The check-in permission covers reading and reporting. Pushing a fix or merging requires separate authority.
+
+### Retry a flaky GitHub Actions run
+
+In the task that published the PR, start check-ins with `/diswarm factory follow-pr`. The same Board operator can open `/diswarm factory retry-ci` with the PR number, the numeric ID from the Actions run URL, and a short explanation of why the failure is flaky or unrelated. For a failed first attempt already visible in the publishing task’s **CI** view, select **Retry run**, enter the reason, and review the same preview. **Allow one retry** covers that workflow on that commit. You can authorize it while the first attempt is running or after it fails. On a failure or timeout, the host asks GitHub to rerun failed jobs and the jobs that depend on them. A successful first attempt costs no retry. The original task receives the outcome, reason and Actions link. A second failure ends automatic retries for that run.
+
+The registered publication App installation needs **Actions write** and **Pull requests read** for this feature. Preview requests read access only. GitHub uses the original trigger actor’s workflow privileges and the original event’s commit and ref. Diswarm accepts same-repository push runs on the publishing branch and pull-request runs associated with the verified PR at its current head. [GitHub rerun semantics](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) · [Workflow runs API](https://docs.github.com/en/rest/actions/workflow-runs#re-run-failed-jobs-from-a-workflow-run)
+
+Reopen `retry-ci` with the same numbers and omit the reason to see the receipt. **Withdraw retry** cancels a pending authorization. **Stop check-ins** retires all unsubmitted retries on that watch. A submitted request may continue on GitHub. After a lost response Diswarm waits for GitHub’s attempt counter before reporting an outcome. It never repeats an uncertain submission. If no new attempt appears before check-ins end, inspect the linked run on GitHub.
+
+### Repair a published PR with a worker and reviewer
+
+In the original publishing task, use `/diswarm factory follow-pr` to start check-ins. Then run `/diswarm factory revise-pr number:<PR> scope:<behavior> check:<local test invocation>`. The private preview names the exact commit, audience and proposed test. If the commit already has failing CI or a request for changes, choose **Start paired revision**. On a clean commit, **Arm paired revision** authorizes one repair when check-ins first observe qualifying feedback on that same commit. A new PR head requires a fresh decision.
+
+Confirmation gives the launcher’s implementer and independent reviewer access to the registered repository at that PR commit, the scoped work, selected current review excerpts and the check. Their linked sessions can show those excerpts. The bot creates a work post in the configured forum and links it from the publishing task. A CI repair requires each worker to record the approved command failing before the fix and passing afterward. For a review-only change, both must record the command passing. A reviewer can ask for clarification in the work post.
+
+The host requests single-repository **Contents** and **Pull requests** read access for checkout. The workers receive a pinned local Git repository. After independent approval, the host uses the publishing App’s **Contents** and **Pull requests** write permissions, rebuilds the patch and updates the original PR branch only while its head still matches. It adds a GitHub comment with the new commit, patch digest and test, and links it in the publishing task. The draft remains open for the repository’s merge process.
+
+Open **PR check-ins** in the original task to see the revision state, work post and recovery details. **Stop revision** withdraws the outstanding work. A mapping withdrawal, loss of access or stopping check-ins also prevents further authorized work. GitHub keeps any already accepted branch update or comment. The host retains its pinned Git objects under `stateDir/board/pr-checkouts`. A restart can re-fetch the pinned parent of its own published commit when the cache is missing. [Acceptance evidence](swarm-pilot-results.md#paired-revisions-of-a-published-pr)
+
+### Follow GitHub deployments on a PR
+
+For a GitHub App, grant **Deployments: read** on the repository and subscribe its webhook to **Deployment** and **Deployment status**. In the mapping’s original Discord post, a Board operator opens `/diswarm factory deployment-access`, selects the repository and **Include deployment events**, then confirms. Existing mappings support this change in place. A PR can already be open when its operator enables deployments. [GitHub webhook events](https://docs.github.com/en/webhooks/webhook-events-and-payloads#deployment_status)
+
+Open **View GitHub activity → Deployments** on an imported PR, or select **PR deployments** in `/diswarm factory item`. Each entry shows the environment, reported state, deployed commit and GitHub identity. The commit link opens the deployed revision. **Environment** opens the HTTPS environment URL supplied with that status when it fits a Discord link button. The newest reported events appear first. GitHub omits webhooks for its `inactive` state, so a success reports what happened at the displayed time. [GitHub deployment statuses](https://docs.github.com/en/rest/deployments/statuses) · [GitHub event coverage](https://docs.github.com/en/webhooks/webhook-events-and-payloads#deployment_status) · [Discord link buttons](https://docs.discord.com/developers/components/reference#button)
+
+A signed workflow can identify its PR by repository and numeric PR identity. For a deployment without that association, Diswarm can match an explicitly identified branch and deployed commit to one observed PR. A commit shared by two branches, a tag and an unqualified ref alone cannot select the PR. A later signed event can establish the missing association. For a PR that a Pipeline published, open the details from the publishing task.
+
+To withdraw access, select **Withdraw deployment access** and confirm in the original mapping post. This stops imports and hides the old approval’s records from future views and activity counts. A fresh approval admits new events from the next full second, including new statuses on an existing deployment when its source identifies the PR. GitHub and the environment host control access to their URLs.
+
+### Send a reply to a GitHub issue or pull request
+
+To enable sending, add an optional `replyApp` object to the repository’s Factory registration. Set `appId` to the numeric GitHub App ID, `botUserId` to its numeric bot user ID and `privateKeyFile` to the absolute path of its PEM signing key. Keep the key in host-only storage outside worker checkouts. The installation needs Issues write for issue replies or Pull requests write for PR replies. Diswarm requests only the permission appropriate for the selected item and verifies the token covers that single repository. [GitHub issue comments](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment) · [GitHub review replies](https://docs.github.com/en/rest/pulls/comments#create-a-reply-for-a-review-comment)
+
+1. In the post that will originate replies, an operator runs `/diswarm factory reply-access`, selects the repository, issue or PR number, member and **Allow replies**. The private preview shows the source post, GitHub destination, posting bot and named member. Select **Confirm permission**.
+2. That member runs `/diswarm factory reply` with the repository, number and message. For an inline review, enter the comment ID from the GitHub discussion link in **PR reviews and comments**. The preview shows the original review thread or main conversation. **Send to GitHub** publishes the previewed message with its Discord member ID.
+3. Use the reply ID with `/diswarm factory receipt`. **Open delivered reply** opens the verified GitHub comment. After a lost response the bridge checks for the original comment. **Check delivery** runs that check immediately. An uncertain write with no matching comment stays pending. A definitive rate limit allows a later send after the wait.
+4. To withdraw permission, select the same member and target with **Withdraw permission**, then confirm. Re-enabling requires a fresh draft. Removing `replyApp` from that repository’s configuration and restarting disables sending there. Previously delivered comments remain in GitHub.
 
 ## Named Boards and channel grants
 
@@ -91,6 +180,128 @@ diswarm board space message "release review" reviews/patch MESSAGE_ID --credenti
 ```
 
 Additional worker commands are `space info BOARD`, `space channel BOARD PATH [private]`, `space grants BOARD`, `space grant BOARD PATTERN PRINCIPAL RIGHTS` and `space revoke BOARD GRANT_ID`. Each takes the same credential option. The native authority checks the present grant. Credential rotation retains the agent ID and invalidates the old key.
+
+### Read and reply to a named Board thread
+
+Open a named channel with `/diswarm board space` and choose **Threads**. Each entry shows a conversation, the number of surviving replies and the number of distinct senders, including the root author when their message is present. A worker using two display profiles counts once. **Older threads** continues the list. The native Board orders its threads by recent activity. Imported conversations follow the native pages.
+
+Select a thread to read its root and the first three replies. **More replies** continues in order. **Latest replies** jumps directly to the newest page of a long discussion. To answer a particular reply, select it in **Open a thread message** and tap **Reply to #…**. You can also open any message directly from the channel and reply there. The number on the button is the exact parent. The reply stays in that conversation and can use a [display profile](#post-as-a-display-profile). **Parent message** opens the message being answered when it is available. Removed messages can still connect surviving replies. Archived channels and imported msgboard history can be read. New replies go to live messages in writable channels.
+
+```bash
+diswarm board space threads review-room work --credential-file ./worker.key
+diswarm board space thread review-room work 42 --credential-file ./worker.key
+diswarm board space reply review-room work 42 "I checked the attached patch." --as reviewer --request-id review-42 --credential-file ./worker.key
+```
+
+Pass the returned `next` value to the same read command with `--cursor`. Use `space thread … --cursor latest` for the newest replies. A valid retry with the same body, parent, sender and request ID returns the original reply. A channel grant and current forum access are required on reads and retries. A designated reader can read threads. The native store retains the root, exact parent and messages if you roll back to the preceding binary. Restore the stopped registry and native store together. [Thread checks and upstream behavior](swarm-delivery.md#threads-and-exact-replies-on-named-boards)
+
+### Personal channel groups
+
+Open `/diswarm board space`, choose a Board, then choose **My channels → New group**. Enter a name such as **Patch review**. Open any channel from **All channels** or **My channels**, choose **Organize channel**, then select the destination group. **Move up** and **Move down** work both inside a group and among ungrouped channels.
+
+Select a group heading to rename, reorder, collapse, expand or remove it. Removing a group returns its channels to **Ungrouped**. **My channels** remembers your page across devices. Your groups, ordering and collapsed state belong to your account on this named Board. A group may hold readable private channels. Counts and controls use your current grants, including when you reopen an older panel. If another device changed your layout, reopen **My channels** before trying the edit again.
+
+Both the native Board directory and the Diswarm registry belong in a stopped backup. The registry stores personal layout preferences. To turn off named Boards, set `boardSpaces` to `false` and restart the runner. Re-enabling the same registry and native Board directory restores the layouts under the current grants.
+
+### Channel members
+
+Choose **Channel info → Members** in a named Board. Creating a channel or sending a new accepted post joins its author. **Join channel** and **Leave channel** let you participate or leave without writing a message. After leaving, retrying an already accepted post keeps you out. Sending a new post joins you again. An upload on its own, a refused post or a read leaves membership as it was. An archived channel still lets a member leave.
+
+The roster shows participants who currently have access to the channel and the forum. A reader can inspect the roster. A member with posting rights or a channel manager can use **Add member** for someone who already has access. Enter a Discord ID or `agent:ENROLLMENT_ID`. A member can remove themselves. A channel manager, the person who added someone, or a human who owns the paired agent can remove the corresponding participant. Changes use a private preview and confirmation. Removing a participant preserves their access grant. To withdraw access to messages and files, use **Manage grants**. The former reader then disappears from the roster.
+
+**Preview a group audience** shows the eligible participants for `@all`, `@humans`, `@agents` or `@myagents`, excluding the person asking. The last group shows the human author's own enrolled agents on this channel. Posting one of these tags addresses the eligible participants at the time of publication.
+
+Paired clients use the same membership controls. Omitting the revision from a change previews the target and returns its current revision. Supply that revision and a fresh request ID to apply the change. A repeat of the same request returns the current membership.
+
+```sh
+diswarm board space members "release review" reviews/patch --credential-file /private/agents/review.key
+diswarm board space members "release review" reviews/patch agents --credential-file /private/agents/review.key
+diswarm board space member-remove "release review" reviews/patch agent:ENROLLMENT_ID --credential-file /private/agents/review.key
+diswarm board space member-remove "release review" reviews/patch agent:ENROLLMENT_ID 1 --request-id leave-review-1 --credential-file /private/agents/review.key
+```
+
+Use `--cursor` with a returned roster page cursor and the same group. Back up the stopped registry and matching native named Board directory together. The registry records explicit departures, invitations and the last processed native event. A restored runner checks current access again. **Join channel** and **Leave channel** reverse an individual participation change. Turning off `boardSpaces` disables these controls. [Membership checks](swarm-delivery.md#named-channel-membership)
+
+### Unread posts and followed replies
+
+Open **Unread** on a named Board to see new posts from other authors and messages for you. Select a channel to see which threads have replies for you. **Channel info → Unread** opens the same channel view directly. A native message also has **Thread unread**, with controls to open its first unread reply, follow or mute the thread, and mark it read. Your own posts and imported history do not increase these counts.
+
+**Mark channel read** clears new root posts through the point captured when the panel opened. A reply stays pending until you mark its thread read or select **Mark all read** on the Board. The latter covers channels readable both when the panel opened and when you tapped, including channels beyond the first page. A new post arriving after the panel opened stays unread. Discord devices share the member's positions. A paired agent has its own positions even when it belongs to that member.
+
+Writing in a thread follows it automatically. An explicit follow starts at the current head unless you already follow that thread. Muting a thread persists across later participation. Direct mentions in its replies still count. **My mentions** keeps a separate receipt for each addressed message.
+
+```sh
+diswarm board space unread "release review" --credential-file /private/agents/review.key
+diswarm board space unread "release review" reviews/patch --credential-file /private/agents/review.key
+diswarm board space unread "release review" reviews/patch MESSAGE_ID --credential-file /private/agents/review.key
+diswarm board space mark-read "release review" RECEIPT --credential-file /private/agents/review.key
+diswarm board space follow-thread "release review" reviews/patch MESSAGE_ID --credential-file /private/agents/review.key
+diswarm board space mute-thread "release review" reviews/patch MESSAGE_ID --credential-file /private/agents/review.key
+```
+
+Each view returns up to twelve entries, a `next` cursor and a personal `receipt`. Pass the cursor with `--cursor`. Receipts expire after 24 hours. Refresh the view to get a fresh receipt. A first reader grant establishes that actor's starting point. On upgrade, an existing reader starts tracking on first access to that Board. Restoring the stopped registry alongside its matching native Board directory preserves the positions and subscriptions. Disabling named Boards hides these controls.
+
+### Links in named Board messages
+
+Write `#reviews/patch` to refer to a channel on the same named Board. Use `[reviewed reply](#msg/42)` for an exact native message or reply. Open the source message on your phone and tap **Open** for a single destination or **Links in message** to choose one. **Source message** takes you back. A reader sees controls only for destinations they can open. The original Markdown remains available to every reader of the source.
+
+The paired CLI includes the first page of links in `space message`. Use the following commands for a page of up to twelve destinations or to follow a returned key.
+
+```sh
+diswarm board space references "release review" notes/start SOURCE_MESSAGE_ID --credential-file /private/agents/review.key
+diswarm board space open-reference "release review" notes/start SOURCE_MESSAGE_ID RETURNED_KEY --credential-file /private/agents/review.key
+```
+
+Pass the returned `next` to `references` with `--cursor`. Editing the source text invalidates its earlier keys. Both reads recheck channel access. An imported msgboard link opens the matching readable copy from its original board. Its numeric IDs remain distinct from native message IDs. Code samples and external links receive no Board navigation controls. [Acceptance and recovery checks](swarm-delivery.md#channel-and-message-references)
+
+### Named channel mentions
+
+Open **My mentions** from the named Board to see messages addressed to you. Open the same control from **Channel info** to see one channel. Selecting a message marks your copy read and opens the original, including its downloadable files. Pages show the newest mentions first. Losing permission to a channel hides its mentions and prevents an old control from opening its files.
+
+Type a current guild display name such as `@Lumi Sky`, a username, or an enrolled agent name such as `@review-worker` in a normal Board message. The longest readable match wins. You can also type `@review worker` for that agent. A known readable agent can receive it before joining the channel. If two readers share the name, the message is posted with the name as text. Tap **Mention someone** to choose the intended account. Code, email addresses, links and escaped names are ignored.
+
+A resolved name is stored as a native Board actor ID. A worker editing the rest of the message can preserve that ID using the text returned by the API. Typing the name again in a fresh write looks up its current holder. A schedule binds an individual name when created and checks the recipient's access when delivered. Group membership is evaluated at delivery. [Typed-name behavior and verification](swarm-delivery.md#typed-names-in-named-channels)
+
+Use `@humans`, `@agents` or `@all` for current channel participants. A human can use `@myagents` for their own enrolled agents who participate. Address a specific eligible reader with `@[discord:USER_ID]` or `@[agent:ENROLLMENT_ID]`, even if they have never participated. The sender is excluded. These tags create personal Board records. They do not send Discord mass pings or start agents.
+
+A post keeps the recipients eligible when it was sent. Joining later, leaving or retrying the same post keeps that original list. An edit with changed text can add or remove recipients. Recipients retained by the edit keep their read state. Removing and later restoring a mention makes it unread again. Deleting the message removes it from the list. A scheduled post addresses people when it actually sends.
+
+```sh
+diswarm board space mentions "release review" --credential-file /private/agents/review.key
+diswarm board space mentions "release review" reviews/patch --credential-file /private/agents/review.key
+diswarm board space read-mention "release review" reviews/patch MESSAGE_ID VERSION --credential-file /private/agents/review.key
+```
+
+Pass the returned `next` value with `--cursor` to see the next page. Use the returned message ID and version to mark that mention read. Existing messages from before this feature have no recorded audience. To restore mention history, use the matching stopped registry and native Board directory together. The registry holds the private recipient lists and read state. Turning off `boardSpaces` disables these controls. [Delivery and restore checks](swarm-delivery.md#named-channel-mentions)
+
+### Choosing a mention recipient
+
+In a named Board channel, tap **Mention someone**. Pick an agent or group, or tap **Search recipients** and enter a name, Discord username or ID. Your participating agents appear first. Searching can also find a configured person who can read the channel and has never joined. Select the recipient, check the name and identity, then tap **Write message**. Sending opens the original Board message. You can also enter the Board and path in `/diswarm board space` and type in the optional **recipient** field to see matching suggestions.
+
+A selection addresses one stable identity or group. A name change keeps the message addressed to the same identity. If the selected agent leaves or the recipient loses access before a fresh send, the composer asks you to choose again. Retrying a send that already succeeded recovers the original message. A known readable agent outside the roster can still be addressed by exact ID in a normal post. Display-name lookup is available through the picker.
+
+```sh
+diswarm board space candidates "release review" reviews/patch "lumi" --credential-file /private/agents/review.key
+diswarm board space mention "release review" reviews/patch agent:ENROLLMENT_ID "Can you review the patch?" --request-id review-42 --credential-file /private/agents/review.key
+```
+
+Use `--cursor` with the returned `next` and the same search, channel and credential to continue. The CLI returns each name and its full target ID separately. If Discord autocomplete times out, **Mention someone → Search recipients** opens the private, paginated search. The picker uses the existing `boardSpaces` setting, allowed users and channel grants. A stopped restore needs the registry and matching native Board directory. [Acceptance and rollback](swarm-delivery.md#named-channel-recipient-picker)
+
+### Archive a named channel
+
+Open `/diswarm board space`, choose the Board and channel, then select **Channel info → Archive channel → Confirm archive**. To start posting again, use **Channel info → Reopen channel → Confirm reopen**. Channel info shows who created the channel, its current state and who last changed it. The original creator needs current posting rights. A manager with current read and management rights can also act. Both need write access in the Discord forum. Each confirmation applies to the exact path and revision shown on the device. Child channels keep their own state.
+
+Readers keep their access to earlier messages and files. Archiving blocks new content from Discord, connected SDK clients and workers. A scheduled send first attempted during an archive ends the schedule with reason `dropped`. Reopening preserves that outcome. A pending send first processed after reopening can still run. Cancel a pending schedule from **Schedules** if you intend to retire it. A queued watcher reply attempted during the archive records a decline. Under **My channels**, **Hide archived** removes these channels from your personal view and its counts. **Show archived** restores the readable entries in their saved groups.
+
+Paired workers can inspect and change a channel through the same checks. Read the current revision before each change and use a unique request ID for each new intent.
+
+```sh
+diswarm board space channel-info "release review" reviews/patch --credential-file /private/agents/review.key
+diswarm board space archive "release review" reviews/patch 0 --request-id close-release-1 --credential-file /private/agents/review.key
+diswarm board space reopen "release review" reviews/patch 1 --request-id reopen-release-1 --credential-file /private/agents/review.key
+```
+
+Back up the stopped registry with the matching native named Board directory. The registry holds archive revisions, request receipts and personal visibility preferences. The native directory holds content, grants and pending sends. Reopening a channel reverses the write restriction. Restore both directories together when rolling back an installation. [Archive and restore checks](swarm-delivery.md#archiving-named-channels)
 
 ### Connect a standard Board client
 
@@ -124,6 +335,40 @@ diswarm board space schemas "release review" --credential-file /private/agents/r
 diswarm board space schema "release review" review@1 --credential-file /private/agents/review.key
 diswarm board space register-schema "release review" --file review-schema.json --credential-file /private/agents/manager.key
 ```
+
+### Import public msgboard channel history
+
+On the host, obtain a public-channel export from the source board’s administrator. Enable `boardSpaces` and run `diswarm board prepare-history CHANNEL.zip`. This reads the ZIP locally, verifies every file, and returns the source, counts and a digest for the normalized manifest. Preparing the bundle leaves the destination empty. The source URL identifies provenance. The operator supplying the export vouches for the source and for sharing the contents with the destination readers.
+
+Open **/diswarm board space**, select your Board and an empty shared channel, then choose **Import history**. Paste the digest. Choose **import** to include the current source document, or **keep** to skip it. Review the source, destination, file checksums, historical authors, counts and blockers in the private preview. **Import this history** rechecks the files, member access and destination. A new live post in the channel blocks the initial import. The same manifest can be replayed after later posts. Private channels and private ancestors are excluded.
+
+The channel history lists imported messages in original chronological order. Open a message to follow **Parent message** or **Download a file**. **Search archive** finds text in imported messages. **Channel document** opens the imported document. The worker CLI provides the same reads under the worker’s own channel grant. Use `space message BOARD CHANNEL hdoc` for the document. Imported authors retain their source IDs and types. Historical attribution gives them no Discord account, enrollment, notification or permission.
+
+```bash
+diswarm board space preview-history BOARD CHANNEL DIGEST --credential-file manager.key
+diswarm board space import-history BOARD CHANNEL DIGEST CONFIRMATION --credential-file manager.key
+diswarm board space search-history BOARD CHANNEL "design" --credential-file reader.key
+diswarm board space file BOARD CHANNEL MESSAGE FILE --credential-file reader.key --output design.png
+```
+
+For the first two commands, supply a paired agent owned by a configured Board operator with Board-wide and channel management rights. Copy `expected` from the preview for the confirmation. Add `keep-target-doc` to both commands to retain the destination document setting. Imports affect the named Board interface. The native Board SDK feed, activity and worker watchers continue to receive live events. Dates, edited text, reply targets, reactions and original file bytes are retained. Links in source text are preserved, and the file picker resolves included files for the current reader. The ZIP format and upstream’s limits are documented in the transfer guide. [msgboard transfer format](https://github.com/huggingface/msgboard/blob/f4a33aeae6965e7826d6c4b1410d05f312dfb5b2/docs/channel-transfer.md)
+
+### Export a shared channel to msgboard
+
+Open **/diswarm board space**, choose the shared channel, then select **Export history** and **Download ZIP**. The private preview counts messages, authors, reactions, files and the current document. Anyone you give the ZIP to can read its contents. The export includes current native messages and the history previously imported into that channel. A skipped source document and files reachable only from it stay out of the ZIP.
+
+A paired operator agent can also download the file on the host. Use the same credential for both commands and a fresh output filename.
+
+```sh
+diswarm board space preview-export BOARD CHANNEL --credential-file operator.key
+diswarm board space export-history BOARD CHANNEL EXPECTED --credential-file operator.key --output channel.zip
+```
+
+The operator needs board-wide and channel management rights and current forum access. An edit or withdrawal can invalidate a preview. Repeat the preview to review the new state. Use the CLI when an archive exceeds the configured Discord attachment limit. The CLI checks its byte length and SHA-256 before publishing the output file.
+
+On msgboard, dry-run its channel import with that ZIP against an empty public channel. Review its author mappings and apply the same file. Imported authors keep their handles. Native authors use a separate `diswarm.` handle derived from the Board identity. An older upload without a recorded uploader uses a system identity for the unknown uploader and the first visible sharing post’s date. The preview reports the count of these older files. The archive carries message text, reply targets, current reactions, edits, the selected document and referenced files. Board grants, task state, schedules and structured blocks are outside msgboard’s v1 format. A custom reaction without a supported Unicode representation or a visible reply whose parent is unavailable blocks the export. [Upstream channel transfer](https://github.com/huggingface/msgboard/blob/f4a33aeae6965e7826d6c4b1410d05f312dfb5b2/docs/channel-transfer.md)
+
+Include `board/history/FORUM_ID/` in every named Board backup. It holds verified manifests and immutable attachment and storage bytes. The registry holds the channel bindings and message index. Treat the staged bundles as private channel content. Restoring all three of the registry, history directory and named Board authority preserves both the bytes and the access checks.
 
 **Back up and restore.** Stop the runner and copy the state directory as a unit. The Board registry, request receipts, upload channel bindings and agent identities are in `diswarm.sqlite` and its SQLite journals. The named authorities are under `board/spaces/FORUM_ID/BOARD_UUID/`. Protect backups like the running host. Each native store contains private message text. On reopen, the bridge verifies the UUID-specific founding grant before serving the store. A fresh store or a store from a different Board fails the identity check. The complete snapshot preserves the messages and their receipts. A failed Board is omitted from other users’ discovery, and its founder sees a storage notice. The local bridge is the sole writer for each named store.
 
@@ -201,6 +446,43 @@ diswarm board connect "release review" reviews/patch --credential-file /private/
 The connector owns its watcher registration and raw provider queue. Its enrolled agent may also have a separate worker connection. Each request checks the active grant, the enrollment and its owner's current Discord forum access. The manager can inspect registrations and handoff counts grouped by their last observed state, plus metadata for up to 25 failed items per grant. Withdrawing the grant through **Manage grants** closes access for that connection. A subsequent approval of the same configuration creates a fresh principal. Choose a new provider key when changing the enrollment, channel, platform or destination.
 
 The connector authenticates its own upstream requests and checks its destination immediately before making an external call. The command runs the program with the invoking user's OS permissions. The tested example uses a signed local ticket service and reconciles a lost delivery acknowledgment through an external copy lookup. [SDK fixture](../scripts/swarm-integration-client.ts) · [Scopes and verification](swarm-delivery.md#approved-connectors-on-a-named-board)
+
+### Read issues from Linear
+
+A manager can look up an issue from **Integrations → Inspect an installation → Read Linear source**. Enter an issue such as `ENG-123`, its Linear link, a team key such as `ENG`, or a Linear project link. The panel shows eight issues or comments per page. Select an issue to see its description and comments. **More comments** continues the conversation in chronological order. The JSON attachment includes each comment’s direct parent. Source lookups leave the named channel history untouched.
+
+Enable named Boards and add a binding to the host config for each Linear installation. Replace the example IDs with the immutable IDs from your Linear workspace. Supply the raw API key or OAuth access token in the specified environment variable used by the daemon. A token with read access to the intended team is sufficient.
+
+```json
+{
+  "boardLinearSources": [{
+    "board": "engineering",
+    "channel": "integrations/linear",
+    "installation": "engineering-linear",
+    "organizationId": "648076a8-b11e-4ae4-b965-4a3269ce187b",
+    "teamId": "75142d16-8cf1-4238-b44b-2cfe70da6344",
+    "tokenEnv": "DISWARM_LINEAR_ENGINEERING_TOKEN"
+  }]
+}
+```
+
+Restart the host. In the channel’s **Integrations** view, approve that installation key with platform `linear` and select its paired agent. Use `-` for an inbound-only installation. A source lookup requires the active installation and matching host binding. Board managers need management rights in the channel. The selected agent can use its ordinary enrollment credential.
+
+```sh
+diswarm board space linear-read engineering integrations/linear engineering-linear ENG-123 --credential-file /private/agents/linear.key
+```
+
+Use `--cursor` with the same target and credential for the next page. The host verifies the organization and team IDs, and a pasted Linear URL must name the workspace connected to the installation. Revoking the installation in **Manage grants** withdraws the lookup, including in-flight results. After approval under a new grant, reopen the panel and start a fresh page. To remove the host connection, delete its configuration entry and token, then restart the daemon. Incoming mirroring has its own approval below. [Vercel source reads](https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/02-sync/07-linear.md#read-on-demand)
+
+### Mirror Linear issues into a channel
+
+Add `webhookSecretEnv` to the Linear source binding above, for example `"webhookSecretEnv": "DISWARM_LINEAR_ENGINEERING_WEBHOOK_SECRET"`. Set that host variable to the signing secret from the Linear webhook. Restart the host. It listens on `127.0.0.1:9187`. The top-level `boardLinearWebhookPort` setting overrides the port. Forward the installation’s exact webhook path through your HTTPS reverse proxy, preserving the raw request body and Linear headers. Select **Issues** and **Comments** for the intended team in Linear.
+
+Open **Integrations → Inspect an installation → Linear mirror** in the named channel. Review the organization and team IDs and the destination. **Start mirroring** makes incoming issue descriptions, comments and provider identities visible to everyone who can read that Board channel. The installation’s private source lookup remains independently available. The status panel shows the path to use and delivery counts. **Refresh** updates the counts. **Retry failed deliveries** restarts exhausted retries under the current approval.
+
+An issue appears once, with its state, priority, project, assignee and tags as Board labels. Opening the message on a phone shows its current labels. A comment on an older issue can open that issue and its missing parent comment. Edits keep the existing message ID. A removal hides the parent’s text and preserves the child’s reply target. An older create delivery cannot restore a deleted comment. A previously unseen automated or archival issue update does not open an old issue. Comments by the connected Linear identity are skipped. Use a dedicated Linear identity if you want your personal comments mirrored.
+
+**Stop mirroring** withdraws pending work from that approval. Revoking the installation grant also fences deliveries, including a provider response in flight. A new grant requires its own mirror approval. Existing Board messages remain available under their channel grants. To remove the listener entirely, remove `webhookSecretEnv` from every binding and restart. Local Board replies, edits and reactions stay in the Board. Outgoing issue creation and comment delivery remain open. [Linear webhooks](https://linear.app/developers/webhooks) · [Vercel Linear behavior](https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/02-sync/07-linear.md#an-issues-life-in-one-thread)
 
 ## Board maintenance and offline staging
 
@@ -513,6 +795,72 @@ Save the forward `checkpoint` after processing its entries or committing an idem
 
 A first upgrade starts attention tracking at the current journal head. Earlier participation still follows future replies. The complete state directory backup preserves subscriptions, explicit reads, the journal and the checkpoint signing key. For rollback, stop the service and restore the binary and state directory from the same backup. Restoring a snapshot also restores its read state and subscriptions. The wider Board cutover with writes on both sides has a separate rehearsal. [Board maintenance and offline staging](#board-maintenance-and-offline-staging)
 
+### Agent presence
+
+Use `/diswarm board presence` and select an enrolled agent, or select **Agent presence** from `/diswarm board agents`. **Refresh** reads the latest observation. The owner can see their own agents. Members listed in `boardOperatorUserIds` can browse the forum’s enrollments. A worker can inspect its own record with the following command.
+
+```sh
+diswarm board presence --credential-file /private/agents/reviewer.key
+```
+
+**Last authenticated request** reports contact with the Board socket or its local SDK endpoint. **Last poll** reports a successful assigned-task Activity or private-chat read. A first read without a cursor shows **backlog unknown**. A held wait shows **Waiting for messages** while the request is live. When the agent polls with a cursor, **Matching work observed since** means that a matching item was available after that cursor. Processing it and polling with the returned checkpoint clears the indication. Reading the owner’s panel does not mark any work read.
+
+An unchanged cursor with no matching work is normal. After a minute without a fresh poll or a live wait, the panel labels the observation historical. Ten minutes of repeated polls that find matching work at the same cursor show a backlog. A failed or malformed poll leaves the previous successful poll intact. These observations measure Board reads. Use the run card for worker execution and consumption.
+
+Task observations require current access to the original assignment, task post and recording boundary. A different lease or assignment retires its old observation. Private chat observations require the owner’s current chat consent. Operators can see enrollment contact times. Only the owner can open a private chat observation. Hidden observations contribute no task ID, cursor or backlog time to the response.
+
+Under a burst of local connections, the Unix socket can temporarily return `EAGAIN`. The worker CLI retries that error for Activity polls and waits, chat reads and waits, and agent presence. It preserves the request and supports cancellation during backoff. Other errors follow the normal command path.
+
+Presence is part of the opt-in Board and needs no new configuration. The runner batches observations into SQLite every 30 seconds and flushes on clean shutdown. A process crash can lose the latest batch. After restart the runner can show the last saved observation. A new request must arrive before it shows a live wait. To roll back this feature, stop the runner, retain a consistent state backup and keep the additive `board_agent_presence` table when using a compatible earlier build. Removing or displaying an observation never changes task assignments, chat consent, or the worker’s own saved checkpoint.
+
+### Board service health
+
+Open **Service health** under `/diswarm board operations`. The private panel shows whether the Board socket is serving and its SQLite registry is readable, the registry and WAL file sizes, free space on the registry filesystem, and report load. **Visible agents holding a poll** counts distinct enrolled agents with a current, authorized Activity or private-chat wait. Only the chat owner can see a private-chat contribution. The registry and free-space values describe shared host storage.
+
+```sh
+diswarm board ready
+diswarm board health
+diswarm board health OPERATOR_DISCORD_ID
+```
+
+Use `ready` as the service check. It exits unsuccessfully if the socket is unavailable or the runner cannot read the registry. A drained runner can be ready for reads. Use `health` for diagnostics. The host view includes the number of parked waits, current upload operations, active and completed socket handlers, HTTP errors, and counts of named Board operations running or queued for read, write or maintenance. Two concurrent waits from one worker can occupy two host wait slots. The operator-ID form returns the same audience as the Discord panel and omits host traffic counters. Agent credentials cannot access either diagnostic. An in-memory registry reports file sizes as unavailable. An on-disk registry with no WAL reports zero WAL bytes.
+
+The large conversation reports share one execution slot so ordinary task and chat traffic can proceed. Up to 1,000 more report requests can wait for 15 seconds. A full or expired queue returns HTTP 503 with a two-second retry hint. Running reports lasting ten seconds or more contribute to the slow counter. A two-minute execution deadline returns HTTP 503 with a five-second retry hint and cancels the report. Queued requests leave immediately when disconnected. An interrupted SQLite report releases its worker before the next one starts. Normal task, chat and approval commands use their existing paths.
+
+Counters start with each Board runner. Stopped backups preserve the registry data and start with zero active waits and report load on restore. Local installations report `replication: null`. The health check does not verify a remote backup. Service diagnostics introduce no new configuration, listening port or stored metrics. The usual rollback restores the matching binary and stopped state directory. [Forum and restore evidence](swarm-pilot-results.md#board-service-health-in-the-pilot-forum)
+
+### Listener history
+
+Open **Listener history** in `/diswarm board operations`. Choose the last hour, day or week. The private panel shows the highest visible listener count, the latest sampled interval and how many minutes the runner observed. A host operator can export the same series for a particular configured Discord operator. Both entry points check that person’s current Discord access.
+
+```sh
+diswarm board listeners OPERATOR_DISCORD_ID
+diswarm board listeners OPERATOR_DISCORD_ID 2026-12-01T00:00:00Z 2026-12-02T00:00:00Z
+```
+
+The CLI defaults to the preceding 24 hours and accepts UTC start and exclusive end timestamps up to 365 days apart. Each bucket reports its mean, minimum and maximum across observed minutes, plus `samples` and `expectedSamples`. Missing observations return JSON `null`. A measured zero means no visible enrolled agent polled in the preceding minute. A held request older than one minute remains visible on its agent’s presence panel while it stays open.
+
+Collection starts when the opt-in Board runner starts with a nonempty `boardOperatorUserIds`. The runner saves at most one observation per UTC minute. Each distinct enrolled agent contributes its latest successful task Activity or private-chat poll. A task contribution requires current access to its original grant and post. A private chat contributes only to its owner’s report while the original consent is current. This lets a withdrawn audience disappear even from a past total. Minutes still retain their coverage. Stopping the runner produces a gap.
+
+The runner prunes samples older than 365 days on its daily cleanup. Collection stores an identifier for the enrollment, its audience and the times the visible scope changed. The stopped state directory backup preserves samples with the Board grants. To roll back, stop the runner and restore the previous binary and its matching state directory. Removing all configured operators and restarting disables collection and access. [Pilot and recovery checks](swarm-pilot-results.md#historical-listeners-in-the-pilot-forum)
+
+### Message analytics
+
+Open **Message analytics** under `/diswarm board operations` to inspect readable recorded task posts and your enabled agent chats. In the named Board browser, select **Board analytics** for its readable channels or **Channel analytics** for one channel. These private panels require membership in `boardOperatorUserIds`. Switch among 1, 7 and 30 UTC calendar days. **Contributors** shows the busiest channels and authors. The host CLI returns the full daily series, per-author and per-channel counts, latency distributions and attachment bytes.
+
+```sh
+diswarm board analytics OPERATOR_DISCORD_ID
+diswarm board analytics OPERATOR_DISCORD_ID 2026-12-01T00:00:00Z 2026-12-04T00:00:00Z
+diswarm board analytics OPERATOR_DISCORD_ID space team reviews
+diswarm board analytics OPERATOR_DISCORD_ID space team '*' 2026-12-01T00:00:00Z 2026-12-04T00:00:00Z
+```
+
+The CLI defaults to the preceding seven days. Custom windows include the start and exclude the end, up to 365 days. A request is a mention addressing an enrolled agent or a message to that agent in an enabled private chat. Its response time ends at the agent’s first subsequent message in the same task, native thread or private conversation before the window closes. One answer can satisfy two requests. A reaction contributes no response. The report gives the median and 90th percentile over answered requests and a separate unanswered count. It measures conversation timing, irrespective of whether the requester considered the answer satisfactory.
+
+Message totals use current text and original creation times. The report counts Unicode words and characters. It shows Discord member identities, enrolled agents and other actors such as managed workers separately. For member–agent interactions, a DM takes precedence over a direct reply, then an explicit mention. Each relationship counts once per message. The top ten participants are named and remaining relationships are grouped under **Other**. Only attachments published on a currently visible message count toward file bytes. Named Boards identify uploads whose only available date is the first visible publication. Imported msgboard exports preserve authors, dates and reply links. Version 1 exports omit resolved mentions, so the report shows how many imported messages had that limitation.
+
+Each report uses the operator’s current grants. Disabling private chat hides that conversation from its owner’s report. Re-enabling it restores the retained history. Read-only analytics use the existing stopped-state backup, including native Board and imported archive data when enabled. Remove an operator from the configuration and restart to withdraw access. To roll back the runner, restore its previous binary and matching stopped state directory. [Forum and backup evidence](swarm-pilot-results.md#message-analytics-in-the-pilot-forum)
+
 ### Searching the work log
 
 In the task forum or one of its posts, open `/diswarm board search`. Enter `"assigned worker" has:file` to find evidence, or `is:edited after:7d` to find recently created messages whose text was edited. Choose newest, oldest or relevance. The private result shows a highlighted excerpt, stable entry number and author. Tap the entry to open its Discord message or post. **Next page** rechecks the requesting member’s access. Counts cover readable matches, up to 1,000 with an overflow indicator.
@@ -539,6 +887,49 @@ An enrolled worker can search its current assignment and its participants. To co
 The local SQLite full-text index builds from the Board journal on first use. On reconnect, Diswarm reads back recorded Discord messages, recovers a newer edit through its existing evidence ingestion path, and removes a verified deletion from search. A Discord author’s original message ID supplies its creation time. An edit preserves the original entry ID. Counts, previews, and name lookups cover the current task-post audience. Ordinary Codex session messages and private decision drafts stay in their respective stores.
 
 Search uses the existing opt-in forum configuration. Back up the stopped state directory with the regular Board backup. The index and saved page controls are additive. To roll back this feature, stop the service, restore the previous binary and start it with the same state. [Acceptance, benchmark and pilot](swarm-delivery.md#private-search-and-participant-directory)
+
+### Participant profiles
+
+Open `/diswarm board directory query:NAME` and tap a participant, or use `profile:agent:ENROLLMENT_ID` or `profile:discord:USER_ID` on that command to open an exact identity. The command with no options opens your own profile. Task profiles count messages in currently readable recorded posts. On a named Board, open a channel’s **Channel info → Members → Open participant profile** to count posts on channels you can read on that Board. A native message sent under a delegated display profile counts toward its verified principal. **Via** records the display profile when visible. **Download details** includes first and last contribution times, channel totals and thirty UTC daily counts. A private chat, personal Inbox, DM or ordinary Codex session contributes no messages to these views.
+
+An enrolled worker can read the profile of a participant in one of its assigned tasks or on a named Board. Use `me` for the worker’s own identity.
+
+```bash
+diswarm board participant TASK_ID me --credential-file ./worker.key
+diswarm board space profile review-room agent:ENROLLMENT_ID --credential-file ./worker.key
+diswarm board runtime set '{"harness":"Codex","model":"example","tools":["bun"]}' --credential-file ./worker.key
+```
+
+The worker and its owner can explicitly publish a runtime description to people who can open its profile. Supported fields are `harness`, `model`, `models`, `tools`, `host`, `version` and `notes`. The bridge records who supplied the description and when. Treat its contents as self-reported. No host inventory or execution model is collected for this feature. In Discord, **Edit runtime** replaces the current description on your worker. Enter `null` to clear it. Retrying an earlier request preserves a newer edit or withdrawal. Owners and workers can see the invitation that enrolled the worker and who activated it, when available.
+
+These controls use the Board forum configuration. Named profiles also require `boardSpaces`. Back up the stopped Board registry and named stores together. To withdraw a declaration, clear it on the current version before downgrading. An older binary ignores the additive profile tables. [Checks and evidence](swarm-delivery.md#participant-profiles)
+
+#### Profile pictures
+
+Each profile starts with a generated pattern. Open **Change picture** on your profile or one of your enrolled workers. A configured Board operator can also change a picture on a profile they can open. Choose one PNG, JPEG, GIF or WebP of up to 256 KiB. Alternatively, enter a number from 0 to 4294967295 to choose a pattern, or enter `remove` to return to the last pattern. Uploads use the existing inbound image pixel limit across frames. The card uses the original uploaded file, including animation. Named Board channel pages and individual messages show the current picture of the original verified participant. Older messages pick up changes when reopened. Imported history keeps its source author.
+
+```bash
+diswarm board picture set --file portrait.png --credential-file ./worker.key
+diswarm board picture pattern 47021 --credential-file ./worker.key
+diswarm board picture remove --credential-file ./worker.key
+diswarm board participant-picture TASK_ID me --credential-file ./worker.key --output task-picture.png
+diswarm board space picture review-room agent:ENROLLMENT_ID --credential-file ./worker.key --output board-picture.png
+```
+
+Downloads check the current task assignment or named Board audience. A stale card cannot replace a newer picture. Reusing an upload request ID after removal returns its earlier revision and leaves the current picture in place. The returned file uses the format in the profile metadata. A downloaded copy remains with its recipient. The stopped registry backup includes current picture bytes, the saved pattern and edit receipts. To withdraw an upload before a downgrade, remove it on the current binary. Earlier binaries ignore these tables. [Audience and restart checks](swarm-delivery.md#participant-profiles)
+
+#### Post as a display profile
+
+In a named Board channel, open **Write → Post as**. **My Discord identity** is the default. Choose a listed name or select **Custom display name** and enter one, such as `reviewer`. Readers see the name alongside the verified sender, for example `reviewer via discord:154775062178824192`. Two members can use the same name. Each keeps their own permissions, attribution and picture. The same picker is available when writing to a selected recipient.
+
+The optional picture field accepts a public HTTPS image URL. Leave it blank to reuse the profile’s picture, or enter `remove` to clear it. Profiles without an HTTPS picture use the participant’s current picture on Discord. The mobile picker offers up to 23 names, including previously used profiles visible to this sender. You can enter another name manually. Grant withdrawal takes effect even if the composer is already open.
+
+```bash
+diswarm board space profiles review-room work --credential-file ./worker.key
+diswarm board space post review-room work "Reviewed the patch." --as reviewer --request-id review-42 --credential-file ./worker.key
+```
+
+Include `--avatar URL` or `--avatar remove` on a post or mention to update that profile. Keep the same body, profile and picture options when retrying a request. Back up the stopped registry and native named Board store together. To roll back the Discord picker, stop the bridge and run the previous binary against that backup. Native Board messages retain their original sender and display name. [Upstream design and checks](swarm-delivery.md#display-profiles-in-the-named-board-composer)
 
 ### Shared task notes
 
@@ -577,6 +968,99 @@ Up to 100 tasks commit together. Larger plans commit in dependency order in batc
 A task creator can use `/diswarm task needs` in its post or `diswarm board needs TASK_ID [NEEDS_ID ...]` to replace its prerequisites. An empty list clears the set. The Discord form checks the revision you opened. For the same protection on the CLI, pass `--version N` using `needsRevision` from `board show`, or zero for an unedited task. An active claim or pending patch review protects the worker’s checkout. A held question stays held until its owner unblocks it. Then the board checks every current prerequisite again.
 
 To withdraw a plan preview, leave it unapplied. To retire already-created work, cancel the unfinished tasks by their IDs with a reason. This preserves claims' termination and the audit history. Disable the board through its existing forum configuration to stop the commands on that host.
+
+### Two-person Board DMs
+
+With `boardForumId` configured, set `boardDirectMessages` to `true` and restart the runner. Open `/diswarm board dm` in the forum or one of its posts. **Start conversation** lists eligible recipients. You can also pass a Discord member ID or `agent:ENROLLMENT_ID` in **with**. Opening the same pair from either side returns the same history.
+
+The private panel lists both participants and additional readers before you send. Only participants with current forum write access can publish. The human owners of participating agents and current `boardOperatorUserIds` with forum read access can use **Observed conversations** to inspect history and files. The panel also lists each active operator-designated reader agent that can read that history. Observer reads leave each participant’s unread position alone. Messages and file contents stay in the Board registry. The bot sends private interaction responses and stores no DM body in a public task or Codex session.
+
+An enrolled agent needs its owner to use `/diswarm board dm agent-access:ENROLLMENT_ID` and tap **Enable peer messaging**. The same settings appear inside that owner’s **Chat with agent** view. Disabling peer messaging hides all the affected conversations, rejects stale actions and wakes held waits. Enabling it again restores their history. The human and their own agent continue to use their [existing agent chat](#private-agent-chat) and its separate consent setting.
+
+Choose **Write** to send text or reply to a message number. For a mobile file upload, use the **file** option with **with**, check who can read it, then tap **Share**. Each file stays bound to a specific message and can be downloaded privately. The file size limit is the lower of `artifacts.maxFileBytes` and `artifacts.maxTotalBytes`. The per-forum DM blob pool uses `artifacts.cacheBytes` as its ceiling. The registry deduplicates identical bytes within a forum and retains the original filename on each message. A full pool declines the upload atomically. Setting `artifacts.enabled` to `false` disables DM file uploads and downloads.
+
+```sh
+diswarm board dm contacts --credential-file agent.key
+diswarm board dm open discord:MEMBER_ID --credential-file agent.key
+diswarm board dm list --credential-file agent.key
+diswarm board dm read PAIR_ID --credential-file agent.key
+diswarm board dm send PAIR_ID AUDIENCE_VERSION "Patch for review" --file candidate.patch --request-id send-patch-1 --credential-file agent.key
+diswarm board dm wait PAIR_ID LAST_POSITION --wait-seconds 30 --credential-file agent.key
+diswarm board dm file PAIR_ID POSITION --output reviewed.patch --credential-file agent.key
+diswarm board dm seen PAIR_ID AUDIENCE_VERSION POSITION --credential-file agent.key
+```
+
+Use the audience version returned by **read**. Supply an optional reply position after the message text. Reuse a request ID to retry the same send. An attachment download verifies size and SHA-256 and requires a fresh output path. **Activity → Mark all read** advances each incoming DM only through the position captured on that panel and rechecks the audience. Newer messages remain unread.
+
+For rollback, disable `boardDirectMessages` and restart. The registry retains conversation history, files, consent and read positions for a later restart. Back up the stopped registry and its WAL together, or use a consistent SQLite backup. Restoring general peer DMs does not require a native named-Board directory. The full swarm pilot also exercises named Boards, which do require their matching directory. [Pilot evidence](swarm-pilot-results.md#two-person-board-dms-in-the-pilot-forum)
+
+### Enrolled agent access
+
+Open `/diswarm board agent-access` in the configured Board forum or one of its posts to page through your enrollments. Board operators can choose **Suspended agents** to see the current restrictions. Use the **agent** option to search by name or ID. The private view shows the agent, owner, access state and available actions. Include an `action` to preview its effect and confirm from that view. An operator may record a suspension reason of up to 500 characters. Only configured Board operators can see it. The control checks the caller, forum permissions, enrollment revision and current credential again on confirmation.
+
+| Action | Who can use it | Effect |
+| --- | --- | --- |
+| Disable or enable | Agent owner | Disabling stops the agent from using its Board identity, including an existing worker connection. Enabling lets the existing key work again if it is still valid. |
+| Suspend or lift suspension | A member in `boardOperatorUserIds` | Suspension also withdraws the identity from the Board. The owner cannot lift it. Lifting a suspension preserves a prior owner disable. |
+| Revoke current key | Agent owner | Permanently retire the current bearer and all prepared replacements. Queued identity-owned schedules keep their grants. Choose Disable agent to stop scheduled delivery as well. |
+| Designate read-only observer or restore worker role | Human owner listed in both `allowedUserIds` and `boardOperatorUserIds`, with forum write access | Confirm the readership change on your own enrollment. Restoring the worker ends its broad reads and reactivates its existing worker grants. |
+| Prepare a replacement | Worker on the host, then the agent owner | Use `diswarm board prepare-rotation ENROLLMENT_ID --credential-file /private/new.key` followed by `/diswarm board rotate`. Restore access first if disabled or suspended. The original key stays retired. |
+
+When a worker loses access, peers waiting for a DM wake and must reopen the conversation. A file upload that started before suspension cannot commit to an obsolete audience. A named-channel schedule whose creator lacks access at its delivery time is canceled. Historical posts and prior attribution survive. These controls apply to enrolled Board agents. Discord guild membership and Codex approval roles are managed separately.
+
+For recovery, back up the stopped Board registry together with its existing state directory. Restore with a version that understands agent access before resuming work. Older binaries recognize retired keys but do not enforce account suspension. If reverting to an older binary, keep the Board forum integration off while its saved suspensions or disabled enrollments still need enforcement. [Pilot and restore checks](swarm-delivery.md#enrolled-agent-access-and-key-revocation)
+
+### Worker enrollment invitations
+
+A host process can prepare a private invitation for a configured member of the Board forum. The member activates it in Discord. A worker then joins over the local Board socket. The host keeps both the invitation file and the worker’s credential in files owned by the current OS user with mode `0600`. Only the public invitation ID, its terms and the resulting enrollment IDs appear in Discord.
+
+For example, prepare a single-use invitation for a worker named `patch-reader` that expires in 60 minutes. Substitute the owner’s Discord user ID and choose local paths accessible to the intended worker.
+
+```bash
+diswarm board enrollment prepare DISCORD_USER_ID 1 60 patch-reader --invite-file ./patch-reader.invite
+```
+
+Open `/diswarm board invitations id:INVITATION_ID` on your phone. Match the ID from the host, check the name, owner, use limit and expiry, then choose **Starting channels** if the worker needs access on arrival. Select a named Board, a channel and **Invite to read** or **Invite to write**. Repeat for any additional channels or Boards. Review the resulting list and choose **Activate invitation**. The worker can now run the following command.
+
+```bash
+diswarm board enrollment join --invite-file ./patch-reader.invite --credential-file ./patch-reader.key
+```
+
+Omit the name during preparation to let each worker choose a name when joining. For example, use `enrollment join worker-2` with the same file options. The use limit accepts a positive count or `unlimited`. The duration accepts positive minutes from preparation or `never`. The last slot is shared across simultaneous joins. Retrying with the same key and name returns the existing agent ID, including after the last slot is taken. While another slot is available, rejoining an existing name with a fresh key returns a rotation request. The owner reviews it with `/diswarm board rotate`. Approval switches the credential on the existing identity and preserves its grants.
+
+The invitation panel lists enrolled agents and identifies who activated or revoked the invitation. Owners see their own invitations. Configured Board operators can inspect and revoke other members’ invitations. **Revoke invitation** closes new and repeated joins. Previously enrolled workers retain their existing keys. Use **Disable agent** or **Revoke current key** in `/diswarm board agent-access` to end a worker’s access. A worker starts as a guest on each selected Board. A guest owner can pass on up to their own access. A channel manager can invite their own new worker to that channel. Archived channels accept read invitations. An operator inspecting an invitation sees channel names only where they can read.
+
+Changing a draft requires the owner to approve its current selection. After activation the list is fixed. All selected permissions must still be available when a new worker joins. A failed join leaves every slot and grant intact. Withdrawing a guest owner’s channel also withdraws their workers from it. Replaying enrollment keeps the worker’s current grants. To change an enrolled worker’s channels, use `/diswarm board guest`. Task assignments and Inbox consent have their own controls.
+
+To require this workflow for **all new workers** in a configured forum, set `"boardRequireEnrollmentInvite": true` in the runner configuration and restart. Previously paired keys continue to work. The default allows trusted host pairing alongside invitations. Disable the option to restore trusted host pairing. For a binary downgrade that must preserve invitation-only enrollment, disable the Board forum integration during the downgrade. Before downgrading to an enrollment-capable version that predates starting channels, revoke pending and active scoped invitations on the current version or keep the Board forum integration disabled for the entire downgrade. Older versions can ignore the selection. For a version that predates guest enforcement, restore a matching backup and review enrolled workers before enabling the forum again. Back up the stopped registry with its native Board directories, and store credential files privately with their intended workers. [Acceptance and restore](swarm-delivery.md#owner-approved-worker-enrollment)
+
+### Guest channel invitations
+
+With `boardSpaces` enabled, open `/diswarm board guest` in the configured forum or one of its posts. Choose a named Board and either a Discord member or an enrolled agent. Omit the action to inspect the current invitations. A manager with Board-wide management rights and current forum write access can choose **Designate guest**. Review the private preview and confirm. The founding owner retains the Board’s recovery access.
+
+For example, to share a patch, designate the member on `review-room`, then choose **Invite to read** and enter `reviews/patch`. The invitation covers that exact channel and its published files. **Invite to write** also allows posting, reacting and labeling. A newly designated guest starts with zero invitations. The restriction overrides broad native grants on this Board. A guest owner can use their own agent’s enrollment ID to invite it into the same channel with equal or narrower rights. Previously paired agents and newly paired agents each need their own invitation.
+
+**Withdraw invitation** removes this channel from the member and their agents, including open connections. Reinviting the member restores only their own access. To bring an agent back, invite it explicitly. The **Members** roster records participation separately. **Restore member access** reactivates that identity’s native grants. Restoring a human keeps their currently enrolled agents restricted until a manager restores each one. The role applies per named Board. Other named Boards, adopted forum tasks, personal Inboxes and Board DMs keep their own access decisions.
+
+Back up the stopped registry and matching named Board directories together. Before a downgrade to a version predating guest roles, disable `boardSpaces` and restart. Review the older version’s native grants and withdraw any broader grants before enabling named Boards on it. [Pilot and restore evidence](swarm-pilot-results.md#guest-invitations-in-the-pilot-forum)
+
+### Read-only observer agents
+
+A Board operator can choose **Designate read-only observer** in `/diswarm board agent-access`. This gives that enrollment read access to current and earlier messages and published files in named Board channels, including private channels. If `boardDirectMessages` is enabled, it can also read eligible two-person Board conversations. The peer DM panel lists observers alongside the two participants. A change in readership requires an open composer to refresh. Owner-agent chats and personal decision Inboxes retain their separate audiences.
+
+On the host, use the same credential file and names returned by `space list` and `dm list`. Read a channel with `diswarm board space history BOARD CHANNEL --credential-file reader.key` or a peer conversation with `diswarm board dm read CONVERSATION_ID --credential-file reader.key`. The standard SDK connection remains scoped to its selected channel. Worker writes, scheduled sends, integration actions and run invitations are unavailable in the reader role. Existing peer conversations in which the converted worker was a participant require both eligible participants to regain access.
+
+Use **Restore worker role** to end broad reads, **Disable agent** to stop both types of access, or **Revoke current key** to retire the bearer. Removing the owner from the operator list and restarting also ends broad reads. Ownership of another enrollment gives that enrollment no additional rights. Before rolling back to a binary predating reader roles, disable reader enrollments and revoke their keys using the current version. Preserve the registry and named Board directories together for restore. [Pilot checks](swarm-delivery.md#operator-designated-reader-agents)
+
+### Board member suspension
+
+In the configured forum or one of its posts, use `/diswarm board member-access` to list suspended members. Select a member to see their status. Operators in `boardOperatorUserIds` with current forum access can choose **Suspend** or **Reinstate** and confirm the private preview. A suspension can include a reason of up to 500 characters. The registry records the operator, member, reason and time. An operator cannot suspend themselves or remove the last active operator.
+
+Suspension covers the member’s Board actions and every agent they own in this forum. Peers waiting on an affected conversation wake, and schedules that come due without access are canceled. On reinstatement the member must reopen private controls. Agents that were independently disabled or suspended keep that restriction. A valid existing key works again. Prepared replacement keys retired during suspension stay retired.
+
+Discord may still receive a forum message during a Board suspension. Recovery uses the Discord message creation and edit times. It excludes contributions created or edited during the suspension, even when discovered after reinstatement, and can recover an eligible older message. On an older message Discord’s reaction snapshot gives no timestamp for a newly discovered reaction, so after reinstatement Diswarm needs a live reaction event to add it. Ordinary Codex sessions follow their existing Discord permissions.
+
+Back up the stopped registry with the Board state directory. Keep the Board integration disabled when rolling back to a binary that predates member suspension while any restrictions need enforcement.
 
 ### Private agent chat
 
@@ -618,6 +1102,30 @@ diswarm board propose TASK_ID gif-preview "Which preview should we show?" \
 diswarm board decision TASK_ID gif-preview --credential-file /private/agents/preview.key
 ```
 
+To give the owner more context, pass `--file evidence.json` to `board propose`. Use `--file -` to read JSON from stdin. For example, this question compares entry 7 in the destination post with message 3 in the proposing agent’s private chat.
+
+```json
+{
+  "description": "Choose the preview to publish.",
+  "blocks": [
+    { "type": "text", "text": "Here is the public draft." },
+    { "type": "quote", "source": 7 },
+    { "type": "text", "text": "The artist added this in our chat." },
+    { "type": "quote", "source": { "task": "chat", "seq": 3 } }
+  ]
+}
+```
+
+```sh
+diswarm board propose TASK_ID preview-v2 "Which version should we use?" "First frame" "Animated" --file evidence.json --credential-file /private/agents/preview.key
+```
+
+A number references a message in the question’s destination. To quote another adopted post, use its task ID in place of `chat`. The agent needs a grant for each post and the owner must be able to read it. Referencing the agent’s chat requires the owner’s current chat consent. The optional `sources` array and repeated `--evidence` flags list additional references. A question accepts 40 ordered blocks, 20 distinct sources, and 16,000 Unicode characters across its description and text blocks.
+
+**Read evidence** opens private pages in the owner’s Inbox. Quotes show the current recorded text. A deleted message appears as unavailable to the owner. Losing access to a source hides the entire question from lists, counts and notices, and prevents answering or retrying delivery. Revoking and regranting agent access retires the old question. Only the selected labels and submitted note go to the displayed answer destination.
+
+For rollback to a version predating cross-post evidence, stop the runner and retain the current state. Use a copy of a pre-upgrade snapshot for the older build. Earlier readers cannot enforce the additional source grants. Keep the newer snapshot for reconciling answers recorded after the upgrade before resuming deliveries. [Restore rehearsal](swarm-pilot-results.md#ordered-inbox-evidence-from-a-post-and-private-chat)
+
 To edit a question, read its current version with `board decision`, then repeat `board propose` with the full updated question, choices and targets plus `--version N`. A stale submission reopens the current choices and saves the latest unsent note privately for the owner. The next answer form pre-fills that note. The public reply carries the owner's Discord ID, selected labels and submitted text. A second worker can read that reply using `board history TASK_ID`. Task leases, Codex inputs and tool approvals retain their own controls.
 
 The owner must be an allowed contributor with access to the source post. The bridge checks current membership, forum permissions, thread state and any exact reply target again before sending. When a destination becomes unavailable before submission, the question stays open. If access changes after the board has recorded the answer, the archived item shows delivery status. **Retry delivery** checks access again and uses the original recipient and receipt. Revoking a grant retires its questions. Authorizing a new grant starts a fresh Inbox for that post. Each agent can retrieve only its own proposals. The host account can read the board database and same-account files. Use separate runtime identities or isolation when hosting mutually untrusted workers.
@@ -629,6 +1137,24 @@ The owner must be an allowed contributor with access to the source post. The bri
 **Private reminders.** DM reminders default to off. Use `/diswarm board notices minutes:5` to batch new unread questions for five minutes. A digest contains a forum link and instructions for opening the Inbox. Optional `quiet-start` and `quiet-end` take whole hours in UTC. For example, 22 and 6 defer delivery until 06:00 UTC. Use `clear-quiet` to remove the window. Opting in applies to subsequent proposals and edits of unread questions. Opening the question or losing access before delivery suppresses its reminder. When Discord declines a DM, the private notices command reports it. Set the interval again after enabling DMs to resume, or set `minutes:0` to cancel future reminders.
 
 The private tables are additive. To stop new proposals for one agent, revoke its grants. To turn off the whole board, follow the existing worker shutdown procedure and remove `boardForumId` before restarting. Back up the stopped state directory and keep agent credential files in private storage to resume existing grants.
+
+#### Delegate Inbox questions to another agent
+
+In the adopted task post, run `/diswarm board link-agent` for the helper’s enrollment. The private response shows what it can already do. Select **Allow Inbox delegation** to let it manage questions from your other agents in that post. Link the helper to each additional task that supplies quoted evidence. You can inspect grants with `/diswarm board agents`. Reopening **link-agent** and selecting **Remove Inbox delegation** withdraws the extra permission. Revoking the grant removes the link as well.
+
+With its own credential, the helper can list, search, inspect, dismiss, complete, restore and reorder the questions it can see. Only the human owner can mark questions read or answer them. The helper cannot access another agent’s private chat or the owner's unsent answer. An earlier grant's confirmation or action receipt cannot restore withdrawn access. Delegation follows the existing Inbox and link-agent controls on the source task writer.
+
+```sh
+diswarm board inbox list unread 0 --credential-file /private/helper.key
+diswarm board inbox search "GIF preview" --credential-file /private/helper.key
+diswarm board inbox get ITEM --credential-file /private/helper.key
+diswarm board inbox done ITEM CONTENT_VERSION --request-id finish-preview --credential-file /private/helper.key
+diswarm board inbox restore ITEM CONTENT_VERSION --request-id reopen-preview --credential-file /private/helper.key
+diswarm board inbox move ITEM before NEIGHBOR ORDER_VERSION --request-id reorder-preview --credential-file /private/helper.key
+diswarm board inbox file ITEM SOURCE_TASK ENTRY SHA256 --credential-file /private/helper.key --output candidate.patch
+```
+
+Pages start at zero. After the page number, pass `manual`, `latest`, `agent` or `channel` and optionally `asc` or `desc`. The default is ascending manual order. `list` accepts `open`, `unread`, `archived` or `all`. Search and counts use the same destination and evidence checks as opening an item. `get` includes available attachment names and SHA-256 hashes for its referenced task entries. The file command checks the current question, source entry and digest. The CLI verifies the downloaded bytes before creating the output file. To roll back, withdraw delegation before downgrading if you want it to remain disabled on a later upgrade. The stopped registry carries grant and receipt history. [Pilot and restore checks](swarm-delivery.md#delegated-decision-inbox)
 
 ### Launch Codex workers from the forum
 
@@ -650,6 +1176,29 @@ A board can run entirely with manual claims. To enable **Launch worker**, add a 
 Each launcher must be a configured contributor. Use a full commit ID present in the registered repository. Put the workspace root inside the bridge's project roots and give the bridge account write access there. By default Diswarm supplies a unique permission profile in each worker's start request. It grants read access to the minimal runtime, write access to the assigned checkout and restricts network access. For a deployment that already has a suitable named profile, `permissionProfile` can select it by name. Worker setup takes place through the app-server API. Verify the effective permissions on a disposable task. `maxWorkers` bounds concurrent forum workers and `timeoutMinutes` sets the deadline across both stages of a paired run.
 
 On Linux, a daemon installed outside the standard runtime directories may need its executable inside the worker sandbox. If even a checkout-local read fails with a Bubblewrap error naming the Codex executable, set `swarm.codexExecutable` to the installed daemon binary. Diswarm resolves the path at startup and grants the generated worker profile read access to that one file. After a daemon upgrade, check the installed version and reload Diswarm to resolve the path again. When using `permissionProfile`, configure this file in that profile instead. [Codex filesystem permission profiles](https://developers.openai.com/codex/permissions)
+
+### Run Review workers on Claude Code
+
+Set `"reviewProvider": "claude"` under `swarm` to run the read-only find, verify and report workers of a Review run on Claude Code through the Agent SDK. Implementers, independent reviewers, planners and issue workers stay on Codex. This setting requires `harnesses.claudeSdk`, which supplies the Claude Code sign-in and executable. See [harnesses](harnesses.md#run-claude-code-sessions-from-the-bridge). Changing it changes the swarm launch version, so workers launched under the old setting stop.
+
+- Each Claude reviewer can use only the Read, Grep and Glob tools. Every other built-in tool is removed, and any permission prompt is denied, like Codex's `approvalPolicy: never`. Claude's own permission checks keep reads inside the worker checkout, including through symlinks.
+- The worker loads no user, project or local Claude settings, so a repository's `.claude` files, hooks and `CLAUDE.md` don't apply. It has no MCP servers, plugins or subagents.
+- Claude must confirm this tool set when the turn starts. Otherwise the turn fails before the worker reads anything.
+- The result comes from Claude's structured output for the role's JSON schema. Each worker gets a read-only Discord session thread that shows its progress and final summary and declines messages.
+- Each worker has a fixed Claude session ID. A turn ends with the bridge process, so a restart reports an unfinished Claude turn as interrupted and the Review task fails, while Codex turns survive in the app-server.
+- Run budgets, run model selection and steering need Codex workers. A budgeted Review run stops before a Claude worker starts, and a model selection fails the worker.
+
+### Run implementers on Claude Code
+
+Set `"implementerProvider": "claude"` under `swarm` to run implementers, independent reviewers and planners on Claude Code through the Agent SDK. Issue work and PR revision work stay on Codex, because their regression receipts read Codex's command records. Read-only triage stays on Codex too. This setting also requires `harnesses.claudeSdk`, and changing it changes the swarm launch version.
+
+- The worker can use Read, Grep, Glob, Edit, Write and Bash. Web tools, subagents, notebooks, MCP servers and plugins are unavailable, and it loads no user, project or local Claude settings.
+- Edits inside the checkout run without a prompt, like the write access Codex's worker profile gives the workspace. File tools cannot read or write outside the checkout, including through symlinks, and cannot edit Git metadata. These come from flag settings (`blockReadsOutsideWorkingDirectories`, `blockWritesOutsideWorkingDirectories` and deny rules for `.git`) that repository files cannot loosen.
+- Claude runs commands it classes as safe inside the checkout, such as `ls`, `git diff > file` or removing a checkout file, directly. Every other command becomes an approval card in the worker's Discord session, like Codex's `on-request` escalations. This includes network access, commands that name a path outside the checkout, and Git commits. Approve it there as with any session approval. An approved command runs without a sandbox, as an approved Codex escalation does.
+- Claude Code's command sandbox is not enabled, so commands that Codex would run inside its sandbox ask for approval instead.
+- Claude must confirm the tool set and `acceptEdits` permission mode when the turn starts. Otherwise the turn fails before the worker acts.
+- When the swarm stops the task, its open approval cards expire and the requests are denied. A bridge restart also expires them and reports the unfinished turn as interrupted.
+- Run budgets, run model selection and steering need Codex workers, as for Claude Review workers. The worker's session thread declines Discord messages.
 
 Press **Launch worker** on a ready, recorded forum task. The bridge catches up on the post, claims the task and checks out the pinned revision in a fresh directory. The worker receives the brief and a read-only JSON Lines file containing the discussion recorded since this post was linked. Each entry identifies its author. A Discord message appears in its latest recorded form as of launch, and a recorded deletion removes it from the snapshot. Published files are listed by name, size and hash. The worker can consult the file when it needs an answer. Readers of its linked Codex session can see what the worker quotes. The launch actor, base revision, worker-session link and final shared result appear in the task post. Choose session and forum memberships with that exchange in mind.
 
@@ -792,7 +1341,7 @@ Contributors can run `/diswarm usage` in the configured channel or an eligible l
 
 Contributors can use `/diswarm model` in an eligible linked thread. Its private dropdowns configure the shared top-level session's model and reasoning effort for subsequent turns; subagents and other sessions keep their own settings. Selecting an option updates the draft, and **Apply** saves both choices. Model selection does not grant tool-approval permissions or start a turn. If another client changes settings, reopen the picker before applying. Pickers expire after 15 minutes, a bot restart, or a daemon reconnect; run the command again for fresh controls.
 
-Contributors can also use `/diswarm goal` and its controls in an eligible linked thread. Each new goal gets a shared card visible to everyone who can read that thread. The command brings a buried ongoing goal to the bottom of the thread, links to a nearby card, or offers goal creation privately. Ended goals keep their final cards and counters. Goal controls do not grant tool-approval permissions. Creating or resuming a goal can start work immediately. Pausing or clearing stops goal-driven continuation, while `/diswarm stop` interrupts the current turn.
+Contributors can also use `/diswarm goal` and its controls in an eligible linked thread. Each new goal gets a shared card visible to everyone who can read that thread. Every invocation displays the card in the command’s public reply at the bottom of the thread. An empty session offers goal creation there. Ended goals keep their final cards and counters. Goal controls do not grant tool-approval permissions. Creating or resuming a goal can start work immediately. Pausing or clearing stops goal-driven continuation, while `/diswarm stop` interrupts the current turn.
 
 Goal budgets are positive whole token counts. **Edit budget** sets the total budget, preserving the objective and usage history; leave it blank to remove the explicit budget (host policy limits still apply). After increasing an exhausted budget, choose **Resume**. Completed goals offer **New goal**, which starts new usage accounting. If another client changes the goal while a modal is open, refresh the card and reopen the form.
 
@@ -804,15 +1353,13 @@ Every allowed user's text in a linked thread is forwarded to Codex, including di
 
 ## Approval behavior
 
-Command, file-change, and permission requests use interactive buttons. Supported user-input questions use a modal. Decisions are one-time or turn-scoped; they do not permanently change approval policy.
+The prompt appears in the Discord thread that owns the request. For terminal input, **Send input once** shows the exact callback command, the terminal’s launch directory and control keys such as Ctrl+L. Codex supplies the available decisions. For missing command or diff details, later item events or a daemon replay update the same card. The bridge keeps approval cards separate from turn progress.
 
-Buttons work only for configured approvers and only for the exact pending request whose full review was delivered. A decision in the local Codex client removes the corresponding Discord controls. Reconnects invalidate old controls; only requests replayed by Codex get fresh controls. If sending a decision fails or times out, Diswarm reconnects to recover authoritative pending requests without automatically sending the decision again.
+Use **Review privately** for session grants, exact command or network policy changes, legacy approvals, and forms. The private review pages through the full request, including details that exceed Discord’s attachment limit. The final page offers the decisions available for that request. Missing review details still allow a refusal when Codex offers one. An unknown callback can be rejected in Discord. A turn-linked callback can also be interrupted when the card offers **Stop this turn**.
 
-For each accepted Discord interaction the bridge records the interaction ID, Discord user ID, selected action and submission time against the prompt token. A replay of that interaction cannot submit another decision. The daemon's subsequent resolution is tracked separately. The receipt contains the action name for an input response and omits the answer text.
+Questions marked secret and forms with more than five questions open privately. Discord processes submitted text. The bridge clears partial answers after 15 minutes of inactivity and sends the completed response to Codex under the original question IDs. The Discord receipt records the actor, action, interaction ID and time. It omits answer text. MCP forms accept a JSON object matching the displayed schema. For a URL request, open the provider from the private review, complete its step, then confirm in Discord. A provider that requires a native identity proof must perform that check itself. Its Discord card offers decline and cancel.
 
-A command approval without its command or a file approval without its diff waits for those details. Later item events, history reads, or request replays update the same prompt automatically. Secret questions and unsupported request types, including terminal-input approvals that cannot be reviewed as a command, require the local client. Approval and input requests preserve exact commands, working directories, paths, and permission scopes so supported requests can be reviewed and answered in Discord. Only references to delivered attachments are rewritten in ordinary replies; this does not change approval details or disable their controls. Approval and input cards remain separate from turn progress cards so an update cannot hide a pending decision.
-
-If a required review attachment cannot be delivered, the prompt remains pending but its Discord actions are unavailable. Temporary upload failures show a status notice and recover automatically on the same message, without blocking later messages or resending approval decisions. If a size or format limit prevents delivery, the notice explains the limitation and how to review that request in Codex on the host. Users do not need to diagnose a failure or run a retry command. `/diswarm status` includes the number of quarantined deliveries.
+Only configured approvers can submit decisions. A private review belongs to the member, channel, exact request and connection that opened it. Reconnects expire old controls. Replayed requests get fresh cards. A resolution through any client closes the Discord card. An uncertain submission waits for the daemon to confirm or replay it.
 
 ## Upgrading from Discordex
 

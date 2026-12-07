@@ -1,5 +1,7 @@
+import { linearSources, type LinearSource } from './board-linear.js';
 import { factoryConfig, type FactoryConfig } from './factory-config.js';
 import { configPath, defaultStateDirectory } from './install.js';
+import { readHarnessConfig, type HarnessConfig } from './harness-config.js';
 import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -41,6 +43,10 @@ export interface SwarmConfig {
   workspaceRoot: string;
   permissionProfile?: string;
   codexExecutable?: string;
+  /** Run read-only Review workers on Claude Code through the Agent SDK. Other workers stay on Codex. */
+  reviewProvider?: 'claude';
+  /** Run implementers, independent reviewers and planners on Claude Code. Issue and revision work stays on Codex. */
+  implementerProvider?: 'claude';
   maxWorkers: number;
   timeoutMinutes: number;
   pullRequests?: PullRequestConfig;
@@ -80,14 +86,21 @@ async function resolvedDirectory(path: string): Promise<string> {
 }
 export function swarmLaunchVersion(config: SwarmConfig): string {
   return createHash('sha256').update(JSON.stringify(['recorded-discussion-v1', config.repository, config.revision, config.workspaceRoot,
-    config.permissionProfile, config.maxWorkers, config.timeoutMinutes, ...(config.codexExecutable ? [config.codexExecutable] : [])])).digest('hex').slice(0, 20);
+    config.permissionProfile, config.maxWorkers, config.timeoutMinutes, ...(config.codexExecutable ? [config.codexExecutable] : []),
+    ...(config.reviewProvider ? ['review:' + config.reviewProvider] : []),
+    ...(config.implementerProvider ? ['implement:' + config.implementerProvider] : [])])).digest('hex').slice(0, 20);
 }
 export interface Config {
+  harnesses?: HarnessConfig;
   guildId: string;
   channelId: string;
   boardForumId?: string;
   boardNotes?: boolean;
   boardSpaces?: boolean;
+  boardLinearWebhookPort?: number;
+  boardLinearSources?: LinearSource[];
+  boardRequireEnrollmentInvite?: boolean;
+  boardDirectMessages?: boolean;
   factory?: FactoryConfig;
   boardOperatorUserIds?: string[];
   swarm?: SwarmConfig;
@@ -109,6 +122,12 @@ export async function readConfig(path = configPath()): Promise<Config> {
   for (const key of ['guildId', 'channelId']) {
     if (!snowflake(value[key])) throw new Error(`${key} must be a Discord ID string in ${path}`);
   }
+  if (value.boardDirectMessages !== undefined && typeof value.boardDirectMessages !== 'boolean') throw Error('boardDirectMessages must be a boolean');
+  if (value.boardDirectMessages && !value.boardForumId) throw Error('Board direct messages require boardForumId');
+  if (value.boardRequireEnrollmentInvite !== undefined && typeof value.boardRequireEnrollmentInvite !== 'boolean') throw Error('boardRequireEnrollmentInvite must be a boolean');
+  if (value.boardRequireEnrollmentInvite && !value.boardForumId) throw Error('Enrollment invitations require boardForumId');
+  if (value.boardLinearWebhookPort !== undefined && (!Number.isSafeInteger(value.boardLinearWebhookPort) ||
+    value.boardLinearWebhookPort < 0 || value.boardLinearWebhookPort > 65535)) throw Error('Use a valid loopback TCP port for boardLinearWebhookPort.');
   if (value.boardSpaces !== undefined && typeof value.boardSpaces !== 'boolean') throw new Error('boardSpaces must be a boolean');
   if (value.boardSpaces && !value.boardForumId) throw new Error('Named Boards require boardForumId');
   if (value.boardNotes !== undefined && typeof value.boardNotes !== 'boolean') throw new Error('boardNotes must be a boolean');
@@ -126,6 +145,7 @@ export async function readConfig(path = configPath()): Promise<Config> {
   if (!value.approverUserIds.every((id: string) => value.allowedUserIds.includes(id))) {
     throw new Error('Every approver must also appear in allowedUserIds');
   }
+  const harnesses = readHarnessConfig(value.harnesses, value.allowedUserIds, Boolean(value.swarm));
   const projectRoots = value.projectRoots ?? [];
   if (!Array.isArray(projectRoots) || !projectRoots.every((p: unknown) => typeof p === 'string' && isAbsolute(p))) {
     throw new Error('projectRoots must be an array of absolute paths (empty means all projects)');
@@ -157,6 +177,10 @@ export async function readConfig(path = configPath()): Promise<Config> {
       if (directories.some(root=>{const rel=relative(root,path); return rel!=='..' && !rel.startsWith('..'+sep) && !isAbsolute(rel);}))
         throw new Error('Keep the GitHub App signing key outside the registered repository and worker checkouts.');
     }
+    if (swarm.reviewProvider !== undefined && (swarm.reviewProvider !== 'claude' || !harnesses?.claudeSdk))
+      throw new Error('swarm.reviewProvider "claude" requires harnesses.claudeSdk, which supplies the Claude Code executable and sign-in.');
+    if (swarm.implementerProvider !== undefined && (swarm.implementerProvider !== 'claude' || !harnesses?.claudeSdk))
+      throw new Error('swarm.implementerProvider "claude" requires harnesses.claudeSdk, which supplies the Claude Code executable and sign-in.');
     if (swarm.codexExecutable !== undefined) {
       if (swarm.permissionProfile) throw new Error('Configure the Codex executable in the selected permissionProfile');
       if (typeof swarm.codexExecutable !== 'string' || !isAbsolute(swarm.codexExecutable))
@@ -202,15 +226,20 @@ export async function readConfig(path = configPath()): Promise<Config> {
   if (inbound.maxFileBytes > inbound.maxTotalBytes || inbound.maxTotalBytes > inbound.cacheBytes) {
     throw new Error('Inbound limits must satisfy maxFileBytes <= maxTotalBytes <= cacheBytes');
   }
+  const triageRoots = factory?.repositories.flatMap(repo => repo.triageCheckout ? [repo.triageCheckout.repository] : []) ?? [];
+  if (triageRoots.length && !swarm) throw Error('Factory issue triage requires a configured swarm worker.');
   if (factory && swarm) {
-    const roots=await Promise.all([swarm.repository,swarm.workspaceRoot].map(p=>resolvedDirectory(resolve(p))));
+    const roots=await Promise.all([swarm.repository,swarm.workspaceRoot,...triageRoots].map(p=>resolvedDirectory(resolve(p))));
     for(const repo of factory.repositories) {
-      const secretPath=await resolvedDirectory(resolve(repo.webhookSecretFile));
-      if(roots.some(root=>{const rel=relative(root,secretPath);return rel!=='..' && !rel.startsWith('..'+sep) && !isAbsolute(rel);}))
-        throw Error('Keep Factory webhook secrets outside the registered repository and worker checkouts.');
+      for (const file of [repo.webhookSecretFile, ...(repo.replyApp ? [repo.replyApp.privateKeyFile] : []),
+        ...(swarm.pullRequests ? [swarm.pullRequests.privateKeyFile] : [])]) {
+        const secretPath = await resolvedDirectory(resolve(file));
+        if(roots.some(root=>{const rel=relative(root,secretPath);return rel!=='..' && !rel.startsWith('..'+sep) && !isAbsolute(rel);}))
+          throw Error('Keep Factory webhook secrets and signing keys outside the registered repository and worker checkouts.');
+      }
     }
   }
-  return { guildId: value.guildId, channelId: value.channelId, boardForumId: value.boardForumId, factory, boardNotes:value.boardNotes, boardSpaces:value.boardSpaces, boardOperatorUserIds:value.boardOperatorUserIds, swarm, allowedUserIds: value.allowedUserIds,
+  return { harnesses, guildId: value.guildId, channelId: value.channelId, boardForumId: value.boardForumId, factory, boardNotes:value.boardNotes, boardSpaces:value.boardSpaces, boardLinearSources:linearSources(value.boardLinearSources), boardLinearWebhookPort:value.boardLinearWebhookPort, boardRequireEnrollmentInvite:value.boardRequireEnrollmentInvite, boardDirectMessages:value.boardDirectMessages, boardOperatorUserIds:value.boardOperatorUserIds, swarm, allowedUserIds: value.allowedUserIds,
     approverUserIds: value.approverUserIds, autoDiscover: value.autoDiscover ?? true,
     projectRoots: projectRoots.map((p: string) => resolve(p)), socketPath, stateDir, artifacts, inbound };
 }

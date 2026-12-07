@@ -1,3 +1,28 @@
+import {verifyForumLinearMirror} from './swarm-linear-mirror-pilot.js';
+import {startLinearFixture} from './swarm-linear-fixture.js';
+import {verifyForumLinear} from './swarm-forum-linear.js';
+import { verifyForumThread } from './swarm-thread-fixture.js';
+import { verifyForumComposer } from './swarm-composer-fixture.js';
+import { verifyForumProfiles } from './swarm-profile-fixture.js';
+import { verifyStartingChannels } from './swarm-starting-channels-fixture.js';
+import { verifyForumEnrollment } from './swarm-enrollment-fixture.js';
+import { verifyMemberAccess } from './swarm-member-access-fixture.js';
+import { verifyForumGuests } from './swarm-guest-fixture.js';
+import { verifyReaderAgent } from './swarm-reader-fixture.js';
+import { verifyAgentAccess } from './swarm-agent-access-fixture.js';
+import { verifyForumDirectMessages } from './swarm-dm-fixture.js';
+import { verifyForumReadPositions } from './swarm-read-positions-fixture.js';
+import { verifyForumReferences } from './swarm-references-fixture.js';
+import { verifyForumTypedMentions } from './swarm-typed-mentions-fixture.js';
+import { verifyForumRecipientPicker } from './swarm-recipient-picker-fixture.js';
+import { discordDirectoryNames } from '../src/discord-directory.js';
+import { verifyForumChannelMentions } from './swarm-channel-mentions-fixture.js';
+import { verifyForumChannelMembers } from './swarm-channel-members-fixture.js';
+import { verifyForumChannelArchive } from './swarm-channel-archive-fixture.js';
+import { verifyForumChannelGroups } from './swarm-channel-groups-fixture.js';
+import { publicationRepository, onboardPublicationRepository, sendPublicationCallbacks } from './swarm-publication-feedback.js';
+import { exercisePRFollowups } from './swarm-pr-follow-fixture.js';
+import { scriptedFactoryInteraction } from './swarm-factory-fixture.js';
 import { discordToken, registryPath } from '../src/install.js';
 import { discussionFile } from '../src/swarm-provider.js';
 import { PilotForge } from './swarm-forge-fixture.js';
@@ -31,14 +56,16 @@ import { PilotForum } from './swarm-forum.js';
 import { FixtureImplementer } from './swarm-fixture-implementer.js';
 import { reviewedCommandReceipts } from './swarm-approval-receipts.js';
 import { discordDecisionAccess } from '../src/discord-decisions.js';
+import { verifyDelegatedInbox } from './swarm-delegated-inbox-fixture.js';
 import { answerPilotDecision } from './swarm-decision-fixture.js';
 import { interactOperations } from '../src/discord-operations.js';
 import { verifyForumNotes } from './swarm-notes-fixture.js';
+import {verifyForumHistory} from './swarm-history-fixture.js';
 import {verifyForumSpaces} from './swarm-spaces-fixture.js';
 import {verifyForumChat,verifyPrivateForumBodies} from './swarm-chat-fixture.js';
 import {verifyForumSchedule} from './swarm-schedule-fixture.js';
 import {verifyIntegration} from './swarm-integration-fixture.js';
-import {activityFixtureText,verifyForumActivity} from './swarm-activity-fixture.js';
+import {activityFixtureText,analyticsReply,verifyForumActivity} from './swarm-activity-fixture.js';
 import { verifyForumReactions } from './swarm-reactions-fixture.js';
 import { exerciseReadyQueue } from './swarm-queue-fixture.js';
 import { shareAssignedEvidence } from './swarm-assignment-fixture.js';
@@ -59,7 +86,30 @@ const scheduleFixture=process.argv[2]==='--forum-schedule-fixture';
 const rulesFixture=process.argv[2]==='--forum-posting-rules-fixture';
 const watchersFixture=process.argv[2]==='--forum-watchers-fixture';
 const protocolFixture=process.argv[2]==='--forum-protocol-fixture' || integrationFixture || scheduleFixture || rulesFixture || watchersFixture;
-const spacesFixture = process.argv[2] === '--forum-spaces-fixture' || protocolFixture;
+const historyFixture = process.argv[2] === '--forum-history-fixture';
+const groupsFixture = process.argv[2] === '--forum-groups-fixture';
+const memberFixture=process.argv[2]==='--forum-member-access-fixture';
+const pilotModerator='999000000000000001';
+const accessFixture=memberFixture || process.argv[2]==='--forum-agent-access-fixture';
+const threadFixture = process.argv[2] === '--forum-thread-fixture';
+const composerFixture = process.argv[2] === '--forum-composer-fixture';
+const profileFixture = process.argv[2] === '--forum-profile-fixture';
+const startingFixture = process.argv[2] === '--forum-enrollment-channels-fixture';
+const enrollmentFixture = process.argv[2] === '--forum-enrollment-fixture';
+const guestFixture = process.argv[2] === '--forum-guests-fixture';
+const pilotGuest = '999000000000000002';
+const readerFixture = process.argv[2] === '--forum-reader-agent-fixture';
+const dmFixture = readerFixture || accessFixture || process.argv[2] === '--forum-dm-fixture';
+const readPositionsFixture = process.argv[2] === '--forum-read-positions-fixture';
+const referencesFixture = process.argv[2] === '--forum-channel-references-fixture';
+const typedFixture = process.argv[2] === '--forum-typed-mentions-fixture';
+const pickerFixture = process.argv[2] === '--forum-recipient-picker-fixture';
+const mentionFixture = process.argv[2] === '--forum-mentions-fixture';
+const membersFixture = process.argv[2] === '--forum-members-fixture';
+const archiveFixture = process.argv[2] === '--forum-archive-fixture';
+const linearMirrorFixture = process.argv[2] === '--forum-linear-mirror-fixture';
+const linearFixture = linearMirrorFixture || process.argv[2] === '--forum-linear-fixture';
+const spacesFixture = linearFixture || threadFixture || composerFixture || profileFixture || startingFixture || enrollmentFixture || guestFixture || dmFixture || readPositionsFixture || referencesFixture || typedFixture || pickerFixture || mentionFixture || membersFixture || archiveFixture || groupsFixture || historyFixture || process.argv[2] === '--forum-spaces-fixture' || protocolFixture;
 const chatFixture = process.argv[2] === '--forum-chat-fixture' || spacesFixture;
 const activityFixture = process.argv[2] === '--forum-activity-fixture' || chatFixture;
 const searchFixture = process.argv[2] === '--forum-search-fixture' || activityFixture;
@@ -69,7 +119,8 @@ const reactionsFixture = process.argv[2] === '--forum-reactions-fixture' || note
 const queueFixture = process.argv[2] === '--forum-queue-fixture' || reactionsFixture;
 const assignmentFixture = process.argv[2] === '--forum-assignment-fixture' || queueFixture;
 const planFixture = process.argv[2] === '--forum-plan-fixture' || assignmentFixture;
-const inboxFixture = process.argv[2] === '--forum-inbox-fixture' || planFixture;
+const delegationFixture=process.argv[2]==='--forum-delegated-inbox-fixture';
+const inboxFixture = delegationFixture || process.argv[2] === '--forum-inbox-fixture' || planFixture;
 const joinedPipeline=process.argv[2]==='--forum-run-join';
 const selectedModel=process.argv[2]==='--forum-run-model';
 const automaticPipeline=selectedModel || process.argv[2]==='--forum-run-plan';
@@ -78,14 +129,15 @@ const budgetPilot=process.argv[2]==='--forum-run-budget';
 const joinedPosts=new Set<string>();
 let firstPlannedPost:string|undefined, recoveredPlannedPost:string|undefined;
 const steeredPipeline=process.argv[2]==='--forum-run-steer';
-const pullPipeline=process.argv[2]==='--forum-run-pull-request';
+const followPipeline=process.argv[2]==='--forum-run-follow-pr';
+const pullPipeline=followPipeline || process.argv[2]==='--forum-run-pull-request';
 const guidedPipeline=process.argv[2]==='--forum-run-guidance' || steeredPipeline || pullPipeline;
 const managedPair=process.argv[2]==='--forum-native-review' || guidedPipeline || joinedPipeline || automaticPipeline || reviewScenario || budgetPilot;
 const fixtureApproval = process.argv[2] === '--forum-approval-fixture' || inboxFixture || (managedPair && !automaticPipeline && !reviewScenario && !budgetPilot);
 const useForum = process.argv[2] === '--live-forum' || fixtureApproval || automaticPipeline || reviewScenario || budgetPilot;
 const restart = process.argv[2] === '--restart';
 const dependency = process.argv[2] === '--dependency';
-assert(process.argv.length === (probe || useForum || restart || dependency ? 3 : 2), 'Usage: bun scripts/smoke-swarm.ts [--approval-probe | --live-forum | --forum-approval-fixture | --forum-native-review | --forum-run-guidance | --forum-run-steer | --forum-run-join | --forum-run-plan | --forum-run-model | --forum-run-review | --forum-run-budget | --forum-run-pull-request | --forum-inbox-fixture | --forum-plan-fixture | --forum-assignment-fixture | --forum-queue-fixture | --forum-reactions-fixture | --forum-notes-fixture | --forum-drain-fixture | --forum-search-fixture | --forum-activity-fixture | --forum-chat-fixture | --forum-spaces-fixture | --forum-protocol-fixture | --forum-integration-fixture | --forum-schedule-fixture | --forum-posting-rules-fixture | --forum-watchers-fixture | --restart | --dependency]');
+assert(process.argv.length === (probe || useForum || restart || dependency ? 3 : 2), 'Usage: bun scripts/smoke-swarm.ts [--approval-probe | --live-forum | --forum-approval-fixture | --forum-native-review | --forum-run-guidance | --forum-run-steer | --forum-run-join | --forum-run-plan | --forum-run-model | --forum-run-review | --forum-run-budget | --forum-run-pull-request | --forum-run-follow-pr | --forum-delegated-inbox-fixture | --forum-inbox-fixture | --forum-plan-fixture | --forum-assignment-fixture | --forum-queue-fixture | --forum-reactions-fixture | --forum-notes-fixture | --forum-drain-fixture | --forum-search-fixture | --forum-activity-fixture | --forum-chat-fixture | --forum-spaces-fixture | --forum-dm-fixture | --forum-agent-access-fixture | --forum-reader-agent-fixture | --forum-composer-fixture | --forum-guests-fixture | --forum-member-access-fixture | --forum-read-positions-fixture | --forum-groups-fixture | --forum-archive-fixture | --forum-history-fixture | --forum-protocol-fixture | --forum-integration-fixture | --forum-schedule-fixture | --forum-posting-rules-fixture | --forum-watchers-fixture | --restart | --dependency]');
 const live = await readConfig();
 assert(live.swarm, 'Configure the worker runtime for the pilot first');
 const checkIsolation = observeProduction(live.stateDir);
@@ -106,11 +158,13 @@ const revision = git(repo, 'rev-parse', 'HEAD').trim();
 const actor = discord?.bot ?? 'smoke-launcher', forum = discord?.forum ?? 'smoke-forum';
 let channel = 'smoke-post';
 const forge = pullPipeline ? new PilotForge(root,repo,['branch','pull','comment']) : undefined;
+const provider=forge && publicationRepository(root,forge);
 const swarm = { ...live.swarm, repository: repo, revision, workspaceRoot, launcherUserIds: [actor], maxWorkers: 1, timeoutMinutes: 8, pullRequests:forge?.config };
 const fixtureActor = 'fixture-approver';
 const approvers = fixtureApproval ? [fixtureActor] : [];
-const config: Config = { guildId: discord?.guild ?? 'smoke-guild', channelId: 'smoke-sessions', boardForumId: forum, boardOperatorUserIds:drainFixture?[actor]:[], boardSpaces:spacesFixture, swarm,
-  allowedUserIds: [actor, ...approvers], approverUserIds: approvers, projectRoots: [workspaceRoot], autoDiscover: false, socketPath: live.socketPath, stateDir: root };
+const linear = linearFixture ? startLinearFixture(linearMirrorFixture) : undefined;
+const config: Config = { boardLinearWebhookPort:linearMirrorFixture?0:undefined, boardLinearSources:linear?[linear.source]:undefined, guildId: discord?.guild ?? 'smoke-guild', channelId: 'smoke-sessions', boardForumId: forum, boardOperatorUserIds:memberFixture?[actor,pilotModerator]:startingFixture||readerFixture||accessFixture||drainFixture||provider?[actor]:[], factory:provider?{repositories:[provider.config],port:0}:undefined, boardSpaces:spacesFixture, boardDirectMessages:dmFixture, swarm,
+  allowedUserIds: [actor, ...approvers,...(memberFixture?[pilotModerator]:[]),...((guestFixture||startingFixture||profileFixture||composerFixture||threadFixture)?[pilotGuest]:[])], approverUserIds: approvers, projectRoots: [workspaceRoot], autoDiscover: false, socketPath: live.socketPath, stateDir: root };
 const approvalCard = Promise.withResolvers<{ channelId: string; delivery: Delivery }>();
 const candidateDelivery = Promise.withResolvers<{ entry: number; message: string }>();
 const recoveredDecision = Promise.withResolvers<string>();
@@ -121,6 +175,7 @@ let decisionHttpPosts = 0, planHttpPosts = 0;
 let droppedPlan: string | undefined;
 let droppedEvidence: string | undefined;
 let evidencePosts = 0;
+const publishedAnalyticsReply=Promise.withResolvers<string>();
 const publishedActivity=Promise.withResolvers<string>();
 const activityNote=(delivery:Delivery)=>activityFixture && Boolean(delivery.boardTask?.entry) && delivery.content?.startsWith(activityFixtureText);
 const publishedWorkerFile = Promise.withResolvers<string>();
@@ -130,17 +185,25 @@ function capture(channelId: string, delivery: Delivery) {
 const approvals: string[] = [];
 const control = new AbortController();
 function openPilot() {
-  const codex = fixtureApproval ? new FixtureImplementer(config.socketPath, workspaceRoot) : new CodexClient(config.socketPath);
+  const codex = fixtureApproval ? new FixtureImplementer(config.socketPath, workspaceRoot,
+    followPipeline ? join(root, 'completed-fixture-turn.json') : undefined) : new CodexClient(config.socketPath);
   const store = new Store(managedPair ? registryPath(root) : join(root, 'board.sqlite'));
   let adapter: DiscordAdapter | undefined;
   const board = new BoardService(store, forum, () => { void bridge.flush(); }, config,
-    (user,post,mode,message) => adapter ? discordDecisionAccess(adapter.client,config,user,post,mode,message) : Promise.resolve(false));
+    (user,post,mode,message) => adapter ? discordDecisionAccess(adapter.client,config,(memberFixture && user===pilotModerator || (guestFixture||startingFixture||profileFixture||composerFixture||threadFixture) && user===pilotGuest)?actor:user,post,mode,message) : Promise.resolve(false),undefined,
+    (pickerFixture || typedFixture)?(kind,id)=>adapter?discordDirectoryNames(adapter.client,config.guildId,forum,kind,id):Promise.resolve([]):undefined,undefined,linear?.request);
   adapter = discord && new DiscordAdapter(config, store, board);
   const chat: ChatPort = {
     createThread: async thread => 'smoke-' + thread.id, checkThread: async () => {},
     send: async (id, delivery, nonce, revised, unconfirmed) => {
       capture(id, delivery);
       if ((guidedPipeline || joinedPipeline || automaticPipeline || reviewScenario || budgetPilot) && adapter && delivery.swarmRun) {assert(id===channel || joinedPosts.has(id)); return adapter.send(id,delivery,nonce,revised,unconfirmed);}
+      if(adapter && activityFixture && delivery.boardTask?.assigned && delivery.content?.startsWith(analyticsReply)) {
+        assert.equal(id,channel);
+        const sent=await adapter.send(id,delivery,nonce,revised,unconfirmed);
+        publishedAnalyticsReply.resolve(typeof sent==='string'?sent:sent.id);
+        return sent;
+      }
       if (!adapter || (!delivery.artifacts?.length && !delivery.boardTask?.decision && !planSummary(delivery) && !activityNote(delivery)) || delivery.boardTask?.entry === undefined) return randomUUID();
       assert.equal(id, channel);
       const countPost = (req: { method: string }) => {
@@ -206,6 +269,7 @@ function openPilot() {
 }
 let { codex, store, bridge, board, adapter } = openPilot();
 let supervisor!: Swarm;
+let checkInElapsed = 0;
 async function startPilot() {
   if (adapter) {
     adapter.client.rest.setToken(discordToken()!);
@@ -228,7 +292,7 @@ async function startPilot() {
     assert(!sent && post===firstPlannedPost);
     recoveredPlannedPost=post;
     return post;
-  }} : publisher,forge);
+  }} : publisher,forge,() => Date.now()+checkInElapsed);
   if(adapter) Object.assign(adapter,{swarm:supervisor,bridge});
   const ready = once(codex, 'ready', { signal: AbortSignal.timeout(15000) });
   codex.start(); await ready;
@@ -295,7 +359,23 @@ async function checkPair(signal: AbortSignal) {
     nativeChild=await board.createTask(owner,starter.id,{action:'create',needs:[task.id],text:starter.content,channel:starter.channel_id,recordAfter:starter.id},false);
     assert.equal(nativeChild.state,'waiting');
   }
+  let publicationMapping: string | undefined;
+  let callbacks: Awaited<ReturnType<typeof sendPublicationCallbacks>> | undefined;
+  const publicationItem = async (post:string, view:string) => {
+    assert(adapter && discord && provider && callbacks);
+    const thread=await adapter.client.channels.fetch(post);
+    assert(thread?.isThread() && thread.parentId===forum);
+    return (await scriptedFactoryInteraction(adapter,discord.guild,thread,actor,'item',{
+      repository:provider.config.repository,number:callbacks.number,view
+    })).content;
+  };
+  if (provider && discord && adapter && nativeChild?.channel) {
+    const mappingPost=await adapter.client.channels.fetch(nativeChild.channel);
+    assert(mappingPost?.isThread() && mappingPost.parentId===forum);
+    publicationMapping=await onboardPublicationRepository(adapter,discord.guild,mappingPost,actor,provider);
+  }
   let decisionReceipt;
+  let privateDecisionMarkers: string[] = [];
   let assignedEvidence;
   let queueReceipt;
   let reactionReceipt,notesReceipt,searchReceipt;
@@ -306,14 +386,18 @@ async function checkPair(signal: AbortSignal) {
     const source = { channel, message: inputs.reply.id, replyTo: inputs.starter.id };
     const { seq } = managedPair ? await board.postLocal(owner,inputs.reply.id,task.id,inputs.reply.content) : board.post(owner, inputs.reply.id, source, task.id, { text: inputs.reply.content, source });
     if (inboxFixture && discord) {
-      const decision = await answerPilotDecision(board,root,actor,forum,discord.guild,channel,task.id,seq,inputs.reply.id);
+      const decision = await answerPilotDecision(board,root,actor,forum,discord.guild,channel,task.id,seq,inputs.reply.id,delegationFixture || process.argv[2] === '--forum-inbox-fixture');
       const recovered = await Promise.race([recoveredDecision.promise,once(signal,'abort').then((): never => { throw signal.reason; })]);
       await bridge.flush();
       const message = store.messageId(`board-entry:${forum}:${decision.entry}`);
       assert(message && recovered === message, 'The scripted decision did not recover the original message');
       await discord.decision(channel,message,decision.anchor,decision.text,decision.question);
       assert.equal(decisionHttpPosts,1,'Recover the missing receipt without a second Discord POST');
-      decisionReceipt = { item:decision.item,entry:decision.entry,anchor:decision.anchor,owner:actor,message,selectedLabels:decision.selectedLabels,rotatedAgent:decision.rotatedAgent,httpPosts:decisionHttpPosts,recoveredAfterLostAck:true,scripted:true };
+      const richEvidence = decision.evidencePages ? {
+        pages: decision.evidencePages, sourceTasks: decision.sourceTasks, checkedForumMessages: 0
+      } : undefined;
+      if (richEvidence) privateDecisionMarkers = decision.privateMarkers;
+      decisionReceipt = { richEvidence, item:decision.item,entry:decision.entry,anchor:decision.anchor,owner:actor,message,selectedLabels:decision.selectedLabels,rotatedAgent:decision.rotatedAgent,httpPosts:decisionHttpPosts,recoveredAfterLostAck:true,scripted:true };
     }
   }
   if (planFixture && discord && adapter) {
@@ -351,17 +435,32 @@ async function checkPair(signal: AbortSignal) {
             assert(names.entries.some((item:{id:string})=>item.id===found.hits[0].actor));
             let destinations='';
             await interactSearch({user:{id:actor},channel:post,channelId:channel,guildId:discord.guild,isButton:()=>false,
-              options:{getSubcommand:()=>'directory',getString:()=>post.name},deferReply:async()=>{},
+              options:{getSubcommand:()=>'directory',getString:(key:string)=>key==='query'?post.name:null},deferReply:async()=>{},
               editReply:async(v:{content:string})=>{destinations=v.content;},reply:async(v:{content:string})=>{throw new Error(v.content);}
             } as unknown as Parameters<typeof interactSearch>[0],board);
             assert(destinations.includes('https://discord.com/channels/'+discord.guild+'/'+channel));
             searchReceipt={entry:seq,message,member:actor,agent:found.hits[0].actor,workerAndMobileAgreed:true,foundAgentByName:true,foundPostByName:true};
           }
           if(activityFixture) activity.receipt=await verifyForumActivity(board,root,discord!,post,actor,task.id,decisionReceipt!.rotatedAgent,
-            seq,message,Promise.race([publishedActivity.promise,once(signal,'abort').then(():never=>{throw signal.reason;})]));
+            seq,message,Promise.race([publishedActivity.promise,once(signal,'abort').then(():never=>{throw signal.reason;})]),process.argv[2] === '--forum-activity-fixture' ? config : undefined,process.argv[2] === '--forum-activity-fixture' ? Promise.race([publishedAnalyticsReply.promise,once(signal,'abort').then(():never=>{throw signal.reason;})]) : undefined);
+          if (process.argv[2] === '--forum-activity-fixture') {
+            board.presence.flush();
+            const snapshot=join(root,'assigned-presence.sqlite');
+            writeFileSync(snapshot,'',{mode:0o600,flag:'wx'});
+            store.db.query('VACUUM main INTO ?').run(snapshot);
+          }
           if(chatFixture)chat.receipt=await verifyForumChat(board,store,root,adapter!.client.rest,discord!.guild,forum,channel,actor,task.id,decisionReceipt!.rotatedAgent);
           return file.hash;
         });
+    }
+    if (process.argv[2] === '--forum-activity-fixture') {
+      const observed=JSON.parse(await boardCli(root,['presence','--credential-file',join(root,'replacement-agent.key')]));
+      assert.equal(observed.poll,null,'Withdrawn task activity must disappear from presence');
+      const listeners=activity.receipt?.listeners;
+      assert(listeners);
+      const historical=JSON.parse(await boardCli(root,['listeners',actor,...listeners.bounds]));
+      assert.equal(historical.series[0].count,0,'The withdrawn task must disappear from historical counts');
+      assert.equal(historical.series[0].samples,1);
     }
     if (activityFixture) await assert.rejects(boardCli(root,['activity',task.id,'--credential-file',join(root,'replacement-agent.key')]),/unavailable/);
     if (searchFixture) await assert.rejects(boardCli(root,['search',task.id,'has:file','--credential-file',join(root,'replacement-agent.key')]),/unavailable/);
@@ -397,7 +496,7 @@ async function checkPair(signal: AbortSignal) {
     store.db.exec("CREATE TRIGGER dx_interrupt_handoff BEFORE INSERT ON board_workers WHEN NEW.request LIKE '%-review' BEGIN SELECT RAISE(ABORT,'pilot interrupted reviewer reservation'); END");
     if(guidedPipeline) runId=await startPilotPipeline({adapter,store,forum:discord,task},undefined,false,forge && pullRequestTarget(forge.config));
     else await pressLaunch({adapter,store,forum:discord,version:swarmLaunchVersion(swarm)},task,'pair',inputs.reply.id);
-  } else await supervisor.launch(actor, inputs?.reply.id ?? randomUUID(), channel, task.id, task.epoch, swarmLaunchVersion(swarm), 'pair');
+  } else await supervisor.launch(actor, inputs?.reply.id ?? randomUUID(), channel, task.id, (await board.readTask(task.id)).epoch, swarmLaunchVersion(swarm), 'pair');
   const operatorControl=async(action:'drain'|'resume')=>{
     let response='';
     const before=board.operations();
@@ -454,6 +553,13 @@ async function checkPair(signal: AbortSignal) {
         await Bun.sleep(30);
       }
       await supervisor.close();
+      if (write==='pull' && provider && nativeChild?.channel) {
+        const pending=store.db.query('SELECT opening,number FROM board_pull_receipts WHERE run=? AND task=?').get(runId!,task.id);
+        assert.deepEqual(pending,{opening:1,number:null});
+        callbacks=await sendPublicationCallbacks(provider,forge,board.factoryPort!);
+        assert((await publicationItem(channel,'feedback')).includes('unavailable'));
+        assert((await publicationItem(nativeChild.channel,'feedback')).includes('unavailable'));
+      }
       supervisor = new Swarm(bridge,board,undefined,forge);
       Object.assign(adapter!,{swarm:supervisor});
       publicationRestarts.push(write);
@@ -531,6 +637,65 @@ async function checkPair(signal: AbortSignal) {
   assert(verdict);
   const forgeReceipt = forge?.readBack(runId!,task.id,reviewer.id,reviewer.turn,readFileSync(patch),verdict);
   if (forge) assert.deepEqual(forge.dropped,['branch','pull','comment']);
+  let publicationFeedback, prFollow;
+  if (provider && callbacks && publicationMapping && nativeChild?.channel && forgeReceipt) {
+    const feedback = await publicationItem(channel, 'feedback'),
+      activity = await publicationItem(channel, 'activity');
+    assert(feedback.includes('Checked the published candidate.') && feedback.includes('current head'));
+    assert(
+      activity.includes('Published by this Pipeline task') && activity.includes(callbacks.head.slice(0, 12))
+    );
+    assert((await publicationItem(nativeChild.channel, 'feedback')).includes('unavailable'));
+    const origin = (await board.factory!.item(actor, channel, provider.config.repository, callbacks.number))
+      .publication;
+    assert(
+      origin &&
+        origin.task === task.id &&
+        origin.run === runId &&
+        origin.head === forgeReceipt.head &&
+        origin.hash === file.hash
+    );
+    assert.equal(origin.pullId, 1000 + forgeReceipt.pull);
+    const overview = await board.factory!.overview(actor, forum, 'open-pulls', 1);
+    assert.deepEqual(
+      overview.rows.map((r) => [r.repository, r.number, r.channel]),
+      [[provider.config.repository, callbacks.number, channel]]
+    );
+    publicationFeedback = {
+      mapping: publicationMapping,
+      mappingPost: nativeChild.channel,
+      origin,
+      callbacks,
+      feedback,
+      privateBeforeConfirmation: true
+    };
+    if (followPipeline && forge && discord) {
+      const observed = await exercisePRFollowups({get db(){return store.db;},get board(){return board;},forge,
+        press:async (post,command,values,button) => {
+          assert(post===channel || post===nativeChild.channel);
+          const thread=await adapter!.client.channels.fetch(post);
+          assert(thread?.isThread() && thread.parentId===forum);
+          return scriptedFactoryInteraction(adapter!,discord.guild,thread,actor,command,values,button);
+        },restartOverdue:async () => {
+          await supervisor.close();
+          await disconnectPilot();
+          checkInElapsed+=11*60000;
+          ({codex,store,bridge,board,adapter}=openPilot());
+          await startPilot();
+        }
+      }, {channel,other:nativeChild.channel,number:forgeReceipt.pull,task:task.id,head:forgeReceipt.head},true);
+      await adapter!.deliverNativeCards();
+      const messages:string[]=[];
+      for (const [i,seq] of observed.entries.entries()) {
+        const row=store.db.query<{message:string},[string,number]>('SELECT message FROM board_managed_replies WHERE id=? AND entry=? AND delivered=1').get(task.id,seq);
+        assert(row?.message);
+        const sent=await discord.read(channel,row.message);
+        assert(sent.author.id===actor && JSON.stringify(sent.components).includes([observed.oldHead.slice(0,12),observed.nextHead.slice(0,12),observed.terminal][i]!));
+        messages.push(row.message);
+      }
+      prFollow={...observed,messages};
+    }
+  }
   const fixtureReceipts = fixtureApproval ? reviewedCommandReceipts(store.db, forum) : undefined;
   if (fixtureReceipts) {
     assert.equal(fixtureReceipts.length, 1);
@@ -564,6 +729,10 @@ async function checkPair(signal: AbortSignal) {
       candidate: published.message, attachment: published.attachment, bytes: published.bytes.length, verdict: message, reactedBy: actor };
     console.log('Verified Discord result: https://discord.com/channels/' + discord.guild + '/' + channel + '/' + message);
   }
+  const delegatedInbox=delegationFixture && discord && decisionReceipt && published ?
+    await verifyDelegatedInbox(board,root,discord.guild,channel,actor,task.id,evidence.seq,file.hash,published.bytes,
+      join(root,'replacement-agent.key'),decisionReceipt.item) : undefined;
+  if(delegatedInbox)privateDecisionMarkers.push(delegatedInbox.title);
   if (planReceipt) {
     assert.equal(board.tasks.get(planReceipt.dependent).state,'ready');
     assert.equal(board.tasks.get(planReceipt.successor).state,'waiting');
@@ -590,7 +759,52 @@ async function checkPair(signal: AbortSignal) {
     assignmentReceipt={evidence:assignedEvidence,evidencePosts,actor:agent,task:assigned.id,epoch:finished.epoch,result,nextReady:planReceipt.successor,exit};
   }
   const activityReceipt=activity.receipt;
-  const spaceReceipt=spacesFixture&&decisionReceipt?await verifyForumSpaces(board,store,config,adapter!.client.rest,channel,actor,decisionReceipt.rotatedAgent,task.id,sha256(readFileSync(patch)),protocolFixture?patch:undefined):undefined;
+  const spaceReceipt=spacesFixture&&decisionReceipt?await verifyForumSpaces(board,store,config,adapter!.client.rest,channel,actor,decisionReceipt.rotatedAgent,task.id,sha256(readFileSync(patch)),protocolFixture||readerFixture||guestFixture||enrollmentFixture||startingFixture||profileFixture||composerFixture||threadFixture||linearFixture?patch:undefined):undefined;
+  const dmReceipt = dmFixture && spaceReceipt && decisionReceipt ?
+    await verifyForumDirectMessages(board,store,config,adapter!.client.rest,channel,actor,decisionReceipt.rotatedAgent,task.id,patch) : undefined;
+  const linearMirrorReceipt=linearMirrorFixture && linear && spaceReceipt?await verifyForumLinearMirror(board,config,adapter!.client.rest,actor,spaceReceipt,linear):undefined;
+  const linearReceipt=!linearMirrorFixture && linear && spaceReceipt ? await verifyForumLinear(board,config,adapter!.client.rest,actor,spaceReceipt,linear):undefined;
+  const threadReceipt=threadFixture && spaceReceipt ? await verifyForumThread(board,config,adapter!.client.rest,actor,pilotGuest,spaceReceipt):undefined;
+  const composerReceipt=composerFixture && spaceReceipt ? await verifyForumComposer(board,config,adapter!.client.rest,actor,pilotGuest,spaceReceipt):undefined;
+  const profileReceipt=profileFixture && spaceReceipt ? await verifyForumProfiles(board,config,pilotGuest,spaceReceipt,readFileSync(patch),actor,adapter!.client.rest):undefined;
+  const startingReceipt=startingFixture && spaceReceipt ? await verifyStartingChannels(board,config,channel,actor,pilotGuest,spaceReceipt,readFileSync(patch)):undefined;
+  const enrollmentReceipt = enrollmentFixture && spaceReceipt ? await verifyForumEnrollment(board,config,channel,actor,spaceReceipt,readFileSync(patch)) : undefined;
+  const guestReceipt = guestFixture && spaceReceipt ? await verifyForumGuests(board,config,channel,actor,pilotGuest,spaceReceipt,readFileSync(patch)) : undefined;
+  let readerReceipt;
+  if(readerFixture && dmReceipt && spaceReceipt) {
+    // The DM pilot ends by withdrawing peer consent. Restore consent on this disposable pair before reading it.
+    const dm = board.directMessages!;
+    const peer = await dm.permission(actor,dmReceipt.peer);
+    await dm.permission(actor,dmReceipt.peer,{expected:peer.version,enabled:true,request:'reader-peer-consent'});
+    try {
+      readerReceipt=await verifyReaderAgent(board,config,channel,actor,spaceReceipt.board,spaceReceipt.path,
+        dmReceipt.pair,join(root,'replacement-agent.key'),readFileSync(patch),spaceReceipt.protocol);
+    } finally {
+      const current=await dm.permission(actor,dmReceipt.peer);
+      await dm.permission(actor,dmReceipt.peer,{expected:current.version,enabled:false,request:'reader-peer-withdrawal'});
+    }
+  }
+  const accessReceipt = accessFixture && dmReceipt
+    ? await verifyAgentAccess(board,config,channel,actor,actor,dmReceipt.peer,join(root,'dm-peer.key')) : undefined;
+  const memberReceipt=memberFixture && accessReceipt ? await verifyMemberAccess(board,config,channel,actor,pilotModerator,accessReceipt.agent,join(root,'reinstated.key')) : undefined;
+  const readPositionsReceipt = readPositionsFixture && spaceReceipt && decisionReceipt ?
+    await verifyForumReadPositions(board,store,config,adapter!.client.rest,channel,actor,spaceReceipt.board,task.id,decisionReceipt.rotatedAgent,readFileSync(patch)) : undefined;
+  const referenceReceipt = referencesFixture && spaceReceipt && decisionReceipt ?
+    await verifyForumReferences(board,store,config,adapter!.client.rest,channel,actor,spaceReceipt.board,task.id,decisionReceipt.rotatedAgent,readFileSync(patch)) : undefined;
+  const typedMentionReceipt = typedFixture && spaceReceipt && decisionReceipt ?
+    await verifyForumTypedMentions(board,store,config,adapter!.client.rest,channel,actor,spaceReceipt.board,task.id,decisionReceipt.rotatedAgent,readFileSync(patch)) : undefined;
+  const pickerReceipt=pickerFixture && spaceReceipt && decisionReceipt ?
+    await verifyForumRecipientPicker(board,store,config,adapter!.client.rest,channel,actor,spaceReceipt.board,task.id,decisionReceipt.rotatedAgent,readFileSync(patch)) : undefined;
+  const mentionReceipt = mentionFixture && spaceReceipt && decisionReceipt ?
+    await verifyForumChannelMentions(board,store,config,adapter!.client.rest,channel,actor,spaceReceipt.board,task.id,decisionReceipt.rotatedAgent,readFileSync(patch)) : undefined;
+  const membersReceipt = membersFixture && spaceReceipt && decisionReceipt ?
+    await verifyForumChannelMembers(board,store,config,adapter!.client.rest,channel,actor,spaceReceipt.board,task.id,decisionReceipt.rotatedAgent,readFileSync(patch)) : undefined;
+  const archiveReceipt = archiveFixture && spaceReceipt && decisionReceipt ?
+    await verifyForumChannelArchive(board,store,config,adapter!.client.rest,channel,actor,spaceReceipt.board,task.id,decisionReceipt.rotatedAgent,readFileSync(patch)) : undefined;
+  const groupsReceipt = groupsFixture && spaceReceipt && decisionReceipt ?
+    await verifyForumChannelGroups(board,store,config,adapter!.client.rest,channel,actor,decisionReceipt.rotatedAgent,spaceReceipt.board,task.id) : undefined;
+  const historyReceipt = historyFixture && spaceReceipt ? await verifyForumHistory(board,config,adapter!.client.rest,
+    channel,actor,spaceReceipt.board,task.id,spaceReceipt.reviewedPatchSha256) : undefined;
   let scheduleReceipt;
   if(scheduleFixture && spaceReceipt && decisionReceipt){
     const verified=await verifyForumSchedule(board,config,channel,actor,decisionReceipt.rotatedAgent,spaceReceipt.board,task.id,spaceReceipt.reviewedPatchSha256);
@@ -649,9 +863,19 @@ async function checkPair(signal: AbortSignal) {
         restoredEntry:receipts[0]!.entry,restoredMessage:receipts[0]!.candidateMessage,restoredAttachment:receipts[0]!.candidateAttachment,reviewerRestart:true};
     } finally {copy.close();}
   }
-  const result = { task: task.id, revision,forgeReceipt,lostForgeAcknowledgements:forge?.dropped,publicationRestarts:forge && publicationRestarts,runGuidance,runJoin:runJoin || undefined,runSteer:runSteer || undefined,nativeRecovery,nativeDependent, workers: jobs, candidateEntry: evidence.seq, sha256: file.hash,
-    receiptSha256: sha256(expected), approvalRequests: approvals.length, fixtureReceipts, verdict, forumReceipt, decisionReceipt, planReceipt, assignmentReceipt, queueReceipt, reactionReceipt, notesReceipt, searchReceipt, activityReceipt, chatReceipt, spaceReceipt, integrationReceipt, scheduleReceipt, rulesReceipt, watchersReceipt, drainReceipt, recovery, patch,
-    isolation: checkIsolation?.(nativeDependent?workerRows():jobs, forumReceipt ? [...(runJoin?[runJoin.message]:[]),...(runSteer?[runSteer.message]:[]),...(runGuidance?[runGuidance.card,runGuidance.guidanceMessage]:[]),...(nativeDependent?[nativeDependent.post,nativeDependent.card]:[]),forumReceipt.starter, forumReceipt.reply, forumReceipt.candidate, forumReceipt.verdict, ...(decisionReceipt ? [decisionReceipt.message] : []), ...(planReceipt ? [planReceipt.source,planReceipt.summary] : []), ...(assignedEvidence ? [assignedEvidence.message] : []), ...(activityReceipt ? [activityReceipt.message] : [])] : [],runJoin || undefined) ?? null };
+  if (decisionReceipt?.richEvidence)
+    decisionReceipt.richEvidence.checkedForumMessages = await verifyPrivateForumBodies(adapter!.client.rest,channel,privateDecisionMarkers);
+  let publishedAnalytics;
+  if(activityReceipt?.analytics && published && discord){
+    const bounds=[activityReceipt.analytics.bounds[0]!,new Date(Date.now()+1).toISOString()];
+    const report=JSON.parse(await boardCli(root,['analytics',actor,...bounds]));
+    const uploader=report.files.byUploader.find((v:{actor:string})=>v.actor==='swarm:'+implementer.id);
+    assert(uploader && uploader.count===1 && uploader.bytes===published.bytes.length,'The report must count the patch actually downloaded from Discord.');
+    publishedAnalytics={bounds,files:report.files,patchUploader:uploader.actor,patchBytes:uploader.bytes,sha256:file.hash};
+  }
+  const result = { task: task.id, revision,publishedAnalytics,forgeReceipt,publicationFeedback,prFollow,lostForgeAcknowledgements:forge?.dropped,publicationRestarts:forge && publicationRestarts,runGuidance,runJoin:runJoin || undefined,runSteer:runSteer || undefined,nativeRecovery,nativeDependent, workers: jobs, candidateEntry: evidence.seq, sha256: file.hash,
+    receiptSha256: sha256(expected), approvalRequests: approvals.length, fixtureReceipts, verdict, forumReceipt, decisionReceipt, delegatedInbox, planReceipt, assignmentReceipt, queueReceipt, reactionReceipt, notesReceipt, searchReceipt, activityReceipt, chatReceipt, spaceReceipt,groupsReceipt,archiveReceipt,membersReceipt,mentionReceipt,pickerReceipt,typedMentionReceipt,referenceReceipt,readPositionsReceipt,dmReceipt,guestReceipt,enrollmentReceipt,startingReceipt,profileReceipt,composerReceipt,threadReceipt,linearReceipt,linearMirrorReceipt,readerReceipt,accessReceipt,memberReceipt, historyReceipt, integrationReceipt, scheduleReceipt, rulesReceipt, watchersReceipt, drainReceipt, recovery, patch,
+    isolation: checkIsolation?.(nativeDependent?workerRows():jobs, forumReceipt ? [...(prFollow?.messages ?? []),...(runJoin?[runJoin.message]:[]),...(runSteer?[runSteer.message]:[]),...(runGuidance?[runGuidance.card,runGuidance.guidanceMessage]:[]),...(nativeDependent?[nativeDependent.post,nativeDependent.card]:[]),forumReceipt.starter, forumReceipt.reply, forumReceipt.candidate, forumReceipt.verdict, ...(decisionReceipt ? [decisionReceipt.message] : []), ...(planReceipt ? [planReceipt.source,planReceipt.summary] : []), ...(assignedEvidence ? [assignedEvidence.message] : []), ...(activityReceipt ? [activityReceipt.message] : []),...(activityReceipt?.analytics ? [activityReceipt.analytics.question,activityReceipt.analytics.answer] : [])] : [],runJoin || undefined) ?? null };
   writeFileSync(join(root, 'result.json'), JSON.stringify(result, null, 2) + '\n', { mode: 0o600 });
   console.log('Independent checkout verified. Evidence:', join(root, 'result.json'));
   return result;
@@ -802,6 +1026,7 @@ try {
         await codex.request('turn/interrupt', { threadId: job.thread, turnId: job.turn });
     }
   } finally {
+    linear?.close();
     await disconnectPilot();
   }
 }

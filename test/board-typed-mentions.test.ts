@@ -1,0 +1,234 @@
+import { test, expect } from 'bun:test';
+import { join } from 'node:path';
+import { alice, bob, fixture } from './board-navigation-fixture.js';
+import { boardPrincipal } from '../src/board-authority.js';
+import { openBoardConnection } from '../src/board-connect.js';
+
+const carol = '333333333333333333',
+  owner = { member: alice },
+  name = 'design',
+  path = 'review';
+const exact = (actor: string) => '@[' + boardPrincipal(actor) + ']';
+
+test('typed names settle on the native write, preserve Markdown and the longest readable name, and survive reassignment', async () => {
+  const names = new Map([
+    [alice, ['Lead', 'alice']],
+    [bob, ['Lumi Sky', 'silver_wolf']],
+    [carol, ['Lumi', 'carol']]
+  ]);
+  const f = fixture(async (_kind, id) => names.get(id) ?? [], {
+    boardSpaces: true,
+    boardOperatorUserIds: [alice],
+    allowedUserIds: [alice, bob, carol]
+  });
+  const b = () => f.board.spaces!,
+    key = join(f.dir, 'writer.key');
+  try {
+    await b().create(owner, name);
+    await b().channel(owner, name, path, true, 'private');
+    const { agent } = await f.run('pair', alice, 'review-bot', '--credential-file', key);
+    const grant = (target: string) => b().grant(owner, name, path, target, 'writer', target);
+    await grant('agent:' + agent);
+    await grant('discord:' + bob);
+    const access = await grant('discord:' + carol);
+    const c = await openBoardConnection(f.dir, name, path, key);
+    const send = async (route: string, body: object) => {
+      const r = await fetch(c.url + route, {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + c.token, 'content-type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const result = await r.json();
+      expect(result.error).toBeUndefined();
+      return result;
+    };
+    let id: string;
+    try {
+      const skip = '`@Lumi Sky` https://host/@Lumi [@Lumi](https://host) team@carol.org \\@Lumi @silver_wolfish';
+      const post = {
+        channel: path,
+        text: '**@LUMI Sky** @silver wolf, @review bot. ' + skip,
+        id: 'once',
+        noSync: true
+      };
+      const wrote = await send('/messages', post);
+      id = wrote.message.id;
+      expect(wrote.message.text).toBe(
+        '**' +
+          exact('discord:' + bob) +
+          '** ' +
+          exact('discord:' + bob) +
+          ', ' +
+          exact('agent:' + agent) +
+          '. ' +
+          skip
+      );
+      expect(wrote.mentions.find((m: any) => m.written === '@LUMI Sky').actor.id).toBe(
+        boardPrincipal('discord:' + bob)
+      );
+      expect((await b().mentions({ member: bob }, name, path)).items.map((m) => m.message)).toEqual([id]);
+      expect((await b().mentions({ member: carol }, name, path)).items).toEqual([]);
+      names.set(bob, ['Aqua', 'renamed']);
+      names.set(carol, ['Lumi Sky', 'silver_wolf']);
+      expect((await send('/messages', post)).message.text).toBe(wrote.message.text);
+      await send('/messages/' + id + '/edit', { text: wrote.message.text + ' extra' });
+      expect((await b().mentions({ member: bob }, name, path)).items.map((m) => m.message)).toEqual([id]);
+      expect((await b().mentions({ member: carol }, name, path)).items).toEqual([]);
+      names.set(bob, ['Lead', 'renamed']);
+      const collision = await send('/messages', { re: id, text: '@Lead please check @Lumi Sky', id: 'ambiguous' });
+      expect(collision.message.text).toBe('@Lead please check ' + exact('discord:' + carol));
+      expect(collision.mentions.find((m: any) => m.written === '@Lead')).toEqual({
+        written: '@Lead',
+        actor: null,
+        candidates: []
+      });
+      const batch = await send('/tasks/batch', {
+        channel: path,
+        id: 'batch',
+        tasks: [{ text: '@Lumi Sky first' }, { text: '@renamed next' }]
+      });
+      expect(batch.tasks.map((t: any) => t.text)).toEqual([
+        exact('discord:' + carol) + ' first',
+        exact('discord:' + bob) + ' next'
+      ]);
+      const full = '@Lumi Sky ' + 'x'.repeat(9990);
+      const limit = await send('/messages', { channel: path, text: full });
+      expect(limit.message.text).toBe(full);
+      expect(limit.mentions.find((m: any) => m.written === '@Lumi Sky').actor).toBeNull();
+      await b().revoke(owner, name, access.id, 'withdraw');
+      expect((await send('/messages', { channel: path, text: '@Lumi Sky' })).message.text).toBe('@Lumi Sky');
+    } finally {
+      await c.close();
+    }
+    await f.restart();
+    expect((await b().mentions({ member: bob }, name, path)).items.some((m) => m.message === id)).toBe(true);
+  } finally {
+    await f.close();
+  }
+}, 20000);
+
+test('scripted phone and paired SDK address one another by name and read back the same patch', async () => {
+  const f = fixture(async (kind, id) => (kind === 'actor' && id === alice ? ['Phone Owner', 'test-owner'] : []), {
+    boardSpaces: true,
+    boardOperatorUserIds: [alice],
+    allowedUserIds: [alice]
+  });
+  try {
+    const task = f.root('Typed mention', '81');
+    await f.board.spaces!.create(owner, name);
+    const { agent } = await f.run(
+      'pair',
+      alice,
+      'review-worker',
+      '--credential-file',
+      join(f.dir, 'replacement-agent.key')
+    );
+    const { verifyForumTypedMentions } = await import('../scripts/swarm-typed-mentions-fixture.js');
+    const { config } = await import('./board-navigation-fixture.js');
+    const result = await verifyForumTypedMentions(
+      f.board,
+      f.store,
+      { ...config, boardSpaces: true, stateDir: f.dir },
+      { get: async () => [{ id: '1', content: 'public' }] } as any,
+      '81',
+      alice,
+      name,
+      task.id,
+      agent,
+      Buffer.from('patch')
+    );
+    expect(result.bytes).toBe(5);
+  } finally {
+    await f.close();
+  }
+}, 20000);
+
+test('scheduled direct names bind when written and losing the channel before dispatch suppresses the receipt', async () => {
+  const names = new Map([
+    [alice, ['Maker', 'maker']],
+    [bob, ['Night Sky', 'ice']],
+    [carol, ['New reader', 'reader']]
+  ]);
+  const f = fixture(async (_kind, id) => names.get(id) ?? [], {
+    boardSpaces: true,
+    boardOperatorUserIds: [alice],
+    allowedUserIds: [alice, bob, carol]
+  });
+  const b = () => f.board.spaces!;
+  try {
+    await b().create(owner, name);
+    await b().channel(owner, name, path, true, 'new');
+    await b().grant(owner, name, path, 'discord:' + bob, 'reader', 'bob');
+    const grant = await b().grant(owner, name, path, 'discord:' + carol, 'reader', 'carol');
+    const due = {
+      text: '@Night Sky and @New reader',
+      at: new Date(Date.now() + 3800).toISOString(),
+      noSync: true
+    };
+    await b().schedule(owner, name, path, undefined, due, 'once');
+    expect((await b().schedules(owner, name, path, undefined, true))[0]?.text).toBe(
+      exact('discord:' + bob) + ' and ' + exact('discord:' + carol)
+    );
+    await b().revoke(owner, name, grant.id, 'lost');
+    names.set(bob, ['Retired', 'former']);
+    names.set(carol, ['Night Sky', 'ice']);
+    await f.restart();
+    const end = Date.now() + 10000;
+    while (Date.now() < end && !(await b().mentions({ member: bob }, name, path)).items.length)
+      await Bun.sleep(60);
+    expect((await b().mentions({ member: bob }, name, path)).items).toHaveLength(1);
+    await b().grant(owner, name, path, 'discord:' + carol, 'reader', 'restored');
+    expect((await b().mentions({ member: carol }, name, path)).items).toEqual([]);
+  } finally {
+    await f.close();
+  }
+}, 20000);
+
+test('phone offers its recipient picker on a shared name, and withdrawn visibility during lookup excludes the former candidate', async () => {
+  const names = new Map([
+    [alice, ['Co Owner', 'alice']],
+    [bob, ['Co Owner', 'bob']]
+  ]);
+  let changing = false,
+    deny = false;
+  const f = fixture(
+    async (_kind, id) => {
+      if (changing && id === bob) deny = true;
+      return names.get(id) ?? [];
+    },
+    { boardSpaces: true, boardOperatorUserIds: [alice], allowedUserIds: [alice, bob] }
+  );
+  const b = () => f.board.spaces!;
+  try {
+    await b().create(owner, name);
+    await b().channel(owner, name, path, true, 'new');
+    await b().grant(owner, name, path, 'discord:' + bob, 'reader', 'bob');
+    const { chatDevice } = await import('../scripts/swarm-chat-fixture.js');
+    const { interactSpaces } = await import('../src/discord-spaces.js');
+    const { config } = await import('./board-navigation-fixture.js');
+    const phone = chatDevice(
+      (i) => interactSpaces(i, f.board, { ...config, boardSpaces: true }),
+      config.guildId,
+      config.boardForumId!,
+      '81',
+      alice
+    );
+    const page = await phone({ command: 'space', strings: { board: name, path } });
+    const composer = await phone({ button: page.control('Write') });
+    const published = await phone({
+      submit: composer.modal.custom_id,
+      fields: { body: '@Co Owner please check' }
+    });
+    expect(published.content).toContain('No recipient resolved for @Co Owner');
+    expect(published.control('Mention someone')).toBeTruthy();
+    expect((await b().mentions({ member: bob }, name, path)).items).toEqual([]);
+    names.set(bob, ['Independent', 'bob']);
+    changing = true;
+    f.access(async (id) => id !== bob || !deny);
+    const hidden = await b().post(owner, name, path, '@Independent please check', 'revoked-during-lookup');
+    expect(hidden.unresolved).toContain('@Independent');
+    expect((await b().history(owner, name, path)).items.at(-1)?.text).toBe('@Independent please check');
+  } finally {
+    await f.close();
+  }
+});

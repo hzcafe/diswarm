@@ -113,6 +113,12 @@ export async function interactActivity(
     }
     if(page.chatUnread!==undefined)components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setStyle(ButtonStyle.Secondary)
       .setLabel(page.chatUnread?'Agent chats · '+page.chatUnread+' unread':'Agent chats').setCustomId('dx:chat:activity:'+(page.chatUnread?'unread':'all'))));
+    if(page.dmUnread!==undefined) {
+      const panel=board.browser.save('discord:'+member,channel,{kind:'dm'});
+      const dm=new ButtonBuilder().setStyle(ButtonStyle.Secondary).setLabel(page.dmUnread?'Board DMs · '+page.dmUnread+' unread':'Board DMs').setCustomId('dx:dm:list:'+panel);
+      if(page.chatUnread!==undefined) components.at(-1)!.addComponents(dm);
+      else components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(dm));
+    }
     const title = '**Board Activity** · ' + page.unread + ' unread' + (target === 'all' ? '' : ' in this post');
     const lines = page.items.map((i) => entryLine(i, input.guildId!));
     const status = sub
@@ -126,7 +132,7 @@ export async function interactActivity(
           title,
           ...(lines.length
             ? lines
-            : [page.chatUnread && view==='unread'?'Open Agent chats to read your messages.':'No ' + (view === 'all' ? 'activity' : view === 'unread' ? 'unread activity' : view) + ' here.'])
+            : [page.dmUnread && view==='unread'?'Open Board DMs to read your messages.':page.chatUnread && view==='unread'?'Open Agent chats to read your messages.':'No ' + (view === 'all' ? 'activity' : view === 'unread' ? 'unread activity' : view) + ' here.'])
         ].join('\n\n') + status,
       components,
       allowedMentions: { parse: [] },

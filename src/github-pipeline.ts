@@ -1,18 +1,10 @@
-import { createSign } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open, realpath, lstat } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { PullRequestConfig } from './config.js';
 
-export class PublicationDenied extends Error {}
+import { githubAPI as api, connectGitHubApp, PublicationDenied } from './github-app.js';
+export { PublicationDenied, PublicationThrottled } from './github-app.js';
 export class UnconfirmedPublication extends Error {}
-export class PublicationThrottled extends Error {
-  constructor(readonly retryAt: number) {
-    super('GitHub rate-limited Pipeline publication.');
-  }
-}
 export type PublicationGuard = () => Promise<void>;
 export type ForgeTransport = {
   request: (url: string, init: RequestInit) => Promise<Response>;
@@ -61,6 +53,7 @@ export async function publicationGit(cwd: string, args: string[], auth?: { remot
 
 type RepoIdentity = { id: number; full_name: string };
 type Pull = {
+  id: number;
   number: number;
   state: string;
   body: string | null;
@@ -69,43 +62,6 @@ type Pull = {
   base: { ref: string; sha: string; repo: RepoIdentity | null };
 };
 type Comment = { id: number; body: string; user: { id: number } | null };
-async function api<T>(io: ForgeTransport, token: string, path: string, body?: unknown, missing = false): Promise<T> {
-  const response = await io.request('https://api.github.com' + path, {
-    method: body === undefined ? 'GET' : 'POST',
-    redirect: 'error',
-    signal: AbortSignal.timeout(20000),
-    headers: {
-      Accept: 'application/vnd.github+json',
-      Authorization: 'Bearer ' + token,
-      'User-Agent': 'Diswarm-Pipeline',
-      'Content-Type': 'application/json'
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) })
-  });
-  if (missing && response.status === 404) return null as T;
-  if (!response.ok) {
-    if (
-      response.status === 429 ||
-      (response.status === 403 &&
-        (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.has('retry-after')))
-    ) {
-      const now = Date.now();
-      const delay = Number(response.headers.get('retry-after'));
-      const reset = Number(response.headers.get('x-ratelimit-reset'));
-      throw new PublicationThrottled(
-        Math.max(
-          now + 60000,
-          Number.isFinite(delay) ? now + delay * 1000 : 0,
-          Number.isFinite(reset) && response.headers.get('x-ratelimit-remaining') === '0' ? reset * 1000 : 0
-        )
-      );
-    }
-    if (response.status >= 400 && response.status < 500)
-      throw new PublicationDenied('GitHub declined the Pipeline request (HTTP ' + response.status + ').');
-    throw new Error('GitHub is temporarily unavailable for Pipeline publication (HTTP ' + response.status + ').');
-  }
-  return (await response.json()) as T;
-}
 export class PipelineGitHub {
   private get repo() {
     return '/repos/' + this.target.repository;
@@ -114,87 +70,22 @@ export class PipelineGitHub {
     private target: PullRequestConfig,
     private token: string,
     private io: ForgeTransport,
-    private keyIdentity: string
+    readonly checkGrant: () => Promise<void>
   ) {}
-  async checkGrant() {
-    let identity: string;
-    try {
-      const file = this.target.privateKeyFile;
-      if ((await realpath(file)) !== resolve(file)) throw new Error();
-      const current = await lstat(file, { bigint: true });
-      if (!current.isFile()) throw new Error();
-      identity = [current.dev, current.ino, current.ctimeNs].join('/');
-    } catch {
-      throw new PublicationDenied('The GitHub App signing key is unavailable during publication.');
-    }
-    if (identity !== this.keyIdentity)
-      throw new Error('The GitHub App signing key rotated. Reauthenticating publication.');
+  static async connect(c: PullRequestConfig, io: ForgeTransport = realTransport, readIssue = false) {
+    const session=await connectGitHubApp(c,{contents:'write',pull_requests:'write', ...(readIssue && {issues:'read'})},io);
+    return new PipelineGitHub({...c},session.token,io,session.checkGrant);
   }
-  static async connect(c: PullRequestConfig, io: ForgeTransport = realTransport) {
-    const now = Math.floor(Date.now() / 1000),
-      part = (obj: unknown) => Buffer.from(JSON.stringify(obj)).toString('base64url');
-    const claims =
-      part({ alg: 'RS256', typ: 'JWT' }) + '.' + part({ iat: now - 60, exp: now + 540, iss: String(c.appId) });
-    let signature: string, keyIdentity: string;
-    try {
-      if ((await realpath(c.privateKeyFile)) !== resolve(c.privateKeyFile)) throw new Error();
-      const file = await open(c.privateKeyFile, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      try {
-        const stat = await file.stat({ bigint: true });
-        if (!stat.isFile() || stat.size > 65536n) throw Error();
-        keyIdentity = [stat.dev, stat.ino, stat.ctimeNs].join('/');
-        signature = createSign('RSA-SHA256')
-          .update(claims)
-          .sign(await file.readFile(), 'base64url');
-      } finally {
-        await file.close();
-      }
-    } catch {
-      throw new PublicationDenied('The registered GitHub App signing key is unavailable.');
-    }
-    const jwt = claims + '.' + signature;
-    const app = await api<{ id: number; slug: string }>(io, jwt, '/app');
-    if (app.id !== c.appId || !app.slug)
-      throw new PublicationDenied('The signing key belongs to a different GitHub App.');
-    const result = await api<{ token: string; permissions: Record<string, string> }>(
-      io,
-      jwt,
-      '/app/installations/' + c.installationId + '/access_tokens',
-      {
-        repository_ids: [c.repositoryId],
-        permissions: { contents: 'write', pull_requests: 'write' }
-      }
+  async requireIssue({number, externalId, title, body}: { number: number; externalId: number; title: string; body: string }) {
+    const path = this.repo + '/issues/' + number;
+    const issue = await api<{ id: number; number: number; state: string; url: string; title: string; body: string | null; pull_request?: unknown }>(
+      this.io, this.token, path
     );
-    if (
-      !result.token ||
-      result.permissions?.contents !== 'write' ||
-      result.permissions.pull_requests !== 'write' ||
-      Object.entries(result.permissions).some(
-        ([k, v]) => !['contents', 'pull_requests'].includes(k) && !(k === 'metadata' && v === 'read')
-      )
-    )
-      throw new PublicationDenied('The installation did not grant the requested Pipeline permissions.');
-    const scope = await api<{ total_count: number; repositories: RepoIdentity[] }>(
-      io,
-      result.token,
-      '/installation/repositories?per_page=2'
-    );
-    if (
-      scope.total_count !== 1 ||
-      scope.repositories.length !== 1 ||
-      scope.repositories[0]?.id !== c.repositoryId ||
-      scope.repositories[0].full_name.toLowerCase() !== c.repository.toLowerCase()
-    )
-      throw new PublicationDenied('The installation token does not match the single registered repository.');
-    const login = app.slug + '[bot]';
-    const bot = await api<{ id: number; login: string; type: string }>(
-      io,
-      result.token,
-      '/users/' + encodeURIComponent(login)
-    );
-    if (bot.id !== c.botUserId || bot.type !== 'Bot' || bot.login.toLowerCase() !== login.toLowerCase())
-      throw new PublicationDenied('The GitHub App bot does not match the registered publication identity.');
-    return new PipelineGitHub({ ...c }, result.token, io, keyIdentity);
+    if (issue.id !== externalId || issue.number !== number || issue.state !== 'open' || issue.pull_request ||
+        issue.url?.toLowerCase() !== 'https://api.github.com' + path.toLowerCase())
+      throw new PublicationDenied('GitHub could not confirm the original open issue in the registered repository.');
+    if (issue.title !== title || (issue.body === null ? '' : issue.body) !== body)
+      throw new PublicationDenied('The issue on GitHub differs from the report that received independent review.');
   }
   async ref(branch: string) {
     const ref = await api<{ ref: string; object: { type: string; sha: string } } | null>(
@@ -202,7 +93,7 @@ export class PipelineGitHub {
       this.token,
       this.repo + '/git/ref/heads/' + branch.split('/').map(encodeURIComponent).join('/'),
       undefined,
-      true
+      'optional'
     );
     if (!ref) return null;
     if (ref.ref !== 'refs/heads/' + branch || ref.object.type !== 'commit')
@@ -229,6 +120,17 @@ export class PipelineGitHub {
     );
     await this.requireRef(branch, sha);
   }
+  async updateReviewedHead(cwd: string, branch: string, expected: string, next: string, guard: PublicationGuard) {
+    if (await publicationGit(cwd,['rev-parse',next+'^']) !== expected)
+      throw new PublicationDenied('The reviewed update is not a direct child of the approved commit.');
+    const prior=await this.ref(branch);
+    if (prior===next) return;
+    if (prior!==expected) throw new PublicationDenied('The PR branch moved after the change was reviewed.');
+    const ref='refs/heads/'+branch, remote=this.io.remote(this.target);
+    await guard();
+    await publicationGit(cwd,['push','--no-verify','--no-follow-tags','--force-with-lease='+ref+':'+expected,'--',remote,next+':'+ref],{remote,token:this.token});
+    await this.requireRef(branch,next);
+  }
   async findPull(head: string, base: string) {
     const q = new URLSearchParams({
       state: 'all',
@@ -248,7 +150,7 @@ export class PipelineGitHub {
   }
   verifyPull(p: Pull, head: string, sha: string, base: string, baseSha: string, marker: string) {
     if (
-      !Number.isSafeInteger(p.number) ||
+      !Number.isSafeInteger(p.id) || p.id < 1 || !Number.isSafeInteger(p.number) ||
       p.number < 1 ||
       p.user?.id !== this.target.botUserId ||
       p.head.repo?.id !== this.target.repositoryId ||

@@ -16,6 +16,7 @@ import {
   type PublicationGuard
 } from './github-pipeline.js';
 import { prepareWorkerCheckout } from './swarm-provider.js';
+import { rememberPullPublisher } from './factory-publications.js';
 
 type Target = { version: string; repository: string; base: string; namespace: 'discordex' | 'diswarm' };
 type Receipt = {
@@ -35,6 +36,10 @@ type Review = {
   prerequisites?: readonly (ReviewCandidate & { task: string })[];
 };
 type Verdict = { turn: string; status: 'completed' | 'failed'; summary: string };
+type IssueOrigin = {
+  channel: string; boundary: string; mapping: string; number: number; externalId: number;
+  work: string; scope: string; command: string; title: string; body: string;
+};
 const digest = (value: Buffer | string) => createHash('sha256').update(value).digest('hex');
 
 export class PipelinePulls {
@@ -45,6 +50,7 @@ export class PipelinePulls {
     private transport?: ForgeTransport
   ) {
     db.transaction(() => {
+      rememberPullPublisher(db,board.tasks.forum,this.configured()?.botUserId);
       db.exec(`CREATE TABLE IF NOT EXISTS board_pull_targets(run TEXT PRIMARY KEY,version TEXT NOT NULL,repository TEXT NOT NULL,base TEXT NOT NULL,namespace TEXT NOT NULL DEFAULT 'discordex');
       CREATE TABLE IF NOT EXISTS board_pull_receipts(run TEXT NOT NULL,task TEXT NOT NULL,entry INTEGER NOT NULL,hash TEXT NOT NULL,head TEXT NOT NULL,
       opening INTEGER NOT NULL DEFAULT 0,number INTEGER,reviewer TEXT,verdict TEXT,status TEXT,comment INTEGER,PRIMARY KEY(run,task),UNIQUE(run,number));`);
@@ -82,6 +88,7 @@ export class PipelinePulls {
 
   register(run: string, version: string) {
     const c = this.config(version);
+    rememberPullPublisher(this.db,this.board.tasks.forum,c.botUserId);
     this.db.query("INSERT INTO board_pull_targets(run,version,repository,base,namespace) VALUES(?,?,?,?,'diswarm')").run(run, version, c.repository, c.baseBranch);
   }
 
@@ -231,7 +238,8 @@ export class PipelinePulls {
     github: PipelineGitHub,
     number: number,
     guard: PublicationGuard,
-    verifyDestination: PublicationGuard
+    verifyDestination: PublicationGuard,
+    readBack = false
   ) {
     const head = saved.head;
     const stamp = '<!-- ' + namespace + ' verdict ' + r.run + ' ' + r.task + ' ' + r.worker + ' ' + verdict.turn + ' -->';
@@ -271,6 +279,11 @@ export class PipelinePulls {
             .run(r.run, r.task, hash);
         throw error;
       }
+      if (readBack) {
+        const actual = await github.findComment(number, stamp, body, guard);
+        if (actual === undefined) throw new UnconfirmedPublication('Waiting for the published review to appear on GitHub.');
+        if (actual !== comment) throw new PublicationDenied('GitHub returned a different review comment on read-back.');
+      }
     }
     await verifyDestination();
     if (
@@ -284,18 +297,45 @@ export class PipelinePulls {
   async publish(r: Review, authorize: PublicationGuard, verdict?: Verdict) {
     const target = this.target(r.run);
     if (!target) return;
-    const c = this.config(target.version),
-      candidate = r.candidate;
     const authorizeSource = async () => {
       await authorize();
       this.config(target.version);
       this.assertSource(r, target);
     };
+    return this.publishReviewed(r, target, authorizeSource, verdict);
+  }
+
+  async publishIssue(review: Omit<Review, 'run' | 'prerequisites'>, version: string, issue: IssueOrigin,
+    verdict: Verdict, authorize: PublicationGuard) {
+    const run = 'issue-' + review.task;
+    await authorize();
+    const target = this.db.transaction(() => {
+      const c = this.config(version);
+      let target = this.target(run);
+      if (!target) {
+        this.register(run, version);
+        this.db.query('INSERT INTO board_issue_pull_origins VALUES(?,?,?,?,?,?,?,?,?)')
+          .run(run, this.board.tasks.forum, review.task, issue.channel, issue.boundary, issue.mapping, issue.number, issue.externalId, issue.work);
+        target = this.target(run)!;
+      }
+      if (target.version !== version || target.repository !== c.repository ||
+          !this.db.query('SELECT 1 FROM board_issue_pull_origins WHERE run=? AND forum=? AND task=? AND channel=? AND boundary=? AND mapping=? AND issue=? AND externalId=? AND work=?')
+            .get(run, this.board.tasks.forum, review.task, issue.channel, issue.boundary, issue.mapping, issue.number, issue.externalId, issue.work))
+        throw new PublicationDenied('The approved issue publication has a different origin or destination.');
+      return target;
+    }).immediate();
+    return this.publishReviewed({ ...review, run }, target, authorize, verdict, issue);
+  }
+
+  private async publishReviewed(r: Review, target: Target, authorizeSource: PublicationGuard, verdict?: Verdict, issue?: IssueOrigin) {
+    const c = this.config(target.version), candidate = r.candidate;
     await authorizeSource();
-    const github = await PipelineGitHub.connect(c, this.transport);
+    const github = await PipelineGitHub.connect(c, this.transport, !!issue);
     const guard = async () => {
       await github.checkGrant();
+      if (issue) await github.requireIssue(issue);
       await authorizeSource();
+      this.config(target.version);
     };
     const base = candidate.base ?? candidate.revision;
     const prefix = target.namespace + '/' + r.run + '/' + r.task;
@@ -313,6 +353,10 @@ export class PipelinePulls {
       ' -->';
     const saved = await this.publishBranches(r, github, { source: c.baseBranch, base, baseRef, branch, marker, namespace: target.namespace }, guard);
     const { head } = saved;
+    const issueLink = issue && 'Refs ' + target.repository + '#' + issue.number;
+    const description = [marker, 'Candidate commit `' + head + '`.'];
+    if (issue) description.push(issueLink!, 'Approved scope\n\n    ' + issue.scope.replace(/\r\n?|\n/g, '\n    '),
+      'Verified with `' + issue.command + '`.');
     const refs = async () => {
       await github.requireRef(c.baseBranch, candidate.revision);
       if (baseRef !== c.baseBranch) await github.requireRef(baseRef, base);
@@ -331,8 +375,8 @@ export class PipelinePulls {
         throw new UnconfirmedPublication('Waiting for GitHub to confirm the original draft pull request.');
       try {
         pull = await github.open(
-          'Diswarm task ' + r.task,
-          marker + '\n\nCandidate commit `' + head + '`.',
+          issue ? ('#' + issue.number + ' · ' + issue.title).slice(0, 240) : 'Diswarm task ' + r.task,
+          description.join('\n\n'),
           branch,
           baseRef
         );
@@ -346,19 +390,51 @@ export class PipelinePulls {
     }
     const verify = (p: typeof pull) => {
       github.verifyPull(p, branch, head, baseRef, base, marker);
-      if (saved.number && p.number !== saved.number) throw new PublicationDenied('The pull request number changed.');
+      if (issueLink && !p.body?.split('\n').includes(issueLink))
+        throw new PublicationDenied('The draft pull request lost its reference to the original issue.');
+      if (saved.number && p.number !== saved.number)
+        throw new PublicationDenied('The pull request number changed.');
+      const known = this.db
+        .query<
+          { pullId: number },
+          string[]
+        >('SELECT pullId FROM board_pull_github_subjects WHERE run=? AND task=?')
+        .get(r.run, r.task);
+      if (known && known.pullId !== p.id)
+        throw new PublicationDenied('The published pull request identity changed.');
     };
-    verify(pull);
+    await guard();
     this.db
-      .query('UPDATE board_pull_receipts SET number=? WHERE run=? AND task=? AND (number IS NULL OR number=?)')
-      .run(pull.number, r.run, r.task, pull.number);
+      .transaction(() => {
+        verify(pull);
+        const result = this.db
+          .query(
+            'UPDATE board_pull_receipts SET number=? WHERE run=? AND task=? AND (number IS NULL OR number=?)'
+          )
+          .run(pull.number, r.run, r.task, pull.number);
+        if (!result.changes) throw new PublicationDenied('The stored pull request receipt changed.');
+        this.db
+          .query('INSERT OR IGNORE INTO board_pull_github_subjects VALUES(?,?,?,?,?,?)')
+          .run(r.run, r.task, pull.id, this.board.tasks.forum, c.repositoryId, pull.number);
+      })
+      .immediate();
     if (verdict) {
       const verifyDestination = async () => {
         await refs();
         verify(await github.pull(pull.number));
         await guard();
       };
-      await this.publishVerdict(r, verdict, target.namespace, saved, github, pull.number, guard, verifyDestination);
+      await this.publishVerdict(
+        r,
+        verdict,
+        target.namespace,
+        saved,
+        github,
+        pull.number,
+        guard,
+        verifyDestination,
+        !!issue
+      );
     }
     return 'https://github.com/' + target.repository + '/pull/' + pull.number;
   }

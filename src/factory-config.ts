@@ -6,6 +6,8 @@ export interface FactoryRepo {
   repositoryId: number;
   installationId: number;
   webhookSecretFile: string;
+  triageCheckout?: { repository: string; revision: string };
+  replyApp?: { appId: number; botUserId: number; privateKeyFile: string };
 }
 export interface FactoryConfig {
   port: number;
@@ -60,11 +62,24 @@ export function factoryConfig(
       );
     names.add(name);
     ids.add(r.repositoryId);
+    const app = r.replyApp;
+    const checkout = r.triageCheckout;
+    if (checkout !== undefined && (!checkout || typeof checkout.repository !== 'string' ||
+        !isAbsolute(checkout.repository) || checkout.repository.includes('\0') ||
+        typeof checkout.revision !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(checkout.revision)))
+      throw Error('Factory issue triage requires an absolute checkout path and a full Git commit ID.');
+    if (app !== undefined && (!app || !Number.isSafeInteger(app.appId) || app.appId < 1 ||
+        !Number.isSafeInteger(app.botUserId) || app.botUserId < 1 ||
+        typeof app.privateKeyFile !== 'string' || !isAbsolute(app.privateKeyFile) ||
+        app.privateKeyFile.includes('\0') || app.privateKeyFile === r.webhookSecretFile))
+      throw Error('Factory replies need numeric GitHub App and bot IDs and a separate absolute signing key path.');
     return {
       repository: name,
       repositoryId: r.repositoryId,
       installationId: r.installationId,
-      webhookSecretFile: r.webhookSecretFile
+      webhookSecretFile: r.webhookSecretFile,
+      ...(checkout && { triageCheckout: { repository: checkout.repository, revision: checkout.revision } }),
+      ...(app && { replyApp: { appId: app.appId, botUserId: app.botUserId, privateKeyFile: app.privateKeyFile } })
     };
   });
   return { port: input.port, repositories };

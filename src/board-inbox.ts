@@ -48,6 +48,13 @@ export class BoardInbox {
     if (handoff?.state === 'native') return handoff.ticket;
     if (!handoff || handoff.state === 'released') return 'source';
   }
+  async retryPending() {
+    const pending=this.store.db.query<{channel:string;boundary:string},[string]>('SELECT DISTINCT channel,boundary FROM board_pending_messages WHERE forum=?').all(this.board.tasks.forum);
+    for(const row of pending) {
+      const task=this.board.inThread(row.channel);
+      if(task?.recordAfter===row.boundary) await this.scan(task);
+    }
+  }
   private remember(task: Task, message: string) {
     return this.store.db
       .query('INSERT OR REPLACE INTO board_pending_messages VALUES (?,?,?,?)')
@@ -276,9 +283,18 @@ export class BoardInbox {
     if (!writer) return 'deferred';
     if (this.board.inThread(msg.channelId)?.recordAfter !== task.recordAfter) return;
     const editedAt = msg.editedTimestamp ?? undefined;
+    const policy=this.board.memberAccess.messagePolicy(msg.author.id,msg.id,editedAt);
+    if(policy==='hold')return 'deferred';
+    if(policy==='discard')return;
     const previous = this.board.discussionSource(msg.channelId, msg.id);
     if (previous && (previous.type === 'message.deleted' || previous.editedAt >= (editedAt ?? 0))) return;
-    if (writer !== 'source' && !(await this.board.postAccess(msg.author.id, msg.channelId, 'write'))) return;
+    if (writer !== 'source') {
+      const version = this.board.memberAccess.status(msg.author.id).version;
+      if (!(await this.board.postAccess(msg.author.id, msg.channelId, 'write'))) {
+        if (this.board.memberAccess.status(msg.author.id).version !== version) return 'deferred';
+        return;
+      }
+    }
     const actor = `discord:${msg.author.id}`,
       request = `discord-message:${msg.id}:${editedAt ?? 0}`;
     const reference = msg.reference;

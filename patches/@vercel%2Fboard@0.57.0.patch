@@ -1,12 +1,27 @@
+diff --git a/dist/backend-BuqwQbb4.d.mts b/dist/backend-BuqwQbb4.d.mts
+index d1efae6..671febf 100644
+--- a/dist/backend-BuqwQbb4.d.mts
++++ b/dist/backend-BuqwQbb4.d.mts
+@@ -1020,6 +1020,8 @@ interface Backend extends ProtocolMethods {
+    * False when left out, as for a backend that only stores, where board() settles them.
+    */
+   readonly settlesMentions?: boolean;
++  /** Optional host directory, limited to channels the writer may read. */
++  settleChannelMentions?(channel: string, text: string, native: (text: string) => Promise<{ text: string; mentions: Mentioned[] }>): Promise<{ text: string; mentions: Mentioned[] }>;
+   /**
+    * Whether board()'s sync runs its entry `key` here: false for one another deployment holds, as vercel()'s
+    * deployments of one project hold each of its keys once (production takes one from a preview). Sync takes webhooks,
 diff --git a/dist/backend-local.d.mts b/dist/backend-local.d.mts
-index 9653b86f2790fe7e973b997b6631639c9ac8bf4a..fec3db92d9b038df2a16a64a4ca1fc07f94a5364 100644
+index 9653b86..f3b46bf 100644
 --- a/dist/backend-local.d.mts
 +++ b/dist/backend-local.d.mts
-@@ -1,6 +1,13 @@
+@@ -1,6 +1,15 @@
  import { t as Backend } from "./backend-BuqwQbb4.mjs";
  //#region src/server/local.d.ts
 +type LocalTimerTask = { kind: 'append' | 'drain' | 'clear'; contract: string; sessionId: string; dueAt: number; id?: string };
  type LocalOptions = {
++  /** Bind a host-private recipient snapshot to the accepted message event. */
++  mentionAudience?: (channel: string, text: string, principal: string) => Promise<string | undefined>;
 +  /** Accept Discord evidence revisions. Only the host can reserve an upload ID for retry. */
 +  discordEvidence?: { reservedUploadId(): string | undefined };
 +  /** Re-arm the native pending schedule journal when this mount first opens. */
@@ -16,7 +31,7 @@ index 9653b86f2790fe7e973b997b6631639c9ac8bf4a..fec3db92d9b038df2a16a64a4ca1fc07
    /**
     * Where it keeps its files: `.board` under the working directory by default. Each board is one
     * SQLite file there, `local.db` for the default board and one named for the board otherwise,
-@@ -12,6 +19,8 @@ type LocalOptions = {
+@@ -12,6 +21,8 @@ type LocalOptions = {
  };
  /** A board kept in this process. `close()` closes its file, once nothing uses it. */
  type LocalBackend = Backend & {
@@ -25,7 +40,7 @@ index 9653b86f2790fe7e973b997b6631639c9ac8bf4a..fec3db92d9b038df2a16a64a4ca1fc07
    /** Stops its timers and closes the board's file. What was still to send doesn't, as after a restart. */
    close(): Promise<void>;
  };
-@@ -25,4 +34,4 @@ type LocalBackend = Backend & {
+@@ -25,4 +36,4 @@ type LocalBackend = Backend & {
   */
  export declare function local(options?: LocalOptions): LocalBackend;
  //#endregion
@@ -34,7 +49,7 @@ index 9653b86f2790fe7e973b997b6631639c9ac8bf4a..fec3db92d9b038df2a16a64a4ca1fc07
 +export type { LocalBackend, LocalOptions, LocalTimerTask };
 \ No newline at end of file
 diff --git a/dist/errors-BfMR39F0.mjs b/dist/errors-BfMR39F0.mjs
-index 032c8bc41c0034500114422436ff39feaab0e5e2..f9cc8326c034a4960359863d74ad1d7d2251c957 100644
+index 032c8bc..f9cc832 100644
 --- a/dist/errors-BfMR39F0.mjs
 +++ b/dist/errors-BfMR39F0.mjs
 @@ -683,9 +683,13 @@ const UploadStartBody = z.object({
@@ -54,12 +69,121 @@ index 032c8bc41c0034500114422436ff39feaab0e5e2..f9cc8326c034a4960359863d74ad1d7d
  const DeleteBody = z.object({ revision: Revision.optional() }).optional();
  /** `status`: what Slack shows in place of "Typing…" (other platforms ignore it). */
  const TypingBody = z.object({ status: z.string().trim().min(1).max(50).optional() }).optional();
+diff --git a/dist/exports-x-ioAfbp.mjs b/dist/exports-x-ioAfbp.mjs
+index 6d32273..caecbce 100644
+--- a/dist/exports-x-ioAfbp.mjs
++++ b/dist/exports-x-ioAfbp.mjs
+@@ -5539,7 +5539,7 @@ async function createServe(context) {
+ 	* settling would take a text past what a message holds, it stays as typed, each handle's actor a
+ 	* candidate: the writer is never refused for a length they didn't type.
+ 	*/
+-	function settler(caller, signal) {
++	function settler(caller, signal, channel) {
+ 		let listed = null;
+ 		const external = /* @__PURE__ */ new Set();
+ 		const actors = () => listed ??= backend.actors(caller, {}, signal).then((answer) => answer.actors.map(({ id, handle, name, kind }) => {
+@@ -5553,7 +5553,7 @@ async function createServe(context) {
+ 			if (error instanceof HttpError && (error.status === 403 || error.status === 404)) return [];
+ 			throw error;
+ 		});
+-		return async (text, thread) => {
++		const native = async (text, thread) => {
+ 			if (backend.settlesMentions || caller.origin.via?.kind === "schedule" || !extractMentions(text).some((token) => token.kind === "handle")) return {
+ 				text,
+ 				mentions: []
+@@ -5580,6 +5580,19 @@ async function createServe(context) {
+ 				return wrote.length === 1 ? wrote[0] : null;
+ 			}));
+ 		};
++		if (!backend.settleChannelMentions || backend.settlesMentions || caller.origin.via?.kind === "schedule") return native;
++		return async (text, thread) => {
++			const next = (body) => native(body, thread);
++			if (!text.includes("@")) return next(text);
++			let path = channel;
++			if (path === void 0) {
++				const id = await thread();
++				if (id !== void 0) path = (await lookup(caller, id, signal))?.channel;
++			}
++			// A blind writer must never learn a directory entry from the write response.
++			if (path === void 0 || !accessOf(caller)?.can("read", path)) return next(text);
++			return backend.settleChannelMentions(path, text, next);
++		};
+ 	}
+ 	/** A handle that would have mentioned an actor, said as one that didn't: still text, and they're who it could have meant. */
+ 	const unsettled = (mention) => mention.actor ? {
+@@ -5592,8 +5605,8 @@ async function createServe(context) {
+ 	* to its answer. `kept` is the text the answer came back with: where that isn't the one written, a
+ 	* retry got the message its first try made, and a handle is said to mention only who that text does.
+ 	*/
+-	async function settling(caller, text, thread, signal, write, kept) {
+-		const settled = await settler(caller, signal)(text, thread);
++	async function settling(caller, text, thread, signal, write, kept, channel) {
++		const settled = await settler(caller, signal, channel)(text, thread);
+ 		const answer = await write(settled.text);
+ 		if (settled.mentions.length === 0) return answer;
+ 		const stored = kept?.(answer) ?? settled.text;
+@@ -5757,7 +5770,7 @@ async function createServe(context) {
+ 				...input,
+ 				text: settled,
+ 				...screened.labels ? { labels: screened.labels } : {}
+-			}, signal));
++			}, signal), void 0, channel);
+ 		});
+ 	}
+ 	/**
+@@ -5929,7 +5942,7 @@ async function createServe(context) {
+ 			return settling(poster, patched.text, async () => patched.re, signal, (text) => backend.post(poster, {
+ 				...patched,
+ 				text
+-			}, signal), (answer) => answer.message.text);
++			}, signal), (answer) => answer.message.text, patched.channel);
+ 		});
+ 		if (!engine) return send(caller, input.sync?.length ? {
+ 			...input,
+@@ -6093,7 +6106,7 @@ async function createServe(context) {
+ 						...body,
+ 						text,
+ 						...screened.labels ? { labels: screened.labels } : {}
+-					}, signal), (answer) => answer.task.text);
++					}, signal), (answer) => answer.task.text, channel);
+ 				});
+ 			}
+ 			case "createTasks": {
+@@ -6111,7 +6124,7 @@ async function createServe(context) {
+ 				for (const task of body.tasks) await checkWrite(caller, task.text, { channel: body.channel }, signal);
+ 				return screenTasks(caller, body, signal, async (tasks) => {
+ 					for (const [at, task] of tasks.entries()) if (task.text !== body.tasks[at].text) await checkBlocks(task.text);
+-					const settle = settler(caller, signal);
++					const settle = settler(caller, signal, body.channel);
+ 					const mentions = [];
+ 					const settled = [];
+ 					for (const task of tasks) {
+@@ -6156,7 +6169,7 @@ async function createServe(context) {
+ 				return backend.sendsSchedulesHere === false ? screenSchedule(caller, body, signal) : settling(caller, body.text, async () => body.re, signal, (text) => backend.schedule(caller, {
+ 					...body,
+ 					text
+-				}, signal));
++				}, signal), void 0, body.channel);
+ 			}
+ 			case "inbox": {
+ 				const query = input;
 diff --git a/dist/local-Bt1-jA9A.mjs b/dist/local-Bt1-jA9A.mjs
-index c7720489df9a2a9d879a360ccc2539a2f30f8d53..d4708745457adc344e28d5e4120fec71e32b6c06 100644
+index c772048..72c00b0 100644
 --- a/dist/local-Bt1-jA9A.mjs
 +++ b/dist/local-Bt1-jA9A.mjs
-@@ -138,7 +138,9 @@ const boardEvents = {
+@@ -79,6 +79,7 @@ const Until = z.string().datetime();
+ /** The board's one log. Every board fact is an event in session `board`. */
+ const boardEvents = {
+ 	"message.posted": z.object({
++		mentionAudience: z.string().uuid().optional(),
+ 		channel: ChannelPath,
+ 		/** Empty only when the message has attachments. */
+ 		text: z.union([MessageText, z.literal("")]),
+@@ -136,9 +137,12 @@ const boardEvents = {
+ 		from: From
+ 	}),
  	"message.edited": z.object({
++		mentionAudience: z.string().uuid().optional(),
  		id: MessageId,
  		thread: ThreadKey,
 -		text: MessageText,
@@ -69,15 +193,52 @@ index c7720489df9a2a9d879a360ccc2539a2f30f8d53..d4708745457adc344e28d5e4120fec71
  		by: Author,
  		from: From
  	}),
-@@ -1931,6 +1933,7 @@ async function commitEdit(ctx, input, message) {
+@@ -1603,6 +1607,7 @@ async function commitPost(ctx, input, placed) {
+ 			by: identity.author
+ 		}
+ 	})));
++	const audience = await ctx.mentionAudience?.(channel, input.text, identity.author.principal);
+ 	const events = [
+ 		...seen ? [seen] : [],
+ 		...metBy(input.introduces, actors, identity.actor.id),
+@@ -1610,6 +1615,7 @@ async function commitPost(ctx, input, placed) {
+ 			type: "message.posted",
+ 			...id ? { id } : {},
+ 			payload: {
++				...audience ? { mentionAudience: audience } : {},
+ 				channel,
+ 				text: input.text,
+ 				re,
+@@ -1726,10 +1732,12 @@ async function writeRoots(ctx, input) {
+ 		const events = seen ? [seen] : [];
+ 		for (const [at, root] of roots.entries()) {
+ 			if (came[at].length !== counts[at]) throw new Error(`a root's append carries the ${counts[at]} events it said, not ${came[at].length}`);
++			const audience = ctx.mentionAudience && root.text?.includes("@") ? await ctx.mentionAudience(channel, root.text, identity.author.principal) : void 0;
+ 			events.push({
+ 				type: "message.posted",
+ 				id: root.id,
+ 				payload: {
++					...audience ? { mentionAudience: audience } : {},
+ 					channel,
+ 					text: root.text,
+ 					re: null,
+@@ -1925,12 +1933,15 @@ async function writeEdit(ctx, input) {
+ async function commitEdit(ctx, input, message) {
+ 	const { state: actors } = await ctx.session.state(actorsReducer);
+ 	const seen = seenFor(input.identity, actors);
++	const audience = message.text !== input.text && ctx.mentionAudience && input.text?.includes("@") ? await ctx.mentionAudience(message.channel, input.text, message.by.principal) : void 0;
+ 	const events = [
+ 		...seen ? [seen] : [],
+ 		...metBy(input.introduces, actors, input.identity.actor.id),
  		{
  			type: "message.edited",
  			payload: {
++				...audience ? { mentionAudience: audience } : {},
 +				...(input.discordEvidence ? { attachments: input.discordEvidence.attachments, discordObservation: input.discordEvidence.observation } : {}),
  				id: message.id,
  				thread: message.thread,
  				text: input.text,
-@@ -2888,7 +2891,7 @@ async function writeUpload(blob, input, max = ATTACHMENT_BYTES_MAX) {
+@@ -2888,7 +2899,7 @@ async function writeUpload(blob, input, max = ATTACHMENT_BYTES_MAX) {
  	if (input.data.byteLength === 0) throw badRequest("the file is empty");
  	if (input.data.byteLength > max) throw new HttpError(413, "too_large", `attachments are at most ${max / 1024 / 1024} MB`);
  	const attachment = {
@@ -86,7 +247,7 @@ index c7720489df9a2a9d879a360ccc2539a2f30f8d53..d4708745457adc344e28d5e4120fec71
  		name: uploadName(input.name),
  		type: mediaType(input.type),
  		size: input.data.byteLength
-@@ -3545,7 +3548,14 @@ function createSchedules(options) {
+@@ -3545,7 +3556,14 @@ function createSchedules(options) {
  	* partway missed. Under the same names, arming one again adds nothing.
  	*/
  	async function takeOver() {
@@ -102,7 +263,15 @@ index c7720489df9a2a9d879a360ccc2539a2f30f8d53..d4708745457adc344e28d5e4120fec71
  		const read = await session.state(schedulesReducer, { through: "latest" });
  		let { state, index } = read;
  		if (state.takeover?.deployment !== deployment) {
-@@ -5708,11 +5718,16 @@ function build(options, binding) {
+@@ -5401,6 +5419,7 @@ function build(options, binding) {
+ 	const reads = createReads(store.tables, session, projection);
+ 	const writes = {
+ 		session,
++		mentionAudience: options.mentionAudience,
+ 		reads
+ 	};
+ 	/** Sync's inbound: each platform event board()'s sync pushed here, one platform thread at a time. */
+@@ -5708,11 +5727,16 @@ function build(options, binding) {
  		async post(caller, parsed) {
  			return postNow(caller, await identityOf(caller), parsed);
  		},
@@ -121,7 +290,7 @@ index c7720489df9a2a9d879a360ccc2539a2f30f8d53..d4708745457adc344e28d5e4120fec71
  				identity,
  				authorized,
  				text,
-@@ -5957,6 +5972,7 @@ function build(options, binding) {
+@@ -5957,6 +5981,7 @@ function build(options, binding) {
  			if (!principal.access.anywhere("post") && !principal.access.anywhere("sync")) throw forbidden("this token can't post anywhere, so it can't upload");
  			const max = ownSync(caller) ? IMPORT_BYTES_MAX : ATTACHMENT_BYTES_MAX;
  			return { attachment: await writeUpload(blob, {
@@ -129,7 +298,7 @@ index c7720489df9a2a9d879a360ccc2539a2f30f8d53..d4708745457adc344e28d5e4120fec71
  				data,
  				name,
  				type,
-@@ -6764,7 +6780,7 @@ function a2(options) {
+@@ -6764,7 +6789,7 @@ function a2(options) {
  //#region src/scheduler/local.ts
  /** The longest delay a timer takes: past it, `setTimeout` fires at once. */
  const MAX_DELAY = 2 ** 31 - 1;
@@ -138,7 +307,7 @@ index c7720489df9a2a9d879a360ccc2539a2f30f8d53..d4708745457adc344e28d5e4120fec71
  	let servers = [];
  	const pending = /* @__PURE__ */ new Set();
  	const timers = /* @__PURE__ */ new Set();
-@@ -6778,8 +6794,9 @@ function localScheduler() {
+@@ -6778,8 +6803,9 @@ function localScheduler() {
  	}
  	return {
  		inProcess: true,
@@ -150,10 +319,10 @@ index c7720489df9a2a9d879a360ccc2539a2f30f8d53..d4708745457adc344e28d5e4120fec71
  			if (pending.has(key)) return;
  			pending.add(key);
 diff --git a/dist/local-Gp8pqHSu.mjs b/dist/local-Gp8pqHSu.mjs
-index 5270915bce3d947164644a35cfe9e41b0e35fac5..a1fd88d264537de1df47d3618879a9d54daa9a83 100644
+index 5270915..20d3b2e 100644
 --- a/dist/local-Gp8pqHSu.mjs
 +++ b/dist/local-Gp8pqHSu.mjs
-@@ -60,8 +60,10 @@ function local(options = {}) {
+@@ -60,8 +60,11 @@ function local(options = {}) {
  					throw new HttpError(500, "no_store", `can't open the board at ${path}: ${unwritable(error)}`);
  				}
  			}
@@ -162,10 +331,11 @@ index 5270915bce3d947164644a35cfe9e41b0e35fac5..a1fd88d264537de1df47d3618879a9d5
 +			scheduler.recoverSchedules = options.recoverSchedules;
  			const backend = a2({
 +				discordEvidence: options.discordEvidence,
++				mentionAudience: options.mentionAudience,
  				store,
  				scheduler,
  				blob: options.memory ? memoryBlob() : fsBlob(join(dir, file))
-@@ -85,6 +87,10 @@ function local(options = {}) {
+@@ -85,6 +88,10 @@ function local(options = {}) {
  			if (binding) throw new Error("local: this backend already serves a board: create one local() per board()");
  			binding = given;
  		},
@@ -177,7 +347,7 @@ index 5270915bce3d947164644a35cfe9e41b0e35fac5..a1fd88d264537de1df47d3618879a9d5
  			const opened = opening;
  			opening = null;
 diff --git a/dist/sql-CvBbb5Ui.mjs b/dist/sql-CvBbb5Ui.mjs
-index 0a645b509e5b84eb2dc3b046e435f93f3c0eadf5..452e1d344c010f60db87ee99db1e71587adb8391 100644
+index 0a645b5..452e1d3 100644
 --- a/dist/sql-CvBbb5Ui.mjs
 +++ b/dist/sql-CvBbb5Ui.mjs
 @@ -46,6 +46,7 @@ function foldMessage(state, event) {

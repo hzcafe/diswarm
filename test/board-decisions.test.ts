@@ -432,12 +432,12 @@ test('upgrading an Inbox preserves old answers, receipts, unread flags and the i
     const prior = 'dx:inbox:' + parent + ':' + alice + ':submit:' + items[1].id + ':1:0';
     const receipt = await f.submit(prior, 'old-receipt');
     await f.restart(db => {
-      db.exec('ALTER TABLE board_decisions DROP COLUMN rank; ALTER TABLE board_decisions DROP COLUMN multiple; DROP TABLE board_inbox_views; DROP TABLE board_decision_drafts');
+      db.exec('ALTER TABLE board_decisions DROP COLUMN rank; ALTER TABLE board_decisions DROP COLUMN multiple; ALTER TABLE board_decisions DROP COLUMN description; ALTER TABLE board_decisions DROP COLUMN blocks; DROP TABLE board_decision_audiences; DROP TABLE board_inbox_views; DROP TABLE board_decision_drafts');
     });
     const list = await f.cmd('inbox');
     expect(control(list, 'Open a question').options.map((x: any) => x.value)).toEqual([String(items[0].id), String(items[2].id)]);
     expect((await f.agent('decision', task.id, 'old1')).seen).toBe(false);
-    expect((await f.agent('decision', task.id, 'old2')).multiple).toBe(false);
+    expect(await f.agent('decision', task.id, 'old2')).toMatchObject({multiple:false,description:'',blocks:[]});
     expect((await f.submit(prior, 'old-receipt')).content).toBe(receipt.content);
     expect((await f.cli('history', task.id)).filter((e: any) => e.type === 'message.replied')).toHaveLength(1);
   } finally { await f.close(); }
@@ -568,4 +568,150 @@ test('consented private digests batch new unread questions, honor quiet hours ac
     expect(f.store.db.query('SELECT COUNT(*) n FROM inputs').get()).toEqual({ n: 0 });
     expect(f.store.db.query('SELECT COUNT(*) n FROM approvals').get()).toEqual({ n: 0 });
   } finally { await f.close(); clock.mockRestore(); }
+});
+
+test('ordered Inbox quotes resolve current messages, survive restart and follow every source audience', async () => {
+  const f = fixture();
+  const second = '220000000000000050',
+    json = join(f.dir, 'details.json');
+  const board = () => (f.adapter as any).board;
+  try {
+    const task = f.task(),
+      { agent } = await f.agent('pair', alice, 'artist');
+    await f.cmd('link-agent', alice, { agent });
+    const otherThread = { ...f.threads.get(post)!, id: second, name: 'Private references' };
+    f.threads.set(second, otherThread);
+    const other = board().act('discord:' + alice, '151', {
+      action: 'create',
+      text: 'Reference art',
+      channel: second,
+      recordAfter: '151',
+      needs: []
+    });
+    const ref = { channel: second, message: '190' };
+    const source = (text: string, editedAt: number) => {
+      const entry = { text, source: { ...ref, editedAt } };
+      return board().post('discord:' + alice, 'reference-' + editedAt, entry, other.id, entry).seq;
+    };
+    const remote = source('Older sketch', 1);
+    const local = (await f.cli('post', task.id, 'First example')).seq;
+    const details = {
+      description: '🌙'.repeat(1600),
+      blocks: [
+        { type: 'text', text: 'First example follows' },
+        { type: 'quote', source: local },
+        { type: 'text', text: 'Compare this revision' },
+        { type: 'quote', source: { task: other.id, seq: remote } },
+        { type: 'text', text: 'End of private context' }
+      ],
+      sources: [local]
+    };
+    await Bun.write(json, JSON.stringify(details));
+    const propose = (...opts: string[]) =>
+      f.agent('propose', task.id, 'ordered', 'Private comparison', 'Use it', 'Decline', '--file', json, ...opts);
+    await expect(propose()).rejects.toThrow('unavailable');
+    const grant = await board().decisions.link(alice, agent, second, 'grant-source');
+    board().decisions.notices.configure(alice, 1, null, null);
+    const item = await propose();
+    expect(item.sources).toHaveLength(2);
+    expect((await propose()).version).toBe(1);
+    await f.restart();
+    f.threads.delete(second);
+    f.store.db.exec('UPDATE board_notice_batches SET due=0');
+    await board().decisions.notices.drain();
+    expect(f.store.db.query('SELECT state FROM board_notice_batches').get()).toEqual({ state: 'skipped' });
+    f.threads.set(second, otherThread);
+    source('Updated sketch', 2);
+    const open = async () => {
+      const list = await f.cmd('inbox', alice, { view: 'open' });
+      return f.request('select', alice, {
+        customId: control(list, 'Open a question').custom_id,
+        values: [String(item.id)]
+      });
+    };
+    const detail = await open();
+    const click = (panel: any, name: string, user = alice) =>
+      f.request('button', user, { customId: control(panel, name).custom_id });
+    const read = await click(detail, 'Read evidence');
+    const next = await click(read, 'Next evidence');
+    const rendered = next.embeds[0].description;
+    expect(rendered.indexOf('First example follows')).toBeLessThan(rendered.indexOf('Compare this revision'));
+    expect(rendered).toContain('Updated sketch');
+    expect(rendered).toContain('/' + second + '/' + ref.message);
+    expect(rendered).not.toContain('Older sketch');
+    expect((await click(next, 'Question')).content).toContain('Answer goes to <#' + post + '>');
+    expect((await click(detail, 'Read evidence', bob)).content).toContain('unavailable');
+    f.threads.delete(second);
+    expect((await f.cmd('inbox', alice, { view: 'open' })).content).not.toContain('Private comparison');
+    expect(
+      (await board().decisions.page(alice, { filter: 'open', sort: 'manual', direction: 'asc', page: 0 })).count
+    ).toBe(0);
+    expect((await click(detail, 'Read evidence')).content).toContain('unavailable');
+    await expect(f.agent('decision', task.id, 'ordered')).rejects.toThrow('unavailable');
+    await expect(board().decisions.answer(alice, item.id, 1, [0], '', 'lost-access')).rejects.toThrow('unavailable');
+    f.threads.set(second, otherThread);
+    const updated = { ...details, description: 'Updated description' };
+    await Bun.write(json, JSON.stringify(updated));
+    expect((await propose('--version', '1')).version).toBe(2);
+    expect((await click(detail, 'Read evidence')).content).toContain('changed');
+    board().tasks.removeMessage(second, ref.message);
+    const removed = await click(await open(), 'Read evidence');
+    expect(removed.embeds[0].description).toContain('Source unavailable');
+    expect(JSON.stringify(removed)).not.toContain('Updated sketch');
+    await expect(f.agent('decision', task.id, 'ordered')).rejects.toThrow('unavailable');
+    const action = await f.choose(item.id, 2, 0);
+    await f.submit(action, 'answer');
+    await f.submit(action, 'answer-again');
+    const history = await f.cli('history', task.id);
+    expect(history.filter((e: any) => e.text === 'Use it')).toHaveLength(1);
+    expect(JSON.stringify(history)).not.toContain('private context');
+    board().decisions.revoke(alice, grant.grantId);
+    await board().decisions.link(alice, agent, second, 'replacement-grant');
+    await expect(board().decisions.inspect(alice, item.id)).rejects.toThrow('unavailable');
+    expect(
+      (await board().decisions.page(alice, { filter: 'archived', sort: 'latest', direction: 'desc', page: 0 })).count
+    ).toBe(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('evidence uses the combined 16,000-character and 20-source limits and refuses malformed or copied quote blocks', async () => {
+  const f = fixture();
+  try {
+    const task = f.task(),
+      { agent } = await f.agent('pair', alice, 'writer');
+    await f.cmd('link-agent', alice, { agent });
+    const file = join(f.dir, 'details.json'),
+      entries: number[] = [];
+    for (let i = 0; i < 21; i++) entries.push((await f.cli('post', task.id, 'Sample ' + i)).seq);
+    const question = async (details: unknown, key = 'bound') => {
+      await Bun.write(file, JSON.stringify(details));
+      return f.agent('propose', task.id, key, 'Review samples', '--file', file);
+    };
+    const ref = entries[0]!;
+    await Bun.write(file, JSON.stringify({ sources: entries.slice(0, 20) }));
+    await expect(
+      f.agent('propose', task.id, 'excess', 'Review samples', '--evidence', String(ref), '--file', file)
+    ).rejects.toThrow('20 explicit evidence');
+    const good = {
+      description: '🌙'.repeat(12000),
+      blocks: Array.from({ length: 40 }, () => ({ type: 'text', text: 'x'.repeat(100) })),
+      sources: entries.slice(0, 20)
+    };
+    expect((await question(good)).sources).toHaveLength(20);
+    await expect(question({ ...good, description: good.description + 'z' }, 'over')).rejects.toThrow('16,000');
+    await expect(
+      question({ sources: entries.slice(0, 20), blocks: [{ type: 'quote', source: entries[20] }] }, 'over')
+    ).rejects.toThrow('20 distinct');
+    await expect(question({ blocks: [...good.blocks, { type: 'quote', source: ref }] }, 'over')).rejects.toThrow();
+    await expect(
+      question({ blocks: [{ type: 'quote', source: ref, text: 'copied private quote' }] }, 'bad')
+    ).rejects.toThrow();
+    await expect(question({ blocks: [{ type: 'raw', text: 'invalid' }] }, 'bad')).rejects.toThrow();
+    await expect(f.agent('decision', task.id, 'over')).rejects.toThrow('unavailable');
+    await expect(f.agent('decision', task.id, 'bad')).rejects.toThrow('unavailable');
+  } finally {
+    await f.close();
+  }
 });

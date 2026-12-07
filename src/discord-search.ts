@@ -1,3 +1,5 @@
+import { profileButton, showProfile } from './discord-profiles.js';
+import { profileActor } from './board-profiles.js';
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -19,12 +21,9 @@ export function boardSearchCommand(group: SlashCommandSubcommandGroupBuilder) {
         .setName('directory')
         .setDescription('Find readable task posts and participants by name or ID')
         .addStringOption((o) =>
-          o
-            .setName('query')
-            .setDescription('Part of a post title, participant name or ID')
-            .setRequired(true)
-            .setMaxLength(100)
+          o.setName('query').setDescription('Part of a post title, participant name or ID').setMaxLength(100)
         )
+        .addStringOption((o) => o.setName('profile').setDescription('Participant ID or me').setMaxLength(90))
     )
     .addSubcommand((c) =>
       c
@@ -51,7 +50,9 @@ export function boardSearchCommand(group: SlashCommandSubcommandGroupBuilder) {
 }
 function display(text: string, limit: number) {
   return compact(
-    escapeMarkdown(text.replace(/[\r\n\s]+/g, ' ').replace(/[<>@]/g, (ch) => ({ '<': '‹', '>': '›', '@': '＠' })[ch]!)),
+    escapeMarkdown(
+      text.replace(/[\r\n\s]+/g, ' ').replace(/[<>@]/g, (ch) => ({ '<': '‹', '>': '›', '@': '＠' })[ch]!)
+    ),
     limit
   );
 }
@@ -59,7 +60,8 @@ function excerpt(hit: SearchHit) {
   let start = 0,
     out = '';
   for (const [left, right] of hit.highlights) {
-    out += display(hit.snippet.slice(start, left), 220) + '**' + display(hit.snippet.slice(left, right), 220) + '**';
+    out +=
+      display(hit.snippet.slice(start, left), 220) + '**' + display(hit.snippet.slice(left, right), 220) + '**';
     start = right;
   }
   out += display(hit.snippet.slice(start), 220);
@@ -87,23 +89,50 @@ export async function interactSearch(
       await input.deferUpdate();
       cursor = input.customId.slice('dx:search:'.length);
       const saved = board.browser.load('discord:' + member, channel, cursor);
-      if (saved.kind !== 'search' && saved.kind !== 'directory') throw new Error('Open the original search again.');
+      if (saved.kind !== 'search' && saved.kind !== 'directory')
+        throw new Error('Open the original search again.');
       directory = saved.kind === 'directory';
       query = saved.kind === 'directory' ? searchQuery(saved.text) : saved.query;
     } else {
       await input.deferReply({ flags: MessageFlags.Ephemeral });
       directory = input.options.getSubcommand() === 'directory';
-      query = searchQuery(
-        input.options.getString('query'),
-        directory ? 'newest' : (input.options.getString('sort') ?? 'newest')
-      );
+      const text = input.options.getString('query');
+      if (directory) {
+        const target = input.options.getString('profile')?.trim();
+        if (target && text) throw Error('Choose a directory query or one profile.');
+        if (target || !text) {
+          const id = !target || target === 'me' ? 'discord:' + member : target;
+          if (!profileActor(id)) throw Error('Use discord:USER_ID, agent:ENROLLMENT_ID or me.');
+          const back =
+            'dx:search:' +
+            board.browser.save('discord:' + member, channel, { kind: 'directory', text: id, after: '' });
+          await showProfile(input, board, { kind: 'participantProfile', target: id, back });
+          return;
+        }
+      }
+      query = searchQuery(text, directory ? 'newest' : (input.options.getString('sort') ?? 'newest'));
     }
+    const profiles: ButtonBuilder[] = [];
     let lines: string[],
       next: string | null,
       count = '';
     if (directory) {
+      const back =
+        'dx:search:' +
+        board.browser.save('discord:' + member, channel, { kind: 'directory', text: query.text, after: '' });
       const page = await board.browser.directory('discord:' + member, channel, query.text, cursor, { member });
       next = page.next;
+      for (const item of page.entries)
+        if (item.kind === 'actor' && profileActor(item.id))
+          profiles.push(
+            profileButton(
+              board,
+              member,
+              channel,
+              { kind: 'participantProfile', target: item.id, back: cursor ? 'dx:search:' + cursor : back },
+              item.name
+            )
+          );
       lines = page.entries.map((item) =>
         item.kind === 'post'
           ? '[' +
@@ -122,7 +151,11 @@ export async function interactSearch(
       count = ' · ' + page.total + (page.capped ? '+' : '') + (page.total === 1 ? ' match' : ' matches');
       lines = page.hits.map((hit) => {
         const link = hit.channel
-          ? 'https://discord.com/channels/' + input.guildId + '/' + hit.channel + (hit.message ? '/' + hit.message : '')
+          ? 'https://discord.com/channels/' +
+            input.guildId +
+            '/' +
+            hit.channel +
+            (hit.message ? '/' + hit.message : '')
           : undefined;
         const entry = 'Entry ' + hit.entry;
         const source = link ? '[' + entry + '](' + link + ')' : entry;
@@ -141,21 +174,30 @@ export async function interactSearch(
       ].join('\n\n'),
       flags: MessageFlags.SuppressEmbeds,
       allowedMentions: { parse: [] },
-      components: next
-        ? [
-            new ActionRowBuilder<ButtonBuilder>().addComponents(
-              new ButtonBuilder()
-                .setStyle(ButtonStyle.Secondary)
-                .setLabel('Next page')
-                .setCustomId('dx:search:' + next)
-            )
-          ]
-        : []
+      embeds: [],
+      attachments: [],
+      files: [],
+      components: [
+        ...(profiles.length ? [new ActionRowBuilder<ButtonBuilder>().addComponents(profiles)] : []),
+        ...(next
+          ? [
+              new ActionRowBuilder<ButtonBuilder>().addComponents(
+                new ButtonBuilder()
+                  .setStyle(ButtonStyle.Secondary)
+                  .setLabel('Next page')
+                  .setCustomId('dx:search:' + next)
+              )
+            ]
+          : [])
+      ]
     });
   } catch (error) {
     const response = {
       content: error instanceof Error ? error.message : 'Search is unavailable.',
       components: [],
+      embeds: [],
+      attachments: [],
+      files: [],
       allowedMentions: { parse: [] }
     };
     if (input.deferred || input.replied) await input.editReply(response);

@@ -45,34 +45,80 @@ function windowLines(window: RateLimitWindow, fallback: string, prefix: string, 
   return `**${title} · ${percent}% left**\n${bar}\n-# ${reset}`;
 }
 
-/** A fresh account snapshot plus an independently timestamped session counter. */
-export function usageCard(limits: AccountRateLimits | null, session?: TokenUsageSnapshot | null,
-  unavailable?: string, now = Math.floor(Date.now() / 1000)): Delivery {
+export interface UsageWindow { window: RateLimitWindow; fallback: string }
+export interface UsageGroup {
+  /** Shown before each window title, or alone when the group reports no windows. */
+  label?: string;
+  windows: UsageWindow[];
+}
+/** Provider-neutral usage. Absent fields stay unrendered; nothing becomes zero. */
+export interface UsageReport {
+  provider: string;
+  footer: string;
+  blocked?: boolean;
+  reached?: boolean;
+  unavailable?: string;
+  groups: UsageGroup[];
+  hiddenGroups?: number;
+  /** Shown when no group and no `unavailable` notice exists. */
+  empty?: string;
+  session?: TokenUsageSnapshot | null;
+  context?: { usedPercent: number | null; windowTokens: number | null };
+  cost?: { usd: number; estimate: boolean };
+  reportedAt?: number;
+}
+
+export function usageReportCard(report: UsageReport, now = Math.floor(Date.now() / 1000)): Delivery {
+  const windows = report.groups.flatMap(g => g.windows.map(w => w.window));
+  const percentages = windows.map(remaining).filter((v): v is number => v !== null);
+  const tone = report.blocked || report.reached || percentages.some(p => p === 0) ? 'danger'
+    : report.unavailable || !percentages.length || percentages.some(p => p <= 20) ? 'warning' : 'info';
+  const lines: string[] = [];
+  if (report.blocked) lines.push('**Included usage is currently blocked by an account limit.**');
+  else if (report.reached) lines.push('**An account limit has been reached.**');
+  if (report.unavailable) lines.push(report.unavailable);
+  for (const group of report.groups) {
+    const prefix = group.label ? `${label(group.label)} · ` : '';
+    for (const w of group.windows) lines.push(windowLines(w.window, w.fallback, prefix, now));
+    if (!group.windows.length) lines.push(`**${label(group.label || 'Account')}** · Allowance unavailable`);
+  }
+  if (!report.groups.length && !report.unavailable) lines.push(report.empty ?? 'Account allowance unavailable for this connection.');
+  if (report.hiddenGroups) lines.push(`-# ${report.hiddenGroups} additional limit groups not shown.`);
+  if (report.context && finite(report.context.usedPercent)) {
+    const used = Math.max(0, Math.min(100, report.context.usedPercent));
+    const size = count(report.context.windowTokens) && report.context.windowTokens > 0 ? ` of ${number.format(report.context.windowTokens)} tokens` : '';
+    lines.push(`**Context · ${number.format(used)}% used**${size ? `\n-# Context window${size}` : ''}`);
+  }
+  if (report.cost && finite(report.cost.usd) && report.cost.usd >= 0) {
+    const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: report.cost.usd < 1 ? 4 : 2 }).format(report.cost.usd);
+    lines.push(`**Session cost · ${usd}${report.cost.estimate ? ' estimated' : ''}**${report.cost.estimate ? '\n-# Client-side estimate at list price, not a bill' : ''}`);
+  }
+  if (report.session) {
+    lines.push(`**Session tokens · ${number.format(report.session.total.totalTokens)} used**\n-# ${number.format(report.session.total.inputTokens)} in · ${number.format(report.session.total.outputTokens)} out · Last reported <t:${report.session.reportedAt}:R>`);
+  } else if (report.session === null) {
+    lines.push('-# Session tokens will appear after the next usage update.');
+  }
+  if (count(report.reportedAt) && report.reportedAt > 0) lines.push(`-# Last reported <t:${report.reportedAt}:R>`);
+  return card(lines.join('\n\n'), { title: `${report.provider} usage`, tone, footer: report.footer });
+}
+
+/** Map a Codex account snapshot plus its independently timestamped session counter. */
+export function codexUsageReport(limits: AccountRateLimits | null, session?: TokenUsageSnapshot | null, unavailable?: string): UsageReport {
   const all = Object.entries(limits?.rateLimitsByLimitId ?? {})
     .filter((entry): entry is [string, RateLimitSnapshot] => !!entry[1]);
   if (!all.length && limits?.rateLimits) all.push([limits.rateLimits.limitId ?? '', limits.rateLimits]);
-  const windows = all.flatMap(([, bucket]) => [bucket.primary, bucket.secondary].filter((w): w is RateLimitWindow => !!w));
-  const percentages = windows.map(remaining).filter((v): v is number => v !== null);
-  const blocked = limits?.ordinaryUsageAllowed === false;
-  const reached = all.some(([, b]) => b.spendControlReached || b.rateLimitReachedType);
-  const tone = blocked || reached || percentages.some(p => p === 0) ? 'danger'
-    : unavailable || !percentages.length || percentages.some(p => p <= 20) ? 'warning' : 'info';
-  const lines: string[] = [];
-  if (blocked) lines.push('**Included usage is currently blocked by an account limit.**');
-  else if (reached) lines.push('**An account limit has been reached.**');
-  if (unavailable) lines.push(unavailable);
-  for (const [key, bucket] of all.slice(0, 4)) {
-    const prefix = all.length > 1 || (key && key !== 'codex') ? `${label(bucket.limitName || key)} · ` : '';
-    if (bucket.primary) lines.push(windowLines(bucket.primary, 'Primary', prefix, now));
-    if (bucket.secondary) lines.push(windowLines(bucket.secondary, 'Secondary', prefix, now));
-    if (!bucket.primary && !bucket.secondary) lines.push(`**${label(bucket.limitName || key || 'Account')}** · Allowance unavailable`);
-  }
-  if (!all.length && !unavailable) lines.push('Account allowance unavailable for this connection.');
-  if (all.length > 4) lines.push(`-# ${all.length - 4} additional limit groups not shown.`);
-  if (session) {
-    lines.push(`**Session tokens · ${number.format(session.total.totalTokens)} used**\n-# ${number.format(session.total.inputTokens)} in · ${number.format(session.total.outputTokens)} out · Last reported <t:${session.reportedAt}:R>`);
-  } else if (session === null) {
-    lines.push('-# Session tokens will appear after the next usage update.');
-  }
-  return card(lines.join('\n\n'), { title: 'Codex usage', tone, footer: 'Host account · Shared across sessions' });
+  const groups = all.slice(0, 4).map(([key, bucket]): UsageGroup => ({
+    label: all.length > 1 || (key && key !== 'codex') || !(bucket.primary || bucket.secondary) ? bucket.limitName || key : undefined,
+    windows: [bucket.primary && { window: bucket.primary, fallback: 'Primary' }, bucket.secondary && { window: bucket.secondary, fallback: 'Secondary' }]
+      .filter((w): w is UsageWindow => !!w),
+  }));
+  return { provider: 'Codex', footer: 'Host account · Shared across sessions', groups, unavailable, session,
+    blocked: limits?.ordinaryUsageAllowed === false, reached: all.some(([, b]) => b.spendControlReached || b.rateLimitReachedType),
+    hiddenGroups: Math.max(0, all.length - 4) };
+}
+
+/** A fresh account snapshot plus an independently timestamped session counter. */
+export function usageCard(limits: AccountRateLimits | null, session?: TokenUsageSnapshot | null,
+  unavailable?: string, now = Math.floor(Date.now() / 1000)): Delivery {
+  return usageReportCard(codexUsageReport(limits, session, unavailable), now);
 }

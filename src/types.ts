@@ -46,6 +46,12 @@ export interface TurnState {
   // A selected model is a snapshot of session settings, not execution telemetry.
   model?: { name: string; effort: string | null; source: 'selected' | 'rerouted' } | null;
 }
+export interface SessionResponse {
+  status: 'working' | 'waiting' | 'complete' | 'interrupted' | 'failed' | 'reply';
+  text: string;
+  error?: string;
+  model?: { name: string; effort?: string | null } | null;
+}
 export interface RateLimitWindow {
   usedPercent: number;
   windowDurationMins: number | null;
@@ -82,12 +88,17 @@ export interface ThreadGoal {
 export interface GoalCardState {
   goal: ThreadGoal | null;
   deliveryKey: string | null;
-  move?: { key: string; version: string };
+  offerNewGoal?: true;
+  interactionId?: string;
   version: string;
   epoch: string;
   unavailable?: string;
+  /** The agent supports only creating and clearing goals, with no budget or pause (Claude). */
+  limited?: true;
 }
 export interface Binding {
+  /** Older Codex bindings use threadId as the native ID and omit this field. */
+  harness?: { id: string; nativeId: string; name: string; owner?: string };
   threadId: string;
   parentThreadId: string | null;
   channelId: string;
@@ -107,6 +118,8 @@ export interface Button {
   danger?: boolean;
   style?: 'primary' | 'secondary' | 'success' | 'danger';
 }
+export type PRCheckDelivery = {number:number; generation:number; scope:string};
+export type BoardAuditSource = {member:string;recordAfter:string;checkIn?:PRCheckDelivery};
 export interface Delivery {
   content: string;
   swarmRun?: {id:string;forum:string};
@@ -117,7 +130,7 @@ export interface Delivery {
     entry?: number;
     scopedNonce?: true;
     replyTo?: string;
-    audit?: {member:string;recordAfter:string;marker:string};
+    audit?: BoardAuditSource & {marker:string};
     contributor?: { member: string; recordAfter: string; marker: string;
       correction?: { ticket?: string; message: string; previous: number; previousFooter: string; previousFiles: UploadedFile[] } };
     managedReply?: {origin:string;native:string;recordAfter:string;marker:string};
@@ -170,7 +183,7 @@ export interface CodexPort {
   readonly connected: boolean;
   readonly epoch: string;
   request<T = any>(method: string, params?: JsonObject): Promise<T>;
-  respond(id: RequestId, result: unknown): Promise<void>;
+  respond(id: RequestId, result: unknown, error?: Packet['error']): Promise<void>;
   on(event: string, listener: (...args: any[]) => void): this;
   off(event: string, listener: (...args: any[]) => void): this;
 }

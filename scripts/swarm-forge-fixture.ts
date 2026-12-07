@@ -18,8 +18,17 @@ type Pull = {
   draft: boolean;
 };
 type Comment = { id: number; body: string; user: { id: number } };
-type Journal = { pulls: Pull[]; comments: { number: number; comment: Comment }[] };
+type FollowData = { reviewHead?: string; fail?: boolean; merged?: boolean; inline?: boolean };
+type FixtureWorkflow = { number: number; id: number; head: string; branch: string; attempt: number; submissions: number; result: string | null };
+type Journal = { pulls: Pull[]; comments: { number: number; comment: Comment }[]; follow?: Record<number, FollowData>; workflow?: FixtureWorkflow };
 type Lost = 'branch' | 'pull' | 'comment';
+export function issueForge(root: string, source: { directory: string; config: { repository: string; repositoryId: number; installationId: number } }, number: number, losses: Lost[] = []) {
+  const forge = new PilotForge(root, source.directory, losses);
+  const { repository, repositoryId, installationId } = source.config;
+  Object.assign(forge.config, { repository, repositoryId, installationId });
+  forge.issue = { number, id: 1000 + number, state: 'open' };
+  return forge;
+}
 export class PilotForge implements ForgeTransport {
   readonly config: PullRequestConfig;
   readonly bare: string;
@@ -28,7 +37,9 @@ export class PilotForge implements ForgeTransport {
   private readonly lost: Set<Lost>;
   readonly dropped: Lost[] = [];
   revoked = false;
+  loseWorkflowReceipt = false;
   requests = 0;
+  issue?: { number: number; id: number; state: string; title?: string; body?: string | null };
   constructor(
     private root: string,
     repository: string,
@@ -71,7 +82,30 @@ export class PilotForge implements ForgeTransport {
   snapshot(): Journal {
     return JSON.parse(readFileSync(this.journal, 'utf8'));
   }
-  readBack(run: string, task: string, reviewer: string, turn: string, patch: Buffer, expectedSummary: string, namespace = 'diswarm') {
+  workflowResult(number: number, result: string | null) {
+    const journal=this.snapshot(), pull=journal.pulls.find(p=>p.number===number)!;
+    assert(pull);
+    const run=journal.workflow ??= {number,id:8041,head:this.git('rev-parse',pull.head),branch:pull.head,attempt:1,submissions:0,result:null};
+    assert.equal(run.number,number);
+    run.result=result;
+    this.save(journal);
+    return run;
+  }
+  followData(number: number, data: FollowData) {
+    const j = this.snapshot(), pull = j.pulls.find(p => p.number === number)!;
+    assert(pull);
+    (j.follow ??= {})[number] = data;
+    if (data.merged !== undefined) pull.state = 'closed';
+    this.save(j);
+  }
+  advancePull(number: number) {
+    const p = this.snapshot().pulls.find(p => p.number === number)!;
+    const old = this.git('rev-parse',p.head);
+    const next = this.git('-c','user.name=Fixture','-c','user.email=fixture@localhost','commit-tree',old+'^{tree}','-p',old,'-m','New revision on fixture PR');
+    this.git('update-ref','refs/heads/'+p.head,next,old);
+    return next;
+  }
+  readBack(run: string, task: string, reviewer: string, turn: string, patch: Buffer, expectedSummary: string, namespace = 'diswarm', originalHead?: string) {
     const journal = this.snapshot(),
       branch = namespace + '/' + run + '/' + task + '/work';
     const matches = journal.pulls.filter((p) => p.head === branch);
@@ -79,10 +113,11 @@ export class PilotForge implements ForgeTransport {
     const pull = matches[0]!;
     assert.equal(pull.author, this.config.botUserId);
     assert.equal(pull.draft, true);
-    const head = this.git('rev-parse', branch),
+    const head = originalHead ?? this.git('rev-parse', branch),
       base = this.git('rev-parse', pull.base);
+    if (originalHead) this.git('merge-base','--is-ancestor',originalHead,branch);
     assert.equal(this.git('rev-parse', head + '^'), base);
-    const comments = journal.comments.filter((c) => c.number === pull.number);
+    const comments = journal.comments.filter((c) => c.number === pull.number && (!originalHead || !c.comment.body.startsWith('<!-- diswarm revision ')));
     assert.equal(comments.length, 1);
     const comment = comments[0]!.comment;
     const sha256 = Bun.SHA256.hash(patch, 'hex');
@@ -153,13 +188,20 @@ export class PilotForge implements ForgeTransport {
       assert.equal(JSON.parse(Buffer.from(claims!, 'base64url').toString()).iss, String(c.appId));
       assert(verify('RSA-SHA256', Buffer.from(header + '.' + claims), this.publicKey, Buffer.from(sig!, 'base64url')));
       if (path === '/app') return Response.json({ id: c.appId, slug });
+      const checking = payload.permissions.pull_requests === 'read';
+      const checkout = checking && payload.permissions.contents === 'read';
+      const actions = payload.permissions.actions;
+      if (actions) assert(['read','write'].includes(actions));
       assert.deepEqual(payload, {
         repository_ids: [c.repositoryId],
-        permissions: { contents: 'write', pull_requests: 'write' }
+        permissions: actions ? {actions,pull_requests:'read'} : checkout ? {contents:'read',pull_requests:'read'} : checking ? { pull_requests:'read', checks:'read', statuses:'read' } :
+          { contents: 'write', pull_requests: 'write', ...(this.issue && payload.permissions.issues && {issues:'read'}) }
       });
-      return Response.json({ token: 'disposable-installation', permissions: payload.permissions }, { status: 201 });
+      return Response.json({ token: actions ? 'workflow-'+actions : checking ? 'disposable-read' : 'disposable-installation', permissions: payload.permissions }, { status: 201 });
     }
-    assert.equal(token, 'disposable-installation');
+    if (token === 'disposable-read' || token === 'workflow-read') assert.equal(method,'GET');
+    else if (token === 'workflow-write' && method==='POST') assert(path.endsWith('/rerun-failed-jobs'));
+    else assert(token === 'disposable-installation' || token==='workflow-write');
     if (decodeURIComponent(path) === '/users/' + slug + '[bot]' && method === 'GET')
       return Response.json({ id: c.botUserId, login: slug + '[bot]', type: 'Bot' });
     if (path === '/installation/repositories' && method === 'GET')
@@ -183,12 +225,55 @@ export class PilotForge implements ForgeTransport {
         : Response.json({}, { status: 404 });
     }
     const journal = this.snapshot();
+    if (route.startsWith('actions/')) {
+      assert(token==='workflow-read' || token==='workflow-write');
+      const w=journal.workflow;
+      if(!w) return Response.json({}, {status:404});
+      const item={id:w.id,workflow_id:804,path:'.github/workflows/browser.yml',event:'pull_request',
+        run_number:17,run_attempt:w.attempt,head_sha:w.head,head_branch:w.branch,
+        status:w.result?'completed':'in_progress',conclusion:w.result,repository:repo,head_repository:repo,
+        pull_requests:[{number:w.number,id:1000+w.number}]};
+      if (method==='GET' && route==='actions/runs/'+w.id) return Response.json(item);
+      if (method==='GET' && route==='actions/workflows/804/runs') {
+        assert.equal(url.searchParams.get('head_sha'),w.head);
+        assert.equal(url.searchParams.get('branch'),w.branch);
+        assert.equal(url.searchParams.get('event'),'pull_request');
+        return Response.json({total_count:1,workflow_runs:[item]});
+      }
+      if(method==='POST' && route==='actions/runs/'+w.id+'/rerun-failed-jobs') {
+        assert.equal(token,'workflow-write'); assert.equal(w.attempt,1); assert(['failure','timed_out'].includes(w.result!));
+        w.attempt++; w.submissions++; w.result=null; this.save(journal);
+        if(this.loseWorkflowReceipt) {this.loseWorkflowReceipt=false; throw Error('Fixture lost the accepted workflow retry acknowledgement.');}
+        return new Response(null,{status:201});
+      }
+      return Response.json({}, {status:404});
+    }
+    if (this.issue && route === 'issues/' + this.issue.number && method === 'GET')
+      return Response.json({ ...this.issue, url: address });
     const pull = (p: Pull) => ({
+      id: 1000 + p.number,
       ...p,
+      merged: journal.follow?.[p.number]?.merged ?? false,
       user: { id: p.author },
       head: { ref: p.head, sha: branchSha(p.head), repo },
       base: { ref: p.base, sha: branchSha(p.base), repo }
     });
+    if (token === 'disposable-read') {
+      for (const p of journal.pulls) {
+        const data = journal.follow?.[p.number] ?? {}, base = 'pulls/' + p.number;
+        const url = 'https://api.github.com' + prefix + base;
+        const head = branchSha(p.head);
+        if (route === base+'/reviews') return Response.json(data.reviewHead ? [{id:930,state:'CHANGES_REQUESTED',user:{id:731},
+          body:'Please reproduce the reported regression on this commit.',submitted_at:'2026-01-01T00:00:00Z',commit_id:data.reviewHead,pull_request_url:url}] : []);
+        if (route === base+'/comments') return Response.json(data.inline ? [{id:931,user:{id:731},updated_at:'2026-01-01T00:01:00Z',pull_request_url:url,commit_id:head}] : []);
+        if (route === 'commits/'+head+'/check-runs') {
+          const w=journal.workflow;
+          return Response.json({check_runs:[{id:941,head_sha:head,name:'calendar regression',status:'completed',conclusion:data.fail?'failure':'success'},
+            ...(w?.head===head?[{id:946,head_sha:head,name:'browser runner',status:w.result?'completed':'in_progress',conclusion:w.result}]:[])]});
+        }
+        if (route === 'commits/'+head+'/statuses') return Response.json([]);
+      }
+    }
     if (route === 'pulls' && method === 'GET') {
       assert.equal(url.searchParams.get('state'), 'all');
       return Response.json(

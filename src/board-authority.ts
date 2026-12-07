@@ -2,7 +2,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import type { LocalOptions, LocalTimerTask } from '@vercel/board/backend-local';
-import type { Middleware } from '@vercel/board';
+import { compileAccess, parseCan } from '@vercel/board/access';
+import type { GuestCan } from './board-guests.js';
+import type { Backend, Middleware } from '@vercel/board';
 
 export const gatewayObserver = 'discord-observer';
 export const principalPrefix = 'vercel:user:discordex-';
@@ -39,13 +41,19 @@ function installRequestContext() {
 
 export async function openBoardAuthority(
   dir: string,
-  timers?: Pick<LocalOptions, 'enqueueTask' | 'recoverSchedules'> & {
+  timers?: Pick<LocalOptions, 'enqueueTask' | 'recoverSchedules' | 'mentionAudience'> & {
+    readerActor?: string;
+    guestCan?: (actor: string) => GuestCan | null;
     canAct: (principal: string) => Promise<boolean>;
     evidenceEdits?: boolean;
+    settleChannelMentions?: Backend['settleChannelMentions'];
   },
   middleware: Middleware[] = []
 ) {
-  const [{ board }, { local }] = await Promise.all([import('@vercel/board'), import('@vercel/board/backend-local')]);
+  const [{ board }, { local }] = await Promise.all([
+    import('@vercel/board'),
+    import('@vercel/board/backend-local')
+  ]);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   installRequestContext();
   const pending = new Set<Promise<unknown>>();
@@ -53,9 +61,23 @@ export async function openBoardAuthority(
   const backend = local({
     dir,
     enqueueTask: timers?.enqueueTask,
+    mentionAudience: timers?.mentionAudience,
     recoverSchedules: timers?.recoverSchedules,
     ...(timers?.evidenceEdits ? { discordEvidence: { reservedUploadId: () => uploadIds.getStore() } } : {})
   });
+  const observer = timers?.readerActor;
+  const trust = backend.trust;
+  type Grant = Awaited<ReturnType<NonNullable<Backend['trust']>['grants']>>[number];
+  const guestGrant = (actor: string): Grant | undefined => {
+    const can = timers?.guestCan?.(actor);
+    if (!can) return undefined;
+    return {
+      id: 'discordex-guest',
+      principals: [{ kind: 'user', userId: boardPrincipal(actor).slice('vercel:user:'.length) }],
+      can: Object.keys(can).length ? can : { '*': [] }
+    };
+  };
+  const guestRequest = new AsyncLocalStorage<Grant>();
   const callers = new Map<string, string>();
   const url = 'http://discordex.internal/api/board';
   // Requests go directly to the mounted handler. The bridge resolves identity and the current Discord audience.
@@ -64,13 +86,43 @@ export async function openBoardAuthority(
     middleware,
     backend: {
       ...backend,
+      ...((observer || timers?.guestCan) && trust
+        ? {
+            trust: {
+              async grants() {
+                const guest = guestRequest.getStore();
+                if (guest) return [guest];
+                const grants = await trust.grants();
+                if (!observer) return grants;
+                // Private channels shadow wildcard grants. Match each policy boundary for this read-only identity.
+                const patterns = new Set(['*', ...grants.flatMap((grant) => Object.keys(grant.can))]);
+                const can = Object.fromEntries([...patterns].map((pattern) => [pattern, ['read'] as const]));
+                return [
+                  ...grants,
+                  {
+                    id: 'discordex-reader',
+                    principals: [
+                      { kind: 'user' as const, userId: boardPrincipal(observer).slice('vercel:user:'.length) }
+                    ],
+                    can
+                  }
+                ];
+              }
+            }
+          }
+        : {}),
+      settleChannelMentions: timers?.settleChannelMentions,
       bind(binding) {
         backend.bind({
           ...binding,
           async accessNow(principal, grants) {
             // Gateway observations are explicit imports. The observer has no background subscriptions.
             if (principal.id === boardPrincipal(gatewayObserver)) return null;
-            const access = await binding.accessNow(principal, grants);
+            const guest =
+              timers?.guestCan && principal.id.startsWith(principalPrefix)
+                ? guestGrant(Buffer.from(principal.id.slice(principalPrefix.length), 'base64url').toString())
+                : undefined;
+            const access = await binding.accessNow(principal, guest ? [guest] : grants);
             return access && (!timers || (await timers.canAct(principal.id))) ? access : null;
           }
         });
@@ -85,10 +137,22 @@ export async function openBoardAuthority(
   async function request(actor: string, path: string, init: RequestInit = {}) {
     const token = randomUUID(),
       headers = new Headers(init.headers);
+    if (observer && actor === observer) {
+      if (!trust || (init.method ?? 'GET') !== 'GET') return new Response(null, { status: 403 });
+      const cap = compileAccess(parseCan(headers.get('x-board-can') ?? '*=all'));
+      const patterns = Object.entries(cap.narrow({ '*': ['read'] }).summary());
+      headers.set(
+        'x-board-can',
+        patterns.map(([path, rights]) => path + '=' + rights.join(',')).join(';') || '*='
+      );
+    }
     headers.set('authorization', 'Bearer ' + token);
     callers.set(token, actor);
     try {
-      return await lifetimes.run(pending, () => mounted.fetch(new Request(url + path, { ...init, headers })));
+      const send = () =>
+        lifetimes.run(pending, () => mounted.fetch(new Request(url + path, { ...init, headers })));
+      const guest = guestGrant(actor);
+      return await (guest ? guestRequest.run(guest, send) : guestRequest.exit(send));
     } finally {
       callers.delete(token);
     }

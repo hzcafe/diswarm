@@ -1,3 +1,7 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { installIssueWork } from '../src/factory-triage.js';
+import { FixtureRepository, scriptedFactoryInteraction } from '../scripts/swarm-factory-fixture.js';
+import { tmpdir } from 'node:os';
 import { interactRun } from '../src/discord-runs.js';
 import { attachmentReceiptKey } from '../src/board-publication.js';
 import {prepareDiscordPayload} from '../src/components.js';
@@ -181,7 +185,7 @@ class Daemon extends EventEmitter {
     if (method === 'turn/start') {
       expect(p.approvalPolicy).toBe(readOnly ? 'never' : 'on-request');
       if(readOnly) expect(p.outputSchema.properties).toHaveProperty(
-        p.input[0].text.includes('issues in priority order') ? 'issues' : p.input[0].text.includes('one verdict') ? 'verdicts' : 'findings');
+        p.input[0].text.includes('Triage this GitHub issue') ? 'citations' : p.input[0].text.includes('issues in priority order') ? 'issues' : p.input[0].text.includes('one verdict') ? 'verdicts' : 'findings');
       expect(this.subscriptions.get(p.threadId)).toBe(this.epoch);
       expect(p.permissions).toBe(this.profiles.get(p.threadId));
       expect(p.approvalsReviewer).toBe('user');
@@ -245,6 +249,33 @@ class Daemon extends EventEmitter {
     this.emit('decision', id, result);
   }
 }
+
+test('an existing worker binding reopens with its saved read-only profile and refuses a changed identity', async () => {
+  const cwd = resolve(import.meta.dir, '../.cache/swarm-poc');
+  const config: Config = { guildId:'guild', channelId:'sessions', boardForumId:'forum', stateDir:cwd, projectRoots:[cwd],
+    socketPath:'', autoDiscover:false, allowedUserIds:[actor], approverUserIds:[actor] };
+  const store = new Store(':memory:'), daemon = new Daemon('none');
+  const chat: ChatPort = { checkThread:async () => {}, createThread:async () => { throw Error('Unexpected new channel'); },
+    send:async () => { throw Error('Unexpected message'); }, edit:async () => { throw Error('Unexpected edit'); } };
+  const bridge = new Bridge(config,daemon,store,chat);
+  const board = new BoardService(store,'forum',()=>{},config);
+  const supervisor = new Swarm(bridge,board);
+  try {
+    for (const id of ['verified','different']) {
+      const spec = { id,cwd,revision:'sample',repository:cwd,readOnly:true };
+      const thread = 'review-' + id;
+      store.db.query(`INSERT INTO board_workers(id,request,forum,task,epoch,actor,channel,spec,deadline,renewAt,stage,thread)
+        VALUES(?,?,'forum','task',1,'operator','post',?,0,0,'ended',?)`).run(id,id,JSON.stringify(spec),thread);
+      store.saveBinding({ threadId:thread,parentThreadId:null,channelId:'linked-'+id,label:id,cwd,initialTurnId:null,checkpoint:null });
+      daemon.workers.set(thread,{id:thread,cwd,status:{type:'idle'},threadSource:id==='verified'?'discordex-swarm/'+id:'cli'});
+      daemon.profiles.set(thread,'discordex_review_'+id);
+    }
+    expect((await bridge.attach('review-verified')).channelId).toBe('linked-verified');
+    await expect(bridge.attach('review-different')).rejects.toThrow('identity');
+    expect(daemon.rejoined).toEqual(['review-verified']);
+    expect(daemon.starts).toBe(0);
+  } finally { await supervisor.close(); await bridge.stop(); await board.close(); store.close(); }
+});
 
 test('two bridges on the same daemon discover ordinary sessions and only their own forum workers', async () => {
   const cwd = resolve(import.meta.dir, '../.cache/swarm-poc');
@@ -1019,7 +1050,8 @@ for (const writer of ['source', 'native'])
         send: async () => String(++counter),
         edit: async () => {}
       };
-      let denied: string | undefined;
+      // Deny the selected Discord request. The independent run supervisor still sees its own access response.
+      const deniedPost = new AsyncLocalStorage<string>();
       let sessionWrite = true;
       const open = () => {
         const store = new Store(join(state, 'discordex.sqlite')),
@@ -1029,7 +1061,7 @@ for (const writer of ['source', 'native'])
           forum,
           () => {},
           config,
-          async (member, channel) => channel !== denied && !(member === other && channel === hidden)
+          async (member, channel) => channel !== deniedPost.getStore() && !(member === other && channel === hidden)
         );
         board.listen(state);
         const swarm = new Swarm(bridge, board),
@@ -1251,9 +1283,7 @@ for (const writer of ['source', 'native'])
         expect(reopened.draftText).toBe(note);
         const draft = reopened.modal;
         const submission = { modal: draft, note, nonce: 'guide-right' };
-        denied = right;
-        expect((await phone(right, submission)).text).toContain('unavailable');
-        denied = undefined;
+        expect((await deniedPost.run(right, () => phone(right, submission))).text).toContain('unavailable');
         const accepted = await phone(right, submission);
         expect(accepted.text).toContain('Guidance recorded');
         expect((await phone(right, submission)).text).toBe(accepted.text);
@@ -1448,9 +1478,7 @@ for (const writer of ['source', 'native'])
         expect(ask.text).toContain('interrupt this run');
         const stop = ask.button('Confirm stop');
         expect((await phone(left, { button: stop, member: other })).text).toContain('unavailable');
-        denied = left;
-        expect((await phone(left, { button: stop })).text).toContain('unavailable');
-        denied = undefined;
+        expect((await deniedPost.run(left, () => phone(left, { button: stop }))).text).toContain('unavailable');
         // A failed durable card update must roll back the stop fence as well.
         f.store.db.exec(`CREATE TEMP TRIGGER refuse_run_card BEFORE UPDATE OF payload ON outbox
       WHEN OLD.key GLOB 'board-run:*' BEGIN SELECT RAISE(ABORT,'fixture card failure'); END`);
@@ -1577,9 +1605,7 @@ for (const writer of ['source', 'native'])
           await transport.edit(left, '90000', delivery);
           remote = apply(prepareDiscordPayload(otherDelivery).payload);
           await expect(transport.edit(left, '90000', delivery)).rejects.toThrow('no longer identifies');
-          denied = left;
-          await expect(transport.send(left, delivery, 'fixture', false, true)).rejects.toThrow('unavailable');
-          denied = undefined;
+          await expect(deniedPost.run(left, () => transport.send(left, delivery, 'fixture', false, true))).rejects.toThrow('unavailable');
           expect(writes).toBe(1);
           expect(edits).toBe(1);
         } finally {
@@ -1792,6 +1818,7 @@ for (const writer of ['source', 'native'])
         socketPath: '',
         autoDiscover: false,
         allowedUserIds: [actor, member],
+        boardOperatorUserIds: [member],
         approverUserIds: [actor],
         swarm: {
           launcherUserIds: [actor],
@@ -1947,6 +1974,12 @@ for (const writer of ['source', 'native'])
         const options = await worker('list', run);
         expect(options.map((i: any) => i.task)).toEqual([target.id]);
         const invite = options[0].invitation;
+        const designation = await f.board.agentAccess.preview(member,enrollment.agent,'make-reader');
+        await f.board.agentAccess.confirm(member,designation.panel,'pause-invited-worker');
+        await expect(worker('claim',invite)).rejects.toThrow(/unavailable/);
+        expect((await card(actor,origin,'invite',{id:run,task:target.id,agent:enrollment.agent})).text).toMatch(/unavailable/);
+        const back = await f.board.agentAccess.preview(member,enrollment.agent,'restore-worker');
+        await f.board.agentAccess.confirm(member,back.panel,'restore-invited-worker');
         await expect(cli('run-work', 'claim', invite, '--credential-file', secondKey)).rejects.toThrow(/unavailable/);
         // A separate enrollment can receive another invitation. The task and its checkout still have one lease.
         await card(actor, origin, 'invite', { id: run, task: target.id, agent: peer.agent });
@@ -2577,10 +2610,13 @@ for (const writer of ['source', 'native'])
       const { PilotForge } = await import('../scripts/swarm-forge-fixture.js');
       const { pullRequestTarget } = await import('../src/config.js');
       const forge = new PilotForge(dir, repo, ['branch', 'pull', 'comment']);
+      const {publicationRepository,sendPublicationCallbacks}=await import('../scripts/swarm-publication-feedback.js');
+      const provider=publicationRepository(dir,forge);
       const selection = pullRequestTarget(forge.config);
       const config: Config = {
         guildId: '71',
         boardForumId: '72',
+        factory:{port:0,repositories:[provider.config]},boardOperatorUserIds:[actor],
         channelId: '73',
         stateDir: state,
         projectRoots: [dir],
@@ -2605,6 +2641,12 @@ for (const writer of ['source', 'native'])
         send: async () => crypto.randomUUID(),
         edit: async () => {}
       };
+      let denyReadPost='';
+      const startSwarm=(board:BoardService,bridge:Bridge,clock=Date.now) => new Swarm(bridge, board, {
+          check:async()=>{}, publish:async(step,begin,authorize)=>{
+            expect(step.origin).toBe('802'); await authorize(); begin(); return '820';
+          }
+        }, forge, clock);
       const open = () => {
         const store = new Store(join(state, 'discordex.sqlite')),
           bridge = new Bridge(config, codex, store, chat, () => {});
@@ -2613,10 +2655,10 @@ for (const writer of ['source', 'native'])
           '72',
           () => {},
           config,
-          async (member) => member === actor
+          async (member,post,mode) => member === actor && !(post===denyReadPost && mode==='read')
         );
         board.listen(state);
-        const swarm = new Swarm(bridge, board, undefined, forge);
+        const swarm=startSwarm(board,bridge);
         return { store, bridge, board, swarm };
       };
       let f = open();
@@ -2735,6 +2777,11 @@ for (const writer of ['source', 'native'])
           await cli('resume');
         }
         const first = await create('801');
+        await create('810');
+        const mapping=(await f.board.factory!.propose(actor,'810','factory-onboard',provider.config.repository,'onboard',true)).id;
+        const accepted = await f.board.factory!.review(actor,'810',mapping,true);
+        await Bun.sleep(Math.max(0,(Math.floor(accepted.reviewedAt!/1000)+1)*1000-Date.now()));
+        const item=(post:string)=>f.board.factory!.item(actor,post,provider.config.repository,1,1,'feedback');
         expect((await phone('801', 'expired-target')).text).toContain('changed');
         expect(forge.requests).toBe(0);
         const run = (await phone('801', selection)).id!;
@@ -2750,6 +2797,14 @@ for (const writer of ['source', 'native'])
         await wait(() => forge.dropped.includes('branch'));
         await restart();
         await wait(() => forge.dropped.includes('pull'));
+        await f.swarm.close();
+        expect(f.store.db.query('SELECT opening,number FROM board_pull_receipts WHERE run=?').get(run)).toEqual({opening:1,number:null});
+        const callbacks=await sendPublicationCallbacks(provider,forge,f.board.factoryPort!);
+        expect(f.board.factory!.posts.counts(mapping).waiting).toBe(0);
+        await expect(item('801')).rejects.toThrow('unavailable');
+        await expect(item('810')).rejects.toThrow('unavailable');
+        expect((await f.board.factory!.view(actor,'810')).records[0]?.week.events).toBe(0);
+        expect((await f.board.factory!.overview(actor,'72','open-pulls',1)).counts.openPulls).toBe(0);
         await restart();
         const reviewer = await job(first.id, 'reviewer');
         expect(readFileSync(join(reviewer.cwd, reviewerFile(Bun.SHA256.hash(bytes, 'hex'), true)))).toEqual(bytes);
@@ -2759,6 +2814,29 @@ for (const writer of ['source', 'native'])
         await restart();
         await wait(() => f.store.db.query("SELECT 1 FROM board_runs WHERE id=? AND phase='completed'").get(run));
         const verified = forge.readBack(run, first.id, reviewer.id, reviewer.turn, bytes, summary, namespace);
+        const published = await item('801');
+        expect(published.publication).toMatchObject({
+          mapping,
+          run,
+          pullId: 1001,
+          task: first.id,
+          channel: '801',
+          head: verified.head,
+          hash: Bun.SHA256.hash(bytes, 'hex')
+        });
+        expect(published.feedback[0]?.objectId).toBe(callbacks.review);
+        await expect(item('810')).rejects.toThrow('unavailable');
+        expect((await f.board.factory!.overview(actor, '72', 'open-pulls', 1)).rows[0]?.channel).toBe('801');
+        denyReadPost = '801';
+        expect((await f.board.factory!.overview(actor, '72', 'recent', 1)).counts.subjects).toBe(0);
+        denyReadPost = '810';
+        await expect(item('801')).rejects.toThrow('unavailable');
+        denyReadPost = '';
+        const initialTarget = config.swarm!.pullRequests!;
+        config.swarm!.pullRequests = { ...initialTarget, installationId: initialTarget.installationId + 1 };
+        await expect(item('801')).rejects.toThrow('unavailable');
+        expect((await f.board.factory!.overview(actor, '72', 'open-pulls', 1)).counts.openPulls).toBe(0);
+        config.swarm!.pullRequests = initialTarget;
         expect(verified.base).toBe(config.swarm!.revision);
         const view = await f.swarm.runs.view(actor, '801', run);
         expect(view.tasks[0]?.pull).toBe('https://github.com/' + forge.config.repository + '/pull/1');
@@ -2772,12 +2850,209 @@ for (const writer of ['source', 'native'])
         await wait(() => f.store.db.query("SELECT 1 FROM board_runs WHERE id=? AND phase='completed'").get(second));
         const dependent = forge.readBack(second, child.id, checker.id, checker.turn, delta, 'Checked inherited tree.');
         expect(dependent.base).not.toBe(config.swarm!.revision);
+        const { inspectPull } = await import('../src/github-pr-check.js');
+        const checkProvider = (request: typeof forge.request) =>
+          inspectPull(forge.config, dependent.pull, 1000 + dependent.pull, async () => {}, {request});
+        const later = new Date('2026-01-02').toISOString();
+        const earlier = new Date('2026-01-01').toISOString();
+        const statusPages: string[] = [];
+        const legacy = await checkProvider(async (url, init) => {
+          const path = new URL(url);
+          if (path.pathname.endsWith('/reviews')) {
+            const pull_request_url = path.origin + path.pathname.slice(0, -'/reviews'.length);
+            const reviewer = {user: {id: 731}, pull_request_url};
+            return Response.json([
+              {...reviewer, id: 901, state: 'APPROVED', commit_id: dependent.head, submitted_at: earlier},
+              {...reviewer, id: 902, state: 'CHANGES_REQUESTED', commit_id: dependent.base, submitted_at: later}
+            ]);
+          }
+          if (!path.pathname.endsWith('/statuses')) return forge.request(url, init);
+          expect(path.pathname).toContain(dependent.head);
+          const page = path.searchParams.get('page')!;
+          statusPages.push(page);
+          return Response.json(page === '1'
+            ? Array.from({length: 100}, (_, i) => ({id: i + 1, context: 'build', state: 'failure', created_at: earlier}))
+            : [{id: 101, context: 'build', state: 'success', created_at: later}]);
+        });
+        expect(statusPages).toEqual(['1', '2']);
+        expect(legacy.failed).toEqual([]);
+        expect(legacy.passed).toBe(2);
+        expect(legacy.approvals).toBe(1);
+        expect(legacy.earlier).toBe(1);
+        await expect(checkProvider(async (url, init) => {
+          if (new URL(url).pathname.endsWith('/check-runs'))
+            return Response.json({check_runs: [{id: 91, head_sha: dependent.base, status: 'completed', conclusion: 'success'}]});
+          return forge.request(url, init);
+        })).rejects.toThrow('different commit');
+        let reads = 0;
+        await expect(checkProvider(async (url, init) => {
+          const response = await forge.request(url, init);
+          if (!new URL(url).pathname.endsWith('/pulls/' + dependent.pull) || ++reads === 1) return response;
+          const moved = await response.json();
+          moved.head.sha = dependent.base;
+          return Response.json(moved);
+        })).rejects.toThrow('changed during its check-in');
+        // The publishing receipt must be enough to follow this PR before its first GitHub webhook.
+        const {exercisePRFollowups} = await import('../scripts/swarm-pr-follow-fixture.js');
+        let armedId='';
+        const adapter = new DiscordAdapter(config,f.store,f.board);
+        Object.assign(adapter,{swarm:f.swarm,bridge:f.bridge});
+            const entry=(post:string,cmd:string,values:Record<string,string|number>,button?:string)=>
+              scriptedFactoryInteraction(adapter,'71',{id:post,parentId:'72',isThread:()=>true,parent:{type:ChannelType.GuildForum,guildId:'71'}} as any,actor,cmd,values,button);
+            const options={number:dependent.pull,scope:'Change item to repaired.',check:'bun test totals.test.ts'};
+        const nominate=async(arm:boolean)=>{
+            const draft=await entry('802','revise-pr',options);
+            const start=draft.controls.find(b=>b.label===(arm?'Arm paired revision':'Start paired revision'));
+            expect(start,draft.content).toBeDefined();
+            const id=start!.custom_id.split(':')[3]!;
+            expect((await entry('810','',{},start!.custom_id)).content).toContain('unavailable');
+            const initial=forge.requests;
+            expect(f.swarm.revisions!.get(id)!.state).toBe('draft');
+            denyReadPost='802';
+            expect((await entry('802','',{},start!.custom_id)).content).toContain('unavailable');
+            expect(forge.requests).toBe(initial);
+            denyReadPost='';
+            expect((await entry('802','',{},start!.custom_id)).content).toContain(arm?'waiting':'preparing');
+            await entry('802','',{},start!.custom_id);
+            return id;
+        };
+        const followed = await exercisePRFollowups({db:f.store.db,board:f.board,forge,reviewOnly:writer==='native',
+          press:(channel,cmd,values,button)=>scriptedFactoryInteraction(adapter,'71',
+            {id:channel,parentId:'72',isThread:()=>true,parent:{type:ChannelType.GuildForum,guildId:'71'}} as any,actor,cmd,values,button),
+          arm:writer==='native'?async()=>{
+            const stopped=await entry('802','revise-pr',options);
+            const start=stopped.controls.find(b=>b.label==='Arm paired revision')!;
+            await entry('802','',{},start.custom_id);
+            const panel=await entry('802','follow-pr',{number:dependent.pull});
+            const stop=panel.controls.find(b=>b.label==='Stop revision')!;
+            expect((await entry('802','',{},stop.custom_id)).content).toContain('stopped');
+            armedId=await nominate(true);
+            expect(armedId).not.toBe(start.custom_id.split(':')[3]);
+            expect((await entry('802','',{},start.custom_id)).content).toContain('stopped');
+          }:undefined,
+          revise:async () => {
+            const id=armedId || await nominate(false);
+            const poll=()=>f.swarm.revisions!.get(id)!;
+            const checked=async (worker:{thread:string;turn:string;cwd:string})=>{
+              const turn:Turn=(await codex.request('thread/turns/list',{threadId:worker.thread})).data[0];
+              if(writer==='source') turn.items!.push({type:'commandExecution',id:'red',command:options.check,cwd:worker.cwd,status:'failed',exitCode:1});
+              turn.items!.push({type:'commandExecution',id:'green',command:options.check,cwd:worker.cwd,status:'completed',exitCode:0});
+            };
+            await wait(()=>{const r=poll();if(r.detail)throw Error(r.detail);return r.task;});
+            const repairTask=poll().task!;
+            expect(poll().excerpts).toContain('Please reproduce the reported regression');
+            expect(f.board.scopedTask(repairTask).text).not.toContain('Please reproduce the reported regression');
+            const implementer=await job(repairTask,'implementer');
+            expect(git(implementer.cwd,'rev-parse','HEAD').toString().trim()).toBe(dependent.head);
+            await checked(implementer);
+            const repair=await patch(repairTask,'item',Buffer.from('repaired\n'));
+            const independent=await job(repairTask,'reviewer');
+            expect(independent.thread).not.toBe(implementer.thread);
+            const path=join(independent.cwd,reviewerFile(Bun.SHA256.hash(repair,'hex'),true));
+            expect(readFileSync(path)).toEqual(repair);
+            git(independent.cwd,'apply',path);
+            expect(readFileSync(join(independent.cwd,'item'),'utf8')).toBe('repaired\n');
+            // Simulate the connection breaking after GitHub has accepted the one review comment.
+            const request=forge.request;
+            let lost=false;
+            forge.request=async(url,init)=>{
+              const response=await request(url,init);
+              if(!lost && init.method==='POST' && typeof init.body==='string' && JSON.parse(init.body).body?.startsWith('<!-- diswarm revision ')){
+                lost=true;
+                throw Error('Lost accepted revision comment receipt.');
+              }
+              return response;
+            };
+            await checked(independent);await finish(independent,'Verified the repaired item.');
+            await wait(()=>poll().detail==='Lost accepted revision comment receipt.');
+            expect(lost).toBe(true);
+            const pristine=f.swarm.revisions!.checkout(poll()).repository;
+            await f.swarm.close();
+            // A fresh supervisor can fetch the approved parent even after the branch advanced.
+            rmSync(pristine,{recursive:true});
+            forge.request=request;
+            f.swarm=startSwarm(f.board,f.bridge,()=>Date.now()+11*60000);
+            Object.assign(adapter,{swarm:f.swarm});
+            const deadline=Date.now()+45000;
+            while(poll().state==='publishing' && Date.now()<deadline) await Bun.sleep(50);
+            expect(poll().state,poll().detail).toBe('published');
+            const head=poll().nextHead!;
+            expect(forge.git('rev-parse',head+'^')).toBe(dependent.head);
+            expect(forge.git('show',head+':item')).toBe('repaired');
+            expect(forge.snapshot().pulls).toHaveLength(2);
+            expect(forge.snapshot().comments.filter(c=>c.comment.body.startsWith('<!-- diswarm revision '))).toHaveLength(1);
+            return head;
+          },
+          restartOverdue:async () => {
+            await f.swarm.close();
+            f.swarm=startSwarm(f.board,f.bridge,()=>Date.now()+11*60000);
+            Object.assign(adapter,{swarm:f.swarm});
+          }
+        },{channel:'802',other:'801',task:child.id,number:dependent.pull,head:dependent.head},writer==='native');
+        expect(followed.terminal).toBe(writer==='native'?'merged':'closed');
+        // GitHub has already advanced this PR before the first webhook is delivered. The
+        // publication read-back attested its numeric ID and candidate on the original head.
+        const late = provider.item(dependent.pull, Date.now(), 'pull_request');
+        Object.assign(late.pull_request as object, {
+          head: { repo: provider.identity(), sha: verified.head },
+          user: { id: 10137, login: 'ghost' }
+        });
+        expect(
+          await provider.send(f.board.factoryPort!, 'pull_request', { ...late, action: 'synchronize' })
+        ).toBe(204);
+        const resolved = await f.board.factory!.item(
+          actor,
+          '802',
+          provider.config.repository,
+          dependent.pull
+        );
+        expect(resolved.publication).toMatchObject({
+          run: second,
+          task: child.id,
+          head: dependent.head,
+          pullId: 1000 + dependent.pull
+        });
+        expect(resolved.item.head).toBe(verified.head);
+        await expect(
+          f.board.factory!.item(actor, '801', provider.config.repository, dependent.pull)
+        ).rejects.toThrow('unavailable');
+        expect((await f.board.factory!.view(actor, '810')).records[0]?.recent).toEqual([]);
+        // A registry predating numeric PR identities can still resolve a signed candidate head.
+        f.store.db.query('DELETE FROM board_pull_github_subjects WHERE run=?').run(run);
+        expect((await item('801')).publication?.head).toBe(verified.head);
+        const botPR = provider.item(22, Date.now(), 'pull_request');
+        Object.assign(botPR.pull_request as object, { user: { id: 50444, login: 'another[bot]' } });
+        expect(await provider.send(f.board.factoryPort!, 'pull_request', botPR)).toBe(204);
+        expect((await f.board.factory!.item(actor, '810', provider.config.repository, 22)).item.author).toBe(
+          'another[bot]'
+        );
+        const unmatched = provider.item(23, Date.now(), 'pull_request');
+        Object.assign(unmatched.pull_request as object, {
+          user: { id: forge.config.botUserId, login: 'fixture-publisher[bot]' }
+        });
+        expect(await provider.send(f.board.factoryPort!, 'pull_request', unmatched)).toBe(204);
+        await expect(f.board.factory!.item(actor, '810', provider.config.repository, 23)).rejects.toThrow(
+          'unavailable'
+        );
+
         expect(forge.git('diff', '--name-only', dependent.base, dependent.head)).toBe('item');
         const wrong = await create('803');
         const third = (await phone('803', selection)).id!;
         await patch(wrong.id, 'item', Buffer.from('third\n'));
         const moved = await job(wrong.id, 'reviewer'),
           branch = 'refs/heads/diswarm/' + third + '/' + wrong.id + '/work';
+        const original = forge.snapshot().pulls.find((p) => 'refs/heads/' + p.head === branch)!;
+        const mismatched = provider.item(original.number, Date.now(), 'pull_request');
+        Object.assign(mismatched.pull_request as object, {
+          id: 90000 + original.number,
+          head: { repo: provider.identity(), sha: forge.git('rev-parse', branch) },
+          user: { id: forge.config.botUserId, login: 'fixture-publisher[bot]' }
+        });
+        expect(await provider.send(f.board.factoryPort!, 'pull_request', mismatched)).toBe(204);
+        for (const post of ['803', '810']) {
+          await expect(f.board.factory!.item(actor, post, provider.config.repository, original.number))
+            .rejects.toThrow('unavailable');
+        }
         forge.git('update-ref', branch, verified.head);
         await finish(moved, 'Should never be published.');
         await wait(() => f.store.db.query("SELECT 1 FROM board_runs WHERE id=? AND phase='failed'").get(third));
@@ -2791,7 +3066,7 @@ for (const writer of ['source', 'native'])
         await finish(lostGrant, 'Grant withdrawn.');
         await wait(() => f.store.db.query("SELECT 1 FROM board_runs WHERE id=? AND phase='failed'").get(fourth));
         expect(f.board.scopedTask(revoked.id).reason).toContain('403');
-        expect(forge.snapshot().comments).toHaveLength(2);
+        expect(forge.snapshot().comments).toHaveLength(3);
         const before = forge.requests;
         const local = await create('805'),
           fifth = (await phone('805')).id!;
@@ -2823,7 +3098,7 @@ for (const writer of ['source', 'native'])
           release.resolve();
         }
         await wait(() => f.store.db.query("SELECT 1 FROM board_runs WHERE id=? AND phase='stopped'").get(sixth));
-        expect(forge.snapshot().comments).toHaveLength(2);
+        expect(forge.snapshot().comments).toHaveLength(3);
         forge.request = request;
         const privateChild = await create('807', [local.id]),
           seventh = (await phone('807', selection)).id!;
@@ -2846,7 +3121,7 @@ for (const writer of ['source', 'native'])
         await finish(spoof, 'Do not post this on the earlier pull request.');
         await wait(() => f.store.db.query("SELECT 1 FROM board_runs WHERE id=? AND phase='failed'").get(eighth));
         expect(f.board.scopedTask(changed.id).reason).toContain('pull request');
-        expect(forge.snapshot().comments).toHaveLength(2);
+        expect(forge.snapshot().comments).toHaveLength(3);
         forge.request = request;
         const rejected = await create('809'),
           ninth = (await phone('809', selection)).id!;
@@ -3577,3 +3852,296 @@ for (const writer of ['source', 'native'] as const)
     },
     60000
   );
+
+test.each(['question', 'native question', 'bug', 'feature', 'bad citation', 'edited while running', 'lost source access', 'implement bug', 'native implement bug', 'implement feature', 'review missing failure', 'resume scoped review', 'stale approval'] as const)(
+  'Factory issue triage checks the signed report and pinned source for %s', async scenario => {
+    const implement = ['implement bug', 'native implement bug', 'implement feature', 'review missing failure', 'resume scoped review', 'stale approval'].includes(scenario);
+    const dir = mkdtempSync(join(tmpdir(), 'diswarm-triage-'));
+    const state = join(dir, 'state');
+    mkdirSync(state);
+    const repo = new FixtureRepository(dir, 'alpha', 17, 33);
+    const unrelated = new FixtureRepository(dir, 'beta', 18, 34);
+    repo.config.triageCheckout = { repository: repo.directory, revision: repo.head };
+    const publish = scenario === 'implement bug' || scenario === 'native implement bug' || scenario === 'resume scoped review';
+    const forge = publish ? (await import('../scripts/swarm-forge-fixture.js')).issueForge(dir, repo, 7, ['pull', 'comment']) : undefined;
+    const cfg: Config = {
+      guildId: '6', channelId: 'sessions', boardForumId: '7', stateDir: state, projectRoots: [dir],
+      autoDiscover: false, allowedUserIds: [actor, other], approverUserIds: [actor], boardOperatorUserIds: [actor],
+      socketPath: '', factory: { repositories: [repo.config, unrelated.config], port: 0 },
+      swarm: { repository: unrelated.directory, revision: unrelated.head, workspaceRoot: join(dir, 'workers'),
+        launcherUserIds: [actor], timeoutMinutes: 3, maxWorkers: 1, pullRequests: forge?.config }
+    };
+    const store = new Store(join(state, 'diswarm.sqlite')), codex = new Daemon('none');
+    const request = spyOn(codex, 'request');
+    const chat: ChatPort = { createThread: async t => t.id + '-session', checkThread: async () => {},
+      send: async () => '99', edit: async () => {} };
+    const bridge = new Bridge(cfg, codex, store, chat, () => {});
+    let canReadSetup = true;
+    const board = new BoardService(store, '7', () => {}, cfg, async (_member, channel) => channel !== '81' || canReadSetup);
+    const supervisor = new Swarm(bridge, board, undefined, forge);
+    const adapter = new DiscordAdapter(cfg, store, board);
+    Object.assign(adapter, { swarm: supervisor, bridge });
+    board.listen(state);
+    const mobile = (member: string, channel: string, command: string, values = {}, button?: string) =>
+      scriptedFactoryInteraction(adapter, '6', { id: channel, name: 'Triage setup', parentId: '7', isThread: () => true,
+        parent: { type: ChannelType.GuildForum, guildId: '6' } } as any, member, command, values, button, command === 'create' ? '10' + channel : undefined);
+    try {
+      if (scenario.startsWith('native')) {
+        await boardCli(state, ['create', 'seed']);
+        await boardCli(state, ['drain']);
+        const stage = await stageBoardTasks(state, '7', join(dir, 'stage'), 'live');
+        const ticket = (await checkTaskCutover(state, '7', stage.directory, 0)).handoff!.ticket;
+        await activateTaskWriter(state, '7', stage.directory, ticket);
+        await boardCli(state, ['resume', '--request-id', 'resume-fixture']);
+      }
+      expect((await mobile(actor, '81', 'create')).content).toBe('Accepted');
+      await mobile(actor, '82', 'create');
+      const proposal = await mobile(actor, '81', 'onboard', { repository: repo.config.repository, destination: 'triage' });
+      expect(proposal.content).toContain(repo.head);
+      expect(proposal.content).toContain('Store signed issue descriptions');
+      const id = /Proposal `([0-9a-f-]+)`/.exec(proposal.content)![1]!;
+      expect((await mobile(actor, '81', '', {}, 'dx:factory:accept:' + id)).content).toContain('approved');
+      const time = Date.now() + 2000;
+      const event = repo.item(7, time);
+      const source = { ...(event.issue as Record<string, unknown>), title: 'What does the fixture contain?', body: 'Look up the fixture name.' };
+      const send = (body: string, before?: string, delta = 0) => repo.send(board.factoryPort!, 'issues', {
+        ...event, action: before ? 'edited' : 'opened',
+        issue: { ...source, body, updated_at: new Date(time + delta).toISOString() },
+        ...(before && { changes: { body: { from: before } } })
+      });
+      expect(await send(source.body)).toBe(204);
+      await board.factory!.posts.deliver(async (_step, begin, authorize) => {
+        await authorize(); expect(begin()).toBe(true); return '701';
+      });
+      const preview = () => mobile(actor, '701', 'triage');
+      const starterTask = board.inThread('701')!;
+      const issueCard = board.taskCard(starterTask);
+      expect(issueCard.content).not.toContain(unrelated.head.slice(0, 12));
+      const issueButton = issueCard.buttons!.find(b => b.label === 'Triage issue')!;
+      const original = await mobile(actor, '701', '', {}, issueButton.id);
+      expect(await Promise.resolve().then(() => supervisor.launch(actor, 'bypass', '701', starterTask.id, starterTask.epoch,
+        swarmLaunchVersion(cfg.swarm!), 'pair')).then(() => '', e => e.message)).toContain('Factory issue controls');
+      expect(original.controls[0]?.label).toBe('Start triage');
+      expect((await mobile(other, '701', 'triage')).controls).toHaveLength(0);
+      expect((await mobile(actor, '82', 'triage')).controls).toHaveLength(0);
+      const late = 'Which name is in the pinned README?';
+      expect(await send(late, 'Intermediate wording')).toBe(204);
+      expect((await preview()).content).toContain('unambiguous');
+      expect(codex.starts).toBe(0);
+      expect(await send('Intermediate wording', source.body)).toBe(204);
+      expect((await mobile(actor, '701', '', {}, original.controls[0]!.custom_id)).content).toContain('changed');
+      expect(codex.starts).toBe(0);
+      const card = await preview();
+      expect(card.content).toContain(repo.head);
+      expect((await mobile(actor, '701', '', {}, card.controls[0]!.custom_id)).content).toContain('Started read-only');
+      await codex.live.promise;
+      const dispatch = request.mock.calls.find(([method]) => method === 'turn/start')![1];
+      expect(dispatch.input[0].text).toContain(late);
+      expect(dispatch.input[0].text).not.toContain(source.body);
+      expect(readFileSync(join(dispatch.cwd, 'README.md'), 'utf8')).toBe('alpha fixture\n');
+      expect(execFileSync('git', ['-C', dispatch.cwd, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()).toBe(repo.head);
+      expect(codex.inputs).toBe(1);
+      if (scenario === 'edited while running') expect(await send('Changed after launch', late, 2000)).toBe(204);
+      if (scenario === 'lost source access') canReadSetup = false;
+      const turn = codex.turns[0]!;
+      turn.status = 'completed';
+      turn.items!.push({ id: 'answer', type: 'agentMessage', phase: 'final_answer', text: JSON.stringify({
+        kind: implement ? (scenario === 'implement feature' ? 'feature' : 'bug') : ['feature', 'bug'].includes(scenario) ? scenario : 'question', status: 'completed',
+        summary: 'The README identifies the alpha fixture.', citations: [{ path: 'README.md', line: scenario === 'bad citation' ? 2 : 1 }]
+      }) });
+      codex.emit('notification', { method: 'turn/completed', params: { threadId: 'owned', turn } });
+      for (let i = 0; i < 200 && board.inThread('701')?.state === 'claimed'; i++) await Bun.sleep(20);
+      const task = board.inThread('701')!;
+      if (scenario === 'bad citation' || scenario === 'edited while running' || scenario === 'lost source access') {
+        expect(task.state).toBe('failed');
+        expect(task.reason).toContain(scenario === 'bad citation' ? 'outside the pinned source' : scenario === 'lost source access' ? 'access' : 'changed');
+        expect(task.result).toBeNull();
+      } else if (scenario === 'question' || scenario === 'native question') {
+        expect(task.state).toBe('completed');
+        expect(task.result).toContain('README.md:1');
+      } else {
+        expect(task.state).toBe('blocked');
+        expect(task.question).toContain('README.md:1');
+      }
+      expect(board.inThread('82')!.state).toBe('ready');
+      expect(codex.inputs).toBe(1);
+      if (!implement) return;
+      if (scenario === 'implement bug' || scenario === 'native implement bug') {
+        // Exercise an upgrade of a disposable registry containing only the earlier accepted triage receipt.
+        store.db.exec('DROP TABLE board_factory_triaged_issues');
+        installIssueWork(store.db);
+        expect(store.db.query('SELECT kind FROM board_factory_triaged_issues WHERE task=?').get(task.id)).toEqual({kind:'bug'});
+      }
+      const choices = { scope: 'Correct the fixture name in the README.', check: 'bun test readme.test.ts' };
+      const propose = () => mobile(actor, '701', 'implement', choices);
+      expect((await propose()).content).toContain('unblock');
+      const unblock = () => {
+        const button = boardCard('7', board.inThread('701')!, cfg.swarm).buttons!.find(b => b.label === 'Unblock')!;
+        return mobile(actor, '701', '', {}, button.id);
+      };
+      await unblock();
+      const implementButton = board.taskCard(board.inThread('701')!).buttons!.find(b => b.label === 'Implement with review')!;
+      const modal = await mobile(actor, '701', '', {}, implementButton.id);
+      expect(modal.modalId).toBe(implementButton.id);
+      const draft = await mobile(actor, '701', 'issue-form', choices, modal.modalId);
+      expect(draft.content).toContain('Everyone who can read this post can download');
+      expect(draft.content).toContain(repo.head);
+      const token = draft.controls[0]!.custom_id;
+      expect((await mobile(other, '701', '', {}, token)).controls).toHaveLength(0);
+      expect((await mobile(actor, '82', '', {}, token)).content).toContain('unavailable');
+      if (scenario === 'stale approval') {
+        expect(await send('Updated issue details', late, 3000)).toBe(204);
+        expect((await mobile(actor, '701', '', {}, token)).content).toContain('changed');
+        expect(codex.starts).toBe(1);
+        return;
+      }
+      expect((await mobile(actor, '701', '', {}, token)).content).toContain('Accepted implementation');
+      const implementation = await codex.reviewStarted.promise;
+      expect(implementation).toContain(choices.scope);
+      expect(implementation).toContain(choices.check);
+      expect((await mobile(actor, '701', '', {}, token)).content).toContain('Accepted implementation');
+      const job = (thread: string) => store.db.query<{id:string;spec:string;turn:string},[string]>(
+        'SELECT id,spec,turn FROM board_workers WHERE thread=?').get(thread)!;
+      const worker = job('reviewer'), first = JSON.parse(worker.spec);
+      const finish = (thread: string, turn: Turn, red: boolean, status='completed') => {
+        const cwd = JSON.parse(job(thread).spec).cwd;
+        if (red) turn.items!.push({ type: 'commandExecution', id: 'before', cwd, command: choices.check, exitCode: 1, status: 'failed' });
+        turn.items!.push({ type: 'commandExecution', id: 'after', cwd, command: choices.check, exitCode: 0, status:'completed' });
+        turn.items!.push({ type: 'agentMessage', id: 'final', phase:'final_answer', text:JSON.stringify({status,summary:'Checked README in its pinned checkout.'}) });
+        turn.status='completed'; codex.emit('notification', {method:'turn/completed',params:{threadId:thread,turn}});
+      };
+      const settle = async () => {
+        for (let i=0;i<250 && board.inThread('701')?.state==='claimed';i++) await Bun.sleep(15);
+        return board.inThread('701')!;
+      };
+      expect(first.revision).toBe(repo.head); expect(first.readOnly).toBeUndefined();
+      writeFileSync(join(first.cwd, 'README.md'), 'Updated fixture name\n');
+      const patch = execFileSync('git', ['-C', first.cwd, 'diff', '--binary']);
+      writeFileSync(join(first.cwd, candidateFile(worker.id)), patch);
+      finish('reviewer', codex.reviewTurns[0]!, scenario !== 'implement feature');
+      const review = await codex.resumed.promise;
+      expect(review).toContain('Independently check the operator');
+      const independent = JSON.parse(job('resumed-reviewer').spec);
+      expect(independent.revision).toBe(repo.head);
+      expect(first.cwd).not.toBe(independent.cwd);
+      expect(readFileSync(join(independent.cwd, reviewerFile(independent.candidate.hash, true)))).toEqual(patch);
+      finish('resumed-reviewer', codex.resumedTurns[0]!, scenario !== 'review missing failure' && scenario !== 'implement feature',
+        scenario === 'resume scoped review' ? 'blocked' : 'completed');
+      let done = await settle();
+      if (scenario === 'resume scoped review') {
+        expect(done.state).toBe('blocked'); expect(done.review?.hash).toBe(independent.candidate.hash);
+        await unblock();
+        expect((await mobile(actor, '701', 'resume-review')).content).toContain(independent.candidate.hash);
+        await codex.dependentReviewStarted.promise;
+        expect(JSON.parse(job('dependent-reviewer').spec).triage).toEqual(independent.triage);
+        finish('dependent-reviewer', codex.dependentReviewTurns[0]!, true);
+        done = await settle();
+      }
+      if (scenario === 'review missing failure') {
+        expect(done.state).toBe('failed'); expect(done.reason).toContain('failing run');
+      } else {
+        expect(done.state).toBe('completed'); expect(done.reviewedPatch?.hash).toBe(independent.candidate.hash);
+        const notes = (await board.history(0, task.id)).filter(e => e.text?.includes(' regression check · '));
+        expect(notes).toHaveLength(2);
+        expect(notes.map(n => n.actor)[0]).toBe('swarm:'+worker.id);
+        expect(notes[1]!.actor).not.toBe(notes[0]!.actor);
+        expect(notes.every(n=>n.text!.includes('Failing run before'))).toBe(scenario !== 'implement feature');
+        if (forge) {
+          const open = board.taskCard(done).buttons!.find(b => b.label === 'Reviewed pull request')!;
+          const preview = await mobile(actor, '701', '', {}, open.id);
+          expect(preview.content).toContain(independent.candidate.hash);
+          expect(preview.content).toContain(choices.check);
+          const confirm = preview.controls[0]!.custom_id;
+          expect((await mobile(other, '701', '', {}, confirm)).content).not.toContain('Confirmed the reviewed');
+          expect((await mobile(actor, '82', '', {}, confirm)).content).not.toContain('Confirmed the reviewed');
+          canReadSetup = false;
+          expect((await mobile(actor, '701', '', {}, confirm)).content).not.toContain('Confirmed the reviewed');
+          canReadSetup = true;
+          expect(forge.requests).toBe(0);
+          forge.issue!.id++;
+          expect((await mobile(actor, '701', '', {}, confirm)).content).toContain('original open issue');
+          expect(forge.git('branch', '--list', 'diswarm/*')).toBe('');
+          forge.issue!.id--;
+          Object.assign(forge.issue!, { title: source.title, body: 'Changed on GitHub before the webhook arrived.' });
+          expect((await mobile(actor, '701', '', {}, confirm)).content).toContain('differs from the report');
+          expect(forge.git('branch', '--list', 'diswarm/*')).toBe('');
+          forge.issue!.body = late;
+          expect((await mobile(actor, '701', '', {}, confirm)).content).toContain('pending');
+          expect((await mobile(actor, '701', '', {}, confirm)).content).toContain('pending');
+          expect(forge.dropped).toEqual(['pull']);
+          const pending = await mobile(actor, '701', 'pull-request');
+          expect(pending.content).toContain('pending');
+          expect(pending.controls).toHaveLength(0);
+          const {IssuePullQueue} = await import('../src/issue-pull-queue.js');
+          const restartAfterDelay = async () => {
+            await supervisor.issuePulls!.close();
+            store.db.query('UPDATE board_issue_pull_approvals SET due=0 WHERE task=?').run(task.id);
+            Object.assign(supervisor, {issuePulls:new IssuePullQueue(store.db, '7', board.factory!, supervisor.runs.pulls)});
+            const settled = () => store.db.query("SELECT 1 FROM board_issue_pull_approvals WHERE task=? AND (due>0 OR state<>'pending')").get(task.id);
+            for (let i=0; i<150 && !settled(); i++) await Bun.sleep(15);
+            expect(settled()).toBeTruthy();
+          };
+          if (scenario === 'implement bug') {
+            const parked = spyOn(board.factory!, 'writable').mockReturnValue(false);
+            const before = forge.requests;
+            try {
+              await restartAfterDelay();
+              expect(store.db.query('SELECT state FROM board_issue_pull_approvals WHERE task=?').get(task.id)).toEqual({state:'pending'});
+              expect(forge.requests).toBe(before);
+            } finally { parked.mockRestore(); }
+          }
+          if (scenario === 'native implement bug') {
+            canReadSetup = false;
+            await restartAfterDelay();
+            expect(forge.snapshot().comments).toHaveLength(0);
+            expect(store.db.query('SELECT state FROM board_issue_pull_approvals WHERE task=?').get(task.id)).toEqual({state:'denied'});
+            canReadSetup = true;
+            expect((await mobile(actor, '701', '', {}, confirm)).content).toContain('pending');
+          } else await restartAfterDelay();
+          await restartAfterDelay();
+          const published = await mobile(actor, '701', '', {}, confirm);
+          expect(published.content).toContain('https://github.com/fixture/alpha/pull/1');
+          const status = await mobile(actor, '701', '', {}, open.id);
+          expect(status.content).toContain('https://github.com/fixture/alpha/pull/1');
+          expect(status.controls).toHaveLength(0);
+          expect(forge.dropped).toEqual(['pull','comment']);
+          const reviewer = job(scenario === 'resume scoped review' ? 'dependent-reviewer' : 'resumed-reviewer');
+          const external = forge.readBack('issue-' + task.id, task.id, reviewer.id, reviewer.turn, patch, done.result!);
+          expect(external.sha256).toBe(done.reviewedPatch!.hash);
+          expect(forge.snapshot().pulls[0]!.body).toContain('Refs fixture/alpha#7');
+          await mobile(actor, '701', '', {}, confirm);
+          expect((await board.history(0, task.id)).filter(e => e.text?.includes('as a draft pull request'))).toHaveLength(1);
+          const {sendPublicationCallbacks} = await import('../scripts/swarm-publication-feedback.js');
+          await sendPublicationCallbacks(repo, forge, board.factoryPort!, time + 4000);
+          expect((await mobile(actor, '701', 'item', {repository: repo.config.repository, number: 1, view: 'feedback'})).content).toContain('Checked the published candidate');
+          expect((await mobile(actor, '82', 'item', {repository: repo.config.repository, number: 1})).content).not.toContain('Checked the published candidate');
+          const {exercisePRFollowups} = await import('../scripts/swarm-pr-follow-fixture.js');
+          const {PRFollowups} = await import('../src/pr-followups.js');
+          let elapsed = 0;
+          const followed = await exercisePRFollowups({db:store.db,board,forge,
+            press:(ch,cmd,values,button)=>mobile(actor,ch,cmd,values,button),
+            loseAcknowledgement:() => {
+              const post = board.postLocal.bind(board);
+              spyOn(board,'postLocal').mockImplementationOnce(async (...args) => {
+                await post(...args);
+                throw Error('Fixture lost check-in receipt.');
+              });
+            },
+            restartOverdue:async () => {
+              await supervisor.followups!.close();
+              elapsed += 11*60000;
+              Object.assign(supervisor, {followups:new PRFollowups(store.db,board,board.factory!,forge,() => Date.now()+elapsed)});
+            }
+          }, {channel:'701',other:'82',task:task.id,number:external.pull,head:external.head},scenario.startsWith('native'));
+          expect(followed.entries).toHaveLength(3);
+          const stamp = store.db.query<{scope:string;generation:number;number:number},[string]>('SELECT scope,generation,number FROM board_pr_follows WHERE task=?').get(task.id)!;
+          expect(await supervisor.followups!.mayDeliver(actor,'701',task.id,stamp)).toBe(true);
+          canReadSetup = false;
+          expect(await supervisor.followups!.mayDeliver(actor,'701',task.id,stamp)).toBe(false);
+        }
+      }
+    } finally {
+      request.mockRestore(); await supervisor.close(); await bridge.stop(); await board.close(); store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 12000);

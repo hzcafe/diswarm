@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { MessageFlags } from 'discord.js';
 import { boardCli, type BoardService } from '../src/board-service.js';
 import { interactDecisions } from '../src/discord-decisions.js';
 
+import { interactAgentChat } from '../src/discord-agent-chat.js';
+import { chatDevice } from './swarm-chat-fixture.js';
+
 /** Exercise the Discord command handler as the pilot bot. Discord member clicks are never synthesized on the network. */
 export async function answerPilotDecision(board: BoardService, root: string, owner: string, forum: string,
-  guild: string, post: string, task: string, source: number, message: string) {
+  guild: string, post: string, task: string, source: number, message: string, rich = false) {
   let path = join(root, 'fixture-agent.key');
   const worker = (...args: string[]) => boardCli(root, [...args, '--credential-file', path]).then(JSON.parse);
   const interact = async (kind: 'command' | 'select' | 'modal' | 'button', params: Record<string, unknown>) => {
@@ -27,7 +31,29 @@ export async function answerPilotDecision(board: BoardService, root: string, own
   const question = 'Private fixture question · ' + randomUUID();
   const labels = ['Scripted Board decision: use the recorded receipt line.', 'Keep the source message as evidence.'];
   const text = labels.join('\n');
-  const item = await worker('propose', task, 'receipt-source', question, ...labels, '--multiple', '--evidence', String(source), '--reply-to', String(source));
+  const privateMarkers = [question];
+  const evidenceArgs: string[] = [];
+  if (rich) {
+    const mobile = chatDevice(input => interactAgentChat(input, board), guild, forum, post, owner);
+    const chat = await mobile({ agent });
+    await mobile({ button: chat.control('Enable chat') });
+    const quote = 'Private sketch ' + randomUUID();
+    const { position } = await worker('chat-send', quote, '--request-id', 'private-source');
+    const comment = 'Compare both sources ' + randomUUID();
+    privateMarkers.push(comment, quote);
+    const file = join(root, 'decision-details.json');
+    await writeFile(file, JSON.stringify({
+      description: 'Reference material '.repeat(170),
+      blocks: [
+        { type: 'text', text: comment },
+        { type: 'quote', source },
+        { type: 'quote', source: { task: 'chat', seq: position } },
+        { type: 'text', text: 'End of sources' }
+      ]
+    }), { mode: 0o600 });
+    evidenceArgs.push('--file', file);
+  }
+  const item = await worker('propose', task, 'receipt-source', question, ...labels, '--multiple', '--evidence', String(source), '--reply-to', String(source), ...evidenceArgs);
   assert.equal(item.anchor, message);
   const oldPath = path;
   path = join(root, 'replacement-agent.key');
@@ -42,8 +68,34 @@ export async function answerPilotDecision(board: BoardService, root: string, own
   const list = (await slash('inbox')).response;
   const picker = list.components[0].toJSON().components[0];
   assert(picker.options.some((option: { value: string; label: string }) => option.value === String(item.id) && option.label.includes(question)));
-  const detail = (await interact('select', { customId: picker.custom_id, values: [String(item.id)] })).response;
+  let detail = (await interact('select', { customId: picker.custom_id, values: [String(item.id)] })).response;
   assert(detail.content.includes('/' + post + '/' + message));
+  let evidencePages = 0;
+  if (rich) {
+    const button = (panel: any, label: string) => panel.components
+      .flatMap((row: any) => row.toJSON().components).find((c: any) => c.label === label)?.custom_id;
+    const click = async (id: string) => (await interact('button', { customId: id })).response;
+    let page = await click(button(detail, 'Read evidence'));
+    const pages: string[] = [];
+    for (;;) {
+      pages.push(page.embeds[0].description);
+      assert(pages.length <= 20, 'Evidence navigation repeated a page');
+      const next = button(page, 'Next evidence');
+      if (!next) break;
+      page = await click(next);
+    }
+    assert.equal(item.sources.length, 2);
+    const rendered = pages.join(' ');
+    let previous = -1;
+    for (const marker of [privateMarkers[1], '/' + post + '/' + message, privateMarkers[2], 'End of sources']) {
+      const position = rendered.indexOf(marker!);
+      assert(position > previous, 'Evidence missing or out of order');
+      previous = position;
+    }
+    assert(pages.length >= 2);
+    evidencePages = pages.length;
+    detail = await click(button(page, 'Question'));
+  }
   const choose = detail.components[0].toJSON().components[0];
   assert.equal(choose.max_values, 2);
   const { modal } = await interact('select', { customId: choose.custom_id, values: choose.options.map((o: { value: string }) => o.value) });
@@ -57,5 +109,5 @@ export async function answerPilotDecision(board: BoardService, root: string, own
   assert.equal(answers.length, 1); assert(!JSON.stringify(entries).includes(question));
   assert.equal(answers[0].actor, 'discord:' + owner); assert.equal(answers[0].replyTo, message);
   assert.equal(answers[0].seq, completed.answer.entry);
-  return { item: item.id, entry: answers[0].seq as number, owner, anchor: message, text, question, selectedLabels: labels.length, rotatedAgent: agent };
+  return { item: item.id, entry: answers[0].seq as number, owner, anchor: message, text, question, selectedLabels: labels.length, rotatedAgent: agent, evidencePages, privateMarkers, sourceTasks: item.sources.map((s: {task:string}) => s.task) };
 }

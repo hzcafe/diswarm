@@ -1,12 +1,16 @@
+import { postModal, submittedProfile } from './discord-display-profile.js';
+import { showProfile } from './discord-profiles.js';
+import { profileActor } from './board-profiles.js';
+import { recipientPanel } from './discord-mention-picker.js';
+import { button, row, select, field, type Rows } from './discord-space-controls.js';
+import { StaleChannelLayout } from './board-channel-groups.js';
+import { personalChannelPanel } from './discord-channel-groups.js';
+import { analyticsContent, analyticsControls, analyticsView } from './discord-analytics.js';
 import {
-  ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
   MessageFlags,
   ModalBuilder,
-  StringSelectMenuBuilder,
-  TextInputBuilder,
-  TextInputStyle,
   escapeMarkdown,
   type ButtonInteraction,
   type ChatInputCommandInteraction,
@@ -25,6 +29,11 @@ import { checkDefinition, parseSchemaId } from '@vercel/board/schemas';
 import { safeName } from './artifacts.js';
 import { compact } from './render.js';
 
+function threadCounts(view: {replies:number;participants:number}) {
+  return view.replies + (view.replies===1?' reply':' replies') + ' · ' +
+    view.participants + (view.participants===1?' participant':' participants');
+}
+
 export type SpacePanel = {
   kind: 'space';
   board?: string;
@@ -35,7 +44,21 @@ export type SpacePanel = {
   next?: string;
   page?: number;
   choices?: string[];
+  groupId?: string;
+  layoutVersion?: number;
+  memberGroup?: string;
+  recipient?: string;
+  profileNames?: string[];
+  reference?: string;
+  readReceipt?: string;
+  memberChange?: {target:string;join:boolean;version:number};
+  archiveChange?: {revision:number; archived:boolean};
   message?: string;
+  transfer?: { digest: string; expected: string; keepDoc: boolean };
+  exportConfirmation?: string;
+  search?: string;
+  filePage?: number;
+  linear?: {key:string; grant:string; target?:string; cursor?:string; mirrorVersion?:number};
   installation?: { spec: Installation; version: string };
   scheduleDraft?: ScheduleDraft;
   scheduleId?: string;
@@ -50,13 +73,6 @@ export type SpacePanel = {
     | { action: 'revoke'; version: string; id: string };
 };
 type Input = ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction;
-type Rows = (ActionRowBuilder<ButtonBuilder> | ActionRowBuilder<StringSelectMenuBuilder>)[];
-const button = (label: string, action: string, key: string) =>
-  new ButtonBuilder()
-    .setLabel(label)
-    .setStyle(ButtonStyle.Secondary)
-    .setCustomId('dx:space:' + action + ':' + key);
-const row = (...items: ButtonBuilder[]) => new ActionRowBuilder<ButtonBuilder>().addComponents(items);
 const describeRule = (r: PostingRule) =>
   '`' +
   r.id +
@@ -67,22 +83,6 @@ const describeRule = (r: PostingRule) =>
   ' · ' +
   r.action +
   (r.value ? ' · ' + escapeMarkdown(r.value) : '');
-const select = (label: string, action: string, key: string, values: string[]) =>
-  new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
-    new StringSelectMenuBuilder()
-      .setPlaceholder(label)
-      .setCustomId('dx:space:' + action + ':' + key)
-      .addOptions(values.map((label, i) => ({ label: compact(label, 100), value: String(i) })))
-  );
-const field = (key: string, label: string, max: number, long = false, required = true) =>
-  new ActionRowBuilder<TextInputBuilder>().addComponents(
-    new TextInputBuilder()
-      .setCustomId(key)
-      .setLabel(label)
-      .setStyle(long ? TextInputStyle.Paragraph : TextInputStyle.Short)
-      .setMaxLength(max)
-      .setRequired(required)
-  );
 export const spaceCommand = (group: SlashCommandSubcommandGroupBuilder) =>
   group.addSubcommand((c) =>
     c
@@ -90,6 +90,7 @@ export const spaceCommand = (group: SlashCommandSubcommandGroupBuilder) =>
       .setDescription('Browse named Boards and logical channels privately')
       .addStringOption((o) => o.setName('board').setDescription('Exact Board name'))
       .addStringOption((o) => o.setName('path').setDescription('Exact channel path within that Board'))
+      .addStringOption(o=>o.setName('recipient').setDescription('Mention someone in the selected Board and channel').setAutocomplete(true))
   );
 export async function interactSpaces(input: Input, board: BoardService | undefined, config: Config) {
   const owner = input.user.id,
@@ -107,8 +108,9 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
       !(channel === forum || (input.channel?.isThread() && input.channel.parentId === forum))
     )
       throw new Error('Open named Boards in the configured Board forum.');
-    const slash = input.isChatInputCommand(),
-      [action, key] = slash ? ['open', ''] : input.customId.slice('dx:space:'.length).split(':');
+    const slash = input.isChatInputCommand();
+    let mentionFeedback = '';
+    let [action, key] = slash ? ['open', ''] : input.customId.slice('dx:space:'.length).split(':');
     const browser = board.browser,
       actor = 'discord:' + owner;
     const saved = slash
@@ -123,14 +125,24 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
     if (panel.identity && (!panel.board || !spaces.matches(panel.board, panel.identity)))
       throw new Error('This named Board binding changed.');
     const save = (p: Omit<SpacePanel, 'kind'>) => browser.save(actor, channel, { kind: 'space', ...p });
+    if (input.isButton() && (action === 'write' || action === 'write-recipient' || action === 'write-reply') && panel.profileNames) {
+      await input.showModal(postModal(action, key!, panel.profileNames));
+      return;
+    }
     if (input.isButton()) {
       const modals = {
+        'linear-source': ['Read from Linear', field('target','Issue ID, team key or Linear project link',300)],
+        'find-recipient':['Search channel recipients',field('query','Name, handle or ID',100)],
+        'write-recipient':['Write to selected recipient',field('body','Message',4000,true)],
+        'add-member': ['Add a channel member', field('target','Discord user ID or paired agent:ID',100)],
+        'nav-create': ['New personal group', field('name', 'Group name', 80)],
+        'nav-rename': ['Rename personal group', field('name', 'Group name', 80)],
         create: ['Create a named Board', field('name', 'Board name', 64)],
         filter: ['Filter channels', field('prefix', 'Path prefix (empty for all)', 500, false, false)],
         channel: [
           'Create a logical channel',
           field('path', 'Immutable path', 2048),
-          field('audience', 'Enter inherited or private', 9)
+          field('audience', 'Inherited or private (both allow observers)', 9)
         ],
         'new-watcher': [
           'Preview a managed watcher',
@@ -144,6 +156,12 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
           field('delay', 'Delay, e.g. 30m', 24),
           field('body', 'Reminder text', 2000, true)
         ],
+        'prepare-import': [
+          'Preview msgboard history',
+          field('digest', 'Digest from diswarm board prepare-history', 64),
+          field('document', 'Document handling (import or keep)', 6, false, false)
+        ],
+        'search-archive': ['Find in imported history', field('query', 'Text to find', 300)],
         write: ['Post to this Board channel', field('body', 'Message', 4000, true)],
         rule: [
           'Preview a posting rule',
@@ -212,8 +230,32 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
       input.isStringSelectMenu() && /^\d+$/.test(input.values[0] ?? '')
         ? panel.choices?.[Number(input.values[0])]
         : undefined;
-    const reply = (content: string, components: Rows, embeds: { title?: string; description: string }[] = []) =>
-      input.editReply({ content, components, embeds, attachments: [], allowedMentions: { parse: [] } });
+    const reply = (
+      content: string,
+      components: Rows,
+      embeds: import('discord.js').APIEmbed[] = [],
+      files: { name: string; attachment: Buffer }[] = []
+    ) => input.editReply({ content, components, embeds, files, attachments: [], allowedMentions: { parse: [] } });
+    const replyMessages = (content: string, components: Rows, messages: {
+      author: string; id: string; text: string;
+      participant?: { actor: string; picture: ReturnType<BoardService['pictures']['metadata']>; via: string | null; avatar?: string };
+    }[], list = false) => {
+      const files = new Map<string, { name: string; attachment: Buffer }>();
+      const embeds = messages.map(({ id, author, text, participant }) => {
+        const description = list ? compact(text || '(empty message)', messages.length > 3 ? 1050 : 1300) : text;
+        if (!participant) return { title: list ? author + ' · ' + id : undefined, description };
+        let icon = participant.avatar;
+        if (!icon) {
+          const picture = board.pictures.file(participant);
+          const name = picture.sha256 + '.' + participant.picture.format;
+          files.set(name, { name, attachment: picture.bytes });
+          icon = 'attachment://' + name;
+        }
+        const label = (participant.via ? participant.via + ' via ' : '') + participant.actor + (list ? ' · ' + id : '');
+        return { author: { name: compact(label, 256), icon_url: icon }, description };
+      });
+      return reply(content, components, embeds, [...files.values()]);
+    };
     const attachment = (name: string, bytes: Buffer) => {
       const limits = config.artifacts ?? defaultArtifacts;
       if (bytes.length > Math.min(limits.maxFileBytes, limits.maxTotalBytes))
@@ -245,6 +287,11 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
       path = undefined;
       after = '';
     }
+    const openPersonalChannel = action === 'nav-pick' && item?.startsWith('c:');
+    if (openPersonalChannel) {
+      path = item!.slice(2);
+      after = '';
+    }
     if (action === 'pick-channel') {
       path = item;
       after = '';
@@ -252,6 +299,8 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
     if (action === 'next') after = panel.next ?? '';
     if (action === 'first') after = '0';
     if (action === 'latest') after = '';
+    const recipient=slash ? input.options.getString('recipient') : undefined;
+    if(recipient && (!name || !path))throw Error('Choose the Board and channel for this recipient.');
     if (!name) {
       if (path) throw new Error('Supply the Board name with a channel path.');
       const list = await spaces.list(reader, after),
@@ -278,8 +327,224 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
       heading = '**' + escapeMarkdown(info.name) + '**';
     if (panel.identity && panel.board === info.name && panel.identity !== info.id)
       throw new Error('This Board binding changed.');
+    if (
+      ['unread', 'read-channel', 'read-thread', 'mark-read', 'more-unread', 'follow-thread', 'mute-thread'].includes(
+        action!
+      )
+    ) {
+      let message = panel.message;
+      if (action === 'read-channel') {
+        path = item;
+        message = undefined;
+      }
+      if (action === 'read-thread') message = item;
+      if (action === 'mark-read') {
+        if (!panel.readReceipt) throw Error('Reopen the unread view.');
+        await spaces.markRead(reader, name, panel.readReceipt);
+      }
+      if ((action === 'follow-thread' || action === 'mute-thread') && path && message)
+        await spaces.followThread(reader, name, path, message, action === 'follow-thread');
+      const view = await spaces.unread(reader, name, path, message, action === 'more-unread' ? panel.next : undefined);
+      const token = save({
+        ...base,
+        path,
+        message,
+        next: view.next ?? undefined,
+        choices: view.items.map((v) => v.key),
+        readReceipt: view.receipt
+      });
+      const rows: Rows = [];
+      if (view.items.length && !message)
+        rows.push(
+          select(
+            path ? 'Open an unread thread' : 'Open a channel with unread messages',
+            path ? 'read-thread' : 'read-channel',
+            token,
+            view.items.map(
+              (v) =>
+                (path ? 'Thread #' : '') +
+                v.key +
+                ' · ' +
+                (path ? v.forMe + ' for me' : v.unread + ' new · ' + v.forMe + ' for me')
+            )
+          )
+        );
+      const controls = [
+        button(message ? 'Mark thread read' : path ? 'Mark channel read' : 'Mark all read', 'mark-read', token)
+      ];
+      if (view.subscription)
+        controls.push(
+          view.subscription.following
+            ? button('Mute thread', 'mute-thread', token)
+            : button('Follow thread', 'follow-thread', token)
+        );
+      if (view.next) controls.push(button('More', 'more-unread', token));
+      if (action === 'more-unread') controls.push(button('First page', 'unread', token));
+      rows.push(row(...controls));
+      const back = message
+        ? [button('Open message', 'message-page', token), button('Channel unread', 'unread', save({ ...base, path }))]
+        : path
+          ? [button('Channel', 'latest', token), button('Board unread', 'unread', save(base))]
+          : [button('Channels', 'channels', token)];
+      if (message && view.items[0])
+        back.push(
+          button('Open first unread reply', 'message-page', save({ ...base, path, message: view.items[0].first }))
+        );
+      rows.push(row(...back));
+      const where = path ? ' · ' + escapeMarkdown(compact(path, 220)) : '';
+      await reply(
+        heading +
+          where +
+          (message ? ' · Thread #' + view.root : ' · Unread') +
+          '\n' +
+          (message
+            ? view.forMe +
+              (view.forMe === 1 ? ' reply' : ' replies') +
+              ' for me · ' +
+              (view.subscription?.following ? 'Following' : view.subscription?.mode === 'mute' ? 'Muted' : 'Not following')
+            : view.unread +
+              (view.unread === 1 ? ' new post' : ' new posts') +
+              ' · ' +
+              view.forMe +
+              ' for me · ' +
+              view.threads +
+              (view.threads === 1 ? ' thread' : ' threads')),
+        rows
+      );
+      return;
+    }
+    if (action === 'my-mentions' || action === 'older-mentions') {
+      const notices = await spaces.mentions(reader, name, path, action === 'older-mentions' ? panel.next : undefined);
+      const token = save({
+        ...base,
+        path,
+        next: notices.next ?? undefined,
+        choices: notices.items.map((m) => JSON.stringify([m.path, m.message, m.version]))
+      });
+      const rows: Rows = [];
+      if (notices.items.length)
+        rows.push(
+          select(
+            'Open a mention',
+            'pick-mention',
+            token,
+            notices.items.map((m) => (m.seen ? 'Read' : 'New') + ' · ' + m.path + ' #' + m.message + ' · ' + m.excerpt)
+          )
+        );
+      const buttons = [
+        button('Refresh', 'my-mentions', token),
+        button(path ? 'Channel' : 'Channels', path ? 'latest' : 'channels', token)
+      ];
+      if (notices.next) buttons.push(button('Older mentions', 'older-mentions', token));
+      rows.push(row(...buttons));
+      await reply(
+        compact(
+          heading +
+            ' · My mentions' +
+            (path ? ' · ' + escapeMarkdown(compact(path, 120)) : '') +
+            '\n' +
+            (notices.items
+              .map(
+                (m) =>
+                  (m.seen ? 'Read' : 'New') +
+                  ' · ' +
+                  escapeMarkdown(compact(m.path, 36)) +
+                  ' #' +
+                  m.message +
+                  ' · ' +
+                  (m.reason === 'direct' ? 'Direct' : '@' + m.reason) +
+                  ' · ' +
+                  escapeMarkdown(compact(m.excerpt.replace(/\s+/g, ' '), 48))
+              )
+              .join('\n') || 'No mentions to show.'),
+          1950
+        ),
+        rows
+      );
+      return;
+    }
+    if (action === 'pick-mention' && item) {
+      const [target, id, version] = JSON.parse(item) as [string, string, number];
+      await spaces.openMention(reader, name, target, id, version);
+      path = target;
+      panel.message = id;
+      page = 0;
+      action = 'message-page';
+    }
+    const referenceLabel = (r: { path: string; message?: string }) =>
+      r.message ? 'Message ' + r.message + ' in #' + r.path : '#' + r.path;
+    let opened: Awaited<ReturnType<typeof spaces.openReference>> | undefined;
+    let returnToSource: string | undefined;
+    if ((action === 'references' || action === 'next-references') && path && panel.message) {
+      const refs = await spaces.references(
+        reader,
+        name,
+        path,
+        panel.message,
+        action === 'next-references' ? panel.next : undefined
+      );
+      const state = { ...base, path, message: panel.message, page: panel.page, filePage: panel.filePage };
+      const token = save({ ...state, choices: refs.items.map((r) => r.key), next: refs.next ?? undefined });
+      const rows: Rows = [];
+      if (refs.items.length)
+        rows.push(select('Open a linked destination', 'pick-reference', token, refs.items.map(referenceLabel)));
+      const buttons = [button('Source message', 'message-page', save(state))];
+      if (action === 'next-references') buttons.push(button('First links', 'references', save(state)));
+      if (refs.next) buttons.push(button('More links', 'next-references', token));
+      rows.push(row(...buttons));
+      await reply(
+        heading +
+          (refs.items.length ? ' · Links in message ' + panel.message : ' · No available links in this message.'),
+        rows
+      );
+      return;
+    }
+    if ((action === 'pick-reference' || action === 'open-reference') && path && panel.message) {
+      const link = action === 'pick-reference' ? item : panel.reference;
+      if (!link) throw new Error('Reopen the source message.');
+      opened = await spaces.openReference(reader, name, path, panel.message, link);
+      returnToSource = save({ ...base, path, message: panel.message, page: panel.page, filePage: panel.filePage });
+      path = opened.path;
+      after = '';
+      page = 0;
+      panel.page = 0;
+      panel.filePage = 0;
+      if (opened.kind === 'message') {
+        panel.message = opened.message.id;
+        action = 'message-page';
+      } else action = 'latest';
+    }
     const manager = info.can['*']?.includes('manage');
     const nav = save({ ...base, path });
+    if(action==='member-profile' && path && item && profileActor(item)) {
+      await showProfile(input,board,{kind:'participantProfile',target:item,board:name,identity:info.id,path,back:'dx:space:members:'+nav});
+      return;
+    }
+
+    if (!openPersonalChannel && (action?.startsWith('nav-') || action?.startsWith('submit-nav-'))) {
+      try {
+        const view = await personalChannelPanel({
+          spaces, member: owner, board: name, heading, action, panel, item, request: input.id,
+          name: input.isModalSubmit() ? value('name') : '', save: data => save({ ...base, ...data })
+        });
+        await reply(view.content, view.rows);
+      } catch (error) {
+        if (!(error instanceof StaleChannelLayout)) throw error;
+        await reply(error.message, [row(button('My channels', 'nav-home', nav))]);
+      }
+      return;
+    }
+    if(action?.startsWith('analytics-')) {
+      const view=analyticsView(action), report=await spaces.analytics(owner,name,path||undefined,view.from,view.to);
+      const scope=path?'Named channel '+escapeMarkdown(path):'Readable channels on '+escapeMarkdown(name);
+      const content=analyticsContent(report,view,scope)+
+        (report.coverage.archivedMessagesWithoutMentionRecords?' · Imported messages lack recorded mentions.':'')+
+        (report.coverage.uploadsUsingPublicationTime?' · Some upload times use the first visible publication.':'');
+      await reply(content,analyticsControls(view,
+        (id,label,selected)=>button(label,id,nav).setStyle(selected?ButtonStyle.Primary:ButtonStyle.Secondary),
+        button('Back',path?'latest':'channels',nav)));
+      return;
+    }
     if (action === 'submit-schema') {
       if (!manager) throw new Error('Manage permission is required.');
       const id = value('id').trim(),
@@ -337,8 +602,44 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
       path = (await spaces.channel(reader, name, value('path').trim(), audience === 'private', input.id)).channel;
       after = '';
     }
+    if (
+      path &&
+      (recipient || ['recipients', 'more-recipients', 'submit-find-recipient', 'pick-recipient'].includes(action!))
+    ) {
+      const view = await recipientPanel(
+        spaces,
+        reader,
+        name,
+        path,
+        recipient ? 'pick-recipient' : action!,
+        { ...panel, identity: info.id },
+        recipient ?? item,
+        action === 'submit-find-recipient' ? value('query') : '',
+        save
+      );
+      await reply(view.content, view.rows);
+      return;
+    }
+    if (action === 'submit-write-reply' && path && panel.message && input.isModalSubmit()) {
+      const sent = await spaces.reply({...reader,context:channel},name,path,panel.message,value('body'),input.id,
+        submittedProfile(input,panel.profileNames));
+      panel.message = sent.id;
+      action = 'message-page';
+      page = 0;
+    }
+    if (action === 'submit-write-recipient' && path) {
+      if (!panel.recipient) throw Error('Choose a channel recipient.');
+      const sent = await spaces.post({...reader, context:channel}, name, path, value('body'), input.id, panel.recipient, input.isModalSubmit() ? submittedProfile(input,panel.profileNames) : undefined);
+      panel.message = sent.id;
+      action = 'message-page';
+      page = 0;
+    }
     if (action === 'submit-write' && path) {
-      await spaces.post(reader, name, path, value('body'), input.id);
+      const sent = await spaces.post({...reader, context:channel}, name, path, value('body'), input.id, undefined, input.isModalSubmit() ? submittedProfile(input,panel.profileNames) : undefined);
+      if (sent.unresolved?.length) {
+        const names = compact(sent.unresolved.map(n => escapeMarkdown(n)).join(', '), 200);
+        mentionFeedback = '\nNo recipient resolved for ' + names + '. Use **Mention someone** to choose an account.';
+      }
       after = '';
     }
     if (action === 'submit-grant' || action === 'pick-grant') {
@@ -435,7 +736,7 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
       const list = await spaces.channels(reader, name, prefix, after),
         token = save({ ...base, after, next: list.next ?? undefined, choices: list.items }),
         rows: Rows = [];
-      if (list.items.length) rows.push(select('Choose a channel', 'pick-channel', token, list.items));
+      if (list.items.length) rows.push(select('Choose a channel', 'pick-channel', token, list.items.map(p=>list.archived.includes(p)?'Archived · '+p:p)));
       const navs = [
         button('Boards', 'boards', token),
         button('Filter', 'filter', token),
@@ -444,11 +745,12 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
       if (list.next) navs.push(button('More channels', 'next', token));
       if (after) navs.push(button('First page', 'channels', token));
       rows.push(row(...navs));
-      const controls: ButtonBuilder[] = [];
+      const controls: ButtonBuilder[] = [button('My channels', 'nav-home', token),button('My mentions','my-mentions',token)];
       if (Object.values(info.can).some((c) => c.includes('post')))
         controls.push(button('Create channel', 'channel', token));
+      if(config.boardOperatorUserIds?.includes(owner))controls.push(button('Board analytics','analytics-7-summary',token));
       if (manager) controls.push(button('Manage grants', 'grants', token));
-      if (controls.length) rows.push(row(...controls));
+      rows.push(row(...controls),row(button('Unread','unread',token)));
       await reply(
         heading +
           ' · Channels' +
@@ -458,8 +760,289 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
       );
       return;
     }
-    const rights = await spaces.explain(reader, name, path);
+    const rights = opened?.rights ?? await spaces.explain(reader, name, path);
     const back = row(button('Channel', 'latest', nav), button('Channels', 'channels', nav));
+    if (
+      [
+        'members',
+        'more-members',
+        'member-audience',
+        'join-channel',
+        'leave-channel',
+        'submit-add-member',
+        'remove-member',
+        'apply-member'
+      ].includes(action!)
+    ) {
+      if (action === 'apply-member') {
+        const draft = panel.memberChange;
+        if (!draft) throw Error('Open Members again.');
+        await spaces.memberChange(reader, name, path, draft.target, draft.join, {
+          expected: draft.version,
+          request: input.id
+        });
+      }
+      if (['join-channel', 'leave-channel', 'submit-add-member', 'remove-member'].includes(action!)) {
+        let target = action === 'remove-member' ? item : action === 'submit-add-member' ? value('target').trim() : actor;
+        if (!target) throw Error('Select a channel member.');
+        if (/^\d{15,20}$/.test(target)) target = 'discord:' + target;
+        const join = action === 'submit-add-member' || action === 'join-channel';
+        const member = await spaces.memberChange(reader, name, path, target, join);
+        if (member.joined === join) throw Error(join ? 'Already a channel member.' : 'This person has already left.');
+        const token = save({ ...base, path, memberChange: { target, join, version: member.version } });
+        const label = join ? 'Join' : 'Leave',
+          other = target !== actor;
+        await reply(
+          heading +
+            ' · ' +
+            escapeMarkdown(path) +
+            '\n' +
+            (join ? 'Add ' : 'Remove ') +
+            escapeMarkdown(target) +
+            (join ? ' to the channel roster?' : ' from the channel roster?') +
+            ' Existing access grants still apply.',
+          [
+            row(
+              button(
+                other ? (join ? 'Confirm add' : 'Confirm removal') : 'Confirm ' + label.toLowerCase(),
+                'apply-member',
+                token
+              ),
+              button('Back', 'members', nav)
+            )
+          ]
+        );
+        return;
+      }
+      const group = action === 'member-audience' ? item : action === 'more-members' ? panel.memberGroup : '';
+      const list = await spaces.members(reader, name, path, action === 'more-members' ? panel.next : '', group);
+      const choices = list.items.filter((m) => m.canRemove && m.actor !== actor).map((m) => m.actor);
+      const token = save({ ...base, path, next: list.next ?? undefined, memberGroup: group, choices });
+      const rows: Rows = [];
+      const audience = ['all', 'humans', 'agents', 'myagents'];
+      const audienceToken = save({ ...base, path, choices: audience });
+      rows.push(
+        select(
+          'Preview a group audience',
+          'member-audience',
+          audienceToken,
+          audience.map((value) => '@' + value)
+        )
+      );
+      if (group) {
+        const buttons = [button('Members', 'members', nav)];
+        if (list.next) buttons.push(button('More members', 'more-members', token));
+        rows.push(row(...buttons));
+        await reply(
+          heading +
+            ' · ' +
+            escapeMarkdown(path) +
+            ' · @' +
+            group +
+            ' audience\n' +
+            (list.items
+              .map((m) => (m.actor.startsWith('discord:') ? '<@' + m.actor.slice(8) + '>' : escapeMarkdown(m.actor)))
+              .join('\n') || 'No eligible recipients.'),
+          rows
+        );
+        return;
+      }
+      const profiles=[...new Set([actor,...list.items.map(m=>m.actor).filter(profileActor)])];
+      rows.push(select('Open participant profile','member-profile',save({...base,path,choices:profiles}),profiles));
+      if (choices.length) rows.push(select('Remove a member', 'remove-member', token, choices));
+      const buttons = [button('Channel info', 'channel-info', nav)];
+      if (list.canLeave) buttons.push(button('Leave channel', 'leave-channel', token));
+      if (!list.self.joined && list.canJoin) buttons.push(button('Join channel', 'join-channel', token));
+      if (list.canAdd) buttons.push(button('Add member', 'add-member', token));
+      if (list.next) buttons.push(button('More members', 'more-members', token));
+      rows.push(row(...buttons));
+      if (action === 'more-members') rows.push(row(button('First page', 'members', nav)));
+      await reply(
+        heading +
+          ' · ' +
+          escapeMarkdown(path) +
+          ' · Members\n' +
+          (list.items
+            .map(
+              (m) =>
+                (m.actor.startsWith('discord:') ? '<@' + m.actor.slice(8) + '>' : escapeMarkdown(m.actor)) +
+                (m.actor === actor ? ' (you)' : '') +
+                ' · joined <t:' +
+                Math.floor(m.addedAt / 1000) +
+                ':d>'
+            )
+            .join('\n') || 'No visible members.'),
+        rows
+      );
+      return;
+    }
+    if (['channel-info','archive-preview','reopen-preview','confirm-archive'].includes(action!)) {
+      if (action === 'confirm-archive') {
+        if (!panel.archiveChange) throw Error('Open Channel info again.');
+        await spaces.changeArchive(reader,name,path,panel.archiveChange.revision,panel.archiveChange.archived,input.id);
+      }
+      const info = await spaces.channelInfo(reader,name,path);
+      const title = heading + ' · ' + '`' + compact(path,300) + '`';
+      if (action === 'archive-preview' || action === 'reopen-preview') {
+        const archived = action === 'archive-preview';
+        if (!info.canArchive || info.archived === archived) throw Error('Channel access or state changed. Reopen Channel info.');
+        const token=save({...base,path,archiveChange:{revision:info.revision,archived}});
+        const note=archived ? 'History and files stay readable. New posts and uploads stop. A scheduled send attempted while archived ends its schedule. A pending send first processed after reopening can still run.'
+          : 'Members, agents and integrations with current grants can publish again. Schedules that already ended stay ended.';
+        await reply(title + '\n' + note, [row(button(archived?'Confirm archive':'Confirm reopen','confirm-archive',token),button('Back','channel-info',nav))]);
+        return;
+      }
+      const buttons=[button('Channel','latest',nav),button('Members','members',nav),button('My mentions','my-mentions',nav),button('Unread','unread',nav)];
+      if (info.canArchive) buttons.push(button(info.archived?'Reopen channel':'Archive channel',info.archived?'reopen-preview':'archive-preview',nav));
+      const creator=info.createdBy ? escapeMarkdown(compact(info.createdBy,120)) : 'Unknown';
+      await reply(title + '\n' + (info.archived?'Archived · Read-only':'Open') + ' · Revision ' + info.revision +
+        '\nBoard operators can designate read-only agents to observe this channel, including its history and files.' +
+        '\nCreated by ' + creator + (info.createdAt?' · <t:'+Math.floor(info.createdAt/1000)+':d>':'') +
+        (info.changedAt?'\nLast changed by '+escapeMarkdown(compact(info.changedBy!,120))+' · <t:'+Math.floor(info.changedAt/1000)+':R>':''),[row(...buttons)]);
+      return;
+    }
+    if (action === 'preview-export') {
+      const report = await spaces.previewExport(reader, name, path);
+      const token = save({ ...base, path, exportConfirmation: report.expected });
+      const { messages, reactions, authors, attachments, storageFiles, document } = report.counts;
+      await reply(
+        heading +
+          ' · Export ' +
+          escapeMarkdown(path) +
+          '\n' +
+          messages +
+          ' messages · ' +
+          reactions +
+          ' reactions · ' +
+          authors +
+          ' authors · ' +
+          (attachments + storageFiles) +
+          ' files · ' +
+          document +
+          ' channel documents. The ZIP contains this shared channel’s history. Anyone with a copy can read it.' +
+          (report.unavailableUploadDates
+            ? '\n' +
+              report.unavailableUploadDates +
+              ' older files use the first visible post date and an unknown uploader.'
+            : ''),
+        [row(button('Download ZIP', 'download-export', token), button('Channel', 'latest', nav))]
+      );
+      return;
+    }
+    if (action === 'download-export' && panel.exportConfirmation) {
+      const response = await spaces.exportResponse(reader, name, path, panel.exportConfirmation, channel);
+      const limits = config.artifacts ?? defaultArtifacts;
+      if (Number(response.headers.get('content-length')) > Math.min(limits.maxFileBytes, limits.maxTotalBytes)) {
+        await response.body?.cancel();
+        throw Error(
+          'This ZIP exceeds the Discord upload limit. Use diswarm board space preview-export, then space export-history with your operator credential and --output PATH.'
+        );
+      }
+      const bytes = Buffer.from(await response.arrayBuffer());
+      await input.editReply({
+        content: heading + ' · ' + escapeMarkdown(path),
+        embeds: [],
+        attachments: [],
+        files: [attachment('channel-history.zip', bytes)],
+        components: [back],
+        allowedMentions: { parse: [] }
+      });
+      return;
+    }
+    if (action === 'submit-prepare-import' || action === 'apply-import') {
+      const apply = action === 'apply-import';
+      if (apply && !panel.transfer) throw Error('Preview the history import first.');
+      const digest = apply ? panel.transfer!.digest : value('digest').trim();
+      const document = apply ? '' : value('document').trim().toLowerCase();
+      if (!['', 'keep', 'import'].includes(document)) throw Error('Choose import or keep for the channel document.');
+      const keepDoc = apply ? panel.transfer!.keepDoc : document === 'keep';
+      const report = await spaces.transferHistory(
+        reader,
+        name,
+        path,
+        digest,
+        apply ? panel.transfer!.expected : undefined,
+        keepDoc
+      );
+      const buttons = [button('Channel', 'latest', nav)];
+      if (!apply && !report.blockers.length && !report.alreadyImported) {
+        const token = save({ ...base, path, transfer: { digest, expected: report.expected, keepDoc } });
+        buttons.unshift(button('Import this history', 'apply-import', token));
+      }
+      const counts = report.counts;
+      const status = report.applied
+        ? 'History imported'
+        : report.alreadyImported
+          ? 'Previously imported'
+          : 'Preview history import';
+      await input.editReply({
+        content:
+          heading +
+          ' · ' +
+          status +
+          '\n' +
+          escapeMarkdown(report.source.channel_name) +
+          ' → ' +
+          escapeMarkdown(path) +
+          '\n' +
+          counts.messages +
+          ' messages · ' +
+          counts.authors +
+          ' historical authors · ' +
+          counts.reactions +
+          ' reactions' +
+          '\n' +
+          (counts.attachments + counts.storageFiles) +
+          ' files · ' +
+          counts.bytes +
+          ' bytes · ' +
+          report.document +
+          '\nHistory is visible to channel readers. Imported authors receive no access or notifications.' +
+          (report.blockers.length ? '\n' + report.blockers.join(' ') : ''),
+        attachments: [],
+        embeds: [],
+        components: [row(...buttons)],
+        allowedMentions: { parse: [] },
+        files: [attachment('history-import.json', Buffer.from(JSON.stringify(report, null, 2)))]
+      });
+      return;
+    }
+    if (action === 'submit-search-archive' || action === 'more-archive') {
+      const query = action === 'more-archive' ? panel.search! : value('query');
+      const matches = await spaces.searchHistory(
+        reader,
+        name,
+        path,
+        query,
+        action === 'more-archive' ? panel.next : undefined
+      );
+      const token = save({
+        ...base,
+        path,
+        choices: matches.items.map((m) => m.id),
+        search: query,
+        next: matches.next ?? undefined
+      });
+      const controls: Rows = [];
+      if (matches.items.length)
+        controls.push(
+          select(
+            'Open a message',
+            'pick-message',
+            token,
+            matches.items.map((m) => m.id + ' · ' + m.author)
+          )
+        );
+      controls.push(
+        matches.next ? row(button('More results', 'more-archive', token), button('Channel', 'latest', nav)) : back
+      );
+      await reply(
+        heading + ' · ' + (matches.items.length ? 'Imported history' : 'No matching imported messages.'),
+        controls,
+        matches.items.map((m) => ({ title: m.id, description: compact(m.text, 1100) }))
+      );
+      return;
+    }
     if (action === 'submit-new-watcher') {
       const spec = watchSpec({
         id: value('id').trim(),
@@ -499,7 +1082,7 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
       const page = await spaces.listWatchers(reader, name, path, action === 'more-watchers' ? panel.next : undefined);
       const token = save({ ...base, path, next: page.next ?? undefined, choices: page.items.map((w) => w.generation) });
       const rows: Rows = [],
-        buttons = [button('Add watcher', 'new-watcher', token), button('Channel', 'latest', nav)];
+        buttons = [...(rights.archived ? [] : [button('Add watcher', 'new-watcher', token)]), button('Channel', 'latest', nav)];
       if (page.next) buttons.push(button('More watchers', 'more-watchers', token));
       if (action === 'more-watchers') buttons.push(button('Newest', 'watchers', token));
       if (page.items.length)
@@ -586,7 +1169,7 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
         return;
       }
       const buttons = [button('Refresh', 'inspect-watcher', token), button('Watchers', 'watchers', nav)];
-      if (w.state === 'active' && w.spec.event === 'message.posted')
+      if (!rights.archived && w.state === 'active' && w.spec.event === 'message.posted')
         buttons.unshift(button('Schedule a reminder', 'wake-watcher', token));
       if (w.state !== 'stopped') buttons.push(button('Stop watcher', 'stop-watcher', token));
       if (w.next) buttons.push(button('Older matches', 'older-effects', token));
@@ -819,6 +1402,48 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
       );
       return;
     }
+    if (action === 'linear-mirror-settings' || action==='start-linear-mirror' || action==='stop-linear-mirror' || action==='retry-linear-mirror') {
+      const linear=panel.linear;
+      if(!linear||linear.mirrorVersion===undefined)throw Error('Reopen the installation.');
+      const mirrorAction=action==='start-linear-mirror'?'start':action==='stop-linear-mirror'?'stop':'retry';
+      if(action!=='linear-mirror-settings')await spaces.changeLinearMirror({...reader,context:channel},name,{key:linear.key,channel:path,grant:linear.grant},linear.mirrorVersion,mirrorAction);
+      const spec=(await spaces.integrationStatus({...reader,context:channel},name,path)).find(s=>s.key===linear.key);
+      const mirror=spec?.linearMirror;
+      if(!mirror||spec.grant!==linear.grant||!manager)throw Error('Reopen the installation.');
+      const token=save({...base,path,linear:{...linear,mirrorVersion:mirror.version}});
+      const buttons=[mirror.enabled?button('Stop mirroring','stop-linear-mirror',token):button('Start mirroring','start-linear-mirror',token)];
+      if(mirror.enabled&&mirror.counts.failed)buttons.push(button('Retry failed deliveries','retry-linear-mirror',token));
+      buttons.push(button('Refresh','linear-mirror-settings',token),button('Integrations','integrations',nav));
+      await reply(heading+' · Linear mirror', [row(...buttons)], [{title:mirror.enabled?'Mirroring to '+compact(path,180):'Mirror Linear into '+compact(path,180)+'?',
+        description:'Issue descriptions and comments from the configured team will be visible to everyone with access to this Board channel. Local replies stay on the Board.'+
+          '\nTeam: `'+mirror.teamId+'`\nWorkspace: `'+mirror.organizationId+'`\nWebhook path: `'+mirror.endpoint+'`'+(mirror.online?'':'\nListener offline. The host is retrying.')+(Object.keys(mirror.counts).length?'\n'+Object.entries(mirror.counts).map(([state,n])=>state+' '+n).join(' · '):'')}]);
+      return;
+    }
+    if (action === 'submit-linear-source' || action === 'next-linear' || action === 'pick-linear-issue') {
+      const linear = panel.linear;
+      const target = action === 'submit-linear-source' ? value('target') : action === 'pick-linear-issue' ? item : linear?.target;
+      if (!linear || !target) throw Error('Reopen the Linear installation.');
+      const result = await spaces.linearRead({...reader,context:channel},name,{key:linear.key,grant:linear.grant,channel:path},
+        target,action === 'next-linear' ? linear.cursor : undefined);
+      const issue = result.kind === 'issue' ? result.issue : undefined;
+      const issues = result.kind === 'issue' ? [] : result.issues;
+      const token = save({...base,path,linear:{...linear,target,cursor:result.next ?? undefined},choices:issues.map(i=>i.id)});
+      const rows: Rows = [];
+      if (issues.length) rows.push(select('Open a Linear issue','pick-linear-issue',token,issues.map(i => compact(i.identifier+' · '+i.title,90))));
+      const buttons = [button('Read another','linear-source',token),button('Integrations','integrations',nav)];
+      if (result.next) buttons.unshift(button(issue ? 'More comments' : 'More issues','next-linear',token));
+      rows.push(row(...buttons));
+      const snippet = (s:string, n:number) => compact(escapeMarkdown(s),n);
+      const description = result.kind === 'issue' ? [
+        result.issue.description ? snippet(result.issue.description,900) : '',
+        ...result.comments.map(c => '**'+snippet(c.user?.name ?? 'Unknown',60)+'** · '+snippet(c.body,180))
+      ].filter(Boolean).join('\n\n') : issues.map(i => '**'+snippet(i.identifier,40)+'** · '+snippet(i.title,135)+' · '+snippet(i.state.name,70)).join('\n');
+      const {next: _, ...details} = result;
+      await reply(heading+' · Linear',rows,[{title:issue ? snippet(issue.identifier+' · '+issue.title,245) : 'Issues · '+snippet(target,160),
+        description:description || (issue ? 'No comments on this page.' : 'No issues on this page.'),url:issue?.url}],
+        [attachment('linear-source.json',Buffer.from(JSON.stringify(details,null,2)))]);
+      return;
+    }
     if (action === 'apply-install') {
       if (!panel.installation || panel.installation.spec.channel !== path)
         throw new Error('Reopen the installation preview.');
@@ -836,7 +1461,10 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
           embeds: [],
           attachments: [],
           files: [attachment(spec.key + '.json', Buffer.from(JSON.stringify(spec, null, 2)))],
-          components: [row(button('Integrations', 'integrations', nav), button('Manage grants', 'grants', nav))],
+          components: [row(...(manager && spec.linearSource && spec.grant ? [button('Read Linear source','linear-source',
+            save({...base,path,linear:{key:spec.key,grant:spec.grant}}))] : []),
+            ...(manager && spec.grant && spec.linearMirror?[button('Linear mirror','linear-mirror-settings',save({...base,path,linear:{key:spec.key,grant:spec.grant,mirrorVersion:spec.linearMirror.version}}))]:[]),
+            button('Integrations', 'integrations', nav), button('Manage grants', 'grants', nav))],
           allowedMentions: { parse: [] }
         });
         return;
@@ -988,7 +1616,7 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
         button(all ? 'Pending only' : 'Include ended', 'toggle-ended', token),
         button('Channel', 'latest', nav)
       ];
-      if (rights.can.includes('post')) actions.unshift(button('Schedule a message', 'schedule', token));
+      if (!rights.archived && rights.can.includes('post')) actions.unshift(button('Schedule a message', 'schedule', token));
       if (page) actions.push(button('Previous', 'prev-schedules', token));
       if ((page + 1) * 10 < entries.length) actions.push(button('Next', 'next-schedules', token));
       rows.push(row(...actions));
@@ -1013,7 +1641,16 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
       return;
     }
     if (action === 'file' && panel.message && item) {
-      const file = await spaces.download(reader, name, path, panel.message, item, channel);
+      const limits = config.artifacts ?? defaultArtifacts;
+      const file = await spaces.download(
+        reader,
+        name,
+        path,
+        panel.message,
+        item,
+        channel,
+        Math.min(limits.maxFileBytes, limits.maxTotalBytes)
+      );
       await input.editReply({
         content: heading + ' · Message ' + panel.message,
         embeds: [],
@@ -1037,29 +1674,162 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
       });
       return;
     }
-    if (action === 'pick-message' || (action === 'message-page' && panel.message)) {
-      const m = await spaces.message(reader, name, path, item ?? panel.message!);
-      const controls: Rows = [
-        row(
-          button('Channel', 'latest', nav),
-          button('Channels', 'channels', nav),
-          button('Schedules', 'schedules', save({ ...base, path, message: m.id }))
-        )
-      ];
+    if (action === 'threads' || action === 'threads-next') {
+      const page = await spaces.threads(
+        { ...reader, context: channel },
+        name,
+        path,
+        action === 'threads-next' ? panel.next : undefined
+      );
+      const token = save({ ...base, path, next: page.next ?? undefined, choices: page.items.map((i) => i.id) });
+      const controls: Rows = [];
+      if (page.items.length)
+        controls.push(
+          select(
+            'Choose a thread',
+            'pick-thread',
+            token,
+            page.items.map((i) => '#' + i.id + ' · ' + compact(i.text, 70))
+          )
+        );
+      const buttons = [button('Channel', 'latest', nav)];
+      if (page.next) buttons.push(button('Older threads', 'threads-next', token));
+      if (action === 'threads-next') buttons.push(button('Latest threads', 'threads', token));
+      controls.push(row(...buttons));
+      await reply(
+        heading + ' · Threads · ' + escapeMarkdown(compact(path, 180)) + (page.items.length ? '' : ' · No threads'),
+        controls,
+        page.items.map((i) => ({
+          title: '#' + i.id + ' · ' + threadCounts(i),
+          description: compact(i.text || '(file attachment)', 1100)
+        }))
+      );
+      return;
+    }
+    if (action === 'pick-thread' && item) {
+      panel.message = item;
+      action = 'thread-page';
+    }
+    if ((action === 'thread-page' || action === 'thread-next' || action === 'thread-latest') && panel.message) {
+      const focus = panel.message;
+      const thread = await spaces.thread(
+        { ...reader, context: channel },
+        name,
+        path,
+        focus,
+        action === 'thread-latest' ? 'latest' : action === 'thread-next' ? panel.next : undefined
+      );
+      const records = [thread.root, ...thread.items];
+      const available = records.filter((m) => !m.deleted);
+      const current = save({
+        ...base,
+        path,
+        message: focus,
+        next: thread.next ?? undefined,
+        choices: available.map((m) => m.id)
+      });
+      const controls: Rows = [];
+      if (available.length)
+        controls.push(
+          select(
+            'Open a thread message',
+            'pick-message',
+            current,
+            available.map((m) => '#' + m.id + ' · ' + compact(m.text || m.author, 80))
+          )
+        );
+      const navButtons = [button('Channel', 'latest', nav)];
+      if (thread.parent)
+        navButtons.push(button('Parent message', 'message-page', save({ ...base, path, message: thread.parent })));
+      if (action !== 'thread-page') navButtons.push(button('First replies', 'thread-page', current));
+      if (thread.next) navButtons.push(button('More replies', 'thread-next', current), button('Latest replies','thread-latest',current));
+      controls.push(row(...navButtons));
+      if (!thread.imported && !thread.removed && !rights.archived && rights.can.includes('post')) {
+        const profileNames = (await spaces.composerProfiles({ ...reader, context: channel }, name, path)).slice(
+          0,
+          23
+        );
+        controls.push(
+          row(button('Reply to #' + focus, 'write-reply', save({ ...base, path, message: focus, profileNames })))
+        );
+      }
+      const count = threadCounts(thread);
+      await replyMessages(
+        heading +
+          ' · Thread #' +
+          thread.root.id +
+          ' · ' +
+          count +
+          (focus === thread.root.id ? '' : ' · Selected #' + focus),
+        controls,
+        records,
+        true
+      );
+      return;
+    }
+    if (action === 'pick-message' || action === 'archive-doc' || (action === 'message-page' && panel.message)) {
+      const m = opened?.kind === 'message' ? opened.message : await spaces.message(reader, name, path, action === 'archive-doc' ? 'hdoc' : (action==='pick-message'?item!:panel.message!));
+      const buttons = [button('Channel','latest',nav),returnToSource ? button('Source message','message-page',returnToSource) : button('Channels','channels',nav)];
+      if (!('history' in m)) {
+        const current=save({ ...base, path, message: m.id });
+        buttons.push(button('Thread unread','unread',current),button('Schedules','schedules',current));
+      }
+      else if (m.replyTo)
+        buttons.push(button('Parent message', 'message-page', save({ ...base, path, message: m.replyTo })));
+      if (m.references.items.length) {
+        const only = m.references.items.length === 1 && !m.references.next ? m.references.items[0] : undefined;
+        const token = save({
+          ...base,
+          path,
+          message: m.id,
+          page: panel.page,
+          filePage: panel.filePage,
+          reference: only?.key
+        });
+        buttons.push(
+          only
+            ? button(compact('Open ' + referenceLabel(only), 80), 'open-reference', token)
+            : button('Links in message', 'references', token)
+        );
+      }
+      if (m.id !== 'hdoc') {
+        buttons.push(button('Open thread', 'thread-page', save({ ...base, path, message: m.id })));
+        if (!('history' in m) && !rights.archived && rights.can.includes('post')) {
+          const profileNames = (await spaces.composerProfiles({ ...reader, context: channel }, name, path)).slice(
+            0,
+            23
+          );
+          buttons.unshift(
+            button('Reply to #' + m.id, 'write-reply', save({ ...base, path, message: m.id, profileNames }))
+          );
+        }
+      }
+      const controls: Rows = [row(...buttons.slice(0, 5))];
+      if (buttons.length > 5) controls.push(row(...buttons.slice(5)));
       if (m.blocks.length)
         controls.push(
           row(button('Structured data (' + m.blocks.length + ')', 'blocks', save({ ...base, path, message: m.id })))
         );
       if (m.attachments.length) {
-        const key = save({ ...base, path, message: m.id, choices: m.attachments.map((f) => f.id) });
+        const page = action === 'message-page' ? (panel.filePage ?? 0) : 0;
+        const files = m.attachments.slice(page * 25, (page + 1) * 25);
+        const key = save({ ...base, path, message: m.id, choices: files.map((f) => f.id) });
         controls.unshift(
           select(
             'Download a file',
             'file',
             key,
-            m.attachments.map((f) => f.name)
+            files.map((f) => f.name)
           )
         );
+        if (m.attachments.length > 25) {
+          const move = (label: string, filePage: number) =>
+            button(label, 'message-page', save({ ...base, path, message: m.id, page: panel.page, filePage }));
+          const steps = [];
+          if (page) steps.push(move('Previous files', page - 1));
+          if ((page + 1) * 25 < m.attachments.length) steps.push(move('More files', page + 1));
+          controls.push(row(...steps));
+        }
       }
       // A native post can contain 10,000 characters. Keep Discord's combined embed text below 6,000.
       const pages: string[] = [];
@@ -1072,12 +1842,26 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
       const selected = Math.min(panel.page ?? 0, Math.max(0, pages.length - 1));
       if (pages.length > 1) {
         const buttons = [];
-        for (let i = 0; i < pages.length; i++)
-          if (i !== selected)
-            buttons.push(button('Page ' + (i + 1), 'message-page', save({ ...base, path, message: m.id, page: i })));
+        for (const i of [selected - 1, selected + 1])
+          if (i >= 0 && i < pages.length)
+            buttons.push(
+              button(
+                'Page ' + (i + 1),
+                'message-page',
+                save({ ...base, path, message: m.id, page: i, filePage: panel.filePage })
+              )
+            );
         controls.push(row(...buttons));
       }
-      await reply(
+      if (controls.length > 5) {
+        const menus = controls.filter((r) => !(r.components[0] instanceof ButtonBuilder));
+        const actions = controls.flatMap((r) =>
+          r.components.filter((c): c is ButtonBuilder => c instanceof ButtonBuilder)
+        );
+        controls.splice(0, controls.length, ...menus);
+        for (let i = 0; i < actions.length; i += 5) controls.push(row(...actions.slice(i, i + 5)));
+      }
+      await replyMessages(
         heading +
           ' · `' +
           compact(path, 300) +
@@ -1085,17 +1869,27 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
           m.author +
           ' · Message ' +
           m.id +
-          (m.schedule ? ' · scheduled ' + m.schedule.id + ' · send ' + (m.schedule.n + 1) : ''),
+          ('history' in m
+            ? ' · <t:' +
+              Math.floor(m.createdAt) +
+              ':d>' +
+              (m.editedAt !== null ? ' · edited' : '') +
+              (m.reactions.length
+                ? ' · ' + m.reactions.length + (m.reactions.length === 1 ? ' reaction' : ' reactions')
+                : '')
+            : '') +
+          (m.schedule ? ' · scheduled ' + m.schedule.id + ' · send ' + (m.schedule.n + 1) : '') +
+          ('labels' in m && Object.keys(m.labels).length?'\n-# '+compact(escapeMarkdown(Object.entries(m.labels).map(([k,v])=>k+'='+v).join(' · ')),480):''),
         controls,
-        [{ description: pages[selected] || '(file attachment)' }]
+        [{ ...m, text: pages[selected] || '(file attachment)' }]
       );
       return;
     }
-    const history = await spaces.history(reader, name, path, after),
+    const history = opened?.kind === 'channel' ? opened.history : await spaces.history(reader, name, path, after),
       token = save({ ...base, path, after, next: history.next ?? undefined, choices: history.items.map((m) => m.id) });
     const rows: Rows = [],
       navs = [
-        button('Channels', 'channels', token),
+        returnToSource ? button('Source message','message-page',returnToSource) : button('Channels', 'channels', token),
         button('Access', 'access', token),
         button('Schedules', 'schedules', token)
       ];
@@ -1109,22 +1903,33 @@ export async function interactSpaces(input: Input, board: BoardService | undefin
         )
       );
     if (manager && rights.can.includes('manage')) navs.push(button('Integrations', 'integrations', token));
-    if (rights.can.includes('post')) navs.push(button('Write', 'write', token));
+    if (!rights.archived && rights.can.includes('post')) {
+      const profileNames = (await spaces.composerProfiles({...reader, context:channel}, name, path)).slice(0,23);
+      navs.push(button('Write', 'write', save({...base, path, profileNames})));
+    }
     rows.push(row(...navs));
+    const channelControls = [button('Channel info','channel-info',token), button('Organize channel', 'nav-organize', token)];
+    if (!rights.archived && rights.can.includes('post')) channelControls.push(button('Mention someone','recipients',token));
     if (rights.can.includes('manage'))
-      rows.push(row(button('Posting rules', 'rules', token), button('Watchers', 'watchers', token)));
+      channelControls.push(button('Posting rules', 'rules', token), button('Watchers', 'watchers', token));
+    rows.push(row(...channelControls));
+    const archiveActions = [];
+    if(config.boardOperatorUserIds?.includes(owner))archiveActions.push(button('Channel analytics','analytics-7-summary',token));
+    if (manager && rights.can.includes('manage') && config.boardOperatorUserIds?.includes(owner))
+      archiveActions.push(...(rights.archived ? [] : [button('Import history', 'prepare-import', token)]), button('Export history', 'preview-export', token));
+    if (history.archive) archiveActions.push(button('Search archive', 'search-archive', token));
+    if (history.document) archiveActions.push(button('Channel document', 'archive-doc', token));
+    if (archiveActions.length) rows.push(row(...archiveActions));
     if (history.items.length || after) {
-      const pages = [button('Latest', 'latest', token), button('From beginning', 'first', token)];
+      const pages = [button('Latest', 'latest', token), button('From beginning', 'first', token), button('Threads','threads',token)];
       if (history.next) pages.push(button('Next messages', 'next', token));
       rows.push(row(...pages));
     }
-    await reply(
-      heading + ' · `' + compact(path, 300) + '`' + (history.items.length ? '' : '\nNo messages on this page.'),
+    await replyMessages(
+      heading + ' · `' + compact(path, 300) + '`' + (rights.archived ? ' · Archived' : '') + (history.items.length ? '' : '\nNo messages on this page.') + mentionFeedback,
       rows,
-      history.items.map((m) => ({
-        title: m.author + ' · ' + m.id,
-        description: compact(m.text || '(empty message)', 1300)
-      }))
+      history.items,
+      true
     );
   } catch (error) {
     const content = error instanceof Error ? error.message : 'Named Board unavailable.';
