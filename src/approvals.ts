@@ -49,7 +49,8 @@ export function enrichApproval(packet: Packet, item?: Item): Packet {
 export function approvalActions(packet: Packet): ApprovalAction[] {
   // A harness may offer Claude's own session rule suggestion as "Approve for this session".
   if (packet.method === 'harness/permission') return packet.params?.suggestions?.length ? ['accept', 'acceptForSession', 'decline'] : ['accept', 'decline'];
-  if (packet.method === 'harness/plan') return approvalDetails(packet) === 'ready' ? ['accept', 'acceptEdits', 'decline'] : ['decline'];
+  // Auto-accept is a Claude mode. A plan from a harness without it offers approve and keep planning only.
+  if (packet.method === 'harness/plan') return approvalDetails(packet) !== 'ready' ? ['decline'] : packet.params?.autoAccept === false ? ['accept', 'decline'] : ['accept', 'acceptEdits', 'decline'];
   if (approvalDetails(packet) !== 'ready') return [];
   const p = packet.params!;
   switch (packet.method) {

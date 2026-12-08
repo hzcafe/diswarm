@@ -1,0 +1,103 @@
+import { afterEach, expect, test } from 'bun:test';
+import { EventEmitter } from 'node:events';
+import { Bridge } from '../src/bridge.js';
+import { implementPlan } from '../src/codex-plan-review.js';
+import { Store } from '../src/store.js';
+import type { Config } from '../src/config.js';
+import type { ChatPort, CodexPort, Delivery, Turn } from '../src/types.js';
+
+const cleanup: Array<() => void | Promise<void>> = [];
+afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+
+function host() {
+  const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner', 'member'],
+    approverUserIds: ['owner'], autoDiscover: false, socketPath: '/unused' };
+  const calls: Array<{ method: string; params: any }> = [];
+  const state = { turns: [] as Turn[], status: 'idle', queue: [] as Array<{ id: string }>, autoStart: false };
+  const codex = Object.assign(new EventEmitter(), { epoch: 'e1', connected: true, respond: async () => {},
+    async request(method: string, params: any) {
+      calls.push({ method, params });
+      if (method === 'thread/read' || method === 'thread/resume') return { thread: { id: 't1', cwd: '/work/app', status: { type: state.status }, threadSource: null }, model: 'gpt-6.2-astra', reasoningEffort: 'medium' };
+      if (method === 'thread/turns/list') return { data: [...state.turns].reverse().slice(0, params.limit ?? 50) };
+      if (method === 'thread/queue/list') return { data: state.autoStart ? [] : state.queue };
+      if (method === 'thread/queue/add') { const q = { id: 'queued-' + params.clientUserMessageId }; state.queue.push(q); return { queuedSubmission: q }; }
+      if (method === 'thread/goal/get') return { goal: null };
+      return {};
+    } });
+  const chat: ChatPort = { createThread: async t => 'discord/' + t.id, checkThread: async () => {}, send: async () => '1', edit: async () => {} };
+  const store = new Store(':memory:');
+  const bridge = new Bridge(config, codex as unknown as CodexPort, store, chat, () => {});
+  bridge.start();
+  cleanup.push(() => bridge.stop().finally(() => store.close()));
+  store.saveBinding({ threadId: 't1', channelId: 'c1', parentThreadId: null, label: 'App', cwd: '/work/app', since: 0, initialTurnId: null, checkpoint: null });
+  const note = (method: string, params: object) => bridge.serial(() => bridge.codexSessions.notification({ method, params: { threadId: 't1', ...params } }));
+  /** A plan-mode turn: Codex sends the plan as a plan item and no agent message. */
+  const planned = async (id: string) => {
+    const turn: Turn = { id, status: 'completed', items: [{ id: id + '-plan', type: 'plan', text: '# Add hello.txt\n\n1. Create the file.' }] };
+    state.turns.push(turn);
+    await note('turn/started', { turn: { id, status: 'inProgress' } });
+    await note('item/completed', { turnId: id, item: turn.items![0] });
+    await note('turn/completed', { turn });
+    return store.pendingApprovals().find(a => a.rpcId === JSON.stringify('plan-' + id))!;
+  };
+  const card = (token: string) => JSON.parse(store.db.query<{ payload: string }, [string]>('SELECT payload FROM outbox WHERE key=?').get('approval:' + token)!.payload) as Delivery;
+  const sent = (method: string) => calls.filter(c => c.method === method);
+  return { bridge, store, codex, state, note, planned, card, sent };
+}
+
+test('a plan Codex proposes gets the plan review a Claude plan gets, and approving it leaves plan mode and starts the work', async () => {
+  const h = host();
+  const review = await h.planned('turn-1');
+  expect(h.card(review.token)).toMatchObject({ card: { title: 'Plan ready for review' } });
+  // Auto-accept is a Claude mode, so Codex offers approve and keep planning.
+  expect(h.card(review.token).buttons?.map(b => b.label)).toEqual(['Approve plan', 'Keep planning']);
+  expect(h.card(review.token).content).toContain('Approving switches this session to its default mode and tells Codex to implement the plan.');
+  await expect(h.bridge.decide(review.token, 'acceptEdits', 'c1', 'owner', undefined, 'i0')).rejects.toThrow('not offered');
+  await expect(h.bridge.decide(review.token, 'accept', 'c1', 'member', undefined, 'i1')).rejects.toThrow();
+  expect(h.sent('thread/settings/update')).toHaveLength(0);
+
+  await h.bridge.decide(review.token, 'accept', 'c1', 'owner', undefined, 'i2');
+  expect(h.sent('thread/settings/update')[0]!.params).toMatchObject({ threadId: 't1', approvalPolicy: 'on-request', collaborationMode: { mode: 'default' } });
+  expect(h.sent('thread/queue/add')[0]!.params).toMatchObject({ threadId: 't1', clientUserMessageId: 'implement-' + review.token, input: [{ type: 'text', text: implementPlan }] });
+  expect(h.sent('thread/queue/start')[0]!.params).toEqual({ threadId: 't1', queuedSubmissionId: 'queued-implement-' + review.token });
+  expect(h.store.approval(review.token)?.state).toBe('resolved');
+  await expect(h.bridge.decide(review.token, 'accept', 'c1', 'owner', undefined, 'i3')).rejects.toThrow();
+  expect(h.sent('thread/queue/add')).toHaveLength(1);
+});
+
+test('keeping a Codex plan, new work in the session, or a turn without a plan leave the session as it is', async () => {
+  // Keep planning closes the card and sends nothing.
+  let h = host();
+  let review = await h.planned('turn-1');
+  await h.bridge.decide(review.token, 'decline', 'c1', 'owner', undefined, 'i1');
+  expect(h.store.approval(review.token)?.state).toBe('resolved');
+  expect(h.sent('thread/settings/update')).toHaveLength(0);
+  expect(h.sent('thread/queue/add')).toHaveLength(0);
+
+  // A new turn, from Discord or another client, expires the review.
+  h = host();
+  review = await h.planned('turn-1');
+  await h.note('turn/started', { turn: { id: 'turn-2', status: 'inProgress' } });
+  expect(h.store.approval(review.token)?.state).toBe('expired');
+  await expect(h.bridge.decide(review.token, 'accept', 'c1', 'owner', undefined, 'i2')).rejects.toThrow();
+
+  // Work the bridge has not heard of yet is found when the plan is approved, and nothing is sent.
+  h = host();
+  review = await h.planned('turn-1');
+  h.state.turns.push({ id: 'turn-2', status: 'completed' });
+  await expect(h.bridge.decide(review.token, 'accept', 'c1', 'owner', undefined, 'i3')).rejects.toThrow('superseded this plan');
+  expect(h.store.approval(review.token)?.state).toBe('expired');
+  expect(h.sent('thread/queue/add')).toHaveLength(0);
+
+  // An ordinary turn offers no review. Codex starting the queued message itself is not an error.
+  h = host();
+  const turn: Turn = { id: 'turn-1', status: 'completed', items: [{ id: 'a', type: 'agentMessage', text: 'Done.' }] };
+  h.state.turns.push(turn);
+  await h.note('turn/completed', { turn });
+  expect(h.store.pendingApprovals()).toHaveLength(0);
+  review = await h.planned('turn-2');
+  h.state.autoStart = true;
+  await h.bridge.decide(review.token, 'accept', 'c1', 'owner', undefined, 'i4');
+  expect(h.sent('thread/queue/start')).toHaveLength(0);
+  expect(h.store.approval(review.token)?.state).toBe('resolved');
+});

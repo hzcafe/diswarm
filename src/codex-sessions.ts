@@ -8,6 +8,7 @@ import { reviewedResponse, reviewOptions } from './approval-options.js';
 import { approvalDelivery, inputNotice, message } from './render.js';
 import { fullTurnItems, TurnCards } from './turns.js';
 import { tokenUsageSnapshot, usageCard } from './usage.js';
+import { CodexPlanReviews } from './codex-plan-review.js';
 import { codexGoals, Goals } from './goals.js';
 import { codexModelCatalog, Models } from './models.js';
 import { isSwarmWorker } from './swarm-provider.js';
@@ -45,6 +46,7 @@ export class CodexSessions implements SessionHarness {
   private syncPending = false;
   private stopped = false;
   private waits: UsageContinuations;
+  private plans: CodexPlanReviews;
 
   constructor(private config: Config, private codex: CodexPort, private store: Store,
     private host: SessionHost, private log: (message: string) => void) {
@@ -52,6 +54,8 @@ export class CodexSessions implements SessionHarness {
     this.models = new Models(codexModelCatalog(codex, thread => host.eligible(thread)));
     this.turns = new TurnCards(store);
     this.waits = new UsageContinuations(store, wait => void this.continueAtReset(wait).catch(error => this.log('Usage continuation: ' + error)));
+    this.plans = new CodexPlanReviews(store, codex, approval => this.publishApproval(approval), (token, state, decision) => this.finishApproval(token, state, decision),
+      binding => this.permissionMode(binding, 'default'));
   }
 
   private owns(binding?: Binding): boolean {
@@ -365,6 +369,7 @@ export class CodexSessions implements SessionHarness {
       this.resolveTurnApprovals(binding, p.turn.id);
       try { await this.reconcile(binding); }
       catch (error) { this.log(`Completion history ${binding.threadId}: ${error}`); }
+      this.plans.offer(binding, p.turn);
       if (!binding.parentThreadId) {
         try { await this.drain(binding); }
         catch (error) { this.log(`Completion input drain ${binding.threadId}: ${error}`); }
@@ -380,6 +385,7 @@ export class CodexSessions implements SessionHarness {
         this.log(`Cannot read model settings for ${binding.threadId}: ${error}`);
       }
       this.turns.start(binding, p.turn);
+      this.plans.supersede(binding);
       // Someone started other work in this session, here or in another client. The continuation no longer applies.
       const wait = this.waits.get(binding.threadId);
       if (wait?.phase === 'waiting') this.endWait(wait, 'New work in this session superseded the automatic continuation.');
@@ -441,6 +447,7 @@ export class CodexSessions implements SessionHarness {
     const token = a.token;
     if (a.epoch !== this.codex.epoch || !this.codex.connected) throw new Error('This prompt is no longer active');
     const p: Packet = JSON.parse(a.packet);
+    if (this.plans.owns(p)) return this.plans.decide(a, p, response);
     if (this.host.workerApprovalStopped?.(a.threadId, p.params?.turnId)) {
       this.finishApproval(token, 'expired');
       throw new Error('This worker no longer holds an active task');

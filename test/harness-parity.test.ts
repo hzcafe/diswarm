@@ -59,7 +59,8 @@ const sessionRequests: Record<string, { codex: string[]; 'claude-sdk': string[];
     'execCommandApproval', 'applyPatchApproval'], 'claude-sdk': ['harness/permission'] },
   question: { codex: ['item/tool/requestUserInput'], 'claude-sdk': ['item/tool/requestUserInput'] },
   mcpInput: { codex: ['mcpServer/elicitation/request'], 'claude-sdk': ['mcpServer/elicitation/request'] },
-  plan: { codex: [], 'claude-sdk': ['harness/plan'], gap: 'Codex presents its plan as a message and waits for the next one. It sends no request to approve.' },
+  // Codex sends no request for a plan, so the bridge makes this one itself when a plan-mode turn ends with a plan.
+  plan: { codex: ['harness/plan'], 'claude-sdk': ['harness/plan'] },
 };
 
 test('both harnesses send every kind of request Discord can review, except for the declared gaps', () => {

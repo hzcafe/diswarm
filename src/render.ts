@@ -119,7 +119,7 @@ export function approvalDelivery(approval: Approval, binding?: Binding): Deliver
   }
   if (packet.method === 'harness/plan') {
     details.push(typeof p.plan === 'string' && p.plan.trim() ? p.plan.trim() : 'The plan text is missing, so only Keep planning is offered.');
-    if (approval.state === 'pending') details.push('-# Approving lets Claude leave plan mode and start. Auto-accept also lets it edit files without asking.');
+    if (approval.state === 'pending') details.push('-# ' + (typeof p.approveNote === 'string' ? p.approveNote : 'Approving lets Claude leave plan mode and start. Auto-accept also lets it edit files without asking.'));
   }
   if (packet.method === 'item/fileChange/requestApproval') details.push(p.discordexDiff || 'Waiting for the proposed diff.');
   if (p.grantRoot) details.push('**Requested write root**\n' + p.grantRoot);
