@@ -787,7 +787,7 @@ test('with autoContinueAfterRestart a turn cut off by a bridge restart continues
   const stopped = await copy('stopped');
   // Each scenario below restarts on its own copy of the crashed state.
   const again = (name: string) => { const file = join(h.dir, name + '.sqlite'); copyFileSync(crashed, file); return file; };
-  const whenOff = again('off'), whenNewer = again('newer');
+  const whenOff = again('off'), whenNewer = again('newer'), whenBusy = again('busy');
 
   for (const file of [crashed, stopped]) {
     const next = await host(settings, { projectRoots: [h.dir] }, file);
@@ -811,6 +811,16 @@ test('with autoContinueAfterRestart a turn cut off by a bridge restart continues
     expect(savedWait(next.store)).toBeNull();
     expect(next.store.getMeta(marker)).toBe('');
   }
+
+  // The Claude process of the stopped bridge may still be exiting and hold the session. The continuation waits for it.
+  const busy = await host(settings, { projectRoots: [h.dir] }, whenBusy);
+  busy.sdk.open.add(sid);
+  await Bun.sleep(900);
+  expect(savedWait(busy.store)).toMatchObject({ phase: 'waiting' });
+  expect(busy.sdk.queries).toHaveLength(0);
+  busy.sdk.open.delete(sid);
+  await eventually(() => busy.sdk.queries[0]?.received.length === 1);
+  expect(savedWait(busy.store)).toMatchObject({ phase: 'dispatched' });
 
   // Off by default: the card says what happened and nothing is sent.
   const off = await host({}, { projectRoots: [h.dir] }, whenOff);

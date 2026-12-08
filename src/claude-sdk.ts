@@ -105,6 +105,8 @@ const heldGoalMeta = 'claude-sdk:goal-held:';
 /** The input a session is working on, saved for the length of its turn so a restarted bridge knows what was cut off. */
 const runningTurnMeta = 'claude-sdk:running-turn:';
 const restartDelayMs = 500;
+/** How long a continuation after a restart keeps trying while the previous Claude process still holds the session. */
+const restartGraceMs = 20_000;
 /** Every token a response consumed, cached input included. */
 function responseTokens(usage: unknown): number {
   const u = (usage ?? {}) as Record<string, unknown>;
@@ -476,7 +478,12 @@ export class ClaudeSdkSessions implements SessionHarness {
       if (history === 'newer' || this.waits.hasNewerInput(wait)) return this.endWait(binding, wait, superseded);
       let live: Live;
       try { live = await this.ensure(binding); }
-      catch (error) { return this.endWait(binding, wait, 'Could not reopen the Claude session. ' + String(error)); }
+      catch (error) {
+        // Just after a restart the Claude process of the stopped bridge can still be exiting and holds the session.
+        if (wait.reason === 'restart' && Date.now() - wait.resetsAt < restartGraceMs && await this.sdk.openElsewhere(this.nativeIn(binding)))
+          return this.waits.arm({ ...wait, resetsAt: Date.now() + 1000 });
+        return this.endWait(binding, wait, 'Could not reopen the Claude session. ' + String(error));
+      }
       if (this.stopped) { this.close(live, 'Diswarm stopped.'); return; }
       if (this.running(live) || this.waits.hasNewerInput(wait)) return this.endWait(binding, wait, superseded);
       if (!this.waits.claim(wait)) return;
