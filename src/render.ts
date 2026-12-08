@@ -4,6 +4,7 @@ import { approvalControls, approvalDetails, terminalInputReview, type ApprovalAc
 import { reviewOptions } from './approval-options.js';
 import { basename } from 'node:path';
 import { fileReferences } from './file-references.js';
+import { toolRequestDetails } from './tool-request.js';
 import type { Binding, Button, Delivery, Item, Packet, SessionResponse, TurnState } from './types.js';
 
 export function deliveryNonce(key: string): string {
@@ -108,9 +109,7 @@ export function approvalDelivery(approval: Approval, binding?: Binding): Deliver
     if (approval.state === 'pending') details.push(preview.trim()
       ? 'Approve once allows the entire tool call. The harness may shorten the preview.'
       : 'The harness supplied no input preview. Approve once allows the entire tool call.');
-    const review = JSON.stringify({ tool, description, input_preview: preview }, null, 2)
-      .replace(/[`\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
-    details.push('**Tool request**', '```json\n' + review + '\n```');
+    details.push(...toolRequestDetails({ tool, description, preview }, binding?.cwd));
     if (approval.state === 'pending' && typeof p.sessionRule === 'string' && p.sessionRule) {
       details.push('Approve for this session also allows, until this Claude session ends: ' + inline(p.sessionRule));
     }

@@ -413,6 +413,20 @@ test('tool permissions become one-time Discord decisions and resolve the SDK cal
   await until(() => h.store.pendingApprovals().length === 1);
   await h.bridge.decide(h.store.pendingApprovals()[0]!.token, 'decline', b.channelId, 'owner', undefined, 'i4');
   expect(await declined).toMatchObject({ behavior: 'deny', toolUseID: 'tool-2' });
+
+  // A shell command reads as a Codex command request does: the command and where it runs, not escaped JSON.
+  const shell = (q.options.canUseTool as CanUseTool)('Bash', { command: 'printf "a\\n" > out.txt && echo ```done```', description: 'Write the marker file', timeout: 60000 },
+    { signal: new AbortController().signal, toolUseID: 'tool-3', requestId: 'r-tool-3', title: 'Claude wants to write out.txt' } as never);
+  await until(() => h.store.pendingApprovals().length === 1);
+  const command = h.payload('approval:' + h.store.pendingApprovals()[0]!.token)!.content;
+  expect(command).toContain('Claude wants to write out.txt\n\n-# Write the marker file\n\n```sh\nprintf "a\\n" > out.txt && echo \\`\\`\\`done\\`\\`\\`\n```');
+  expect(command).toContain('**Working directory**\n`' + h.dir + '`');
+  expect(command).toContain('**Other input**\n```json\n{\n  "timeout": 60000\n}\n```');
+  expect(command).not.toContain('input_preview');
+  await h.bridge.decide(h.store.pendingApprovals()[0]!.token, 'accept', b.channelId, 'owner', undefined, 'i5');
+  expect(await shell).toEqual({ behavior: 'allow', toolUseID: 'tool-3' });
+  // Any other tool shows its input as JSON, escaped once.
+  expect(card.content).toContain('"file_path": "report.md"');
 });
 
 test('Claude questions use the answer form, plans get a plan review, and suggested rules stay in the session', async () => {
