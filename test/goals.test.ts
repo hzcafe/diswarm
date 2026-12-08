@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Bridge } from '../src/bridge.js';
 import { MissingMessageError } from '../src/chat.js';
 import { Store } from '../src/store.js';
-import { Goals, type GoalReply, goalCard, parseGoalBudget, parseGoalControl } from '../src/goals.js';
+import { codexGoals, Goals, type GoalReply, goalCard, parseGoalBudget, parseGoalControl } from '../src/goals.js';
 import { discordPayload } from '../src/components.js';
 import type { Config } from '../src/config.js';
 import type { Binding, CodexPort, Delivery, GoalCardState, ThreadGoal } from '../src/types.js';
@@ -54,7 +54,7 @@ function fixture(path = ':memory:') {
   }, edit: async (_channel: string, id: string, delivery: Delivery) => { edits.push({ id, delivery }); } };
   const bridge = new Bridge(config, codex, store, chat, () => {});
   cleanup.push(() => store.close()); cleanup.push(() => bridge.stop());
-  const goals = new Goals(store, codex);
+  const goals = new Goals(store, codexGoals(codex));
   const read = () => goals.read(binding, true);
   const version = () => store.goalCard('root')!.version;
   const action = (type: Parameters<Bridge['goalAction']>[4], input?: Parameters<Bridge['goalAction']>[5], expected = version()) =>

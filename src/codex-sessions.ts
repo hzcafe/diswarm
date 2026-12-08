@@ -8,8 +8,8 @@ import { reviewedResponse, reviewOptions } from './approval-options.js';
 import { approvalDelivery, message } from './render.js';
 import { fullTurnItems, TurnCards } from './turns.js';
 import { tokenUsageSnapshot, usageCard } from './usage.js';
-import { Goals } from './goals.js';
-import { Models } from './models.js';
+import { codexGoals, Goals } from './goals.js';
+import { codexModelCatalog, Models } from './models.js';
 import { isSwarmWorker } from './swarm-provider.js';
 import { maxUsageContinuations, UsageContinuations, type UsageContinuation } from './usage-continuations.js';
 import type { AccountRateLimits, Binding, CodexPort, Delivery, Packet, Thread, Turn } from './types.js';
@@ -48,8 +48,8 @@ export class CodexSessions implements SessionHarness {
 
   constructor(private config: Config, private codex: CodexPort, private store: Store,
     private host: SessionHost, private log: (message: string) => void) {
-    this.goals = new Goals(store, codex);
-    this.models = new Models(codex, thread => host.eligible(thread));
+    this.goals = new Goals(store, codexGoals(codex));
+    this.models = new Models(codexModelCatalog(codex, thread => host.eligible(thread)));
     this.turns = new TurnCards(store);
     this.waits = new UsageContinuations(store, wait => void this.continueAtReset(wait).catch(error => this.log('Usage continuation: ' + error)));
   }

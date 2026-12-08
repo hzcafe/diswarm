@@ -109,10 +109,7 @@ export function codexModelCatalog(codex: CodexPort, eligible: (thread: Thread) =
 /** Private, short-lived drafts. Selecting an option never writes session settings. */
 export class Models {
   private pickers = new Map<string, ModelPicker>();
-  private catalog: ModelCatalog;
-  constructor(catalog: ModelCatalog | CodexPort, eligible: (thread: Thread) => boolean = () => true) {
-    this.catalog = 'request' in catalog ? codexModelCatalog(catalog, eligible) : catalog;
-  }
+  constructor(private catalog: ModelCatalog) {}
   private connection(epoch: string): void { this.catalog.check(epoch); }
   private read(binding: Binding, epoch: string): Promise<Settings> { return this.catalog.read(binding, epoch); }
   private remember(binding: Binding, userId: string, epoch: string, current: Settings, models: ModelOption[], notice?: string): ModelPicker {

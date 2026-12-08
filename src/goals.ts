@@ -131,22 +131,19 @@ const movedGoal: Delivery = { content: '↪ Goal card moved further down.', card
 const unavailableGoal = 'Goal data is unavailable. Use Refresh to try again.';
 
 export class Goals {
-  private codex: GoalBackend;
-  constructor(private store: Store, source: CodexPort | GoalBackend) {
-    this.codex = 'request' in source ? codexGoals(source) : source;
-  }
+  constructor(private store: Store, private backend: GoalBackend) {}
 
   /** What happens to work already running when a goal is paused or cleared. */
   private stopHint(): string {
-    return this.codex.selfChecked ? this.codex.name + ' stops at its next tool boundary.' : 'Use `/diswarm stop` to interrupt a running turn.';
+    return this.backend.selfChecked ? this.backend.name + ' stops at its next tool boundary.' : 'Use `/diswarm stop` to interrupt a running turn.';
   }
   private publish(binding: Binding, goal: ThreadGoal | null, options: { force?: boolean; unavailable?: string; created?: boolean } = {}): GoalCardState | null {
     const previous = this.store.goalCard(binding.threadId);
     if (!goal && !previous && !options.force) return null;
     const keepCard = previous && (options.created ? !previous.goal : sameGoal(previous.goal, goal));
     const deliveryKey = keepCard && previous.deliveryKey ? previous.deliveryKey : goal ? `goal:${binding.threadId}:${crypto.randomUUID()}` : null;
-    const state: GoalCardState = { deliveryKey, goal, epoch: this.codex.epoch, version: previous?.version ?? '', unavailable: options.unavailable,
-      ...(this.codex.selfChecked ? { selfChecked: true as const } : {}) };
+    const state: GoalCardState = { deliveryKey, goal, epoch: this.backend.epoch, version: previous?.version ?? '', unavailable: options.unavailable,
+      ...(this.backend.selfChecked ? { selfChecked: true as const } : {}) };
     if (keepCard) state.interactionId = previous.interactionId;
     if (keepCard && goal?.status === 'complete' && previous.offerNewGoal) state.offerNewGoal = true;
     if (!previous || previous.deliveryKey !== deliveryKey || controls(previous) !== controls(state)) state.version = crypto.randomUUID().slice(0, 12);
@@ -159,7 +156,7 @@ export class Goals {
   private async publishReply(binding: Binding, goal: ThreadGoal | null, reply: GoalReply, unavailable?: string, created = false): Promise<void> {
     const previous = this.store.goalCard(binding.threadId);
     const state: GoalCardState = { deliveryKey: `goal:${binding.threadId}:${crypto.randomUUID()}`, interactionId: reply.id, version: crypto.randomUUID().slice(0, 12),
-      goal, epoch: this.codex.epoch, unavailable, offerNewGoal: goal?.status === 'complete' ? true : undefined, ...(this.codex.selfChecked ? { selfChecked: true as const } : {}) };
+      goal, epoch: this.backend.epoch, unavailable, offerNewGoal: goal?.status === 'complete' ? true : undefined, ...(this.backend.selfChecked ? { selfChecked: true as const } : {}) };
     const delivery = goalCard(binding, state);
     const replyId = await reply.edit(delivery);
     const moved = !created && previous && sameGoal(previous.goal, goal);
@@ -181,16 +178,16 @@ export class Goals {
     }
     await this.publishReply(binding, goal, reply);
   }
-  unavailable(binding: Binding, message = this.codex.name + ' is reconnecting. Refresh after it reconnects.', force = false): void {
+  unavailable(binding: Binding, message = this.backend.name + ' is reconnecting. Refresh after it reconnects.', force = false): void {
     const previous = this.store.goalCard(binding.threadId);
     if (previous || force) this.publish(binding, previous?.goal ?? null, { force: true, unavailable: message });
   }
   updated(binding: Binding, goal: ThreadGoal): void { this.publish(binding, goal); }
   private async fetchGoal(binding: Binding): Promise<ThreadGoal | null> {
-    const epoch = this.codex.epoch;
-    if (!this.codex.connected) throw new Error(this.codex.name + ' is reconnecting');
-    const goal = await this.codex.get(binding);
-    if (epoch !== this.codex.epoch || !this.codex.connected) throw new Error(this.codex.name + ' reconnected during the goal read');
+    const epoch = this.backend.epoch;
+    if (!this.backend.connected) throw new Error(this.backend.name + ' is reconnecting');
+    const goal = await this.backend.get(binding);
+    if (epoch !== this.backend.epoch || !this.backend.connected) throw new Error(this.backend.name + ' reconnected during the goal read');
     return goal;
   }
   async read(binding: Binding, force = false): Promise<GoalCardState | null> {
@@ -202,7 +199,7 @@ export class Goals {
   }
   form(binding: Binding, version: string, action: 'create' | 'budget'): GoalCardState {
     const state = this.store.goalCard(binding.threadId);
-    if (!this.codex.connected || !state || state.unavailable || state.epoch !== this.codex.epoch || state.version !== version || !offered(state.goal).includes(action)) {
+    if (!this.backend.connected || !state || state.unavailable || state.epoch !== this.backend.epoch || state.version !== version || !offered(state.goal).includes(action)) {
       throw new Error('This goal control is out of date. Run `/diswarm goal` to see the current goal.');
     }
     return state;
@@ -224,17 +221,17 @@ export class Goals {
       Object.assign(params, { objective, status: 'active', tokenBudget: parseGoalBudget(input.budget) });
     } else if (action === 'budget') params.tokenBudget = parseGoalBudget(input.budget);
     else if (action === 'pause' || action === 'resume') params.status = action === 'pause' ? 'paused' : 'active';
-    const epoch = this.codex.epoch;
+    const epoch = this.backend.epoch;
     let goal: ThreadGoal;
     try {
       if (action === 'clear') {
-        const cleared = await this.codex.clear(binding, input.interactionId ?? reply?.id);
-        if (epoch !== this.codex.epoch || !this.codex.connected) throw new Error(this.codex.name + ' disconnected during the goal action');
+        const cleared = await this.backend.clear(binding, input.interactionId ?? reply?.id);
+        if (epoch !== this.backend.epoch || !this.backend.connected) throw new Error(this.backend.name + ' disconnected during the goal action');
         this.publish(binding, null, { force: true });
         return cleared ? 'Goal cleared. ' + this.stopHint() : 'There was no goal to clear.';
       }
-      goal = await this.codex.set(binding, params, input.interactionId ?? reply?.id);
-      if (epoch !== this.codex.epoch || !this.codex.connected) throw new Error(this.codex.name + ' disconnected during the goal action');
+      goal = await this.backend.set(binding, params, input.interactionId ?? reply?.id);
+      if (epoch !== this.backend.epoch || !this.backend.connected) throw new Error(this.backend.name + ' disconnected during the goal action');
     } catch (error) {
       // Never replay a mutation after an uncertain reply. Read the daemon again.
       this.unavailable(binding, 'Goal action could not be confirmed. Refresh before trying again.');
