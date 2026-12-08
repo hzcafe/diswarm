@@ -1050,7 +1050,6 @@ export class Swarm {
         spec.reviewRole ? `Read-only ${roleName[spec.reviewRole].toLowerCase()} session <#${binding.channelId}>.` :
           `${codex.kind === 'codex' ? 'Worker' : codex.name + ' worker'} session <#${binding.channelId}>. Approvals and steering are available there.`
           + (requested && !selection ? ` The run’s model applies to ${requested.provider === 'claude' ? 'Claude' : 'Codex'} workers. This worker uses its default model.` : '')
-          + (this.runs.budgets.limitFor(j.id)?.usdMicros != null && !codex.supports.liveCost ? ` ${codex.name} stops this turn itself at the run’s remaining USD budget and reports the cost when the turn ends.` : '')
       );
       if(this.closed || !codex.connected || codex.epoch!==epoch) return;
       const budget = this.runs.budgets.limitFor(j.id);

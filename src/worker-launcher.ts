@@ -65,9 +65,7 @@ export type WorkerFeature = 'liveCost';
  */
 export const workerParityGaps: Record<WorkerLauncher['kind'], Partial<Record<WorkerFeature, string>>> = {
   codex: {},
-  claude: {
-    liveCost: 'A Claude turn reports its cost when it ends, so the run panel shows it then. The USD budget still holds during the turn: Claude gets what is left of it as its own spending cap. Token budgets are read while a turn runs.',
-  },
+  claude: {},
 };
 
 /** Codex app-server workers. These are the swarm's original requests, unchanged. */

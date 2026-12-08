@@ -41,11 +41,17 @@ class FakeQuery {
       await new Promise<void>(r => { this.wake = r; });
     }
   }
+  /** What the experimental usage request answers, or an error to throw. Absent, the query has no such method. */
+  cost?: number | Error;
   asQuery(): Query {
-    return Object.assign(this.messages(), {
+    const query = Object.assign(this.messages(), {
       interrupt: async () => { this.calls.push('interrupt'); },
       close: () => { this.calls.push('close'); this.ended = true; this.wake?.(); },
-    }) as unknown as Query;
+    });
+    // Read on each access, so a test can add, change or fail the request while the turn runs.
+    Object.defineProperty(query, 'usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET', { get: () => this.cost === undefined ? undefined
+      : async () => { if (this.cost instanceof Error) throw this.cost; return { session: { total_cost_usd: this.cost } }; } });
+    return query as unknown as Query;
   }
 }
 const models = [
@@ -405,7 +411,7 @@ test('a steer reaches a running Claude worker, declines its open approval, and t
         store.saveBinding(binding); return binding;
       } } as never;
     const workers = new ClaudeWorkers(host, sdk.port, () => false, () => {});
-    expect(workers.supports).toEqual({ liveCost: false });
+    expect(workers.supports).toEqual({ liveCost: true });
     const spec = { id: 'w3', cwd: join(dir, 'w3'), repository: '/r', revision: 'x', provider: 'claude' as const };
     const thread = await workers.open(spec);
     expect(workers.owns(thread.id)).toBe(true);
@@ -497,7 +503,15 @@ test('a run model reaches a Claude worker, Claude must confirm it, and usage is 
     q.emit({ type: 'assistant', parent_tool_use_id: null, message: { id: 'msg-2', usage: { ...usage, output_tokens: 150 }, content: [{ type: 'text' }] } });
     await until(() => events.some(e => e.method === 'thread/tokenUsage/updated' && e.tokens === 500));
     expect(events.filter(e => e.method === 'thread/tokenUsage/updated').map(e => e.tokens)).toEqual([200, 200, 500]);
+    // Without the SDK's running-cost request, or when it fails, the cost stays at what earlier turns reported.
     expect(await workers.meter.usage(thread.id)).toMatchObject({ estimatedUsageUsdMicros: 0, groups: [{ totalTokens: 500 }] });
+    q.cost = Error('not available');
+    expect(await workers.meter.usage(thread.id)).toMatchObject({ estimatedUsageUsdMicros: 0 });
+    // With it, the meter reads what the running turn has cost so far, and never goes backwards.
+    q.cost = 0.004;
+    expect(await workers.meter.usage(thread.id)).toMatchObject({ estimatedUsageUsdMicros: 4000, groups: [{ totalTokens: 500 }] });
+    q.cost = 0.003;
+    expect(await workers.meter.usage(thread.id)).toMatchObject({ estimatedUsageUsdMicros: 4000 });
     // The result's totals and cost settle the turn.
     q.emit({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: { status: 'completed', summary: 'Done' },
       usage: { input_tokens: 20, cache_read_input_tokens: 200, cache_creation_input_tokens: 80, output_tokens: 230 }, modelUsage: {}, total_cost_usd: 0.0125 });

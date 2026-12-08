@@ -86,6 +86,7 @@ interface Running {
   commands: Map<string, Item>;
 }
 const efforts = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+const experimentalUsage = 'usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET';
 /** Every token a response consumed, cached input included, as the session harness counts them. */
 function tokensOf(usage: unknown): number {
   const u = (usage ?? {}) as Record<string, unknown>;
@@ -114,7 +115,7 @@ function tokensOf(usage: unknown): number {
 export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
   readonly name = 'Claude';
   readonly kind = 'claude' as const;
-  readonly supports = { liveCost: false } as const;
+  readonly supports = { liveCost: true } as const;
   readonly meter: WorkerMeter;
   private catalog?: { at: number; models: ModelInfo[] };
   readonly connected = true;
@@ -142,6 +143,9 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
       },
       // Claude Code prices its own usage at list price, so the dollar figure is an estimate.
       usage: async thread => {
+        const run = [...this.running.values()].find(r => r.thread === thread);
+        const spent = run && await this.costSoFar(run);
+        if (run && spent !== undefined) this.db.query('UPDATE claude_worker_turns SET usdMicros=MAX(usdMicros,?) WHERE turn=?').run(spent, run.turn);
         const used = this.db.query<{ tokens: number; usdMicros: number; turns: number }, [string]>(
           'SELECT TOTAL(tokens) tokens, TOTAL(usdMicros) usdMicros, COUNT(*) turns FROM claude_worker_turns WHERE thread=?').get(thread)!;
         return { threadId: thread, estimatedUsageUsdMicros: used.usdMicros, groups: used.turns ? [{ totalTokens: used.tokens }] : [] };
@@ -382,6 +386,25 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
     }
   }
 
+  /**
+   * What the running turn has cost so far, in micro-dollars. The SDK marks this request experimental,
+   * so a query without it, or one that fails, leaves the cost to arrive with the turn's result.
+   * The spending cap given to Claude holds the budget either way.
+   */
+  private async costSoFar(run: Running): Promise<number | undefined> {
+    const usage = (run.query as unknown as Record<string, unknown>)[experimentalUsage];
+    if (typeof usage !== 'function') return;
+    try {
+      const report = await Promise.race([usage.call(run.query, { skipBehaviors: true }) as Promise<{ session?: { total_cost_usd?: unknown } }>,
+        new Promise<never>((_, reject) => setTimeout(() => reject(Error('timeout')), 3000))]);
+      const cost = report.session?.total_cost_usd;
+      return typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? Math.round(cost * 1e6) : undefined;
+    } catch (error) {
+      // A turn that ends while the request is in flight closes the query. Its result carries the cost.
+      if (this.running.has(run.turn)) this.log('Claude worker cost: ' + error);
+      return;
+    }
+  }
   /** Save the turn's usage so far and tell the swarm, which checks run budgets on every update. */
   private meterTurn(run: Running, usdMicros?: number): void {
     const tokens = run.settledTokens + [...run.responses.values()].reduce((a, b) => a + b, 0);
