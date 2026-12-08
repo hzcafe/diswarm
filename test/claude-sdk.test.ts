@@ -897,6 +897,45 @@ test('a Claude goal can be paused, resumed and capped by a token budget that the
   expect(h.store.getMeta('claude-sdk:goal-held:' + b.threadId)).toBe('');
 });
 
+test('when a Stop hook keeps a Claude turn going, the answer Claude gave is posted as its own card, as each turn of a Codex goal is', async () => {
+  const h = await host();
+  const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  await h.submit(b.channelId, '811', 'Work through the list');
+  const q = h.sdk.queries[0]!;
+  const turn = messageUuid('811');
+  const reports = () => h.store.db.query<{ payload: string }, [string]>("SELECT payload FROM outbox WHERE key LIKE ? ORDER BY rowid").all('turn:' + b.threadId + ':report-%')
+    .map(row => JSON.parse(row.payload) as Delivery);
+  const says = (...content: object[]) => q.emit({ type: 'assistant', parent_tool_use_id: null, user_message_uuids: [turn], message: { id: 'm' + Math.random(), content } } as never);
+  const hook = () => q.emit({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'text', text: 'Stop hook feedback:\nThe goal is not met yet.' }] } } as never);
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [turn] } as never);
+  // Text before a tool call is commentary, and a line the /goal command writes itself is not Claude's. Neither is an answer.
+  says({ type: 'text', text: 'Let me look.' });
+  says({ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } });
+  q.emit({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a.txt' }] } } as never);
+  says({ type: 'text', text: 'Not part of the answer.' });
+  q.emit({ type: 'assistant', parent_tool_use_id: null, user_message_uuids: [turn], message: { id: 'm0', model: '<synthetic>', content: [{ type: 'text', text: 'Goal set: finish the list' }] } } as never);
+  says({ type: 'thinking', thinking: '…' });
+  says({ type: 'text', text: 'Item one is done.' });
+  says({ type: 'text', text: 'Two remain.' });
+  hook();
+  await until(() => reports().length === 1);
+  expect(reports()[0]).toMatchObject({ content: 'Item one is done.\n\nTwo remain.', card: { footer: 'Claude Code SDK · claude-opus-5-5 · Complete' } });
+  // The turn's own card keeps following the work.
+  says({ type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'make' } });
+  await until(() => h.payload('harness-reply:811')?.content === 'Using `Bash` · `make`');
+  // A block with nothing said since the last tool call posts nothing.
+  hook();
+  says({ type: 'text', text: 'Everything is done.' });
+  q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'Everything is done.', user_message_uuids: [turn], usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, total_cost_usd: 0 } as never);
+  await until(() => h.payload('harness-reply:811')?.content === 'Everything is done.');
+  // The final answer is the turn's card alone, and is not posted a second time when a later turn is blocked.
+  await h.submit(b.channelId, '812', 'One more');
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('812')] } as never);
+  hook();
+  await Bun.sleep(30);
+  expect(reports()).toHaveLength(1);
+});
+
 test('a Claude sub-agent gets its own card that follows its work and ends with its report', async () => {
   const h = await host();
   const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');

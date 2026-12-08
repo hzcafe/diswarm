@@ -87,6 +87,8 @@ interface Live {
   responses: Map<string, number>;
   /** Sub-agents Claude started and has not heard back from, by the tool call that started each. */
   agents: Map<string, string>;
+  /** What Claude last wrote without calling a tool: the answer it is about to end the turn with. */
+  said: string;
 }
 
 const permissionModes = { default: 'Default (ask before edits and commands)', acceptEdits: 'Accept edits (edit files without asking)',
@@ -129,6 +131,8 @@ const discoveryMeta = 'claude-sdk:discover-since';
 /** Response cards for prompts the bridge sends itself (not a Discord message) are keyed by turn. */
 const bridgeTurn = 'claude-turn:';
 const agentCard = (toolUseId: string) => bridgeTurn + 'agent-' + toolUseId;
+/** How Claude tells itself that a Stop hook, such as a goal's check, refused to let the turn end. */
+const stopHookFeedback = 'Stop hook feedback:';
 /**
  * A sub-agent's report as Claude Code hands it back: a notice to the model, the report indented
  * under it, then bookkeeping lines at column zero. Shows only the report. Text in another shape is shown as it is.
@@ -387,7 +391,7 @@ export class ClaudeSdkSessions implements SessionHarness {
       const inbox = new Inbox();
       const epoch = crypto.randomUUID();
       const session: Live = { key: binding.threadId, nativeId, epoch, inbox, pending: new Map(), steers: new Map(), turn: [], interrupting: false,
-        closed: false, rateErrors: new Set(), responses: new Map(), agents: new Map(), query: undefined as unknown as Query,
+        closed: false, rateErrors: new Set(), responses: new Map(), agents: new Map(), said: '', query: undefined as unknown as Query,
         approvals: new PermissionRelay(this.store, epoch, work => void this.host.serial(async () => work())) };
       const canUseTool: CanUseTool = (tool, input, options) => this.permission(session, tool, input, options);
       // Restore the settings this thread last ran with or chose from Discord.
@@ -636,6 +640,12 @@ export class ClaudeSdkSessions implements SessionHarness {
       return;
     }
     if (message.type === 'user' && message.parent_tool_use_id === null && Array.isArray(message.message?.content)) {
+      const blocked = (message.message.content as Array<{ type: string; text?: unknown }>).some(b => b.type === 'text' && typeof b.text === 'string' && b.text.startsWith(stopHookFeedback));
+      if (blocked && live.said.trim()) {
+        // The turn carries on, so the answer Claude gave would never be shown. A Codex goal posts each turn's answer; this posts it the same way.
+        this.publish(binding, bridgeTurn + 'report-' + crypto.randomUUID(), { status: 'complete', text: live.said.trim(), model: this.model(binding) });
+      }
+      live.said = '';
       // The sub-agent's report comes back to Claude as the result of the tool call that started it.
       for (const block of message.message.content as Array<{ type: string; tool_use_id?: string; is_error?: boolean; content?: unknown }>) {
         const agent = block.type === 'tool_result' && block.tool_use_id ? live.agents.get(block.tool_use_id) : undefined;
@@ -668,6 +678,10 @@ export class ClaudeSdkSessions implements SessionHarness {
       return;
     }
     if (message.type === 'assistant' && message.parent_tool_use_id === null) {
+      const written = (message.message.content ?? []) as Array<{ type: string; text?: unknown }>;
+      // Text counts as an answer only while no tool call follows it. A command's own line, such as "Goal set", is not Claude's.
+      if (written.some(b => b.type === 'tool_use') || (message.message as { model?: string }).model === '<synthetic>') live.said = '';
+      else live.said = [live.said, ...written.filter(b => b.type === 'text' && typeof b.text === 'string').map(b => b.text as string)].filter(Boolean).join('\n\n');
       for (const block of (message.message.content ?? []) as Array<{ type: string; id?: string; name?: string; input?: Record<string, unknown> }>) {
         if (block.type !== 'tool_use' || !block.id || (block.name !== 'Agent' && block.name !== 'Task')) continue;
         const named = [block.input?.subagent_type, block.input?.description].filter(v => typeof v === 'string' && v.trim()).join(' · ');
@@ -686,6 +700,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     if (message.type === 'result') {
       const targets = this.targets(live, message.user_message_uuids, message.user_message_uuid);
       live.turn = [];
+      live.said = '';
       const httpLimit = message.subtype === 'success' && message.is_error && message.api_error_status === 429;
       const failed = message.is_error || message.subtype !== 'success';
       const last = targets.at(-1);
