@@ -11,6 +11,8 @@ ExecStart=%h/.bun/bin/bun src/cli.ts start
 Environment=PATH=%h/.bun/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Restart=on-failure
 RestartSec=5
+# Claude sessions and their tools run inside this unit. One of them being killed for memory must not stop the bridge.
+OOMPolicy=continue
 TimeoutStopSec=30
 UMask=0077
 

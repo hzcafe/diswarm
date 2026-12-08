@@ -35,6 +35,15 @@ async function host(overrides: Partial<Config> = {}) {
   return { dir, bridge, store, sdk, harness };
 }
 
+test('the shipped service keeps the bridge running when a session’s tool process is killed for memory', async () => {
+  // Claude sessions run inside the bridge's unit. With systemd's default policy, the kernel killing one of their tools stops the bridge and every session.
+  for (const name of ['diswarm.service', 'discordex.service']) {
+    const unit = await Bun.file(join(import.meta.dir, '../deploy', name)).text();
+    expect([name, /^OOMPolicy=continue$/m.test(unit)]).toEqual([name, true]);
+    expect([name, /^Restart=on-failure$/m.test(unit)]).toEqual([name, true]);
+  }
+});
+
 test('delivery retries back off without ever waiting longer than five minutes', () => {
   const delays = Array.from({ length: 40 }, (_, attempts) => retryDelay(attempts));
   expect(delays[0]).toBe(1000);
