@@ -12,6 +12,8 @@ export class FakeQuery {
   received: SDKUserMessage[] = [];
   calls: string[] = [];
   commands: string[] = [];
+  /** What the live usage query answers. Unset, the query has no such method, as on an older SDK. */
+  liveUsage?: () => Promise<unknown>;
   private queue: SDKMessage[] = [];
   private wake?: () => void;
   private ended = false;
@@ -31,6 +33,8 @@ export class FakeQuery {
   }
   asQuery(): Query {
     const generator = this.messages();
+    Object.defineProperty(generator, 'usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET', { get: () => this.liveUsage && ((options: unknown) => {
+      this.calls.push('usage:' + JSON.stringify(options)); return this.liveUsage!(); }) });
     return Object.assign(generator, {
       interrupt: async () => { this.calls.push('interrupt'); return undefined; },
       setModel: async (m?: string) => { this.calls.push('setModel:' + m); },

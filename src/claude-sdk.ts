@@ -1,4 +1,4 @@
-import { claudeSdkModule, denyPermission, Inbox, seededUuid } from './claude-query.js';
+import { experimentalUsage, claudeSdkModule, denyPermission, Inbox, seededUuid } from './claude-query.js';
 import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -142,6 +142,11 @@ export function messageUuid(inputId: string): string {
   return seededUuid('diswarm-input:' + inputId);
 }
 
+type Limit = NonNullable<HarnessStatus['limits']>[number];
+function mergedLimits(known: Limit[] | undefined, updates: Limit[]): Limit[] {
+  const kept = (known ?? []).filter(l => !updates.some(u => u.id === l.id));
+  return [...kept, ...updates].sort((a, b) => Object.keys(windows).indexOf(a.id) - Object.keys(windows).indexOf(b.id)).slice(0, 4);
+}
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const windows: Record<string, { mins: number | null; label?: string }> = {
   five_hour: { mins: 300 }, seven_day: { mins: 10_080 }, seven_day_opus: { mins: 10_080, label: 'Opus' },
@@ -584,10 +589,7 @@ export class ClaudeSdkSessions implements SessionHarness {
         const resets = typeof resetsAt === 'number' && Number.isFinite(resetsAt) && resetsAt > 0 ? Math.floor(resetsAt > 1e11 ? resetsAt / 1000 : resetsAt) : null;
         return [{ id, ...(window.label ? { label: window.label } : {}), usedPercent: Math.max(0, Math.min(100, used * 100)), windowMins: window.mins, resetsAt: resets }];
       });
-      if (updates.length) this.saveStatus(live, s => {
-        const limits = (s.limits ?? []).filter(l => !updates.some(u => u.id === l.id));
-        s.limits = [...limits, ...updates].sort((a, b) => Object.keys(windows).indexOf(a.id) - Object.keys(windows).indexOf(b.id)).slice(0, 4);
-      });
+      if (updates.length) this.saveStatus(live, s => { s.limits = mergedLimits(s.limits, updates); });
       return;
     }
     if (!binding) return;
@@ -1094,8 +1096,35 @@ export class ClaudeSdkSessions implements SessionHarness {
     return 'Permission mode: ' + permissionModes[mode as PermissionModeName] + '. It applies from the next tool call.';
   }
 
+  /**
+   * Ask a running Claude process for the account's allowance and the session's cost now, as the
+   * Codex card reads its limits from the daemon. Without a running process the last report stands.
+   */
+  private async refreshAllowance(live: Live): Promise<void> {
+    const read = (live.query as unknown as Record<string, unknown>)[experimentalUsage];
+    if (typeof read !== 'function') return;
+    try {
+      const report = await Promise.race([read.call(live.query, { skipBehaviors: true }) as Promise<{ session?: { total_cost_usd?: unknown }; rate_limits?: Record<string, unknown> | null }>,
+        new Promise<never>((_, reject) => setTimeout(() => reject(Error('timeout')), 3000))]);
+      const updates = Object.entries(report.rate_limits ?? {}).flatMap(([id, value]): Limit[] => {
+        const window = windows[id], reported = value as { utilization?: unknown; resets_at?: unknown } | null;
+        if (!window || typeof reported?.utilization !== 'number' || !Number.isFinite(reported.utilization)) return [];
+        const resets = typeof reported.resets_at === 'string' ? Date.parse(reported.resets_at) : NaN;
+        return [{ id, ...(window.label ? { label: window.label } : {}), usedPercent: Math.max(0, Math.min(100, reported.utilization)),
+          windowMins: window.mins, resetsAt: Number.isFinite(resets) ? Math.floor(resets / 1000) : null }];
+      });
+      const cost = report.session?.total_cost_usd;
+      if (live.closed) return;
+      this.saveStatus(live, s => {
+        if (updates.length) s.limits = mergedLimits(s.limits, updates);
+        if (typeof cost === 'number' && Number.isFinite(cost) && cost >= 0) s.costUsd = cost;
+      });
+    } catch (error) { this.log('Claude usage: ' + error); }
+  }
   async usage(binding?: Binding) {
     if (!binding) {
+      const running = [...this.lives.values()].find(l => !l.closed);
+      if (running) await this.refreshAllowance(running);
       const latest = [...this.statuses.values()].sort((a, b) => b.reportedAt - a.reportedAt)[0];
       return usageReportCard(statusUsageReport(this.name, latest, false));
     }
@@ -1108,6 +1137,7 @@ export class ClaudeSdkSessions implements SessionHarness {
           s.context = { usedPercent: Math.max(0, Math.min(100, context.percentage)), windowTokens: Number.isSafeInteger(context.maxTokens) && context.maxTokens > 0 ? context.maxTokens : s.context?.windowTokens ?? null };
         });
       } catch (error) { this.log('Claude context usage: ' + error); }
+      await this.refreshAllowance(live);
     }
     const report = statusUsageReport(this.name, this.statuses.get(binding.threadId), true);
     report.session = this.store.tokenUsage(binding.threadId) ?? null;

@@ -34,6 +34,8 @@ export class Inbox implements AsyncIterable<SDKUserMessage> {
   }
 }
 
+/** The SDK's live usage query. Its name says it may change, so callers treat a missing or failing one as no answer. */
+export const experimentalUsage = 'usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET';
 export function denyPermission(message: string): PermissionResult {
   return { behavior: 'deny', message };
 }

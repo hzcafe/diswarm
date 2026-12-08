@@ -1,4 +1,4 @@
-import { claudeSdkModule, denyPermission, Inbox, seededUuid } from './claude-query.js';
+import { claudeSdkModule, denyPermission, experimentalUsage, Inbox, seededUuid } from './claude-query.js';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -92,7 +92,6 @@ interface Running {
   commands: Map<string, Item>;
 }
 const efforts = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
-const experimentalUsage = 'usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET';
 /** Every token a response consumed, cached input included, as the session harness counts them. */
 function tokensOf(usage: unknown): number {
   const u = (usage ?? {}) as Record<string, unknown>;

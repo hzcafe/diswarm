@@ -637,6 +637,39 @@ test('with allowBypassPermissions, a session can start in or switch to bypassPer
   expect(h.sdk.queries[0]!.calls).toEqual(expect.arrayContaining(['mode:default', 'mode:bypassPermissions']));
 });
 
+test('the usage card asks a running Claude process for the allowance and cost now, and keeps the last report when it cannot', async () => {
+  const h = await host();
+  const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  await h.submit(b.channelId, '691', 'Start');
+  const q = h.sdk.queries[0]!;
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('691')] } as never);
+  q.emit({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.25, resetsAt: 1_900_000_000 } } as never);
+  q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'Done.', user_message_uuids: [messageUuid('691')],
+    usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, total_cost_usd: 0.5 } as never);
+  await until(() => h.payload('harness-reply:691')?.content === 'Done.');
+  // An SDK without the query shows what the session last reported.
+  expect((await h.bridge.usage(b.channelId, 'owner')).content).toContain('**5-hour allowance · 75% left**');
+
+  // The live answer gives percentages and ISO times. Windows the card does not know are left out.
+  q.liveUsage = async () => ({ session: { total_cost_usd: 0.75 }, rate_limits: { five_hour: { utilization: 40, resets_at: '2030-03-17T17:46:40.112574+00:00' },
+    seven_day: { utilization: 10, resets_at: null }, seven_day_opus: null, seven_day_oauth_apps: { utilization: 99, resets_at: null }, extra_usage: { is_enabled: false } } });
+  const fresh = await h.bridge.usage(b.channelId, 'owner');
+  expect(q.calls).toContain('usage:{"skipBehaviors":true}');
+  expect(fresh.content).toContain('**5-hour allowance · 60% left**');
+  expect(fresh.content).toContain('Resets <t:1900000000:R>');
+  expect(fresh.content).toContain('**Weekly allowance · 90% left**');
+  expect(fresh.content).not.toContain('1% left');
+  expect(fresh.content).toContain('$0.75 estimated');
+  // Outside a session thread the same running process answers for the account.
+  q.liveUsage = async () => ({ session: { total_cost_usd: 0.75 }, rate_limits: { five_hour: { utilization: 55, resets_at: null } } });
+  expect((await h.bridge.usage('parent', 'owner')).content).toContain('**5-hour allowance · 45% left**');
+  // A failing or absent answer changes nothing.
+  q.liveUsage = async () => { throw Error('not supported'); };
+  expect((await h.bridge.usage(b.channelId, 'owner')).content).toContain('**5-hour allowance · 45% left**');
+  q.liveUsage = async () => ({ session: {}, rate_limits: null });
+  expect((await h.bridge.usage(b.channelId, 'owner')).content).toContain('**5-hour allowance · 45% left**');
+});
+
 test('when Claude moves a session to its fallback model the card and the session name that model, as a Codex reroute does', async () => {
   const h = await host();
   const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
