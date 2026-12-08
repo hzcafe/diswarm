@@ -166,6 +166,30 @@ test('terminal completion survives history failure and later hydration repairs f
   expect(store.binding('t1')!.checkpoint).toBe('turn1');
 });
 
+test('sync brings a finished sub-agent up to date from its history when Codex will not resume it', async () => {
+  const store = new Store(':memory:');
+  store.saveBinding({ ...binding });
+  store.saveBinding({ ...binding, threadId: 'child', parentThreadId: 't1', label: 'Pasteur' });
+  const codex = new FakeCodex(); const chat = new FakeChat(); const logs: string[] = [];
+  const bridge = new Bridge(config, codex, store, chat, line => logs.push(line));
+  cleanup.push(() => store.close()); cleanup.push(() => bridge.stop());
+  const request = codex.request.bind(codex);
+  codex.request = async (method, params) => {
+    if (method === 'thread/resume' && params.threadId === 'child') throw new RpcError(-32600, 'cannot resume an unloaded multi-agent v2 sub-agent through its parent');
+    if (method === 'thread/turns/list' && params.threadId === 't1') return { data: [] } as never;
+    return request(method, params);
+  };
+  codex.turns = [{ id: 'turn9', status: 'completed', items: [{ id: 'answer', type: 'agentMessage', text: 'Sub-agent report.' }] }];
+  await bridge.codexSessions.sync();
+  expect(store.turnState('child', 'turn9')?.turn).toMatchObject({ status: 'completed', items: [{ text: 'Sub-agent report.' }] });
+  expect(logs.filter(line => line.startsWith('Sync '))).toEqual([]);
+  // A session of its own that cannot be resumed is still reported.
+  codex.request = async (method, params) => { if (method === 'thread/resume') throw new RpcError(-32600, 'thread not found'); return request(method, params); };
+  (bridge.codexSessions as unknown as { subscribed: Set<string> }).subscribed.clear();
+  await bridge.codexSessions.sync();
+  expect(logs.filter(line => line.startsWith('Sync '))).toEqual(['Sync t1: Error: thread not found']);
+});
+
 test('an uncertain decision is not retried without fresh daemon evidence, and terminal prompts never reopen', async () => {
   const { bridge, codex, store } = fixture();
   await bridge.codexSessions.serverRequest(approval());
