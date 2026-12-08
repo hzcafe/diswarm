@@ -155,6 +155,8 @@ export class Swarm {
       launcher.on('ready', this.reconnect);
       launcher.on('notification', this.notification);
     }
+    // Codex worker turns outlive the bridge in the daemon. Claude's are picked up again here.
+    void this.claudeWorkers?.recover().catch(error => console.error('Claude worker recovery: ' + error));
     this.wake();
   }
   private get db() { return this.bridge.store.db; }

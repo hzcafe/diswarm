@@ -24,11 +24,11 @@ export function card(content: string, presentation: NonNullable<Delivery['card']
   if ((preview.match(/^```/gm)?.length ?? 0) % 2) preview += '\n```';
   return { content: `${preview}\n\nFull text below.`, card: presentation, buttons, file: { name, content } };
 }
-export function sessionCard(binding: Binding): Delivery {
-  if (binding.harness && binding.harness.id !== 'codex') return card('Send a message here to reach the linked ' + binding.harness.name + ' session.', {
-    title: binding.label, subtitle: 'Connected · ' + basename(binding.cwd), tone: 'success',
-  });
-  return card('Messages here queue work for this agent. Use `/diswarm steer` to guide an active turn, or `/diswarm stop` to interrupt it.', {
+/** The first card in a linked thread. It names only the turn controls the session's harness offers. */
+export function sessionCard(binding: Binding, controls: { steer: boolean; stop: boolean } = { steer: true, stop: true }): Delivery {
+  const hint = controls.steer && controls.stop ? ' Use `/diswarm steer` to guide an active turn, or `/diswarm stop` to interrupt it.'
+    : controls.steer ? ' Use `/diswarm steer` to guide an active turn.' : controls.stop ? ' Use `/diswarm stop` to interrupt an active turn.' : '';
+  return card('Messages here reach this agent.' + hint, {
     title: binding.label, subtitle: `Connected · ${basename(binding.cwd)}${binding.parentThreadId ? ' · Subagent' : ''}`, tone: 'success',
   });
 }
@@ -66,10 +66,10 @@ export function turnResponse(state: TurnState, waiting = false): SessionResponse
 
 export function responseDelivery(binding: Binding, response: SessionResponse): Delivery {
   const styles = { working: ['Working', 'info'], waiting: ['Waiting for your response', 'warning'],
-    usageLimited: ['Usage limited', 'warning'],
+    usageLimited: ['Usage limited', 'warning'], paused: ['Paused', 'warning'],
     complete: ['Complete', 'success'], interrupted: ['Interrupted', 'warning'], failed: ['Failed', 'danger'] } as const;
   const [status, tone] = styles[response.status];
-  const active = response.status === 'working' || response.status === 'waiting' || response.status === 'usageLimited';
+  const active = response.status === 'working' || response.status === 'waiting' || response.status === 'usageLimited' || response.status === 'paused';
   let content = response.text;
   if (active) {
     content = compact(content, 1500);
@@ -80,7 +80,7 @@ export function responseDelivery(binding: Binding, response: SessionResponse): D
   const provider = response.agent ? compact(response.agent, 40) : binding.parentThreadId ? compact(binding.label, 40) : binding.harness?.name ?? 'Codex';
   const delivery = card(content, { title: binding.label, hideHeader: true, tone,
     footer: [provider, model && compact(model.name, 70), model?.effort, status].filter(Boolean).join(' · ') });
-  if (response.status === 'usageLimited' && response.cancelContinuation)
+  if (response.cancelContinuation)
     delivery.buttons = [{ id: 'dx:cancel-continue:' + response.cancelContinuation, label: 'Cancel', style: 'secondary' }];
   if (!active) {
     const references = fileReferences(response.text);

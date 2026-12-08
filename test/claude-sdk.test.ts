@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
+import { copyFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -769,3 +770,61 @@ test('a Claude sub-agent gets its own card that follows its work and ends with i
   await until(() => card('agent-2')?.card?.footer?.endsWith('Failed') === true);
   expect(card('agent-2')?.content).toContain('process exited');
 });
+
+test('with autoContinueAfterRestart a turn cut off by a bridge restart continues in the same session and on the same card', async () => {
+  const settings = { autoContinueAfterRestart: true };
+  const eventually = async (check: () => boolean) => { for (let i = 0; i < 600 && !check(); i++) await Bun.sleep(5); expect(check()).toBe(true); };
+  const h = await limitedSession(settings);
+  const thread = h.binding.threadId, marker = 'claude-sdk:running-turn:' + thread;
+  h.query.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('501')] } as never);
+  await until(() => h.payload('harness-reply:501')?.content === 'Working…');
+  expect(JSON.parse(h.store.getMeta(marker)!)).toEqual({ inputId: '501', cursor: '501', attempt: 0 });
+  const copy = async (name: string) => { const file = join(h.dir, name + '.sqlite'); h.store.db.query('VACUUM INTO ?').run(file); return file; };
+  // A crash leaves the card as it was. A clean stop says the turn is paused, not failed.
+  const crashed = await copy('crashed');
+  await h.bridge.stop();
+  expect(h.payload('harness-reply:501')).toMatchObject({ content: 'Diswarm stopped during this turn. It continues when Diswarm is back.', card: { footer: 'Claude Code SDK · claude-opus-5-5 · Paused' } });
+  const stopped = await copy('stopped');
+  // Each scenario below restarts on its own copy of the crashed state.
+  const again = (name: string) => { const file = join(h.dir, name + '.sqlite'); copyFileSync(crashed, file); return file; };
+  const whenOff = again('off'), whenNewer = again('newer');
+
+  for (const file of [crashed, stopped]) {
+    const next = await host(settings, { projectRoots: [h.dir] }, file);
+    const wait = savedWait(next.store)!;
+    expect(wait).toMatchObject({ inputId: '501', cursor: '501', attempt: 1, phase: 'waiting', reason: 'restart' });
+    expect(next.payload('harness-reply:501')).toMatchObject({ content: 'Diswarm restarted during this turn. Continuing it shortly (attempt 1 of 3).',
+      buttons: [{ id: 'dx:cancel-continue:' + wait.token, label: 'Cancel' }] });
+    expect(next.store.getMeta(marker)).toBe('');
+    await eventually(() => next.sdk.queries[0]?.received.length === 1);
+    const q = next.sdk.queries[0]!;
+    expect(q.options.resume).toBe(sid);
+    expect(q.received[0]).toMatchObject({ uuid: wait.token, message: { content: 'Continue the interrupted task from where you left off.' } });
+    expect(next.payload('harness-reply:501')?.content).toBe('Diswarm is back. Waiting for Claude to continue the turn.');
+    // The continued turn answers on the original card and settles the wait.
+    q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [wait.token] } as never);
+    await until(() => JSON.parse(next.store.getMeta(marker) || '{}').attempt === 1);
+    q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'Finished after the restart.', user_message_uuids: [wait.token],
+      usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, total_cost_usd: 0.01 } as never);
+    await until(() => next.payload('harness-reply:501')?.content === 'Finished after the restart.');
+    expect(next.payload('harness-reply:501')?.card?.footer).toBe('Claude Code SDK · claude-opus-5-5 · Complete');
+    expect(savedWait(next.store)).toBeNull();
+    expect(next.store.getMeta(marker)).toBe('');
+  }
+
+  // Off by default: the card says what happened and nothing is sent.
+  const off = await host({}, { projectRoots: [h.dir] }, whenOff);
+  expect(off.payload('harness-reply:501')?.content).toContain('Diswarm restarted during this turn. Send a message to continue.');
+  expect(savedWait(off.store)).toBeNull();
+  // A message sent while the bridge was down supersedes the continuation.
+  const newer = await host(settings, { projectRoots: [h.dir] }, whenNewer);
+  newer.chat.hasUserInputAfter = async () => true;
+  await eventually(() => !savedWait(newer.store));
+  expect(newer.payload('harness-reply:501')?.content).toContain('newer message superseded');
+  expect(newer.sdk.queries).toHaveLength(0);
+  // Three continuations in a row is the limit.
+  h.store.setMeta(marker, JSON.stringify({ inputId: '501', cursor: '501', attempt: 3 }));
+  const capped = await host(settings, { projectRoots: [h.dir] }, await copy('capped'));
+  expect(savedWait(capped.store)).toBeNull();
+  expect(capped.payload('harness-reply:501')?.content).toContain('Send a message to continue.');
+}, 30000);

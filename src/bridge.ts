@@ -85,7 +85,7 @@ export class Bridge {
         harness: { id, nativeId: thread.id, name: provider.name, owner: provider.owner } };
       this.store.db.transaction(() => {
         this.store.saveBinding(binding);
-        this.store.enqueue('attached:' + key, channelId, sessionCard(binding));
+        this.store.enqueue('attached:' + key, channelId, sessionCard(binding, { steer: !!provider.steer, stop: !!provider.stopTurn }));
       })();
       return binding;
     };

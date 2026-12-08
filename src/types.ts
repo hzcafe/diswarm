@@ -48,7 +48,8 @@ export interface TurnState {
   model?: { name: string; effort: string | null; source: 'selected' | 'rerouted' } | null;
 }
 export interface SessionResponse {
-  status: 'working' | 'waiting' | 'usageLimited' | 'complete' | 'interrupted' | 'failed';
+  /** `usageLimited` and `paused` are open states: the turn is expected to carry on, after a usage reset or a bridge restart. */
+  status: 'working' | 'waiting' | 'usageLimited' | 'paused' | 'complete' | 'interrupted' | 'failed';
   cancelContinuation?: string;
   /** The sub-agent this card belongs to, shown in place of the harness name. */
   agent?: string;

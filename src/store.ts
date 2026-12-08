@@ -546,7 +546,7 @@ export class Store {
    */
   publishResponse(binding: Binding, source: { turnId: string } | { messageId: string }, response: SessionResponse, repeatProgress = false): void {
     const key = 'turnId' in source ? `turn:${binding.threadId}:${source.turnId}` : 'harness-reply:' + source.messageId;
-    const active = response.status === 'working' || response.status === 'waiting' || response.status === 'usageLimited';
+    const active = response.status === 'working' || response.status === 'waiting' || response.status === 'usageLimited' || response.status === 'paused';
     this.db.transaction(() => {
       if ('messageId' in source) this.requireOfferedInput(source.messageId, binding.threadId);
       if (active && this.db.query("SELECT 1 FROM response_receipts WHERE responseKey = ? AND status IN ('complete','interrupted','failed')").get(key)) return;

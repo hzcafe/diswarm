@@ -70,7 +70,11 @@ export function workerSession(workerId: string): string {
 const turnId = (clientId: string) => workerSession('turn:' + clientId);
 
 interface WorkerRow { thread: string; worker: string; cwd: string; session: string; model: string | null; effort: string | null }
-interface TurnRow { turn: string; thread: string; client: string; status: Turn['status']; items: string; error: string | null }
+interface TurnRow { turn: string; thread: string; client: string; status: Turn['status']; items: string; error: string | null;
+  tokens: number; usdMicros: number; request: string | null; resumes: number }
+/** How many times a turn that a bridge restart cut off is picked up again before it is reported as interrupted. */
+const maxResumes = 2;
+const resumePrompt = 'Diswarm restarted while you were working on this task. Continue from where you left off, check what is already done, and finish with the required result.';
 interface Running {
   thread: string; turn: string; query: Query; inbox: Inbox; interrupting: boolean; model?: string; readOnly: boolean;
   approvals: PermissionRelay;
@@ -82,6 +86,8 @@ interface Running {
   settledTokens: number;
   responses: Map<string, number>;
   cwd: string;
+  /** What the turn had cost before a bridge restart, when this process picked it up again. */
+  baseUsdMicros: number;
   /** Shell commands of this turn by tool call ID, recorded like Codex `commandExecution` items. */
   commands: Map<string, Item>;
 }
@@ -115,7 +121,6 @@ function tokensOf(usage: unknown): number {
 export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
   readonly name = 'Claude';
   readonly kind = 'claude' as const;
-  readonly supports = { liveCost: true } as const;
   readonly meter: WorkerMeter;
   private catalog?: { at: number; models: ModelInfo[] };
   readonly connected = true;
@@ -135,6 +140,8 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
     if (!columns('claude_workers').includes('model')) this.db.exec('ALTER TABLE claude_workers ADD COLUMN model TEXT; ALTER TABLE claude_workers ADD COLUMN effort TEXT;');
     if (!columns('claude_worker_turns').includes('tokens'))
       this.db.exec('ALTER TABLE claude_worker_turns ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0; ALTER TABLE claude_worker_turns ADD COLUMN usdMicros INTEGER NOT NULL DEFAULT 0;');
+    if (!columns('claude_worker_turns').includes('request'))
+      this.db.exec('ALTER TABLE claude_worker_turns ADD COLUMN request TEXT; ALTER TABLE claude_worker_turns ADD COLUMN resumes INTEGER NOT NULL DEFAULT 0;');
     this.meter = {
       connected: true, epoch: this.epoch,
       turns: async thread => {
@@ -151,8 +158,9 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
         return { threadId: thread, estimatedUsageUsdMicros: used.usdMicros, groups: used.turns ? [{ totalTokens: used.tokens }] : [] };
       },
     };
-    // Turns from an earlier bridge process cannot still be running.
-    this.db.query("UPDATE claude_worker_turns SET status='interrupted', error='The bridge restarted during the turn.' WHERE status='inProgress'").run();
+    // The Claude process of a running turn ended with the earlier bridge process. Its session and checkout remain,
+    // so the turn is picked up again below. A turn that cannot be, or was already picked up twice, is interrupted.
+    this.db.query("UPDATE claude_worker_turns SET status='interrupted', error='The bridge restarted during the turn.' WHERE status='inProgress' AND (request IS NULL OR resumes>=?)").run(maxResumes);
     for (const a of this.host.store.pendingApprovals())
       if (a.threadId.startsWith(claudeWorkerHarness.id + '/') && this.host.store.approvalState(a.token, 'expired')) this.publishApproval(a.token);
     const workers = this;
@@ -170,6 +178,27 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
     };
   }
   private get db() { return this.host.store.db; }
+
+  /** Continue the turns a bridge restart cut off. The swarm calls this once it listens for worker events. */
+  async recover(): Promise<void> {
+    for (const turn of this.db.query<TurnRow, []>("SELECT * FROM claude_worker_turns WHERE status='inProgress' AND request IS NOT NULL").all()) {
+      if (this.closed || this.running.has(turn.turn)) continue;
+      const row = this.db.query<WorkerRow, [string]>('SELECT * FROM claude_workers WHERE thread=?').get(turn.thread);
+      const user = (JSON.parse(turn.items) as Item[])[0]!;
+      try {
+        if (!row) throw Error('The worker session is no longer registered.');
+        this.db.query('UPDATE claude_worker_turns SET resumes=resumes+1 WHERE turn=?').run(turn.turn);
+        const request = JSON.parse(turn.request!) as WorkerTurnRequest;
+        // A turn whose first message never reached Claude starts with its task. Otherwise Claude continues its own session.
+        const saved = await this.sdk.saved(row.session, row.cwd);
+        if (this.closed || this.db.query<{ status: string }, [string]>('SELECT status FROM claude_worker_turns WHERE turn=?').get(turn.turn)?.status !== 'inProgress') continue;
+        await this.launch(row, turn.turn, request, user, saved ? resumePrompt : request.text, { tokens: turn.tokens, usdMicros: turn.usdMicros });
+      } catch (error) {
+        this.log('Claude worker resume ' + turn.turn + ': ' + error);
+        this.finishTurn(turn.thread, turn.turn, 'interrupted', [user], 'The bridge restarted during the turn and Claude could not continue it.');
+      }
+    }
+  }
 
   private row(spec: WorkerSpec): WorkerRow | undefined {
     return this.db.query<WorkerRow, [string]>('SELECT * FROM claude_workers WHERE worker=?').get(spec.id) ?? undefined;
@@ -233,11 +262,22 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
     const id = turnId(r.clientId);
     const user: Item = { id: id + '-input', type: 'userMessage', clientId: r.clientId };
     // Record the turn before sending input, so a crash leaves an interrupted turn, not an empty session.
-    const added = this.db.query("INSERT OR IGNORE INTO claude_worker_turns(turn,thread,client,status,items,error,at) VALUES (?,?,?,'inProgress',?,NULL,?)").run(id, thread.id, r.clientId, JSON.stringify([user]), Date.now());
+    const added = this.db.query("INSERT OR IGNORE INTO claude_worker_turns(turn,thread,client,status,items,error,at,request) VALUES (?,?,?,'inProgress',?,NULL,?,?)")
+      .run(id, thread.id, r.clientId, JSON.stringify([user]), Date.now(), JSON.stringify(r));
     if (!added.changes) throw new WorkerRejected('This worker input was already sent.');
+    try { await this.launch(row, id, r, user, r.text, { tokens: 0, usdMicros: 0 }); }
+    catch (error) {
+      this.finishTurn(thread.id, id, 'failed', [user], 'Claude could not start: ' + (error instanceof Error ? error.message : String(error)));
+      throw new WorkerRejected('Claude could not start the worker turn.');
+    }
+    return { id, status: 'inProgress', items: [user] };
+  }
+  /** Start Claude on a turn, or on the rest of one, with the worker's tools, permissions and output contract. */
+  private async launch(row: WorkerRow, id: string, r: WorkerTurnRequest, user: Item, prompt: string, used: { tokens: number; usdMicros: number }): Promise<void> {
     const inbox = new Inbox();
     const readOnly = Boolean(r.spec.readOnly);
-    const run: Running = { thread: thread.id, turn: id, query: undefined as unknown as Query, inbox, interrupting: false, readOnly, approvals: new PermissionRelay(this.host.store, this.epoch), steers: new Set(), settledTokens: 0, responses: new Map(), cwd: row.cwd, commands: new Map() };
+    const run: Running = { thread: row.thread, turn: id, query: undefined as unknown as Query, inbox, interrupting: false, readOnly, approvals: new PermissionRelay(this.host.store, this.epoch),
+      steers: new Set(), settledTokens: used.tokens, responses: new Map(), cwd: row.cwd, baseUsdMicros: used.usdMicros, commands: new Map() };
     const access: Options = readOnly
       ? { tools: [...reviewerTools], disallowedTools: deniedTools, permissionMode: 'dontAsk',
           canUseTool: async (): Promise<PermissionResult> => ({ behavior: 'deny', message: 'Review workers are read-only and cannot request permissions.' }) }
@@ -246,30 +286,24 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
           // Every shell command starts in the checkout root, so a recorded command names where it ran.
           env: { ...process.env, CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1' },
           canUseTool: (tool, input, options) => this.permission(run, tool, input, options) };
-    try {
-      if (r.selection) {
-        const listed = (await this.listed()).find(m => m.value === r.selection!.model);
-        if (!listed) throw Error('Claude does not offer the run model.');
-        run.expectedModels = [listed.value, ...((listed as { resolvedModel?: string }).resolvedModel ? [(listed as { resolvedModel?: string }).resolvedModel!] : [])];
-      }
-      const resume = await this.sdk.saved(row.session, row.cwd);
-      run.query = await this.sdk.query(inbox, {
-        cwd: row.cwd, ...(resume ? { resume: row.session } : { sessionId: row.session }), ...access, allowedTools: [],
-        ...(r.selection ? { model: r.selection.model, ...(r.selection.effort ? { effort: r.selection.effort as (typeof efforts)[number] } : {}) } : {}),
-        // Claude reports cost only when the turn ends, so it enforces the run's remaining USD budget itself.
-        ...(r.usdLeftMicros !== undefined ? { maxBudgetUsd: Math.max(r.usdLeftMicros, 1) / 1e6 } : {}),
-        settingSources: [], strictMcpConfig: true, mcpServers: {}, persistSession: true,
-        outputFormat: { type: 'json_schema', schema: r.outputSchema as Record<string, unknown> },
-      });
-    } catch (error) {
-      this.finishTurn(thread.id, id, 'failed', [user], 'Claude could not start: ' + (error instanceof Error ? error.message : String(error)));
-      throw new WorkerRejected('Claude could not start the worker turn.');
+    if (r.selection) {
+      const listed = (await this.listed()).find(m => m.value === r.selection!.model);
+      if (!listed) throw Error('Claude does not offer the run model.');
+      run.expectedModels = [listed.value, ...((listed as { resolvedModel?: string }).resolvedModel ? [(listed as { resolvedModel?: string }).resolvedModel!] : [])];
     }
+    const resume = await this.sdk.saved(row.session, row.cwd);
+    run.query = await this.sdk.query(inbox, {
+      cwd: row.cwd, ...(resume ? { resume: row.session } : { sessionId: row.session }), ...access, allowedTools: [],
+      ...(r.selection ? { model: r.selection.model, ...(r.selection.effort ? { effort: r.selection.effort as (typeof efforts)[number] } : {}) } : {}),
+      // Claude enforces what is left of the run's USD budget itself, as a cap on this query's spend.
+      ...(r.usdLeftMicros !== undefined ? { maxBudgetUsd: Math.max(r.usdLeftMicros - used.usdMicros, 1) / 1e6 } : {}),
+      settingSources: [], strictMcpConfig: true, mcpServers: {}, persistSession: true,
+      outputFormat: { type: 'json_schema', schema: r.outputSchema as Record<string, unknown> },
+    });
     this.running.set(id, run);
-    inbox.push({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'text', text: r.text }] } });
-    queueMicrotask(() => this.emitPacket('turn/started', { threadId: thread.id, turn: { id, status: 'inProgress' } }));
+    inbox.push({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'text', text: prompt }] } });
+    queueMicrotask(() => this.emitPacket('turn/started', { threadId: row.thread, turn: { id, status: 'inProgress' } }));
     void this.pump(run, user);
-    return { id, status: 'inProgress', items: [user] };
   }
 
   private emitPacket(method: string, params: Record<string, unknown>): void {
@@ -368,7 +402,7 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
       const live = [...run.responses.values()].reduce((a, b) => a + b, 0);
       run.settledTokens += tokensOf(message.usage) || live;
       run.responses.clear();
-      this.meterTurn(run, Number.isFinite(message.total_cost_usd) && message.total_cost_usd >= 0 ? Math.round(message.total_cost_usd * 1e6) : undefined);
+      this.meterTurn(run, Number.isFinite(message.total_cost_usd) && message.total_cost_usd >= 0 ? run.baseUsdMicros + Math.round(message.total_cost_usd * 1e6) : undefined);
       if (run.interrupting) return { status: 'interrupted' };
       if (run.steers.size) {
         // A steer ends the turn it interrupts. The worker's answer is the result that names the last steer.
@@ -398,7 +432,7 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
       const report = await Promise.race([usage.call(run.query, { skipBehaviors: true }) as Promise<{ session?: { total_cost_usd?: unknown } }>,
         new Promise<never>((_, reject) => setTimeout(() => reject(Error('timeout')), 3000))]);
       const cost = report.session?.total_cost_usd;
-      return typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? Math.round(cost * 1e6) : undefined;
+      return typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? run.baseUsdMicros + Math.round(cost * 1e6) : undefined;
     } catch (error) {
       // A turn that ends while the request is in flight closes the query. Its result carries the cost.
       if (this.running.has(run.turn)) this.log('Claude worker cost: ' + error);
@@ -419,7 +453,12 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
 
   async interrupt(_threadId: string, turn: string): Promise<void> {
     const run = this.running.get(turn);
-    if (!run) return;
+    if (!run) {
+      // A turn waiting to be picked up after a restart has no process to interrupt. Ending its record stops the pickup.
+      const waiting = this.db.query<TurnRow, [string]>("SELECT * FROM claude_worker_turns WHERE turn=? AND status='inProgress'").get(turn);
+      if (waiting) this.finishTurn(waiting.thread, turn, 'interrupted', [(JSON.parse(waiting.items) as Item[])[0]!], 'The swarm stopped this task.');
+      return;
+    }
     run.interrupting = true;
     this.endApprovals(run, 'The swarm stopped this task.');
     await run.query.interrupt();

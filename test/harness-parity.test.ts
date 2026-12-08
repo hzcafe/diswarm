@@ -10,7 +10,7 @@ import type { Config } from '../src/config.js';
 import type { ChatPort, CodexPort } from '../src/types.js';
 import { ClaudeWorkers } from '../src/claude-workers.js';
 import { jobStages } from '../src/swarm.js';
-import { codexWorkers, workerParityGaps, type WorkerLauncher } from '../src/worker-launcher.js';
+import { codexWorkers, type WorkerLauncher } from '../src/worker-launcher.js';
 import { fakeSdk } from './claude-sdk-fixture.js';
 
 const cleanup: Array<() => void | Promise<void>> = [];
@@ -40,6 +40,20 @@ test('Codex and Claude offer the same session controls except for the declared g
     expect(missing.sort() as string[]).toEqual(Object.keys(parityGaps[id]).sort());
     for (const reason of Object.values(parityGaps[id])) expect(reason.length).toBeGreaterThan(20);
   }
+});
+
+test('a linked thread opens with the same card on both harnesses, naming the controls the harness offers', async () => {
+  const { bridge, store, claude } = harnesses();
+  bridge.runtimes.register(claude);
+  const first = (key: string) => JSON.parse(store.db.query<{ payload: string }, [string]>('SELECT payload FROM outbox WHERE key=?').get('attached:' + key)!.payload).content;
+  const codex = await bridge.bindSession('codex', { id: 't9', cwd: '/work/app', name: 'App' });
+  const sid = '0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b0c';
+  const claudeBinding = await bridge.bindSession('claude-sdk', { id: sid, cwd: '/work/app', name: 'App' });
+  expect(first(codex.threadId)).toBe('Messages here reach this agent. Use `/diswarm steer` to guide an active turn, or `/diswarm stop` to interrupt it.');
+  expect(first(claudeBinding.threadId)).toBe(first(codex.threadId));
+  // A harness without turn controls, such as a swarm worker's session, does not advertise them.
+  bridge.runtimes.register({ id: 'plain', name: 'Plain', status: () => 'ok', list: () => [], link: async () => { throw Error('unused'); }, drain: async () => {} });
+  expect(first((await bridge.bindSession('plain', { id: 'p1', cwd: '/work/app', name: 'App' })).threadId)).toBe('Messages here reach this agent.');
 });
 
 test('an approver switches a Codex session between asking on request and never asking, but not a swarm worker', async () => {
@@ -104,14 +118,21 @@ test('the store allows exactly the input and approval transitions its tables dec
   expect([approvalTransitions.resolved, approvalTransitions.expired]).toEqual([[], []]);
 });
 
-test('Codex and Claude workers differ only in the declared worker features', () => {
-  const { bridge } = harnesses();
-  const launchers: WorkerLauncher[] = [codexWorkers(bridge), new ClaudeWorkers(bridge, { query: async () => { throw Error('unused'); }, saved: async () => false, models: async () => [] })];
-  expect(launchers.map(l => l.kind as string).sort()).toEqual(Object.keys(workerParityGaps).sort());
-  for (const launcher of launchers) {
-    const missing = Object.entries(launcher.supports).filter(([, supported]) => !supported).map(([feature]) => feature);
-    expect([launcher.kind, missing.sort()]).toEqual([launcher.kind, Object.keys(workerParityGaps[launcher.kind]).sort()]);
-  }
+test('the swarm treats both worker providers alike: it names a provider only to route a worker and to word a note', () => {
+  // Both launchers implement every member of `WorkerLauncher`, so a difference in behavior can only come from
+  // code that asks which provider it has. These are the places that do, and what each is for.
+  const allowed: Record<string, number> = {
+    'swarm.ts': 5,      // build the Claude launcher, route a spec to its launcher, route a run's model, and two note wordings
+    'swarm-runs.ts': 2, // the value and the name of a model option
+  };
+  const harnessModules = ['claude-workers.ts', 'claude-sdk.ts', 'codex-sessions.ts', 'worker-launcher.ts', 'swarm-provider.ts', 'config.ts', 'harness-config.ts', 'models.ts'];
+  const asksProvider = /kind\s*[!=]==\s*'(codex|claude)'|[pP]rovider\s*[!=]==\s*'claude'|\?\?\s*'codex'\)\s*[!=]==/;
+  const src = join(import.meta.dir, '../src');
+  const found = Object.fromEntries(readdirSync(src).filter(name => name.endsWith('.ts') && !harnessModules.includes(name))
+    .map(name => [name, readFileSync(join(src, name), 'utf8').split('\n').filter(line => asksProvider.test(line)).length] as const).filter(([, count]) => count));
+  expect(found).toEqual(allowed);
+  const launchers: WorkerLauncher[] = [codexWorkers(harnesses().bridge), new ClaudeWorkers(harnesses().bridge, { query: async () => { throw Error('unused'); }, saved: async () => false, models: async () => [] })];
+  expect(launchers.map(l => l.kind)).toEqual(['codex', 'claude']);
 });
 
 test('every worker-job stage the swarm writes is a move its stage table allows', () => {

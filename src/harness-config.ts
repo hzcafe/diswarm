@@ -6,6 +6,7 @@ const schema = z.strictObject({
   codex: z.strictObject({ enabled: z.boolean().optional(), autoContinueAtUsageLimit: z.boolean().optional() }).optional(),
   claudeSdk: z.strictObject({ ownerUserId: owner, executable: z.string().startsWith('/').optional(),
     autoContinueAtUsageLimit: z.boolean().optional(),
+    autoContinueAfterRestart: z.boolean().optional(),
     permissionMode: z.enum(['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions']).optional(),
     allowBypassPermissions: z.literal(true).optional(),
     allowedTools: z.array(z.string().trim().min(1).max(256)).max(100).optional() })

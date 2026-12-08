@@ -102,6 +102,9 @@ interface GoalRun {
   held?: true;
 }
 const heldGoalMeta = 'claude-sdk:goal-held:';
+/** The input a session is working on, saved for the length of its turn so a restarted bridge knows what was cut off. */
+const runningTurnMeta = 'claude-sdk:running-turn:';
+const restartDelayMs = 500;
 /** Every token a response consumed, cached input included. */
 function responseTokens(usage: unknown): number {
   const u = (usage ?? {}) as Record<string, unknown>;
@@ -217,19 +220,42 @@ export class ClaudeSdkSessions implements SessionHarness {
   start(): void {
     this.stopped = false;
     for (const b of this.store.bindings()) if (this.owns(b)) {
-      const wait = this.waits.get(b.threadId);
+      const cut = this.cutOffTurn(b);
+      let wait = this.waits.get(b.threadId);
+      // A continuation that was running when the bridge stopped is itself the turn to pick up again.
+      if (cut && wait?.phase === 'dispatched' && this.settings.autoContinueAfterRestart && this.matches(b, wait)) { this.waits.forget(wait); wait = null; }
       if (wait) {
         if (!this.matches(b, wait)) this.waits.forget(wait);
         else if (wait.phase === 'dispatched') this.unconfirmed(b, wait);
-        else if (!this.settings.autoContinueAtUsageLimit) this.endWait(b, wait, 'Automatic continuation was turned off.');
+        else if (!(wait.reason === 'restart' ? this.settings.autoContinueAfterRestart : this.settings.autoContinueAtUsageLimit)) this.endWait(b, wait, 'Automatic continuation was turned off.');
         else this.waits.arm(wait);
-      }
+      } else if (cut) this.continueAfterRestart(b, cut);
       this.retire(b);
     }
     if (this.host.config.autoDiscover) {
       this.discovery = setInterval(() => void this.discover(), discoveryMs);
       void this.discover();
     }
+  }
+  /** Read and clear the record of the turn that was running when the bridge last stopped. */
+  private cutOffTurn(binding: Binding): { inputId: string; cursor: string; attempt: number } | undefined {
+    const saved = this.store.getMeta(runningTurnMeta + binding.threadId);
+    if (!saved) return;
+    this.store.setMeta(runningTurnMeta + binding.threadId, '');
+    try { return JSON.parse(saved); } catch { return; }
+  }
+  /**
+   * A Codex turn carries on in its daemon while the bridge restarts. A Claude turn ends with the
+   * bridge, so with `autoContinueAfterRestart` the session is asked to continue it, under the same
+   * checks as a continuation after a usage limit: nothing newer in the thread, and at most three in a row.
+   */
+  private continueAfterRestart(binding: Binding, cut: { inputId: string; cursor: string; attempt: number }): void {
+    const attempt = cut.attempt + 1;
+    const wait = this.settings.autoContinueAfterRestart && attempt <= maxUsageContinuations
+      ? this.waits.schedule(binding, cut.inputId, cut.cursor, Date.now() + restartDelayMs, attempt, 'restart') : undefined;
+    this.publish(binding, cut.inputId, wait
+      ? { status: 'paused', cancelContinuation: wait.token, model: this.model(binding), text: `Diswarm restarted during this turn. Continuing it shortly (attempt ${attempt} of ${maxUsageContinuations}).` }
+      : { status: 'failed', text: '', error: 'Diswarm restarted during this turn. Send a message to continue.', model: this.model(binding) });
   }
   stop(): void {
     this.stopped = true;
@@ -458,7 +484,9 @@ export class ClaudeSdkSessions implements SessionHarness {
       live.pending.set(wait.token, wait.inputId);
       live.inbox.push({ type: 'user', uuid: wait.token, parent_tool_use_id: null,
         message: { role: 'user', content: 'Continue the interrupted task from where you left off.' } });
-      this.publish(binding, wait.inputId, { status: 'usageLimited', text: 'Reset reached. Waiting for Claude to start the continuation.', model: this.model(binding) });
+      this.publish(binding, wait.inputId, wait.reason === 'restart'
+        ? { status: 'paused', text: 'Diswarm is back. Waiting for Claude to continue the turn.', model: this.model(binding) }
+        : { status: 'usageLimited', text: 'Reset reached. Waiting for Claude to start the continuation.', model: this.model(binding) });
       void this.host.flush();
     });
   }
@@ -493,6 +521,12 @@ export class ClaudeSdkSessions implements SessionHarness {
         this.store.saveBinding(current);
       }
       const target = live.turn.at(-1);
+      // Only the newest input is continued after a restart, as with a usage limit.
+      if (current && live.latest && live.turn.includes(live.latest.uuid)) {
+        const prior = this.waits.get(live.key);
+        this.store.setMeta(runningTurnMeta + live.key, JSON.stringify({ inputId: this.inputFor(live, live.latest.uuid), cursor: live.latest.cursor,
+          attempt: prior?.phase === 'dispatched' && prior.reason === 'restart' && prior.token === live.latest.uuid ? prior.attempt : 0 }));
+      }
       if (current && target) this.changeGoal(current, 'active', live.turn);
       if (current && target && !live.approvals.size) { this.publish(current, this.inputFor(live, target), { status: 'working', text: 'Working…', model: this.model(current) }); void this.host.flush(); }
       return;
@@ -609,7 +643,8 @@ export class ClaudeSdkSessions implements SessionHarness {
       }
       // The result's totals replace the running count for the turn that just ended.
       live.responses.clear();
-      const prior = this.settings.autoContinueAtUsageLimit && last ? this.waits.get(binding.threadId) : null;
+      this.store.setMeta(runningTurnMeta + binding.threadId, '');
+      const prior = (this.settings.autoContinueAtUsageLimit || this.settings.autoContinueAfterRestart) && last ? this.waits.get(binding.threadId) : null;
       this.store.db.transaction(() => {
         if (last) this.changeGoal(binding, 'active', targets);
         if (prior && targets.includes(prior.token)) this.waits.forget(prior);
@@ -794,9 +829,15 @@ export class ClaudeSdkSessions implements SessionHarness {
         live.pending.delete(wait.token);
         this.unconfirmed(binding, wait);
       }
+      // A session that ended while the bridge keeps running has nothing to pick up later.
+      if (!this.stopped) this.store.setMeta(runningTurnMeta + live.key, '');
+      const saved = this.stopped && this.settings.autoContinueAfterRestart ? this.store.getMeta(runningTurnMeta + live.key) : null;
+      const resumes = saved ? (JSON.parse(saved) as { inputId: string }).inputId : undefined;
       // Inputs Claude already acknowledged end with the reason; unacknowledged ones become uncertain.
       for (const inputId of new Set([...live.pending.values(), ...live.steers.values()])) {
-        if (this.store.input(inputId)?.state === 'delivered') this.publish(binding, inputId, { status: 'failed', text: '', error: reason, model: this.model(binding) });
+        const acknowledged = inputId.startsWith(bridgeTurn) || this.store.input(inputId)?.state === 'delivered';
+        if (acknowledged && inputId === resumes) this.publish(binding, inputId, { status: 'paused', text: 'Diswarm stopped during this turn. It continues when Diswarm is back.', model: this.model(binding) });
+        else if (acknowledged) this.publish(binding, inputId, { status: 'failed', text: '', error: reason, model: this.model(binding) });
       }
       for (const [id, agent] of live.agents) this.publish(binding, agentCard(id), { status: 'failed', text: '', error: reason, agent, model: this.model(binding) });
       live.agents.clear();

@@ -217,7 +217,7 @@ test('a Review run on Claude uses only read-only tools, confirms them, and compl
   }
 }, 30000);
 
-test('a Claude worker that loads extra tools fails its turn, and a restart reports an unfinished turn as interrupted', async () => {
+test('a Claude worker that loads extra tools fails its turn, and a turn cut off by a restart is picked up again', async () => {
   const dir = mkdtempSync('/tmp/dx-claude-worker-');
   const store = new Store(join(dir, 'state.sqlite'));
   try {
@@ -251,10 +251,53 @@ test('a Claude worker that loads extra tools fails its turn, and a restart repor
     const second = await workers.start(thread, { ...request, clientId: 'job-3' });
     expect(sdk.queries[1]!.options).toMatchObject({ resume: workerSession('w1') });
     expect(sdk.queries[1]!.options.sessionId).toBeUndefined();
-    const restarted = new ClaudeWorkers(host, sdk.port, undefined, () => {});
-    expect((await restarted.turns(thread.id)).data[0]).toMatchObject({ id: second.id, status: 'interrupted' });
+    sdk.queries[1]!.init();
+    sdk.queries[1]!.emit({ type: 'assistant', parent_tool_use_id: null, message: { id: 'before', usage: { input_tokens: 400, output_tokens: 100 }, content: [{ type: 'text', text: 'Reading' }] } });
+    await until(() => store.db.query<{ tokens: number }, [string]>('SELECT tokens FROM claude_worker_turns WHERE turn=?').get(second.id)?.tokens === 500);
     workers.close();
+
+    // A restarted bridge picks the turn up again in the same Claude session, as a Codex turn carries on in the daemon.
+    const restarted = new ClaudeWorkers(host, sdk.port, undefined, () => {});
+    const later: string[] = [];
+    restarted.on('notification', p => later.push(p.method + ':' + (p.params?.turn?.status ?? p.params?.status?.type ?? p.params?.tokenUsage?.total?.totalTokens)));
+    expect((await restarted.turns(thread.id)).data[0]).toMatchObject({ id: second.id, status: 'inProgress' });
+    await restarted.recover();
+    const resumed = sdk.queries[2]!;
+    expect(resumed.options).toMatchObject({ resume: workerSession('w1'), tools: ['Read', 'Grep', 'Glob'], permissionMode: 'dontAsk', outputFormat: { type: 'json_schema', schema: { type: 'object' } } });
+    await until(() => resumed.received.length === 1);
+    expect((resumed.received[0]!.message.content as Array<{ text: string }>)[0]!.text).toContain('Diswarm restarted while you were working on this task');
+    await expect(restarted.start(thread, { ...request, clientId: 'job-4' })).rejects.toThrow('already running');
+    resumed.init();
+    // Usage carries on from what the turn had used before the restart.
+    resumed.emit({ type: 'assistant', parent_tool_use_id: null, message: { id: 'after', usage: { input_tokens: 150, output_tokens: 50 }, content: [{ type: 'text', text: 'Continuing' }] } });
+    await until(() => later.includes('thread/tokenUsage/updated:700'));
+    resumed.answer({ status: 'completed', summary: 'Finished after the restart' });
+    await until(() => later.includes('turn/completed:completed'));
+    expect((await restarted.turns(thread.id)).data[0]).toMatchObject({ id: second.id, status: 'completed' });
     restarted.close();
+
+    // A turn whose first message never reached Claude starts with its task. One the swarm stopped meanwhile is not picked up.
+    sdk.saved.clear();
+    const fresh = new ClaudeWorkers(host, sdk.port, undefined, () => {});
+    const third = await fresh.start(thread, { ...request, clientId: 'job-5', text: 'Review the parser' });
+    const waiting = await fresh.start(await fresh.open({ ...spec, id: 'w1b', cwd: join(dir, 'w1b') }), { ...request, spec: { ...spec, id: 'w1b', cwd: join(dir, 'w1b') }, clientId: 'job-6' });
+    fresh.close();
+    const again = new ClaudeWorkers(host, sdk.port, undefined, () => {});
+    await again.interrupt('', waiting.id);
+    const before = sdk.queries.length;
+    await again.recover();
+    expect(sdk.queries).toHaveLength(before + 1);
+    await until(() => sdk.queries.at(-1)!.received.length === 1);
+    expect((sdk.queries.at(-1)!.received[0]!.message.content as Array<{ text: string }>)[0]!.text).toBe('Review the parser');
+    expect(store.db.query<{ status: string }, [string]>('SELECT status FROM claude_worker_turns WHERE turn=?').get(waiting.id)?.status).toBe('interrupted');
+    again.close();
+    // After two pickups the turn is reported as interrupted instead of being tried forever.
+    const twice = new ClaudeWorkers(host, sdk.port, undefined, () => {});
+    await twice.recover();
+    twice.close();
+    const last = new ClaudeWorkers(host, sdk.port, undefined, () => {});
+    expect(store.db.query<{ status: string; error: string }, [string]>('SELECT status,error FROM claude_worker_turns WHERE turn=?').get(third.id)).toEqual({ status: 'interrupted', error: 'The bridge restarted during the turn.' });
+    last.close();
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -411,7 +454,6 @@ test('a steer reaches a running Claude worker, declines its open approval, and t
         store.saveBinding(binding); return binding;
       } } as never;
     const workers = new ClaudeWorkers(host, sdk.port, () => false, () => {});
-    expect(workers.supports).toEqual({ liveCost: true });
     const spec = { id: 'w3', cwd: join(dir, 'w3'), repository: '/r', revision: 'x', provider: 'claude' as const };
     const thread = await workers.open(spec);
     expect(workers.owns(thread.id)).toBe(true);

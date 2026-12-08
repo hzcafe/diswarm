@@ -53,21 +53,9 @@ export interface WorkerLauncher {
   models(): Promise<WorkerModelOption[]>;
   /** Usage readings for run budgets. */
   readonly meter: WorkerMeter;
-  /** What this provider's workers can do beyond running a turn. The swarm checks these, never the provider's name. */
-  readonly supports: Readonly<Record<WorkerFeature, boolean>>;
 }
 
 export interface WorkerModelOption { model: string; name: string; efforts: string[] }
-export type WorkerFeature = 'liveCost';
-/**
- * Worker features a provider lacks, with the reason. `test/harness-parity.test.ts` fails when a
- * launcher's `supports` differs from this table, so it is the complete list of worker differences.
- */
-export const workerParityGaps: Record<WorkerLauncher['kind'], Partial<Record<WorkerFeature, string>>> = {
-  codex: {},
-  claude: {},
-};
-
 /** Codex app-server workers. These are the swarm's original requests, unchanged. */
 export function codexWorkers(bridge: Pick<Bridge, 'codex' | 'codexSessions'>): WorkerLauncher {
   const codex = bridge.codex;
@@ -103,6 +91,5 @@ export function codexWorkers(bridge: Pick<Bridge, 'codex' | 'codexSessions'>): W
     models: async () => (await availableModels(codex)).map(m => ({ model: m.model, name: m.displayName || m.model,
       efforts: m.supportedReasoningEfforts.map(e => e.reasoningEffort) })),
     meter: codexMeter(codex),
-    supports: { liveCost: true },
   } as WorkerLauncher;
 }

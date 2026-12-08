@@ -15,27 +15,32 @@ export interface UsageContinuation {
   resetsAt: number;
   attempt: number;
   phase: 'waiting' | 'dispatched';
+  /** Why the turn stopped: the usage limit, or a restart of the bridge that ran it. */
+  reason: 'usage' | 'restart';
 }
 
 export class UsageContinuations {
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
-  constructor(private store: Store, private due: (wait: UsageContinuation) => void) {}
+  constructor(private store: Store, private due: (wait: UsageContinuation) => void) {
+    if (!store.db.query("SELECT 1 FROM pragma_table_info('usage_continuations') WHERE name='reason'").get())
+      store.db.exec("ALTER TABLE usage_continuations ADD COLUMN reason TEXT NOT NULL DEFAULT 'usage'");
+  }
 
   get(threadId: string): UsageContinuation | null {
     return this.store.db.query<UsageContinuation, [string]>('SELECT * FROM usage_continuations WHERE threadId = ?').get(threadId);
   }
 
-  schedule(binding: Binding, inputId: string, cursor: string, resetsAt: number, attempt: number): UsageContinuation | undefined {
+  schedule(binding: Binding, inputId: string, cursor: string, resetsAt: number, attempt: number, reason: UsageContinuation['reason'] = 'usage'): UsageContinuation | undefined {
     const delay = resetsAt - Date.now();
     // A harness without an owner serves every allowed contributor.
     const owner = binding.harness?.owner ?? '';
     if (!Number.isSafeInteger(resetsAt) || delay <= 0 || delay > maxResetDelay || attempt > maxUsageContinuations) return;
     const wait: UsageContinuation = { threadId: binding.threadId, inputId, owner, cwd: binding.cwd,
-      channelId: binding.channelId, cursor, token: crypto.randomUUID(), resetsAt, attempt, phase: 'waiting' };
+      channelId: binding.channelId, cursor, token: crypto.randomUUID(), resetsAt, attempt, phase: 'waiting', reason };
     if (this.hasNewerInput(wait)) return;
     this.store.db.query(`INSERT INTO usage_continuations
-      (threadId,inputId,owner,cwd,channelId,cursor,token,resetsAt,attempt,phase) VALUES (?,?,?,?,?,?,?,?,?,'waiting')`)
-      .run(wait.threadId, inputId, wait.owner, wait.cwd, wait.channelId, cursor, wait.token, resetsAt, attempt);
+      (threadId,inputId,owner,cwd,channelId,cursor,token,resetsAt,attempt,phase,reason) VALUES (?,?,?,?,?,?,?,?,?,'waiting',?)`)
+      .run(wait.threadId, inputId, wait.owner, wait.cwd, wait.channelId, cursor, wait.token, resetsAt, attempt, reason);
     this.arm(wait);
     return wait;
   }
