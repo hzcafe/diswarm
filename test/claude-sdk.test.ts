@@ -637,6 +637,25 @@ test('with allowBypassPermissions, a session can start in or switch to bypassPer
   expect(h.sdk.queries[0]!.calls).toEqual(expect.arrayContaining(['mode:default', 'mode:bypassPermissions']));
 });
 
+test('when Claude moves a session to its fallback model the card and the session name that model, as a Codex reroute does', async () => {
+  const h = await host();
+  const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  await h.submit(b.channelId, '671', 'Summarise the log');
+  const q = h.sdk.queries[0]!;
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-fable-5-2', user_message_uuids: [messageUuid('671')] } as never);
+  await until(() => h.payload('harness-reply:671')?.card?.footer === 'Claude Code SDK · claude-fable-5-2 · Working');
+  const fallback = { type: 'system', subtype: 'model_refusal_fallback', trigger: 'refusal', direction: 'retry', original_model: 'claude-fable-5-2', fallback_model: 'claude-opus-5-5', request_id: null, content: '' };
+  // A sub-agent's fallback does not change the session's model.
+  q.emit({ ...fallback, scope: 'local' } as never);
+  await Bun.sleep(20);
+  expect(h.store.binding(b.threadId)?.model).toBe('claude-fable-5-2');
+  q.emit({ ...fallback, scope: 'session' } as never);
+  await until(() => h.payload('harness-reply:671')?.card?.footer === 'Claude Code SDK · claude-opus-5-5 · Working');
+  expect(h.store.binding(b.threadId)?.model).toBe('claude-opus-5-5');
+  q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'Done.', user_message_uuids: [messageUuid('671')], usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, total_cost_usd: 0 } as never);
+  await until(() => h.payload('harness-reply:671')?.card?.footer === 'Claude Code SDK · claude-opus-5-5 · Complete');
+});
+
 test('steer, stop, model and usage use the native SDK controls', async () => {
   const h = await host();
   const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');

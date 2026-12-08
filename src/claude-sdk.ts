@@ -533,6 +533,15 @@ export class ClaudeSdkSessions implements SessionHarness {
       const mode = (message as { permissionMode?: unknown }).permissionMode;
       if (typeof mode === 'string' && Object.hasOwn(permissionModes, mode)) this.saveMode(live.key, mode as PermissionModeName);
     }
+    if (message.type === 'system' && message.subtype === 'model_refusal_fallback' && message.scope !== 'local' && binding && message.fallback_model) {
+      // Claude moved the session to its fallback model. As with a Codex reroute, the card names the model that answers now.
+      this.saveStatus(live, s => { s.model = { id: message.fallback_model }; });
+      const current = { ...binding, model: message.fallback_model };
+      this.store.saveBinding(current);
+      const target = live.turn.at(-1);
+      if (target && !live.approvals.size) { this.publish(current, this.inputFor(live, target), { status: 'working', text: 'Working…', model: this.model(current) }); void this.host.flush(); }
+      return;
+    }
     if (message.type === 'system' && message.subtype === 'init') {
       // Each turn starts with an init that names the messages it answers.
       live.turn = ((message as { user_message_uuids?: string[] }).user_message_uuids ?? []).filter(u => live.pending.has(u) || live.steers.has(u));
