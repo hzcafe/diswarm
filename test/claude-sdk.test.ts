@@ -425,8 +425,22 @@ test('tool permissions become one-time Discord decisions and resolve the SDK cal
   expect(command).not.toContain('input_preview');
   await h.bridge.decide(h.store.pendingApprovals()[0]!.token, 'accept', b.channelId, 'owner', undefined, 'i5');
   expect(await shell).toEqual({ behavior: 'allow', toolUseID: 'tool-3' });
+  // A new file and an edit read as a diff of the file, as a Codex file change does.
+  expect(card.content).toContain('Claude wants to write report.md\n\n**File**\n`report.md`\n\n```diff\n+x\n```');
+  const edit = (q.options.canUseTool as CanUseTool)('Edit', { file_path: 'src/a.ts', old_string: 'const a = 1;\nlet b;', new_string: 'const a = 2;', replace_all: true },
+    { signal: new AbortController().signal, toolUseID: 'tool-4', requestId: 'r-tool-4', title: 'Claude wants to edit src/a.ts' } as never);
+  await until(() => h.store.pendingApprovals().length === 1);
+  const edited = h.payload('approval:' + h.store.pendingApprovals()[0]!.token)!.content;
+  expect(edited).toContain('**File**\n`src/a.ts`\n\n```diff\n-const a = 1;\n-let b;\n+const a = 2;\n```\n\n**Other input**\n```json\n{\n  "replace_all": true\n}\n```');
+  await h.bridge.decide(h.store.pendingApprovals()[0]!.token, 'decline', b.channelId, 'owner', undefined, 'i6');
+  await edit;
   // Any other tool shows its input as JSON, escaped once.
-  expect(card.content).toContain('"file_path": "report.md"');
+  const fetch = (q.options.canUseTool as CanUseTool)('WebFetch', { url: 'https://example.com', prompt: 'Summarise "it"' },
+    { signal: new AbortController().signal, toolUseID: 'tool-5', requestId: 'r-tool-5' } as never);
+  await until(() => h.store.pendingApprovals().length === 1);
+  expect(h.payload('approval:' + h.store.pendingApprovals()[0]!.token)!.content).toContain('"input": {\n    "url": "https://example.com",\n    "prompt": "Summarise \\"it\\""\n  }');
+  await h.bridge.decide(h.store.pendingApprovals()[0]!.token, 'decline', b.channelId, 'owner', undefined, 'i7');
+  await fetch;
 });
 
 test('Claude questions use the answer form, plans get a plan review, and suggested rules stay in the session', async () => {
