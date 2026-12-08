@@ -291,12 +291,25 @@ test('a Claude worker that loads extra tools fails its turn, and a turn cut off 
     expect((sdk.queries.at(-1)!.received[0]!.message.content as Array<{ text: string }>)[0]!.text).toBe('Review the parser');
     expect(store.db.query<{ status: string }, [string]>('SELECT status FROM claude_worker_turns WHERE turn=?').get(waiting.id)?.status).toBe('interrupted');
     again.close();
-    // After two pickups the turn is reported as interrupted instead of being tried forever.
+    // A turn that worked for ten minutes after a pickup starts the count again, so a long task outlives any number of restarts.
     const twice = new ClaudeWorkers(host, sdk.port, undefined, () => {});
     await twice.recover();
     twice.close();
+    const row = () => store.db.query<{ status: string; error: string | null; resumes: number }, [string]>('SELECT status,error,resumes FROM claude_worker_turns WHERE turn=?').get(third.id)!;
+    expect(row()).toMatchObject({ status: 'inProgress', resumes: 2 });
+    store.db.query('UPDATE claude_worker_turns SET resumedAt=? WHERE turn=?').run(Date.now() - 11 * 60_000, third.id);
+    const settled = new ClaudeWorkers(host, sdk.port, undefined, () => {});
+    expect(row()).toMatchObject({ status: 'inProgress', resumes: 2 });
+    await settled.recover();
+    expect(row()).toMatchObject({ status: 'inProgress', resumes: 1 });
+    settled.close();
+    // Two pickups in a row without that is the limit: the turn is reported as interrupted instead of being tried forever.
+    const next = new ClaudeWorkers(host, sdk.port, undefined, () => {});
+    await next.recover();
+    next.close();
+    expect(row()).toMatchObject({ status: 'inProgress', resumes: 2 });
     const last = new ClaudeWorkers(host, sdk.port, undefined, () => {});
-    expect(store.db.query<{ status: string; error: string }, [string]>('SELECT status,error FROM claude_worker_turns WHERE turn=?').get(third.id)).toEqual({ status: 'interrupted', error: 'The bridge restarted during the turn.' });
+    expect(row()).toMatchObject({ status: 'interrupted', error: 'The bridge restarted during the turn.' });
     last.close();
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
@@ -432,14 +445,17 @@ test('a stopped Claude implementer task ends its open approvals, and init must c
     expect((await workers.turns(thread.id)).data[0]).toMatchObject({ id: turn.id, status: 'interrupted' });
 
     // A restart expires approvals left open by the previous process.
-    await workers.start(thread, { ...request, clientId: 'job-3' });
+    const cut = await workers.start(thread, { ...request, clientId: 'job-3' });
     sdk.queries[2]!.init(implementerInit);
     void ask(sdk.queries[2]!, 'make release');
     await until(() => store.pendingApprovals().length === 1);
     const left = store.pendingApprovals()[0]!;
     const restarted = new ClaudeWorkers(host, sdk.port, () => false, () => {});
     expect(store.approval(left.token)?.state).toBe('expired');
+    // A stop says the turn is paused, since the next start picks it up, as a session's card does.
     workers.close(); restarted.close();
+    const card = JSON.parse(store.db.query<{ payload: string }, [string]>('SELECT payload FROM outbox WHERE key=?').get(`turn:${thread.id}:${cut.id}`)!.payload);
+    expect(card).toMatchObject({ content: 'Diswarm stopped during this turn. It continues when Diswarm is back.', card: { footer: expect.stringContaining('Paused') } });
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 

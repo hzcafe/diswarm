@@ -1,4 +1,4 @@
-import { experimentalUsage, claudeSdkModule, denyPermission, Inbox, seededUuid } from './claude-query.js';
+import { experimentalUsage, claudeSdkModule, denyPermission, Inbox, restartSettledMs, seededUuid } from './claude-query.js';
 import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -114,8 +114,6 @@ interface SessionGrants { tools: string[]; directories: string[] }
 const restartDelayMs = 500;
 /** How long a continuation after a restart keeps trying while the previous Claude process still holds the session. */
 const restartGraceMs = 20_000;
-/** A continued turn that ran this long before the next restart was working, so that restart starts the count of three again. */
-const restartSettledMs = 10 * 60_000;
 interface CutOffTurn { inputId: string; cursor: string; attempt: number; since?: number }
 /** Every token a response consumed, cached input included. */
 function responseTokens(usage: unknown): number {

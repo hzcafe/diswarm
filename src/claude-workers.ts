@@ -1,4 +1,4 @@
-import { claudeSdkModule, denyPermission, experimentalUsage, Inbox, seededUuid } from './claude-query.js';
+import { claudeSdkModule, denyPermission, experimentalUsage, Inbox, restartSettledMs, seededUuid } from './claude-query.js';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -71,9 +71,14 @@ const turnId = (clientId: string) => workerSession('turn:' + clientId);
 
 interface WorkerRow { thread: string; worker: string; cwd: string; session: string; model: string | null; effort: string | null }
 interface TurnRow { turn: string; thread: string; client: string; status: Turn['status']; items: string; error: string | null;
-  tokens: number; usdMicros: number; request: string | null; resumes: number }
-/** How many times a turn that a bridge restart cut off is picked up again before it is reported as interrupted. */
+  tokens: number; usdMicros: number; request: string | null; resumes: number; resumedAt: number | null }
+/**
+ * How many times in a row a turn that a bridge restart cut off is picked up again before it is reported as interrupted.
+ * A turn that worked for a while after a pickup starts the count again, so a long task outlives any number of restarts.
+ */
 const maxResumes = 2;
+/** SQL for a turn that the next start still picks up. Its parameters are `maxResumes` and the time before which a pickup counts as settled. */
+const resumable = '(resumes < ? OR COALESCE(resumedAt, 9e18) <= ?)';
 const resumePrompt = 'Diswarm restarted while you were working on this task. Continue from where you left off, check what is already done, and finish with the required result.';
 interface Running {
   thread: string; turn: string; query: Query; inbox: Inbox; interrupting: boolean; model?: string; readOnly: boolean;
@@ -141,6 +146,7 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
       this.db.exec('ALTER TABLE claude_worker_turns ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0; ALTER TABLE claude_worker_turns ADD COLUMN usdMicros INTEGER NOT NULL DEFAULT 0;');
     if (!columns('claude_worker_turns').includes('request'))
       this.db.exec('ALTER TABLE claude_worker_turns ADD COLUMN request TEXT; ALTER TABLE claude_worker_turns ADD COLUMN resumes INTEGER NOT NULL DEFAULT 0;');
+    if (!columns('claude_worker_turns').includes('resumedAt')) this.db.exec('ALTER TABLE claude_worker_turns ADD COLUMN resumedAt INTEGER;');
     this.meter = {
       connected: true, epoch: this.epoch,
       turns: async thread => {
@@ -159,7 +165,8 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
     };
     // The Claude process of a running turn ended with the earlier bridge process. Its session and checkout remain,
     // so the turn is picked up again below. A turn that cannot be, or was already picked up twice, is interrupted.
-    this.db.query("UPDATE claude_worker_turns SET status='interrupted', error='The bridge restarted during the turn.' WHERE status='inProgress' AND (request IS NULL OR resumes>=?)").run(maxResumes);
+    this.db.query("UPDATE claude_worker_turns SET status='interrupted', error='The bridge restarted during the turn.' WHERE status='inProgress' AND (request IS NULL OR NOT " + resumable + ')')
+      .run(maxResumes, Date.now() - restartSettledMs);
     for (const a of this.host.store.pendingApprovals())
       if (a.threadId.startsWith(claudeWorkerHarness.id + '/') && this.host.store.approvalState(a.token, 'expired')) this.publishApproval(a.token);
     const workers = this;
@@ -186,7 +193,8 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
       const user = (JSON.parse(turn.items) as Item[])[0]!;
       try {
         if (!row) throw Error('The worker session is no longer registered.');
-        this.db.query('UPDATE claude_worker_turns SET resumes=resumes+1 WHERE turn=?').run(turn.turn);
+        const now = Date.now();
+        this.db.query('UPDATE claude_worker_turns SET resumes = CASE WHEN resumedAt <= ? THEN 1 ELSE resumes+1 END, resumedAt=? WHERE turn=?').run(now - restartSettledMs, now, turn.turn);
         const request = JSON.parse(turn.request!) as WorkerTurnRequest;
         // A turn whose first message never reached Claude starts with its task. Otherwise Claude continues its own session.
         const saved = await this.sdk.saved(row.session, row.cwd);
@@ -313,7 +321,7 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
     return b?.harness?.id === claudeWorkerHarness.id ? b : undefined;
   }
   /** Mirror the worker's progress in its Discord session thread. */
-  private show(run: Running, status: 'working' | 'waiting' | 'complete' | 'interrupted' | 'failed', text: string, error?: string): void {
+  private show(run: Running, status: 'working' | 'waiting' | 'paused' | 'complete' | 'interrupted' | 'failed', text: string, error?: string): void {
     const binding = this.binding(run.thread);
     if (!binding) return;
     try {
@@ -572,6 +580,10 @@ export class ClaudeWorkers extends EventEmitter implements WorkerLauncher {
     for (const run of this.running.values()) this.endApprovals(run, 'Diswarm is shutting down.');
     this.closed = true;
     for (const run of this.running.values()) {
+      // The next start picks the turn up again, so its card says so instead of showing a turn at work.
+      const continues = this.db.query<{ turn: string }, [string, number, number]>("SELECT turn FROM claude_worker_turns WHERE turn=? AND status='inProgress' AND request IS NOT NULL AND " + resumable)
+        .get(run.turn, maxResumes, Date.now() - restartSettledMs);
+      if (continues && !run.interrupting) this.show(run, 'paused', 'Diswarm stopped during this turn. It continues when Diswarm is back.');
       run.interrupting = true;
       run.inbox.close();
       try { run.query.close(); } catch { /* Already closed. */ }

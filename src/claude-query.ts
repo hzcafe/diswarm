@@ -34,6 +34,8 @@ export class Inbox implements AsyncIterable<SDKUserMessage> {
   }
 }
 
+/** A turn continued after a bridge restart that then worked this long was not what brought the bridge down, so the count of restarts in a row starts again. */
+export const restartSettledMs = 10 * 60_000;
 /** The SDK's live usage query. Its name says it may change, so callers treat a missing or failing one as no answer. */
 export const experimentalUsage = 'usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET';
 export function denyPermission(message: string): PermissionResult {
