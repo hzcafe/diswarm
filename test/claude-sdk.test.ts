@@ -899,8 +899,13 @@ test('with autoContinueAfterRestart a turn cut off by a bridge restart continues
   earlier.publishResponse(h.binding, { messageId: '501' }, { status: 'failed', text: '', error: 'Diswarm stopped.' });
   expect(JSON.parse(earlier.db.query<{ payload: string }, []>("SELECT payload FROM outbox WHERE key='harness-reply:501'").get()!.payload).content).toBe('Turn failed: Diswarm stopped.');
   earlier.close();
+  // The same holds for a card that an earlier stop left as interrupted.
+  const lost = again('lost');
+  const before = new Store(lost);
+  before.publishResponse(h.binding, { messageId: '501' }, { status: 'interrupted', text: 'Diswarm lost contact after dispatching the continuation.' });
+  before.close();
 
-  for (const file of [crashed, stopped, reported]) {
+  for (const file of [crashed, stopped, reported, lost]) {
     const next = await host(settings, { projectRoots: [h.dir] }, file);
     const wait = savedWait(next.store)!;
     expect(wait).toMatchObject({ inputId: '501', cursor: '501', attempt: 1, phase: 'waiting', reason: 'restart' });
@@ -932,6 +937,20 @@ test('with autoContinueAfterRestart a turn cut off by a bridge restart continues
   busy.sdk.open.delete(sid);
   await eventually(() => busy.sdk.queries[0]?.received.length === 1);
   expect(savedWait(busy.store)).toMatchObject({ phase: 'dispatched' });
+
+  // A second restart during the continued turn pauses the card again and continues once more, counting the attempt.
+  const first = savedWait(busy.store)!;
+  busy.sdk.queries[0]!.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [first.token] } as never);
+  await until(() => JSON.parse(busy.store.getMeta(marker) || '{}').attempt === 1);
+  await busy.bridge.stop();
+  expect(busy.payload('harness-reply:501')).toMatchObject({ content: 'Diswarm stopped during this turn. It continues when Diswarm is back.', card: { footer: 'Claude Code SDK · claude-opus-5-5 · Paused' } });
+  const twice = join(h.dir, 'twice.sqlite');
+  busy.store.db.query('VACUUM INTO ?').run(twice);
+  const third = await host(settings, { projectRoots: [h.dir] }, twice);
+  expect(savedWait(third.store)).toMatchObject({ inputId: '501', attempt: 2, phase: 'waiting', reason: 'restart' });
+  expect(third.payload('harness-reply:501')?.content).toBe('Diswarm restarted during this turn. Continuing it shortly (attempt 2 of 3).');
+  await eventually(() => third.sdk.queries[0]?.received.length === 1);
+  expect(third.payload('harness-reply:501')?.content).toBe('Diswarm is back. Waiting for Claude to continue the turn.');
 
   // Off by default: the card says what happened and nothing is sent.
   const off = await host({}, { projectRoots: [h.dir] }, whenOff);

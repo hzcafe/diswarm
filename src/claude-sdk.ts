@@ -876,15 +876,16 @@ export class ClaudeSdkSessions implements SessionHarness {
     try { live.query.close(); } catch { /* Already closed. */ }
     const binding = this.store.binding(live.key);
     if (binding) {
-      const wait = this.waits.get(binding.threadId);
-      if (wait?.phase === 'dispatched') {
-        live.pending.delete(wait.token);
-        this.unconfirmed(binding, wait);
-      }
       // A session that ended while the bridge keeps running has nothing to pick up later.
       if (!this.stopped) this.store.setMeta(runningTurnMeta + live.key, '');
       const saved = this.stopped && this.settings.autoContinueAfterRestart ? this.store.getMeta(runningTurnMeta + live.key) : null;
       const resumes = saved ? (JSON.parse(saved) as { inputId: string }).inputId : undefined;
+      const wait = this.waits.get(binding.threadId);
+      // A continuation Claude already started is the turn to pick up after the restart. Any other one may or may not have arrived.
+      if (wait?.phase === 'dispatched' && wait.inputId !== resumes) {
+        live.pending.delete(wait.token);
+        this.unconfirmed(binding, wait);
+      }
       // Inputs Claude already acknowledged end with the reason; unacknowledged ones become uncertain.
       for (const inputId of new Set([...live.pending.values(), ...live.steers.values()])) {
         const acknowledged = inputId.startsWith(bridgeTurn) || this.store.input(inputId)?.state === 'delivered';
