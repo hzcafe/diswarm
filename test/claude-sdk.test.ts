@@ -482,11 +482,31 @@ test('/diswarm mode switches the permission mode for approvers, and the reported
   expect(q.options.allowDangerouslySkipPermissions).toBeUndefined();
   // An approved plan with auto-accept switches Claude to acceptEdits, which it reports in a status message.
   q.emit({ type: 'system', subtype: 'status', status: null, permissionMode: 'acceptEdits' } as never);
-  await until(() => (h.harness as unknown as { modes: Map<string, string> }).modes.get(b.threadId) === 'acceptEdits');
+  await until(() => h.store.getMeta('claude-sdk:mode:' + b.threadId) === 'acceptEdits');
   q.fail(Error('process exited'));
   await until(() => !(h.harness as unknown as { lives: Map<string, unknown> }).lives.has(b.threadId));
   await h.submit(b.channelId, '681', 'Continue');
   expect(h.sdk.queries[1]!.options).toMatchObject({ permissionMode: 'acceptEdits' });
+
+  // The mode is stored with the session, so it also survives a bridge restart, as a Codex session's does.
+  const file = join(h.dir, 'restarted.sqlite');
+  h.store.db.query('VACUUM INTO ?').run(file);
+  await h.bridge.stop();
+  const roots = { projectRoots: [h.dir] };
+  const next = await host({}, roots, file);
+  await next.submit(b.channelId, '682', 'Continue');
+  expect(next.sdk.queries[0]!.options).toMatchObject({ permissionMode: 'acceptEdits' });
+  // A mode equal to the configured default is not stored, so a later change of that default still applies.
+  next.sdk.queries[0]!.emit({ type: 'system', subtype: 'status', status: null, permissionMode: 'default' } as never);
+  await until(() => next.store.getMeta('claude-sdk:mode:' + b.threadId) === '');
+  // A stored bypass mode is not restored once the config no longer allows it.
+  const allowed = join(h.dir, 'bypass.sqlite');
+  next.store.setMeta('claude-sdk:mode:' + b.threadId, 'bypassPermissions');
+  next.store.db.query('VACUUM INTO ?').run(allowed);
+  await next.bridge.stop();
+  const last = await host({ permissionMode: 'plan' }, roots, allowed);
+  await last.submit(b.channelId, '683', 'Continue');
+  expect(last.sdk.queries[0]!.options).toMatchObject({ permissionMode: 'plan' });
 });
 
 test('/diswarm goal drives Claude’s /goal: create from the card, follow it to completion or the stop-hook cap, and clear it', async () => {

@@ -88,6 +88,22 @@ test('session tokens are independently timestamped and do not claim to be remain
   expect(tokenUsageSnapshot({ total: { totalTokens: 0, inputTokens: 0, outputTokens: 0 } }, now)?.total.totalTokens).toBe(0);
 });
 
+test('a Codex session card shows how full the context window is and what the session cost, when Codex reports them', () => {
+  const total = { totalTokens: 900_000, inputTokens: 880_000, outputTokens: 20_000 };
+  const snapshot = tokenUsageSnapshot({ total, last: { totalTokens: 68_000 }, modelContextWindow: 272_000 }, now);
+  expect(snapshot?.context).toEqual({ usedPercent: 25, windowTokens: 272_000 });
+  const rendered = usageCard(limits(35), snapshot, undefined, now, { usd: 1.5, estimate: true, note: 'Estimated by Codex, not a bill' });
+  expect(rendered.content).toContain('**Context · 25% used**\n-# Context window of 272,000 tokens');
+  expect(rendered.content).toContain('**Session cost · $1.50 estimated**\n-# Estimated by Codex, not a bill');
+  expect(usageCard(limits(35), snapshot, undefined, now, { usd: 2, estimate: false }).content).toContain('**Session cost · $2.00**');
+  // A missing window or latest response leaves the line out. Nothing is shown as zero.
+  for (const partial of [{ total }, { total, last: { totalTokens: 5 } }, { total, last: { totalTokens: 5 }, modelContextWindow: 0 }, { total, modelContextWindow: 272_000 }]) {
+    expect(tokenUsageSnapshot(partial, now)?.context).toBeUndefined();
+    expect(usageCard(limits(35), tokenUsageSnapshot(partial, now)).content).not.toContain('Context');
+  }
+  expect(tokenUsageSnapshot({ total, last: { totalTokens: 300_000 }, modelContextWindow: 272_000 }, now)?.context?.usedPercent).toBe(100);
+});
+
 test('metered map keys identify buckets and a legacy fallback cannot add a phantom limit', () => {
   const data: AccountRateLimits = {
     rateLimitsByLimitId: {

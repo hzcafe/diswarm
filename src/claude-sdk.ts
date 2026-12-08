@@ -104,6 +104,7 @@ interface GoalRun {
 const heldGoalMeta = 'claude-sdk:goal-held:';
 /** The input a session is working on, saved for the length of its turn so a restarted bridge knows what was cut off. */
 const runningTurnMeta = 'claude-sdk:running-turn:';
+const modeMeta = 'claude-sdk:mode:';
 const restartDelayMs = 500;
 /** How long a continuation after a restart keeps trying while the previous Claude process still holds the session. */
 const restartGraceMs = 20_000;
@@ -198,7 +199,17 @@ export class ClaudeSdkSessions implements SessionHarness {
   private generation = crypto.randomUUID();
   private steered = new Set<string>();
   /** The permission mode each thread last reported or chose from Discord, kept for the next process. */
-  private modes = new Map<string, PermissionModeName>();
+  /** The mode a session last ran in, kept only while it differs from the configured default so a config change still applies. */
+  private savedMode(threadId: string): PermissionModeName {
+    const usual = this.settings.permissionMode ?? 'default';
+    const saved = this.store.getMeta(modeMeta + threadId);
+    if (!saved || !Object.hasOwn(permissionModes, saved)) return usual;
+    return saved === 'bypassPermissions' && !this.settings.allowBypassPermissions ? usual : saved as PermissionModeName;
+  }
+  private saveMode(threadId: string, mode: PermissionModeName): void {
+    const next = mode === (this.settings.permissionMode ?? 'default') ? '' : mode;
+    if ((this.store.getMeta(modeMeta + threadId) ?? '') !== next) this.store.setMeta(modeMeta + threadId, next);
+  }
   private discovery?: ReturnType<typeof setInterval>;
   private discovering = false;
   /** Sessions discovery tried and could not link, so it does not retry them every poll. */
@@ -344,7 +355,7 @@ export class ClaudeSdkSessions implements SessionHarness {
       // Without the preset the SDK sends only a minimal system prompt, not Claude Code's own.
       session.query = await this.sdk.query(inbox, { cwd: binding.cwd, resume: nativeId, canUseTool,
         systemPrompt: { type: 'preset', preset: 'claude_code' },
-        permissionMode: this.modes.get(binding.threadId) ?? this.settings.permissionMode ?? 'default', settingSources: ['user', 'project', 'local'],
+        permissionMode: this.savedMode(binding.threadId), settingSources: ['user', 'project', 'local'],
         ...(this.settings.allowBypassPermissions ? { allowDangerouslySkipPermissions: true } : {}),
         ...(this.settings.allowedTools?.length ? { allowedTools: this.settings.allowedTools } : {}),
         ...(binding.model ? { model: binding.model } : {}), ...(effort ? { effort } : {}) });
@@ -516,7 +527,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     if (message.type === 'system' && (message.subtype === 'init' || message.subtype === 'status')) {
       // Claude reports its mode at each turn and whenever it changes, for example after a plan is approved.
       const mode = (message as { permissionMode?: unknown }).permissionMode;
-      if (typeof mode === 'string' && Object.hasOwn(permissionModes, mode)) this.modes.set(live.key, mode as PermissionModeName);
+      if (typeof mode === 'string' && Object.hasOwn(permissionModes, mode)) this.saveMode(live.key, mode as PermissionModeName);
     }
     if (message.type === 'system' && message.subtype === 'init') {
       // Each turn starts with an init that names the messages it answers.
@@ -1044,7 +1055,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     if (!this.owns(binding) || !this.host.eligible(binding)) throw Error('This project is outside the configured projectRoots');
     const live = await this.ensure(binding);
     await live.query.setPermissionMode(mode as PermissionModeName);
-    this.modes.set(binding.threadId, mode as PermissionModeName);
+    this.saveMode(binding.threadId, mode as PermissionModeName);
     return 'Permission mode: ' + permissionModes[mode as PermissionModeName] + '. It applies from the next tool call.';
   }
 

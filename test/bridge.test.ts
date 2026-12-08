@@ -34,12 +34,15 @@ class FakeCodex extends EventEmitter implements CodexPort {
   queue: { id: string; clientUserMessageId: string }[] = [];
   failAdd = false;
   rateLimits: AccountRateLimits = { rateLimits: { limitId: 'codex', primary: { usedPercent: 35, windowDurationMins: 10080, resetsAt: null } } };
+  /** What `account/usage/read` reports for a thread. Null is an account without a billing route. */
+  threadUsage: object | null | Error = null;
   async request<T = any>(method: string, params: any = {}): Promise<T> {
     this.calls.push({ method, params });
     let result: any;
     if (method === 'thread/read') result = { thread: structuredClone(this.thread) };
     else if (method === 'thread/goal/get') result = { goal: null };
     else if (method === 'account/rateLimits/read') result = this.rateLimits;
+    else if (method === 'account/usage/read') { if (this.threadUsage instanceof Error) throw this.threadUsage; result = { summary: {}, threadUsage: this.threadUsage }; }
     else if (method === 'thread/resume') result = { thread: this.thread };
     else if (method === 'thread/loaded/list') result = { data: [this.thread.id] };
     else if (method === 'thread/turns/list') result = { data: [...this.turns].reverse() };
@@ -474,13 +477,15 @@ test('usage reads fresh account limits and remembers separate parent/subagent co
   const { bridge, codex, store, chat } = fixture();
   store.saveBinding({ ...binding, threadId: 'child', parentThreadId: 't1' });
   const update = (threadId: string, totalTokens: number) => bridge.codexSessions.notification({ method: 'thread/tokenUsage/updated', params: {
-    threadId, turnId: 'turn1', tokenUsage: { total: { totalTokens, inputTokens: totalTokens - 10, outputTokens: 10 } },
+    threadId, turnId: 'turn1', tokenUsage: { total: { totalTokens, inputTokens: totalTokens - 10, outputTokens: 10 }, last: { totalTokens: 500 }, modelContextWindow: 2000 },
   } });
   await update('t1', 1000); await update('child', 2000); await update('untracked', 3000);
   const first = await bridge.usage('c1', 'alice');
   expect(first.content).toContain('65% left');
   expect(first.content).toContain('Session tokens · 1,000 used');
-  expect(first.content).not.toContain('2,000');
+  expect(first.content).toContain('**Context · 25% used**');
+  expect(first.content).not.toContain('Session cost');
+  expect(first.content).not.toContain('2,000 used');
   expect(store.tokenUsage('untracked')).toBeNull();
   expect(store.tokenUsage('child')?.total.totalTokens).toBe(2000);
   codex.rateLimits.rateLimits!.primary!.usedPercent = 40;
@@ -488,7 +493,18 @@ test('usage reads fresh account limits and remembers separate parent/subagent co
   expect(second.content).toContain('60% left');
   expect(second.content).not.toContain('Session tokens');
   expect(codex.calls.filter(c => c.method === 'account/rateLimits/read')).toHaveLength(2);
-  expect(codex.calls.every(c => c.method === 'account/rateLimits/read')).toBe(true);
+  // Only a session's card asks what the session cost.
+  expect(codex.calls.filter(c => c.method === 'account/usage/read').map(c => c.params)).toEqual([{ threadId: 't1' }]);
+  expect(codex.calls.every(c => c.method === 'account/rateLimits/read' || c.method === 'account/usage/read')).toBe(true);
+  codex.threadUsage = { threadId: 't1', estimatedUsageCreditsMicros: 1, estimatedUsageUsdMicros: 1_250_000, groups: [] };
+  expect((await bridge.usage('c1', 'alice')).content).toContain('**Session cost · $1.25 estimated**\n-# Estimated by Codex, not a bill');
+  codex.threadUsage = { threadId: 't1', estimatedUsageCreditsMicros: 1, estimatedUsageUsdMicros: 1_250_000, nativeUsageUsdMicros: 3_000_000, groups: [] };
+  expect((await bridge.usage('c1', 'alice')).content).toContain('**Session cost · $3.00**');
+  // A daemon without the request still shows the rest of the card.
+  codex.threadUsage = Error('Method not found');
+  const older = await bridge.usage('c1', 'alice');
+  expect(older.content).toContain('60% left');
+  expect(older.content).not.toContain('Session cost');
   await bridge.flush(); expect(chat.sent).toHaveLength(0);
 });
 

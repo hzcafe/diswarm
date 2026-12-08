@@ -169,7 +169,18 @@ export class CodexSessions implements SessionHarness {
           : 'Account limits are unavailable for this connection. Try `/diswarm usage` again shortly.';
       }
     }
-    return usageCard(limits, session, unavailable);
+    return usageCard(limits, session, unavailable, undefined, binding && limits ? await this.sessionCost(binding) : undefined);
+  }
+  /** What Codex says this session cost. It reports nothing for accounts without a billing route, and older daemons lack the request. */
+  private async sessionCost(binding: Binding) {
+    try {
+      const { threadUsage } = await this.codex.request<{ threadUsage?: { nativeUsageUsdMicros?: number | null; estimatedUsageUsdMicros?: number | null } | null }>(
+        'account/usage/read', { threadId: binding.threadId });
+      const billed = threadUsage?.nativeUsageUsdMicros, estimated = threadUsage?.estimatedUsageUsdMicros;
+      if (typeof billed === 'number') return { usd: billed / 1e6, estimate: false };
+      if (typeof estimated === 'number') return { usd: estimated / 1e6, estimate: true, note: 'Estimated by Codex, not a bill' };
+    } catch (error) { this.log(`Cannot read session cost: ${error}`); }
+    return undefined;
   }
   async sessions(): Promise<Thread[]> {
     const loaded = new Map<string, Thread>();

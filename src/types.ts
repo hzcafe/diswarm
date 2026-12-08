@@ -77,6 +77,8 @@ export interface AccountRateLimits {
 }
 export interface TokenUsageSnapshot {
   total: { totalTokens: number; inputTokens: number; outputTokens: number };
+  /** The share of the model's context window that the latest response filled, when the harness reports both. */
+  context?: { usedPercent: number; windowTokens: number };
   reportedAt: number;
 }
 export type GoalStatus = 'active' | 'paused' | 'blocked' | 'usageLimited' | 'budgetLimited' | 'complete';
