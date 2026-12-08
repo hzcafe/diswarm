@@ -106,6 +106,7 @@ const heldGoalMeta = 'claude-sdk:goal-held:';
 /** The input a session is working on, saved for the length of its turn so a restarted bridge knows what was cut off. */
 const runningTurnMeta = 'claude-sdk:running-turn:';
 const modeMeta = 'claude-sdk:mode:';
+const statusMeta = 'claude-sdk:status:';
 const restartDelayMs = 500;
 /** How long a continuation after a restart keeps trying while the previous Claude process still holds the session. */
 const restartGraceMs = 20_000;
@@ -199,7 +200,6 @@ export class ClaudeSdkSessions implements SessionHarness {
   private catalog: ModelInfo[] = [];
   private generation = crypto.randomUUID();
   private steered = new Set<string>();
-  /** The permission mode each thread last reported or chose from Discord, kept for the next process. */
   /** The mode a session last ran in, kept only while it differs from the configured default so a config change still applies. */
   private savedMode(threadId: string): PermissionModeName {
     const usual = this.settings.permissionMode ?? 'default';
@@ -234,6 +234,9 @@ export class ClaudeSdkSessions implements SessionHarness {
   start(): void {
     this.stopped = false;
     for (const b of this.store.bindings()) if (this.owns(b)) {
+      // What each session last reported about its allowance, context and cost outlives the bridge process.
+      try { const saved = JSON.parse(this.store.getMeta(statusMeta + b.threadId) || 'null'); if (saved && Number.isFinite(saved.reportedAt)) this.statuses.set(b.threadId, saved); }
+      catch { /* An unreadable report is replaced by the session's next one. */ }
       const cut = this.cutOffTurn(b);
       let wait = this.waits.get(b.threadId);
       // A continuation that was running when the bridge stopped is itself the turn to pick up again.
@@ -517,6 +520,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     update(status);
     status.reportedAt = Math.floor(Date.now() / 1000);
     this.statuses.set(live.key, status);
+    this.store.setMeta(statusMeta + live.key, JSON.stringify(status));
   }
 
   private handle(live: Live, message: SDKMessage): void {

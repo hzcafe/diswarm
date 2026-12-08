@@ -726,6 +726,19 @@ test('steer, stop, model and usage use the native SDK controls', async () => {
   expect(usage.content).toContain('$0.50 estimated');
   expect(usage.content).toContain('**Session tokens · 2 used**');
   expect((await h.bridge.usage('parent', 'owner')).content).toContain('5-hour allowance');
+
+  // The report outlives the bridge process, as a Codex session's counters do. No Claude process is started to show it.
+  const file = join(h.dir, 'restarted.sqlite');
+  h.store.db.query('VACUUM INTO ?').run(file);
+  await h.bridge.stop();
+  const next = await host({}, { projectRoots: [h.dir] }, file);
+  expect((await next.bridge.usage('parent', 'owner')).content).toContain('**5-hour allowance · 75% left**');
+  const later = await next.bridge.usage(b.channelId, 'owner');
+  expect(later.content).toContain('**Opus · Weekly allowance · 10% left**');
+  expect(later.content).toContain('**Context · 12.5% used**');
+  expect(later.content).toContain('$0.50 estimated');
+  expect(later.content).toContain('**Session tokens · 2 used**');
+  expect(next.sdk.queries).toHaveLength(0);
 });
 
 test('a crashed session leaves its in-flight input uncertain and the next message resumes with the chosen settings', async () => {
