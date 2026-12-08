@@ -267,6 +267,8 @@ export class CodexSessions implements SessionHarness {
       try { await this.attach(thread.id); } catch (error) { this.log(`Attach ${thread.id}: ${error}`); }
     }
     for (const binding of this.store.bindings()) {
+      // A sync cut short by a disconnect or a stop starts again from the next connection. Going on would only fail for every session.
+      if (this.stopped || !this.codex.connected) break;
       if (!this.owns(binding) || !this.host.eligible(binding)) continue;
       try {
         // Codex refuses to resume a sub-agent whose parent is not loaded. Its history is still readable, so its cards are brought up to date.

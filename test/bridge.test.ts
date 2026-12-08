@@ -190,6 +190,22 @@ test('sync brings a finished sub-agent up to date from its history when Codex wi
   expect(logs.filter(line => line.startsWith('Sync '))).toEqual(['Sync t1: Error: thread not found']);
 });
 
+test('a sync that loses Codex stops there, since the next connection starts it again', async () => {
+  const store = new Store(':memory:');
+  for (const id of ['t1', 't2', 't3']) store.saveBinding({ ...binding, threadId: id, channelId: 'c-' + id });
+  const codex = new FakeCodex(); const chat = new FakeChat(); const logs: string[] = [];
+  const bridge = new Bridge(config, codex, store, chat, line => logs.push(line));
+  cleanup.push(() => store.close()); cleanup.push(() => bridge.stop());
+  const request = codex.request.bind(codex);
+  codex.request = async (method, params) => {
+    if (method === 'thread/resume') { codex.connected = false; throw new Error('Codex disconnected; request outcome may be unknown'); }
+    return request(method, params);
+  };
+  await bridge.codexSessions.sync();
+  expect(logs.filter(line => line.startsWith('Sync '))).toEqual(['Sync t1: Error: Codex disconnected; request outcome may be unknown']);
+  expect(logs.filter(line => line.startsWith('Goal sync '))).toHaveLength(1);
+});
+
 test('an uncertain decision is not retried without fresh daemon evidence, and terminal prompts never reopen', async () => {
   const { bridge, codex, store } = fixture();
   await bridge.codexSessions.serverRequest(approval());
