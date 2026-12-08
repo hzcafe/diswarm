@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Binding, Delivery, GoalCardState, InputImage, Item, Packet, SessionResponse, TokenUsageSnapshot, TurnState } from './types.js';
-import { responseDelivery } from './render.js';
+import { inputNotice, responseDelivery } from './render.js';
 
 export interface Outgoing { key: string; channel: string; payload: string; message: string | null; attempts: number; revision: number; generation: number; partial: number; firstSendRevision: number | null }
 export const retryDelay = (attempts: number) => Math.min(300_000, 1000 * 2 ** Math.min(attempts, 8));
@@ -555,7 +555,7 @@ export class Store {
         if (!(repeatProgress && active) && !this.recordResponse(key, response.status, digest)) return;
         const id = source.messageId;
         this.inputState(id, 'delivered', null, response.status === 'working' || response.status === 'waiting');
-        this.revise('uncertain:' + id, { content: 'The session replied to Discord message ' + id + '.' });
+        this.revise('uncertain:' + id, inputNotice(id, 'The session replied to this message.'));
       } else if (!active) {
         this.recordResponse(key, response.status, '');
       }

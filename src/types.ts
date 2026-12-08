@@ -147,6 +147,8 @@ export interface Delivery {
     assigned?: { actor: string; scope: {task:string;channel:string;recordAfter:string}; recordAfter: string; marker?: string };
   };
   interactionReceipt?: true;
+  /** The Discord message this is about. It is shown as a reply to it, and is still sent when that message is gone. */
+  replyTo?: string;
   approvalReview?: { token: string; state: 'ready' | 'unavailable' };
   file?: { name: string; content: string; requiredForActions?: boolean };
   artifactRequest?: { cwd: string; references: string[] };

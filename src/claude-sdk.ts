@@ -7,7 +7,7 @@ import { decisionOffered, PermissionRelay, publishApprovalCard } from './permiss
 import { statusUsageReport, type HarnessStatus } from './harness-status.js';
 import { Goals, type GoalBackend } from './goals.js';
 import { Models, type ModelCatalog, type ModelOption } from './models.js';
-import { compact, inline } from './render.js';
+import { compact, inline, inputNotice } from './render.js';
 import { usageReportCard } from './usage.js';
 import { maxUsageContinuations, UsageContinuations, type UsageContinuation } from './usage-continuations.js';
 import type { ApprovalResponse, SessionHarness, TurnControl } from './session-harness.js';
@@ -401,6 +401,8 @@ export class ClaudeSdkSessions implements SessionHarness {
       // Without the preset the SDK sends only a minimal system prompt, not Claude Code's own.
       session.query = await this.sdk.query(inbox, { cwd: binding.cwd, resume: nativeId, canUseTool,
         onElicitation: (request, options) => this.elicitation(session, request, options),
+        // Claude then repeats each message when it reads it, which is how a message sent during a turn is known to have arrived.
+        extraArgs: { 'replay-user-messages': null },
         systemPrompt: { type: 'preset', preset: 'claude_code' },
         permissionMode: this.savedMode(binding.threadId), settingSources: ['user', 'project', 'local'],
         ...(this.settings.allowBypassPermissions ? { allowDangerouslySkipPermissions: true } : {}),
@@ -555,6 +557,18 @@ export class ClaudeSdkSessions implements SessionHarness {
       void this.host.flush();
     });
   }
+  /** Record the running turn by its newest input, which is the one continued after a restart, as with a usage limit. */
+  private markRunning(live: Live): void {
+    if (!live.latest || !live.turn.includes(live.latest.uuid)) return;
+    const prior = this.waits.get(live.key);
+    const turn: CutOffTurn = { inputId: this.inputFor(live, live.latest.uuid), cursor: live.latest.cursor,
+      attempt: prior?.phase === 'dispatched' && prior.reason === 'restart' && prior.token === live.latest.uuid ? prior.attempt : 0, since: Date.now() };
+    // A turn keeps the time it first started under this attempt, however often Claude announces it.
+    let known: Partial<CutOffTurn> = {};
+    try { known = JSON.parse(this.store.getMeta(runningTurnMeta + live.key) || '{}'); } catch { /* Replaced below. */ }
+    if (known.inputId === turn.inputId && known.attempt === turn.attempt && typeof known.since === 'number') turn.since = known.since;
+    this.store.setMeta(runningTurnMeta + live.key, JSON.stringify(turn));
+  }
   private saveStatus(live: Live, update: (status: HarnessStatus) => void): void {
     const status: HarnessStatus = structuredClone(this.statuses.get(live.key) ?? { reportedAt: Math.floor(Date.now() / 1000) });
     update(status);
@@ -596,17 +610,7 @@ export class ClaudeSdkSessions implements SessionHarness {
         this.store.saveBinding(current);
       }
       const target = live.turn.at(-1);
-      // Only the newest input is continued after a restart, as with a usage limit.
-      if (current && live.latest && live.turn.includes(live.latest.uuid)) {
-        const prior = this.waits.get(live.key);
-        const turn: CutOffTurn = { inputId: this.inputFor(live, live.latest.uuid), cursor: live.latest.cursor,
-          attempt: prior?.phase === 'dispatched' && prior.reason === 'restart' && prior.token === live.latest.uuid ? prior.attempt : 0, since: Date.now() };
-        // A turn keeps the time it first started under this attempt, however often Claude announces it.
-        let known: Partial<CutOffTurn> = {};
-        try { known = JSON.parse(this.store.getMeta(runningTurnMeta + live.key) || '{}'); } catch { /* Replaced below. */ }
-        if (known.inputId === turn.inputId && known.attempt === turn.attempt && typeof known.since === 'number') turn.since = known.since;
-        this.store.setMeta(runningTurnMeta + live.key, JSON.stringify(turn));
-      }
+      if (current) this.markRunning(live);
       if (current && target) this.changeGoal(current, 'active', live.turn);
       if (current && target && !live.approvals.size) { this.publish(current, this.inputFor(live, target), { status: 'working', text: 'Working…', model: this.model(current) }); void this.host.flush(); }
       return;
@@ -637,6 +641,25 @@ export class ClaudeSdkSessions implements SessionHarness {
       // A sub-agent's work shows on its own card, as a Codex child session's does.
       const agent = live.agents.get(message.parent_tool_use_id);
       if (agent) { this.publish(binding, agentCard(message.parent_tool_use_id), { status: 'working', text: activity(message), agent, model: this.model(binding) }); void this.host.flush(); }
+      return;
+    }
+    const read = message.type === 'user' && (message as { isReplay?: boolean }).isReplay ? message.uuid : undefined;
+    if (read && live.pending.has(read)) {
+      // Claude repeats each message as it reads it. One sent during a turn joins that turn here, long before the
+      // turn's result names it: its card takes over the turn, and a restart continues from it.
+      if (live.turn.length && !live.turn.includes(read)) {
+        const earlier = new Set(live.turn.map(u => this.inputFor(live, u)));
+        live.turn.push(read);
+        const inputId = this.inputFor(live, read);
+        this.store.db.transaction(() => {
+          // The earlier card stays open until the turn ends, in case the turn is cut off and picked up from it.
+          for (const id of earlier) if (id !== inputId) this.publish(binding, id, { status: 'working', text: 'Carrying on under a later message in this thread.', model: this.model(binding) });
+          if (!live.approvals.size) this.publish(binding, inputId, { status: 'working', text: 'Working…', model: this.model(binding) });
+          else this.store.inputState(inputId, 'delivered');
+          this.markRunning(live);
+        })();
+        void this.host.flush();
+      }
       return;
     }
     if (message.type === 'user' && message.parent_tool_use_id === null && Array.isArray(message.message?.content)) {
@@ -910,7 +933,7 @@ export class ClaudeSdkSessions implements SessionHarness {
 
   private uncertain(binding: Binding, id: string): void {
     this.store.inputState(id, 'unknown');
-    this.store.enqueue('uncertain:' + id, binding.channelId, { content: 'The Claude session stopped before it answered Discord message ' + id + '. It may already have acted on it.' });
+    this.store.enqueue('uncertain:' + id, binding.channelId, inputNotice(id, 'The Claude session stopped before it confirmed reading this message. It may already have acted on it. Send it again if it did not.'));
   }
   private retire(binding: Binding, epoch?: string): void {
     for (const i of this.store.pendingInputs(binding.threadId)) {

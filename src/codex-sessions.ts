@@ -5,7 +5,7 @@ import { RpcError } from './codex.js';
 import { Store, type Approval, type ApprovalState, type DiscordDecision, type SteerStatus } from './store.js';
 import { approvalActions, approvalControls, enrichApproval } from './approvals.js';
 import { reviewedResponse, reviewOptions } from './approval-options.js';
-import { approvalDelivery, message } from './render.js';
+import { approvalDelivery, inputNotice, message } from './render.js';
 import { fullTurnItems, TurnCards } from './turns.js';
 import { tokenUsageSnapshot, usageCard } from './usage.js';
 import { codexGoals, Goals } from './goals.js';
@@ -469,7 +469,7 @@ export class CodexSessions implements SessionHarness {
     this.store.db.transaction(() => {
       this.store.inputState(id, 'delivered');
       this.store.bindInputMediaTurn(id, turnId);
-      this.store.revise(`uncertain:${id}`, message(`Delivery confirmed for Discord message ${id}. No need to resend it.`));
+      this.store.revise(`uncertain:${id}`, inputNotice(id, 'Delivery of this message is confirmed. No need to resend it.'));
     })();
   }
   private async queuedInputs(threadId: string): Promise<{ id: string; clientUserMessageId: string }[]> {
@@ -495,7 +495,7 @@ export class CodexSessions implements SessionHarness {
       if (queued) this.store.inputState(input.id, 'queued', queued.id);
       else if (input.state === 'submitting' || input.state === 'unknown') {
         this.store.inputState(input.id, 'unknown');
-        this.store.enqueue(`uncertain:${input.id}`, binding.channelId, message(`Could not confirm delivery of Discord message ${input.id}. Check Codex history before resending it.`));
+        this.store.enqueue(`uncertain:${input.id}`, binding.channelId, inputNotice(input.id, 'Could not confirm delivery of this message. Check Codex history before resending it.'));
       } else if (input.state === 'new') {
         this.store.inputState(input.id, 'submitting');
         try {

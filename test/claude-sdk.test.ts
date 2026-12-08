@@ -812,7 +812,7 @@ test('a crashed session leaves its in-flight input uncertain and the next messag
   // The first input was acknowledged by its waiting card, so it ends with the failure instead of uncertainty.
   expect(h.store.input('801')?.state).toBe('delivered');
   expect(h.payload('harness-reply:801')).toMatchObject({ content: 'Turn failed: The Claude session stopped: process exited', card: { footer: 'Claude Code SDK · sonnet · high · Failed' } });
-  expect(h.payload('uncertain:802')?.content).toContain('stopped before it answered');
+  expect(h.payload('uncertain:802')).toMatchObject({ replyTo: '802', content: 'The Claude session stopped before it confirmed reading this message. It may already have acted on it. Send it again if it did not.' });
   expect(h.payload('uncertain:801')).toBeUndefined();
   await h.submit(b.channelId, '803', 'Try again');
   expect(h.sdk.queries).toHaveLength(2);
@@ -896,6 +896,50 @@ test('a Claude goal can be paused, resumed and capped by a token budget that the
   expect(h.store.goalCard(b.threadId)?.goal).toBeNull();
   expect(h.store.getMeta('claude-sdk:goal-held:' + b.threadId)).toBe('');
 });
+
+test('a message sent during a Claude turn joins the turn when Claude reads it, and a restart then continues from it', async () => {
+  const settings = { autoContinueAfterRestart: true };
+  const h = await host(settings);
+  const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  const marker = () => JSON.parse(h.store.getMeta('claude-sdk:running-turn:' + b.threadId) || '{}');
+  await h.submit(b.channelId, '901', 'Work through the list');
+  const q = h.sdk.queries[0]!;
+  expect(q.options.extraArgs).toEqual({ 'replay-user-messages': null });
+  const reads = (id: string) => q.emit({ type: 'user', isReplay: true, uuid: messageUuid(id), parent_tool_use_id: null, message: { role: 'user', content: 'x' } } as never);
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('901')] } as never);
+  reads('901');
+  await until(() => h.payload('harness-reply:901')?.content === 'Working…');
+  expect(marker()).toMatchObject({ inputId: '901', cursor: '901' });
+
+  // Sent during the turn: Claude has it, but has not read it yet.
+  await h.submit(b.channelId, '902', 'Hello?');
+  expect(h.store.input('902')?.state).toBe('queued');
+  expect(h.payload('harness-reply:902')).toBeUndefined();
+  // Claude reads it at its next tool call. Its card takes over the turn and the earlier card points to it.
+  reads('902');
+  await until(() => h.payload('harness-reply:902')?.content === 'Working…');
+  expect(h.store.input('902')?.state).toBe('delivered');
+  expect(h.payload('harness-reply:901')).toMatchObject({ content: 'Carrying on under a later message in this thread.', card: { footer: 'Claude Code SDK · claude-opus-5-5 · Working' } });
+  expect(marker()).toMatchObject({ inputId: '902', cursor: '902', attempt: 0 });
+  q.emit({ type: 'assistant', parent_tool_use_id: null, message: { id: 'm1', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'make' } }] } } as never);
+  await until(() => h.payload('harness-reply:902')?.content === 'Using `Bash` · `make`');
+  // Reading it twice, or a message of another session, changes nothing.
+  reads('902'); reads('elsewhere');
+
+  // A stop now leaves no doubt about the message, pauses its card, and the restart continues from it.
+  await h.bridge.stop();
+  expect(h.payload('uncertain:902')).toBeUndefined();
+  expect(h.payload('harness-reply:902')?.content).toBe('Diswarm stopped during this turn. It continues when Diswarm is back.');
+  const file = join(h.dir, 'restarted.sqlite');
+  h.store.db.query('VACUUM INTO ?').run(file);
+  const next = await host(settings, { projectRoots: [h.dir] }, file);
+  expect(savedWait(next.store)).toMatchObject({ inputId: '902', cursor: '902', attempt: 1, reason: 'restart' });
+  await until(() => next.sdk.queries[0]?.received.length === 1);
+  const wait = savedWait(next.store)!;
+  next.sdk.queries[0]!.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [wait.token] } as never);
+  next.sdk.queries[0]!.emit({ type: 'result', subtype: 'success', is_error: false, result: 'All done.', user_message_uuids: [wait.token], usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, total_cost_usd: 0 } as never);
+  await until(() => next.payload('harness-reply:902')?.content === 'All done.');
+}, 20000);
 
 test('when a Stop hook keeps a Claude turn going, the answer Claude gave is posted as its own card, as each turn of a Codex goal is', async () => {
   const h = await host();

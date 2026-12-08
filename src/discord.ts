@@ -1207,7 +1207,8 @@ export class DiscordAdapter implements ChatPort {
       let prepared = artifactUploads(this.store, delivery);
       let plan = prepareDiscordPayload(prepared.delivery, prepared.files, [], this.config.artifacts);
       let retryAttachments = false;
-      const reply = delivery.boardTask?.replyTo ? { messageReference:delivery.boardTask.replyTo,failIfNotExists:true } : undefined;
+      const reply = delivery.boardTask?.replyTo ? { messageReference:delivery.boardTask.replyTo,failIfNotExists:true }
+        : delivery.replyTo ? { messageReference:delivery.replyTo,failIfNotExists:false } : undefined;
       let sent: Message;
       try { sent = await channel.send({ ...plan.payload, reply, nonce, enforceNonce: true }); }
       catch (error) {

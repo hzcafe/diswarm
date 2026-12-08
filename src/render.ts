@@ -64,6 +64,9 @@ export function turnResponse(state: TurnState, waiting = false): SessionResponse
   return { status: turn.status === 'completed' ? 'complete' : turn.status, text, model: state.model, error: turn.error?.message };
 }
 
+/** A note about one Discord message, shown as a reply to it so nobody has to look up a message ID. */
+export const inputNotice = (messageId: string, content: string): Delivery => ({ content, replyTo: messageId });
+
 export function responseDelivery(binding: Binding, response: SessionResponse): Delivery {
   const styles = { working: ['Working', 'info'], waiting: ['Waiting for your response', 'warning'],
     usageLimited: ['Usage limited', 'warning'], paused: ['Paused', 'warning'],
