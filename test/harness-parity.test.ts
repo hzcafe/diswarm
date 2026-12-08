@@ -50,6 +50,37 @@ test('Codex and Claude offer the same session controls except for the declared g
   }
 });
 
+/**
+ * What a session may ask its Discord approvers, and the request each harness sends for it. A
+ * harness that sends none needs a reason. This is the complete list of such requests.
+ */
+const sessionRequests: Record<string, { codex: string[]; 'claude-sdk': string[]; gap?: string }> = {
+  permission: { codex: ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval', 'item/permissions/requestApproval',
+    'execCommandApproval', 'applyPatchApproval'], 'claude-sdk': ['harness/permission'] },
+  question: { codex: ['item/tool/requestUserInput'], 'claude-sdk': ['item/tool/requestUserInput'] },
+  mcpInput: { codex: ['mcpServer/elicitation/request'], 'claude-sdk': ['mcpServer/elicitation/request'] },
+  plan: { codex: [], 'claude-sdk': ['harness/plan'], gap: 'Codex presents its plan as a message and waits for the next one. It sends no request to approve.' },
+};
+
+test('both harnesses send every kind of request Discord can review, except for the declared gaps', () => {
+  const source = (name: string) => readFileSync(join(import.meta.dir, '../src', name), 'utf8');
+  // Every request the private review handles belongs to a kind above, and nothing above is unhandled.
+  const options = source('approval-options.ts');
+  const review = options.slice(options.indexOf('export function reviewOptions'), options.indexOf('export function safeElicitationUrl'));
+  const handled = [...review.matchAll(/case '([^']+)':/g)].map(m => m[1]!);
+  expect(handled.length).toBeGreaterThan(5);
+  const listed = Object.values(sessionRequests).flatMap(kind => [...kind.codex, ...kind['claude-sdk']]);
+  expect([...new Set(listed)].sort()).toEqual([...new Set(handled)].sort());
+  const claude = source('claude-sdk.ts');
+  for (const [name, kind] of Object.entries(sessionRequests)) {
+    // The Claude harness builds its requests itself, so each must appear where it sends them.
+    for (const method of kind['claude-sdk']) expect([name, claude.includes(`method: '${method}'`)]).toEqual([name, true]);
+    const missing = !kind.codex.length || !kind['claude-sdk'].length;
+    expect([name, Boolean(kind.gap)]).toEqual([name, missing]);
+    if (kind.gap) expect(kind.gap.length).toBeGreaterThan(20);
+  }
+});
+
 test('a linked thread opens with the same card on both harnesses, naming the controls the harness offers', async () => {
   const { bridge, store, claude } = harnesses();
   bridge.runtimes.register(claude);
