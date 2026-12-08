@@ -469,6 +469,26 @@ test('Claude questions use the answer form, plans get a plan review, and suggest
   expect(h.payload('approval:' + approval.token)?.content).toContain('`Bash(npm test:*)`');
   await h.bridge.decide(approval.token, 'acceptForSession', b.channelId, 'owner', undefined, 'i6');
   expect(await ruled).toEqual({ behavior: 'allow', toolUseID: 'b1', updatedPermissions: [{ ...rule, destination: 'session' }] });
+
+  // Claude keeps a session rule only in its process. The next process, and the next bridge, get it back, as a Codex session keeps its own.
+  const folder = { type: 'addDirectories', directories: ['/srv/shared'], destination: 'userSettings' } satisfies PermissionUpdate;
+  const shared = can('Read', { file_path: '/srv/shared/notes.md' }, opts('r1', { suggestions: [folder, { type: 'addRules', rules: [{ toolName: 'WebFetch' }], behavior: 'allow', destination: 'session' }] }));
+  await h.bridge.decide((await pending()).token, 'acceptForSession', b.channelId, 'owner', undefined, 'i7');
+  await shared;
+  // An approval given once is not remembered.
+  const once = can('Bash', { command: 'rm -rf build' }, opts('b2', { suggestions: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'rm:*' }], behavior: 'allow', destination: 'session' }] }));
+  await h.bridge.decide((await pending()).token, 'accept', b.channelId, 'owner', undefined, 'i8');
+  await once;
+  q.fail(Error('process exited'));
+  await until(() => !(h.harness as unknown as { lives: Map<string, unknown> }).lives.has(b.threadId));
+  await h.submit(b.channelId, '652', 'Continue');
+  expect(h.sdk.queries[1]!.options).toMatchObject({ allowedTools: ['Bash(npm test:*)', 'WebFetch'], additionalDirectories: ['/srv/shared'] });
+  const file = join(h.dir, 'restarted.sqlite');
+  h.store.db.query('VACUUM INTO ?').run(file);
+  await h.bridge.stop();
+  const next = await host({ allowedTools: ['Read', 'WebFetch'] }, { projectRoots: [h.dir] }, file);
+  await next.submit(b.channelId, '653', 'Continue');
+  expect(next.sdk.queries[0]!.options).toMatchObject({ allowedTools: ['Read', 'WebFetch', 'Bash(npm test:*)'], additionalDirectories: ['/srv/shared'] });
 });
 
 test('an MCP server’s request for input in a Claude session gets the same private review as in a Codex session', async () => {

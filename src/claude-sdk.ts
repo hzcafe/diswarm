@@ -107,6 +107,8 @@ const heldGoalMeta = 'claude-sdk:goal-held:';
 const runningTurnMeta = 'claude-sdk:running-turn:';
 const modeMeta = 'claude-sdk:mode:';
 const statusMeta = 'claude-sdk:status:';
+const grantsMeta = 'claude-sdk:session-grants:';
+interface SessionGrants { tools: string[]; directories: string[] }
 const restartDelayMs = 500;
 /** How long a continuation after a restart keeps trying while the previous Claude process still holds the session. */
 const restartGraceMs = 20_000;
@@ -211,6 +213,27 @@ export class ClaudeSdkSessions implements SessionHarness {
     const saved = this.store.getMeta(modeMeta + threadId);
     if (!saved || !Object.hasOwn(permissionModes, saved)) return usual;
     return saved === 'bypassPermissions' && !this.settings.allowBypassPermissions ? usual : saved as PermissionModeName;
+  }
+  /**
+   * What an approver allowed for the rest of a session. Claude keeps such a rule only in its
+   * process, so it is stored here and handed to the next process, as the Codex daemon keeps its own.
+   */
+  private grants(threadId: string): SessionGrants {
+    try {
+      const saved = JSON.parse(this.store.getMeta(grantsMeta + threadId) || '{}') as Partial<SessionGrants>;
+      const strings = (value: unknown) => Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.length > 0) : [];
+      return { tools: strings(saved.tools), directories: strings(saved.directories) };
+    } catch { return { tools: [], directories: [] }; }
+  }
+  private rememberGrants(threadId: string, suggestions: unknown): void {
+    const grants = this.grants(threadId);
+    for (const s of Array.isArray(suggestions) ? suggestions as Array<{ type?: string; behavior?: string; rules?: Array<{ toolName: string; ruleContent?: string }>; directories?: string[] }> : []) {
+      if (s.type === 'addRules' && s.behavior === 'allow') grants.tools.push(...(s.rules ?? []).map(r => r.ruleContent ? `${r.toolName}(${r.ruleContent})` : r.toolName));
+      if (s.type === 'addDirectories') grants.directories.push(...(s.directories ?? []));
+    }
+    // The newest two hundred of each are kept, so the record cannot grow without bound.
+    const latest = (values: string[]) => [...new Set(values)].slice(-200);
+    this.store.setMeta(grantsMeta + threadId, JSON.stringify({ tools: latest(grants.tools), directories: latest(grants.directories) }));
   }
   private saveMode(threadId: string, mode: PermissionModeName): void {
     const next = mode === (this.settings.permissionMode ?? 'default') ? '' : mode;
@@ -363,13 +386,15 @@ export class ClaudeSdkSessions implements SessionHarness {
       const canUseTool: CanUseTool = (tool, input, options) => this.permission(session, tool, input, options);
       // Restore the settings this thread last ran with or chose from Discord.
       const effort = ['low', 'medium', 'high', 'xhigh', 'max'].find(e => e === binding.reasoningEffort) as Options['effort'];
+      const grants = this.grants(binding.threadId);
+      const allowedTools = [...new Set([...(this.settings.allowedTools ?? []), ...grants.tools])];
       // Without the preset the SDK sends only a minimal system prompt, not Claude Code's own.
       session.query = await this.sdk.query(inbox, { cwd: binding.cwd, resume: nativeId, canUseTool,
         onElicitation: (request, options) => this.elicitation(session, request, options),
         systemPrompt: { type: 'preset', preset: 'claude_code' },
         permissionMode: this.savedMode(binding.threadId), settingSources: ['user', 'project', 'local'],
         ...(this.settings.allowBypassPermissions ? { allowDangerouslySkipPermissions: true } : {}),
-        ...(this.settings.allowedTools?.length ? { allowedTools: this.settings.allowedTools } : {}),
+        ...(allowedTools.length ? { allowedTools } : {}), ...(grants.directories.length ? { additionalDirectories: grants.directories } : {}),
         ...(binding.model ? { model: binding.model } : {}), ...(effort ? { effort } : {}) });
       this.lives.set(binding.threadId, session);
       void this.pump(session);
@@ -805,6 +830,7 @@ export class ClaudeSdkSessions implements SessionHarness {
       const result = packet.method === 'mcpServer/elicitation/request' ? await this.elicited(packet, response)
         : this.verdict(packet, response, live.approvals.input(approval.token) ?? {}, JSON.parse(approval.rpcId));
       live.approvals.answer(approval, result, response.receipt);
+      if (packet.method === 'harness/permission' && response.action === 'acceptForSession') this.rememberGrants(binding.threadId, packet.params?.suggestions);
       this.resumeWorking(live, binding);
       void this.host.flush();
     },
