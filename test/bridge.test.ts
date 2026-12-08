@@ -1000,6 +1000,23 @@ test('long output is preserved as an attachment and moderated/reasoning output i
   expect(delivery.content).not.toContain('hidden');
 });
 
+test('a plan Codex proposes in plan mode is the turn’s answer on its card', async () => {
+  const { bridge, chat, store } = fixture();
+  const event = async (method: string, item: any) => bridge.codexSessions.notification({ method, params: { threadId: 't1', turnId: 'planning', item } });
+  const tick = async () => { store.db.query('UPDATE outbox SET nextAttempt = 0').run(); await bridge.flush(); };
+  await bridge.codexSessions.notification({ method: 'turn/started', params: { threadId: 't1', turn: { id: 'planning', status: 'inProgress' } } });
+  await bridge.flush();
+  await event('item/started', { id: 'p1', type: 'plan', text: '' });
+  await tick();
+  expect(chat.edits.at(-1)!.delivery.content).toBe('Writing the plan…');
+  // In plan mode the daemon sends the plan as a `plan` item and no agent message at all.
+  const plan = { id: 'p1', type: 'plan', text: '# Add hello.txt\n\n1. Create the file.\n2. Write "hi".' };
+  await event('item/completed', plan);
+  await bridge.codexSessions.notification({ method: 'turn/completed', params: { threadId: 't1', turn: { id: 'planning', status: 'completed', items: [plan] } } });
+  await tick();
+  expect(chat.edits.at(-1)!.delivery).toMatchObject({ content: plan.text, card: { footer: expect.stringContaining('Complete') } });
+});
+
 test('one turn card changes from working to command and commentary to the final answer', async () => {
   const { bridge, chat, store } = fixture();
   const event = async (method: string, item: any) => bridge.codexSessions.notification({ method, params: { threadId: 't1', turnId: 'live', item } });

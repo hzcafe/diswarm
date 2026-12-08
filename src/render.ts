@@ -35,11 +35,14 @@ export function sessionCard(binding: Binding, controls: { steer: boolean; stop: 
 }
 export const visibleMessage = (item: Item) => item.type === 'agentMessage' && !item.moderation?.moderated && !item.moderation?.display
   && typeof item.text === 'string' && Boolean(item.text.trim());
+/** The plan Codex proposes in plan mode. It arrives as its own item, not as a message. */
+export const proposedPlan = (item: Item) => item.type === 'plan' && typeof item.text === 'string' && Boolean(item.text.trim());
 export const inline = (value: string) => `\`${compact(value.replace(/[\r\n]+/g, ' ').replace(/`/g, 'ˋ'), 220)}\``;
 
 function activity(item: Item | undefined, completed: boolean): string {
   if (!item) return 'Working…';
   if (item.type === 'agentMessage') return completed && visibleMessage(item) ? item.text : 'Working…';
+  if (item.type === 'plan') return completed && proposedPlan(item) ? item.text : 'Writing the plan…';
   if (item.type === 'commandExecution') return `${completed ? (item.status === 'failed' ? 'Command failed:' : 'Finished') : 'Running'} ${inline(item.command ?? 'command')}`;
   if (item.type === 'fileChange') {
     const paths = (item.changes ?? []).slice(0, 3).map((c: any) => inline(c.path)).join(', ');
@@ -61,7 +64,7 @@ export function turnResponse(state: TurnState, waiting = false): SessionResponse
     return { status: waiting ? 'waiting' : 'working', model: state.model,
       text: waiting ? 'Waiting for your response…' : activity(item, Boolean(item && completedItemIds.includes(item.id))) };
   }
-  const text = (turn.items ?? []).filter(i => completedItemIds.includes(i.id) && visibleMessage(i) && i.phase !== 'commentary').map(i => i.text).join('\n\n');
+  const text = (turn.items ?? []).filter(i => completedItemIds.includes(i.id) && ((visibleMessage(i) && i.phase !== 'commentary') || proposedPlan(i))).map(i => i.text).join('\n\n');
   return { status: turn.status === 'completed' ? 'complete' : turn.status, text, model: state.model, error: turn.error?.message };
 }
 
