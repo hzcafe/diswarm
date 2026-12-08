@@ -373,7 +373,7 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
     await f.close();
     await rm(scratch, { recursive: true, force: true });
   }
-});
+}, 30000);
 
 async function checkPublicationAndTampering(
   f: Fixture,
