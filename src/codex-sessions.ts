@@ -268,6 +268,7 @@ export class CodexSessions implements SessionHarness {
   async sync(): Promise<void> {
     if (this.stopped || !this.codex.connected || this.config.harnesses?.codex?.enabled === false) return;
     if (this.config.autoDiscover) for (const thread of await this.sessions()) {
+      if (this.stopped || !this.codex.connected) break;
       try { await this.attach(thread.id); } catch (error) { this.log(`Attach ${thread.id}: ${error}`); }
     }
     for (const binding of this.store.bindings()) {

@@ -204,6 +204,20 @@ test('a sync that loses Codex stops there, since the next connection starts it a
   await bridge.codexSessions.sync();
   expect(logs.filter(line => line.startsWith('Sync '))).toEqual(['Sync t1: Error: Codex disconnected; request outcome may be unknown']);
   expect(logs.filter(line => line.startsWith('Goal sync '))).toHaveLength(1);
+
+  // The same holds while it attaches newly found sessions.
+  const found = new Store(':memory:'); const lost = new FakeCodex(); const notes: string[] = [];
+  const discovering = new Bridge({ ...config, autoDiscover: true }, lost, found, new FakeChat(), line => notes.push(line));
+  cleanup.push(() => found.close()); cleanup.push(() => discovering.stop());
+  const ask = lost.request.bind(lost);
+  let reads = 0;
+  lost.request = async (method, params) => {
+    if (method === 'thread/loaded/list') return { data: ['n1', 'n2', 'n3'] } as never;
+    if (method === 'thread/read') { if (++reads <= 3) return { thread: { ...lost.thread, id: params.threadId } } as never; lost.connected = false; throw new Error('Codex is disconnected'); }
+    return ask(method, params);
+  };
+  await discovering.codexSessions.sync();
+  expect(notes.filter(line => line.startsWith('Attach '))).toHaveLength(1);
 });
 
 test('an uncertain decision is not retried without fresh daemon evidence, and terminal prompts never reopen', async () => {
