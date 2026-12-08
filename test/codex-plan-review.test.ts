@@ -13,11 +13,13 @@ function host() {
   const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner', 'member'],
     approverUserIds: ['owner'], autoDiscover: false, socketPath: '/unused' };
   const calls: Array<{ method: string; params: any }> = [];
-  const state = { turns: [] as Turn[], status: 'idle', queue: [] as Array<{ id: string }>, autoStart: false };
+  const state = { turns: [] as Turn[], status: 'idle', queue: [] as Array<{ id: string }>, autoStart: false, mode: 'plan' };
   const codex = Object.assign(new EventEmitter(), { epoch: 'e1', connected: true, respond: async () => {},
     async request(method: string, params: any) {
       calls.push({ method, params });
-      if (method === 'thread/read' || method === 'thread/resume') return { thread: { id: 't1', cwd: '/work/app', status: { type: state.status }, threadSource: null }, model: 'gpt-6.2-astra', reasoningEffort: 'medium' };
+      if (method === 'thread/read' || method === 'thread/resume') return { thread: { id: 't1', cwd: '/work/app', status: { type: state.status }, threadSource: null }, model: 'gpt-6.2-astra', reasoningEffort: 'medium',
+        collaborationMode: { mode: state.mode } };
+      if (method === 'thread/settings/update') { state.mode = params.collaborationMode.mode; return {}; }
       if (method === 'thread/turns/list') return { data: [...state.turns].reverse().slice(0, params.limit ?? 50) };
       if (method === 'thread/queue/list') return { data: state.autoStart ? [] : state.queue };
       if (method === 'thread/queue/add') { const q = { id: 'queued-' + params.clientUserMessageId }; state.queue.push(q); return { queuedSubmission: q }; }
@@ -34,9 +36,10 @@ function host() {
   /** A plan-mode turn: Codex sends the plan as a plan item and no agent message. */
   const planned = async (id: string) => {
     const turn: Turn = { id, status: 'completed', items: [{ id: id + '-plan', type: 'plan', text: '# Add hello.txt\n\n1. Create the file.' }] };
-    state.turns.push(turn);
     await note('turn/started', { turn: { id, status: 'inProgress' } });
     await note('item/completed', { turnId: id, item: turn.items![0] });
+    // The daemon lists the turn as completed from the moment it says so.
+    state.turns.push(turn);
     await note('turn/completed', { turn });
     return store.pendingApprovals().find(a => a.rpcId === JSON.stringify('plan-' + id))!;
   };
@@ -100,4 +103,38 @@ test('keeping a Codex plan, new work in the session, or a turn without a plan le
   await h.bridge.decide(review.token, 'accept', 'c1', 'owner', undefined, 'i4');
   expect(h.sent('thread/queue/start')).toHaveLength(0);
   expect(h.store.approval(review.token)?.state).toBe('resolved');
+});
+
+test('after a reconnect a Codex plan still waiting in plan mode gets its review again, but not one the approver kept', async () => {
+  const h = host();
+  const reconnect = async (epoch: string) => { h.codex.emit('disconnected'); h.codex.epoch = epoch; await h.bridge.serial(() => h.bridge.codexSessions.sync()); };
+  const open = () => h.store.pendingApprovals().filter(a => a.threadId === 't1');
+  const first = await h.planned('turn-1');
+  // The review ends with its connection. The next sync offers it again for the same plan.
+  await reconnect('e2');
+  expect(h.store.approval(first.token)?.state).toBe('expired');
+  expect(open()).toHaveLength(1);
+  const second = open()[0]!;
+  expect(second).toMatchObject({ epoch: 'e2', rpcId: JSON.stringify('plan-turn-1') });
+  expect(h.card(second.token).buttons?.map(b => b.label)).toEqual(['Approve plan', 'Keep planning']);
+  // Another sync on the same connection does not post a second card.
+  await h.bridge.serial(() => h.bridge.codexSessions.sync());
+  expect(open()).toHaveLength(1);
+  // Keep planning is remembered, so a later reconnect does not ask again.
+  await h.bridge.decide(second.token, 'decline', 'c1', 'owner', undefined, 'i1');
+  await reconnect('e3');
+  expect(open()).toHaveLength(0);
+
+  // A session that has left plan mode, or is working, is not asked either.
+  const next = await h.planned('turn-2');
+  h.state.mode = 'default';
+  await reconnect('e4');
+  expect(h.store.approval(next.token)?.state).toBe('expired');
+  expect(open()).toHaveLength(0);
+  h.state.mode = 'plan'; h.state.status = 'active';
+  await reconnect('e5');
+  expect(open()).toHaveLength(0);
+  h.state.status = 'idle';
+  await reconnect('e6');
+  expect(open()).toHaveLength(1);
 });

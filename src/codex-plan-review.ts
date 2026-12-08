@@ -5,6 +5,8 @@ import type { ApprovalResponse } from './session-harness.js';
 import type { Approval, ApprovalState, DiscordDecision, Store } from './store.js';
 import type { Binding, CodexPort, Packet, Thread, Turn } from './types.js';
 
+/** The plan turn an approver chose to keep planning from, so a reconnect does not ask about it again. */
+const keptMeta = 'codex:plan-kept:';
 /** What Codex's own terminal tells a session when its user accepts a proposed plan. */
 export const implementPlan = 'Implement the plan.';
 
@@ -32,6 +34,21 @@ export class CodexPlanReviews {
     if (approval.state === 'pending') this.publish(approval);
   }
 
+  /**
+   * A review ends with its connection. After a reconnect, a session that is still idle in plan mode
+   * with that plan as its latest turn gets the review again, unless the approver chose to keep planning.
+   */
+  async reoffer(binding: Binding): Promise<void> {
+    if (binding.parentThreadId || !binding.checkpoint || this.store.getMeta(keptMeta + binding.threadId) === binding.checkpoint) return;
+    const turn = this.store.turnState(binding.threadId, binding.checkpoint)?.turn;
+    if (turn?.status !== 'completed' || !turn.items?.some(proposedPlan)) return;
+    if (this.store.pendingApprovals().some(a => a.threadId === binding.threadId && this.owns(JSON.parse(a.packet)))) return;
+    const epoch = this.codex.epoch;
+    const now = await this.codex.request<{ thread: Thread; collaborationMode?: { mode?: string } | null }>('thread/resume', { threadId: binding.threadId, excludeTurns: true });
+    if (epoch !== this.codex.epoch || !this.codex.connected || now.collaborationMode?.mode !== 'plan' || now.thread.status.type !== 'idle') return;
+    this.offer(binding, turn);
+  }
+
   /** New work in the session means the plan is no longer what the next turn would carry out. */
   supersede(binding: Binding): void {
     for (const a of this.store.pendingApprovals())
@@ -46,6 +63,7 @@ export class CodexPlanReviews {
       // Keep planning: the session stays in plan mode and waits for the next message.
       if (!this.finish(a.token, 'submitted', response.receipt)) throw Error('This approval interaction was already handled');
       this.finish(a.token, 'resolved');
+      this.store.setMeta(keptMeta + a.threadId, String(packet.params!.planTurn));
       return;
     }
     const threadId = a.threadId;

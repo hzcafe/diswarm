@@ -278,6 +278,7 @@ export class CodexSessions implements SessionHarness {
         // Codex refuses to resume a sub-agent whose parent is not loaded. Its history is still readable, so its cards are brought up to date.
         await this.subscribe(binding).catch(error => { if (!binding.parentThreadId) throw error; });
         await this.reconcile(binding);
+        await this.plans.reoffer(binding);
         if (!binding.parentThreadId) await this.drain(binding);
       } catch (error) { this.log(`Sync ${binding.threadId}: ${error}`); }
       if (!binding.parentThreadId) {
