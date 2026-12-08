@@ -3,7 +3,8 @@ import { z } from 'zod';
 export const harnessId = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
 const owner = z.string().regex(/^\d{17,20}$/);
 const schema = z.strictObject({
-  codex: z.strictObject({ enabled: z.boolean().optional(), autoContinueAtUsageLimit: z.boolean().optional() }).optional(),
+  codex: z.strictObject({ enabled: z.boolean().optional(), autoContinueAtUsageLimit: z.boolean().optional(),
+    allowBypassPermissions: z.literal(true).optional() }).optional(),
   claudeSdk: z.strictObject({ ownerUserId: owner, executable: z.string().startsWith('/').optional(),
     autoContinueAtUsageLimit: z.boolean().optional(),
     autoContinueAfterRestart: z.boolean().optional(),

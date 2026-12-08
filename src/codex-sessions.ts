@@ -15,10 +15,21 @@ import { maxUsageContinuations, UsageContinuations, type UsageContinuation } fro
 import type { AccountRateLimits, Binding, CodexPort, Delivery, Packet, Thread, Turn } from './types.js';
 import type { ApprovalResponse, SessionHarness, TurnControl } from './session-harness.js';
 
-const approvalPolicies = {
-  default: { id: 'on-request', label: 'Default (ask when Codex requests approval)' },
-  dontAsk: { id: 'never', label: 'Do not ask (never request approval; the sandbox still applies)' },
+/**
+ * The same five modes a Claude session has, in Codex's terms: an approval policy, a collaboration
+ * mode and, for bypass, the sandbox. `acceptEdits` is the default, because Codex already edits
+ * inside its sandbox without asking.
+ */
+const codexModes = {
+  default: { policy: 'on-request', collaboration: 'default', label: 'Default (ask when Codex requests approval)' },
+  acceptEdits: { policy: 'on-request', collaboration: 'default', label: 'Default (Codex already edits inside its sandbox without asking)' },
+  plan: { policy: 'on-request', collaboration: 'plan', label: 'Plan (read and plan only)' },
+  dontAsk: { policy: 'never', collaboration: 'default', label: 'Do not ask (never request approval; the sandbox still applies)' },
+  bypassPermissions: { policy: 'never', collaboration: 'default', label: 'Bypass permissions (no sandbox and no approval requests)' },
 } as const;
+/** The sandbox a session had before it was switched to bypass, restored by any other mode. */
+const sandboxBeforeBypass = 'codex:sandbox-before-bypass:';
+type ThreadSettings = { thread: Thread; model?: string; reasoningEffort?: string | null; sandbox?: unknown; activePermissionProfile?: { id?: string } | null };
 
 type SessionHost = Pick<Bridge, 'serial' | 'eligible' | 'runtimes' | 'flush' | 'bindSession' | 'recoverChannel' | 'resumeWorkerBinding' | 'workerApprovalStopped'>;
 
@@ -55,22 +66,38 @@ export class CodexSessions implements SessionHarness {
   };
   steer(binding: Binding, request: TurnControl) { return this.control(binding, 'steer', request); }
   stopTurn(binding: Binding, request: TurnControl) { return this.control(binding, 'stop', request); }
-  /**
-   * Codex names its approval policy, not a mode. `default` asks on request and `dontAsk` never asks,
-   * which leaves the sandbox as the only limit. The policy applies from the next turn.
-   */
-  async permissionMode(binding: Binding, mode: string): Promise<string> {
-    const policy = Object.hasOwn(approvalPolicies, mode) ? approvalPolicies[mode as keyof typeof approvalPolicies] : undefined;
-    if (!policy) throw Error('Codex sessions support the default and dontAsk modes.');
+  /** Switch the session's mode. It applies from the next turn. */
+  async permissionMode(binding: Binding, name: string): Promise<string> {
+    const mode = Object.hasOwn(codexModes, name) ? codexModes[name as keyof typeof codexModes] : undefined;
+    if (!mode) throw Error('Choose default, acceptEdits, plan, dontAsk or bypassPermissions.');
+    const bypass = name === 'bypassPermissions';
+    if (bypass && !this.config.harnesses?.codex?.allowBypassPermissions) throw Error('Bypass permissions is off. Set "allowBypassPermissions": true under harnesses.codex to allow it.');
     if (!this.owns(binding) || !this.host.eligible(binding)) throw Error('This project is outside the configured projectRoots');
     if (!this.codex.connected) throw Error('Codex is reconnecting. Try again shortly.');
     const epoch = this.codex.epoch;
-    const { thread } = await this.codex.request<{ thread: Thread }>('thread/read', { threadId: binding.threadId });
+    let now: ThreadSettings;
+    try { now = await this.codex.request<ThreadSettings>('thread/resume', { threadId: binding.threadId, excludeTurns: true }); }
+    catch (error) {
+      // Codex keeps no settings for a session that has not had its first message.
+      if (error instanceof RpcError) throw Error('Codex could not read this session’s settings. Send it a first message, then change the mode.');
+      throw error;
+    }
     // The swarm sets and verifies a worker's permissions with every turn it starts.
-    if (isSwarmWorker(thread)) throw Error('The swarm manages the permissions of worker sessions.');
+    if (isSwarmWorker(now.thread)) throw Error('The swarm manages the permissions of worker sessions.');
     if (!this.codex.connected || this.codex.epoch !== epoch) throw Error('Codex reconnected. Try again.');
-    await this.codex.request('thread/settings/update', { threadId: binding.threadId, approvalPolicy: policy.id });
-    return 'Approval mode: ' + policy.label + '. It applies from the next turn.';
+    const model = now.model ?? now.thread.model ?? binding.model;
+    if (!model) throw Error('Codex did not report this session’s model. Try again after its next turn.');
+    const saved = this.store.getMeta(sandboxBeforeBypass + binding.threadId);
+    let sandbox: Record<string, unknown> = {};
+    if (bypass) {
+      // Keep what the session had, once, so leaving bypass puts it back.
+      if (!saved) this.store.setMeta(sandboxBeforeBypass + binding.threadId, JSON.stringify(now.activePermissionProfile?.id ? { permissions: now.activePermissionProfile.id } : { sandboxPolicy: now.sandbox }));
+      sandbox = { sandboxPolicy: { type: 'dangerFullAccess' } };
+    } else if (saved) sandbox = JSON.parse(saved);
+    await this.codex.request('thread/settings/update', { threadId: binding.threadId, approvalPolicy: mode.policy, ...sandbox,
+      collaborationMode: { mode: mode.collaboration, settings: { model, reasoning_effort: now.reasoningEffort ?? now.thread.reasoningEffort ?? null, developer_instructions: null } } });
+    if (!bypass && saved) this.store.setMeta(sandboxBeforeBypass + binding.threadId, '');
+    return 'Approval mode: ' + mode.label + '. It applies from the next turn.';
   }
 
   start(): void {

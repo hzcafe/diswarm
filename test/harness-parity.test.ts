@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Bridge } from '../src/bridge.js';
+import { RpcError } from '../src/codex.js';
 import { approvalTransitions, inputTransitions, Store, type ApprovalState, type InputState } from '../src/store.js';
 import { ClaudeSdkSessions } from '../src/claude-sdk.js';
 import { parityGaps, sessionControls, type SessionControl, type SessionHarness } from '../src/session-harness.js';
@@ -16,19 +17,26 @@ import { fakeSdk } from './claude-sdk-fixture.js';
 const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
-function harnesses() {
+function harnesses(codexSettings: NonNullable<Config['harnesses']>['codex'] = {}) {
   const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner'],
-    approverUserIds: ['owner'], autoDiscover: false, socketPath: '/unused' };
+    approverUserIds: ['owner'], autoDiscover: false, socketPath: '/unused', harnesses: { codex: codexSettings } };
   const calls: Array<{ method: string; params: any }> = [];
   const thread = { id: 't1', cwd: '/work/app', status: { type: 'idle' }, threadSource: null as string | null };
+  const settings: { sandbox: unknown; activePermissionProfile: { id: string } | null } = { sandbox: { type: 'workspaceWrite', networkAccess: false }, activePermissionProfile: null };
   const codex = Object.assign(new EventEmitter(), { epoch: 'e1', connected: true, respond: async () => {},
-    request: async (method: string, params: any) => { calls.push({ method, params }); return method === 'thread/read' ? { thread } : {}; } });
+    request: async (method: string, params: any) => {
+      calls.push({ method, params });
+      if (method === 'thread/read') return { thread };
+      // What a session reports about itself when it is resumed.
+      if (method === 'thread/resume') return { thread, model: 'gpt-6', reasoningEffort: 'high', approvalPolicy: 'on-request', ...settings };
+      return {};
+    } });
   const chat: ChatPort = { createThread: async t => 'discord/' + t.id, checkThread: async () => {}, send: async () => '1', edit: async () => {} };
   const store = new Store(':memory:');
   const bridge = new Bridge(config, codex as unknown as CodexPort, store, chat, () => {});
   cleanup.push(() => bridge.stop().finally(() => store.close()));
   const claude = new ClaudeSdkSessions(bridge, fakeSdk().port, { ownerUserId: 'owner' }, () => {});
-  return { bridge, store, calls, thread, codex: bridge.runtimes.provider('codex'), claude };
+  return { bridge, store, calls, thread, settings, codex: bridge.runtimes.provider('codex'), claude };
 }
 
 test('Codex and Claude offer the same session controls except for the declared gaps', () => {
@@ -56,30 +64,69 @@ test('a linked thread opens with the same card on both harnesses, naming the con
   expect(first((await bridge.bindSession('plain', { id: 'p1', cwd: '/work/app', name: 'App' })).threadId)).toBe('Messages here reach this agent.');
 });
 
-test('an approver switches a Codex session between asking on request and never asking, but not a swarm worker', async () => {
+test('an approver switches a Codex session through the same five modes a Claude session has, but not a swarm worker', async () => {
   const { bridge, store, calls, thread } = harnesses();
   store.saveBinding({ threadId: 't1', channelId: 'c1', parentThreadId: null, label: 'App', cwd: '/work/app', since: 0, initialTurnId: null, checkpoint: null });
+  const collaboration = (mode: string) => ({ mode, settings: { model: 'gpt-6', reasoning_effort: 'high', developer_instructions: null } });
   expect(await bridge.permissionMode('c1', 'owner', 'dontAsk')).toContain('never request approval');
-  expect(calls.at(-1)).toEqual({ method: 'thread/settings/update', params: { threadId: 't1', approvalPolicy: 'never' } });
+  expect(calls.at(-1)).toEqual({ method: 'thread/settings/update', params: { threadId: 't1', approvalPolicy: 'never', collaborationMode: collaboration('default') } });
   expect(await bridge.permissionMode('c1', 'owner', 'default')).toContain('ask when Codex requests approval');
-  expect(calls.at(-1)?.params.approvalPolicy).toBe('on-request');
-  await expect(bridge.permissionMode('c1', 'owner', 'plan')).rejects.toThrow('default and dontAsk');
+  expect(calls.at(-1)?.params).toEqual({ threadId: 't1', approvalPolicy: 'on-request', collaborationMode: collaboration('default') });
+  expect(await bridge.permissionMode('c1', 'owner', 'plan')).toContain('Plan (read and plan only)');
+  expect(calls.at(-1)?.params).toEqual({ threadId: 't1', approvalPolicy: 'on-request', collaborationMode: collaboration('plan') });
+  // Codex already edits inside its sandbox without asking, so acceptEdits is its default mode.
+  expect(await bridge.permissionMode('c1', 'owner', 'acceptEdits')).toContain('already edits inside its sandbox');
+  expect(calls.at(-1)?.params).toEqual({ threadId: 't1', approvalPolicy: 'on-request', collaborationMode: collaboration('default') });
+  await expect(bridge.permissionMode('c1', 'owner', 'yolo')).rejects.toThrow('Choose default, acceptEdits, plan, dontAsk or bypassPermissions.');
+  await expect(bridge.permissionMode('c1', 'owner', 'toString')).rejects.toThrow('Choose default');
   await expect(bridge.permissionMode('c1', 'stranger', 'default')).rejects.toThrow('approver');
-  // A daemon reconnect while the session is being read must not let the write go out on the new connection.
+  // Bypass is off unless the operator allowed it, as on Claude.
+  const before = calls.length;
+  await expect(bridge.permissionMode('c1', 'owner', 'bypassPermissions')).rejects.toThrow('Set "allowBypassPermissions": true under harnesses.codex');
+  expect(calls).toHaveLength(before);
+
+  // Codex keeps no settings for a session before its first message, and says so instead of guessing.
   const { codex } = bridge;
   const request = codex.request.bind(codex);
   codex.request = async (method: string, params?: Record<string, unknown>) => {
-    if (method === 'thread/read') (codex as { epoch: string }).epoch = 'e2';
+    if (method === 'thread/resume') throw new RpcError(-32600, 'no rollout found for thread id t1');
+    return request(method, params);
+  };
+  await expect(bridge.permissionMode('c1', 'owner', 'plan')).rejects.toThrow('Send it a first message, then change the mode.');
+  // A daemon reconnect while the session is being read must not let the write go out on the new connection.
+  codex.request = async (method: string, params?: Record<string, unknown>) => {
+    if (method === 'thread/resume') (codex as { epoch: string }).epoch = 'e2';
     return request(method, params);
   };
   const sent = calls.length;
   await expect(bridge.permissionMode('c1', 'owner', 'dontAsk')).rejects.toThrow('reconnected');
-  expect(calls.slice(sent).map(c => c.method)).toEqual(['thread/read']);
+  expect(calls.slice(sent).map(c => c.method)).toEqual(['thread/resume']);
   codex.request = request;
   thread.threadSource = 'discordex-swarm/worker-1';
-  const before = calls.length;
+  const read = calls.length;
   await expect(bridge.permissionMode('c1', 'owner', 'dontAsk')).rejects.toThrow('swarm manages');
-  expect(calls.slice(before).map(c => c.method)).toEqual(['thread/read']);
+  expect(calls.slice(read).map(c => c.method)).toEqual(['thread/resume']);
+});
+
+test('bypass on Codex removes the sandbox only when allowed, and any other mode puts back what the session had', async () => {
+  for (const profile of [null, { id: ':read-only' }]) {
+    const { bridge, store, calls, settings } = harnesses({ allowBypassPermissions: true });
+    settings.activePermissionProfile = profile;
+    store.saveBinding({ threadId: 't1', channelId: 'c1', parentThreadId: null, label: 'App', cwd: '/work/app', since: 0, initialTurnId: null, checkpoint: null });
+    const had = profile ? { permissions: ':read-only' } : { sandboxPolicy: { type: 'workspaceWrite', networkAccess: false } };
+    expect(await bridge.permissionMode('c1', 'owner', 'bypassPermissions')).toContain('no sandbox and no approval requests');
+    expect(calls.at(-1)?.params).toMatchObject({ approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } });
+    // The session now reports full access. Asking for bypass again must not record that as what it had.
+    settings.sandbox = { type: 'dangerFullAccess' }; settings.activePermissionProfile = null;
+    await bridge.permissionMode('c1', 'owner', 'bypassPermissions');
+    expect(JSON.parse(store.getMeta('codex:sandbox-before-bypass:t1')!)).toEqual(had);
+    expect(await bridge.permissionMode('c1', 'owner', 'plan')).toContain('Plan');
+    expect(calls.at(-1)?.params).toMatchObject({ approvalPolicy: 'on-request', collaborationMode: { mode: 'plan' }, ...had });
+    expect(store.getMeta('codex:sandbox-before-bypass:t1')).toBe('');
+    // With nothing to put back, a later mode change leaves the sandbox alone.
+    await bridge.permissionMode('c1', 'owner', 'default');
+    expect(Object.keys(calls.at(-1)!.params).sort()).toEqual(['approvalPolicy', 'collaborationMode', 'threadId']);
+  }
 });
 
 test('harness state is written only through the store, so its transition tables cannot be bypassed', () => {
