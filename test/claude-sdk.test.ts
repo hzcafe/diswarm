@@ -12,6 +12,7 @@ import { agentReport, ClaudeSdkSessions, messageUuid, type ClaudeSdkConfig } fro
 import { fakeSdk, until, type FakeQuery } from './claude-sdk-fixture.js';
 import { UsageContinuations, type UsageContinuation } from '../src/usage-continuations.js';
 import { readHarnessConfig } from '../src/harness-config.js';
+import { reviewOptions } from '../src/approval-options.js';
 import type { Config } from '../src/config.js';
 import type { ChatPort, CodexPort, Delivery } from '../src/types.js';
 
@@ -470,6 +471,58 @@ test('Claude questions use the answer form, plans get a plan review, and suggest
   expect(await ruled).toEqual({ behavior: 'allow', toolUseID: 'b1', updatedPermissions: [{ ...rule, destination: 'session' }] });
 });
 
+test('an MCP server’s request for input in a Claude session gets the same private review as in a Codex session', async () => {
+  const h = await host();
+  const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  await h.submit(b.channelId, '661', 'Book the room');
+  const q = h.sdk.queries[0]!;
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('661')] } as never);
+  await until(() => h.payload('harness-reply:661')?.content === 'Working…');
+  const elicit = q.options.onElicitation!;
+  const pending = async () => { await until(() => h.store.pendingApprovals().length === 1); return h.store.pendingApprovals()[0]!; };
+  const requestedSchema = { type: 'object', required: ['count'], properties: { count: { type: 'integer' } } };
+
+  // A form: the entry is checked against the schema the server asked for before anything is recorded.
+  const form = elicit({ serverName: 'Rooms', message: 'How many seats?', requestedSchema }, { signal: new AbortController().signal, requestId: 'e1' });
+  const asked = await pending();
+  expect(JSON.parse(asked.packet)).toMatchObject({ method: 'mcpServer/elicitation/request', params: { threadId: b.threadId, serverName: 'Rooms', mode: 'form', message: 'How many seats?', requestedSchema } });
+  expect(h.payload('approval:' + asked.token)?.content).toContain('Input requested by `Rooms`. Open the private review for details.');
+  expect(h.payload('harness-reply:661')?.content).toBe('Waiting for your response…');
+  expect(reviewOptions(JSON.parse(asked.packet)).map(o => o.action)).toEqual(['form', 'decline', 'cancel']);
+  await expect(h.bridge.decide(asked.token, 'form', b.channelId, 'owner', { form: '{"count":"three"}' }, 'i1', asked.packet)).rejects.toThrow('match the requested');
+  expect(h.store.approval(asked.token)?.state).toBe('pending');
+  await expect(h.bridge.decide(asked.token, 'form', b.channelId, 'other', { form: '{"count":3}' }, 'i2', asked.packet)).rejects.toThrow();
+  await h.bridge.decide(asked.token, 'form', b.channelId, 'owner', { form: '{"count":3}' }, 'i3', asked.packet);
+  expect(await form).toEqual({ action: 'accept', content: { count: 3 } });
+  expect(h.store.approval(asked.token)?.state).toBe('resolved');
+  expect(h.payload('harness-reply:661')?.content).toBe('Working…');
+
+  // A step in the browser is confirmed or declined, and only an https link is offered.
+  const url = elicit({ serverName: 'Rooms', message: 'Sign in', mode: 'url', url: 'https://example.com/login' }, { signal: new AbortController().signal, requestId: 'e2' });
+  const link = await pending();
+  expect(reviewOptions(JSON.parse(link.packet)).map(o => o.action)).toEqual(['accept', 'decline', 'cancel']);
+  await h.bridge.decide(link.token, 'accept', b.channelId, 'owner', undefined, 'i4', link.packet);
+  expect(await url).toEqual({ action: 'accept' });
+  const unsafe = elicit({ serverName: 'Rooms', message: 'Sign in', mode: 'url', url: 'http://example.com/login' }, { signal: new AbortController().signal, requestId: 'e3' });
+  const plain = await pending();
+  expect(reviewOptions(JSON.parse(plain.packet)).map(o => o.action)).toEqual(['decline', 'cancel']);
+  await h.bridge.decide(plain.token, 'decline', b.channelId, 'owner', undefined, 'i5', plain.packet);
+  expect(await unsafe).toEqual({ action: 'decline' });
+
+  // A request the server withdraws, or that is open when the process ends, is cancelled and its card closes.
+  const withdrawn = new AbortController();
+  const gone = elicit({ serverName: 'Rooms', message: 'Still there?', requestedSchema }, { signal: withdrawn.signal, requestId: 'e4' });
+  const fourth = await pending();
+  withdrawn.abort();
+  expect(await gone).toEqual({ action: 'cancel' });
+  await until(() => h.store.approval(fourth.token)?.state === 'expired');
+  const open = elicit({ serverName: 'Rooms', message: 'One more', requestedSchema }, { signal: new AbortController().signal, requestId: 'e5' });
+  const fifth = await pending();
+  q.fail(Error('process exited'));
+  expect(await open).toEqual({ action: 'cancel' });
+  expect(h.store.approval(fifth.token)?.state).toBe('expired');
+});
+
 test('/diswarm mode switches the permission mode for approvers, and the reported mode carries into the next process', async () => {
   const h = await host();
   const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
@@ -808,8 +861,14 @@ test('with autoContinueAfterRestart a turn cut off by a bridge restart continues
   // Each scenario below restarts on its own copy of the crashed state.
   const again = (name: string) => { const file = join(h.dir, name + '.sqlite'); copyFileSync(crashed, file); return file; };
   const whenOff = again('off'), whenNewer = again('newer'), whenBusy = again('busy');
+  // A stop without the setting reports the turn as failed. Turning the setting on before the restart still continues it on that card.
+  const reported = again('reported');
+  const earlier = new Store(reported);
+  earlier.publishResponse(h.binding, { messageId: '501' }, { status: 'failed', text: '', error: 'Diswarm stopped.' });
+  expect(JSON.parse(earlier.db.query<{ payload: string }, []>("SELECT payload FROM outbox WHERE key='harness-reply:501'").get()!.payload).content).toBe('Turn failed: Diswarm stopped.');
+  earlier.close();
 
-  for (const file of [crashed, stopped]) {
+  for (const file of [crashed, stopped, reported]) {
     const next = await host(settings, { projectRoots: [h.dir] }, file);
     const wait = savedWait(next.store)!;
     expect(wait).toMatchObject({ inputId: '501', cursor: '501', attempt: 1, phase: 'waiting', reason: 'restart' });

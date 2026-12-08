@@ -562,6 +562,10 @@ export class Store {
       this.publishLatest(key, binding.channelId, responseDelivery(binding, response));
     })();
   }
+  /** Let a turn that was reported as failed, and is now being continued, show its progress and answer on the same card. */
+  reopenResponse(messageId: string): void {
+    this.db.query("DELETE FROM response_receipts WHERE responseKey = ? AND status = 'failed'").run('harness-reply:' + messageId);
+  }
   private recordResponse(key: string, status: SessionResponse['status'], digest: string): boolean {
     return !!this.db.query('INSERT OR IGNORE INTO response_receipts (responseKey,status,digest) VALUES (?,?,?)').run(key, status, digest).changes;
   }

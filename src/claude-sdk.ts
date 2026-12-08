@@ -2,7 +2,7 @@ import { claudeSdkModule, denyPermission, Inbox, seededUuid } from './claude-que
 import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { CanUseTool, ModelInfo, Options, PermissionResult, Query, SDKMessage, SDKRateLimitInfo, SDKSessionInfo, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { CanUseTool, ElicitationRequest, ElicitationResult, ModelInfo, Options, PermissionResult, Query, SDKMessage, SDKRateLimitInfo, SDKSessionInfo, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { decisionOffered, PermissionRelay, publishApprovalCard } from './permission-relay.js';
 import { statusUsageReport, type HarnessStatus } from './harness-status.js';
 import { Goals, type GoalBackend } from './goals.js';
@@ -13,7 +13,8 @@ import { maxUsageContinuations, UsageContinuations, type UsageContinuation } fro
 import type { ApprovalResponse, SessionHarness, TurnControl } from './session-harness.js';
 import type { Bridge } from './bridge.js';
 import type { Approval, SteerStatus, Store } from './store.js';
-import type { Binding, SessionResponse, ThreadGoal } from './types.js';
+import type { Binding, Packet, SessionResponse, ThreadGoal } from './types.js';
+import { reviewedResponse } from './approval-options.js';
 import type { ClaudeSdkConfig } from './harness-config.js';
 export type { ClaudeSdkConfig };
 
@@ -266,6 +267,8 @@ export class ClaudeSdkSessions implements SessionHarness {
     const attempt = cut.attempt + 1;
     const wait = this.settings.autoContinueAfterRestart && attempt <= maxUsageContinuations
       ? this.waits.schedule(binding, cut.inputId, cut.cursor, Date.now() + restartDelayMs, attempt, 'restart') : undefined;
+    // The card can already say the turn failed, for example when the setting was turned on while Diswarm was stopped.
+    if (wait) this.store.reopenResponse(cut.inputId);
     this.publish(binding, cut.inputId, wait
       ? { status: 'paused', cancelContinuation: wait.token, model: this.model(binding), text: `Diswarm restarted during this turn. Continuing it shortly (attempt ${attempt} of ${maxUsageContinuations}).` }
       : { status: 'failed', text: '', error: 'Diswarm restarted during this turn. Send a message to continue.', model: this.model(binding) });
@@ -354,6 +357,7 @@ export class ClaudeSdkSessions implements SessionHarness {
       const effort = ['low', 'medium', 'high', 'xhigh', 'max'].find(e => e === binding.reasoningEffort) as Options['effort'];
       // Without the preset the SDK sends only a minimal system prompt, not Claude Code's own.
       session.query = await this.sdk.query(inbox, { cwd: binding.cwd, resume: nativeId, canUseTool,
+        onElicitation: (request, options) => this.elicitation(session, request, options),
         systemPrompt: { type: 'preset', preset: 'claude_code' },
         permissionMode: this.savedMode(binding.threadId), settingSources: ['user', 'project', 'local'],
         ...(this.settings.allowBypassPermissions ? { allowDangerouslySkipPermissions: true } : {}),
@@ -695,17 +699,28 @@ export class ClaudeSdkSessions implements SessionHarness {
   }
 
   private permission(live: Live, tool: string, input: Record<string, unknown>, options: Parameters<CanUseTool>[2]): Promise<PermissionResult> {
+    return this.ask<PermissionResult>(live, options.signal, input, denyPermission,
+      binding => ({ id: options.toolUseID, ...this.request(binding, tool, input, options) }));
+  }
+  /** An MCP server's request for input goes to Discord as the same private review a Codex session shows. */
+  private elicitation(live: Live, request: ElicitationRequest, options: { signal: AbortSignal; requestId: string }): Promise<ElicitationResult> {
+    return this.ask<ElicitationResult>(live, options.signal, {}, () => ({ action: 'cancel' }), binding => ({ id: options.requestId,
+      method: 'mcpServer/elicitation/request', params: { threadId: binding.threadId, serverName: compact(request.serverName, 256), mode: request.mode ?? 'form',
+        message: compact(request.message, 16384), ...(request.title ? { title: compact(request.title, 256) } : {}),
+        ...(request.requestedSchema ? { requestedSchema: request.requestedSchema } : {}), ...(request.url ? { url: request.url } : {}) } }));
+  }
+  /** Show one request in Discord and wait for its decision. `refused` answers a request that cannot be shown or closes undecided. */
+  private ask<T>(live: Live, signal: AbortSignal, input: Record<string, unknown>, refused: (reason: string) => T, packet: (binding: Binding) => Packet): Promise<T> {
     return this.host.serial(async () => {
       const binding = this.binding(live);
-      if (live.closed || !binding || options.signal.aborted) return denyPermission('The Discord session is unavailable.');
-      const verdict = live.approvals.ask(binding, { id: options.toolUseID, ...this.request(binding, tool, input, options) }, input, options.signal,
-        () => { if (!live.closed) this.resumeWorking(live, binding); });
+      if (live.closed || !binding || signal.aborted) return refused('The Discord session is unavailable.');
+      const verdict = live.approvals.ask(binding, packet(binding), input, signal, () => { if (!live.closed) this.resumeWorking(live, binding); }, refused);
       const target = live.turn.at(-1) ?? [...live.pending.keys()].at(-1);
       if (target) this.publish(binding, this.inputFor(live, target), { status: 'waiting', text: 'Waiting for your response…', model: this.model(binding) });
       void this.host.flush();
       // The serial queue moves on while Discord decides.
       return { verdict };
-    }).then(r => 'verdict' in r ? r.verdict : r, () => denyPermission('Diswarm could not relay this permission request.'));
+    }).then(r => r && typeof r === 'object' && 'verdict' in r ? r.verdict : r as T, () => refused('Diswarm could not relay this request.'));
   }
   /**
    * The Discord prompt for one `canUseTool` call. Claude's questions use the answer form and its
@@ -750,6 +765,11 @@ export class ClaudeSdkSessions implements SessionHarness {
     if (response.action === 'decline') return { behavior: 'deny', message: 'Declined from Discord.', toolUseID };
     throw Error('This permission cannot be answered from this thread.');
   }
+  /** The answer for an MCP server's request, checked against the form it asked for. */
+  private async elicited(packet: Packet, response: ApprovalResponse): Promise<ElicitationResult> {
+    const result = await reviewedResponse(packet, response.action, response.answers) as { action: ElicitationResult['action']; content?: ElicitationResult['content'] | null };
+    return { action: result.action, ...(result.content ? { content: result.content } : {}) };
+  }
   /** Once no permission is open, the waiting card goes back to working. */
   private resumeWorking(live: Live, binding: Binding): void {
     const target = live.turn.at(-1);
@@ -767,7 +787,8 @@ export class ClaudeSdkSessions implements SessionHarness {
       if (!live || live.closed || !live.approvals.has(approval.token) || approval.threadId !== binding.threadId
           || !decisionOffered(approval, response, packet) || this.owner !== response.actor)
         throw Error('This permission cannot be answered from this thread.');
-      const result = this.verdict(packet, response, live.approvals.input(approval.token) ?? {}, JSON.parse(approval.rpcId));
+      const result = packet.method === 'mcpServer/elicitation/request' ? await this.elicited(packet, response)
+        : this.verdict(packet, response, live.approvals.input(approval.token) ?? {}, JSON.parse(approval.rpcId));
       live.approvals.answer(approval, result, response.receipt);
       this.resumeWorking(live, binding);
       void this.host.flush();

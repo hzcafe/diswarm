@@ -20,14 +20,16 @@ export function decisionOffered(approval: Approval, response: { action: string; 
 }
 
 /**
- * Permission requests that an agent process is waiting on, for one connection epoch.
+ * Requests that an agent process is waiting on, for one connection epoch: tool permissions and
+ * input requested by an MCP server.
  *
  * Each request is one stored approval: pending while Discord shows it, then resolved by a
  * decision, or expired when the agent cancels it or `end` closes the turn or the process. A
  * request leaves this relay exactly once, so the agent's callback is never answered twice.
+ * `refused` builds the answer for a request that closes without a decision.
  */
 export class PermissionRelay {
-  private open = new Map<string, { resolve: (result: PermissionResult) => void; input: Record<string, unknown> }>();
+  private open = new Map<string, { resolve: (result: any) => void; refused: (reason: string) => unknown; input: Record<string, unknown> }>();
 
   /** `ordered` runs a cancellation in the caller's event order, such as the bridge's serial queue. */
   constructor(private store: Store, readonly epoch: string, private ordered: (work: () => void) => void = work => work()) {}
@@ -43,24 +45,25 @@ export class PermissionRelay {
   }
 
   /** Record and show a request. `settled` runs after the agent cancels it. */
-  ask(binding: Binding, packet: Packet, input: Record<string, unknown>, signal: AbortSignal, settled: () => void = () => {}): Promise<PermissionResult> {
-    return new Promise<PermissionResult>(resolve => {
+  ask<T = PermissionResult>(binding: Binding, packet: Packet, input: Record<string, unknown>, signal: AbortSignal, settled: () => void = () => {},
+    refused: (reason: string) => T = message => ({ behavior: 'deny', message }) as T): Promise<T> {
+    return new Promise<T>(resolve => {
       const approval = this.store.addApproval(this.epoch, packet, binding.channelId);
       // A request ID that was already decided or expired has no card to answer, so it must not wait.
-      if (approval.state !== 'pending') return resolve({ behavior: 'deny', message: 'This request was already closed.' });
-      this.open.set(approval.token, { resolve, input });
+      if (approval.state !== 'pending') return resolve(refused('This request was already closed.'));
+      this.open.set(approval.token, { resolve, refused, input });
       this.publish(approval.token);
       signal.addEventListener('abort', () => this.ordered(() => {
         if (!this.open.delete(approval.token)) return;
         if (this.store.approvalState(approval.token, 'expired')) this.publish(approval.token);
-        resolve({ behavior: 'deny', message: 'The request was cancelled.' });
+        resolve(refused('The request was cancelled.'));
         settled();
       }), { once: true });
     });
   }
 
   /** Deliver a reviewed Discord decision to the waiting agent. */
-  answer(approval: Approval, result: PermissionResult, receipt?: DiscordDecision): void {
+  answer(approval: Approval, result: unknown, receipt?: DiscordDecision): void {
     const entry = this.open.get(approval.token);
     if (!entry || approval.epoch !== this.epoch || approval.state !== 'pending') throw Error('This permission cannot be answered from this thread.');
     if (!this.store.approvalState(approval.token, 'submitted', receipt)) throw Error('This permission was already handled.');
@@ -74,7 +77,7 @@ export class PermissionRelay {
   end(reason: string): void {
     for (const [token, entry] of [...this.open]) {
       this.open.delete(token);
-      entry.resolve({ behavior: 'deny', message: reason });
+      entry.resolve(entry.refused(reason));
       if (this.store.approvalState(token, 'expired')) this.publish(token);
     }
   }

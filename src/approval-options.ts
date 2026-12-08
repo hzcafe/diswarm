@@ -85,7 +85,7 @@ export function approvalReviewText(packet: Packet): string {
 
 export async function reviewedResponse(packet: Packet, action: string, answers?: Record<string, string>): Promise<unknown> {
   const choice = reviewOptions(packet).find(o => o.action === action);
-  if (!choice) throw Error('Codex does not offer that decision for this request.');
+  if (!choice) throw Error('That decision is not offered for this request.');
   if (choice.result !== undefined) return choice.result;
   if (action === 'answer') {
     const fields = packet.params!.questions.map((q: {id: string}) => {
