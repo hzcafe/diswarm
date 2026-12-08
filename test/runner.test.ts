@@ -10,7 +10,7 @@ function fixture(prepare = async () => {}, login = async () => {}, failClose = f
   const calls: string[] = [];
   const runner = bridgeRunner(
     { start() { calls.push('codex.start'); }, stop() { calls.push('codex.stop'); } },
-    { async login() { calls.push('login'); await login(); calls.push('logged in'); }, async close() { calls.push('discord.close'); if (failClose) throw new Error('close failed'); } },
+    { async login() { calls.push('login'); await login(); calls.push('logged in'); }, async quiesce() { calls.push('discord.quiesce'); }, async close() { calls.push('discord.close'); if (failClose) throw new Error('close failed'); } },
     { start() { calls.push('bridge.start'); }, async stop() { calls.push('bridge.stop'); } },
     { close() { calls.push('store.close'); } },
     prepare, () => { calls.push('connect'); },
@@ -23,7 +23,7 @@ test('stop during daemon startup closes resources without waiting for the daemon
   const { runner, calls } = fixture(() => daemon.promise);
   const starting = runner.start('fake');
   await runner.stop();
-  expect(calls).toEqual(['codex.stop', 'discord.close', 'bridge.stop', 'store.close']);
+  expect(calls).toEqual(['codex.stop', 'discord.quiesce', 'bridge.stop', 'discord.close', 'store.close']);
   daemon.resolve(); await starting;
   expect(calls).not.toContain('login');
   expect(calls).not.toContain('bridge.start');
@@ -39,7 +39,7 @@ test('stop during login waits for login before close and never connects or start
   expect(runner.stop()).toBe(stopping);
   expect(calls).toEqual(['login']);
   login.resolve(); await starting; await stopping;
-  expect(calls).toEqual(['login', 'logged in', 'codex.stop', 'discord.close', 'bridge.stop', 'store.close']);
+  expect(calls).toEqual(['login', 'logged in', 'codex.stop', 'discord.quiesce', 'bridge.stop', 'discord.close', 'store.close']);
 });
 
 test('failed cleanup still stops bridge and releases and closes store exactly once', async () => {
@@ -48,5 +48,5 @@ test('failed cleanup still stops bridge and releases and closes store exactly on
   const stopping = runner.stop();
   await expect(stopping).rejects.toThrow('Bridge shutdown failed');
   expect(runner.stop()).toBe(stopping);
-  expect(calls).toEqual(['login', 'logged in', 'connect', 'bridge.start', 'codex.start', 'codex.stop', 'discord.close', 'bridge.stop', 'store.close']);
+  expect(calls).toEqual(['login', 'logged in', 'connect', 'bridge.start', 'codex.start', 'codex.stop', 'discord.quiesce', 'bridge.stop', 'discord.close', 'store.close']);
 });

@@ -316,6 +316,11 @@ export class Store {
     const json = JSON.stringify(payload);
     this.db.query('UPDATE outbox SET payload = ?, pending = 1, nextAttempt = 0, attempts = 0, blocked = 0, failure = NULL, partial = 0, revision = revision + 1 WHERE key = ? AND payload != ?').run(json, key, json);
   }
+  /** Let a card that is waiting out its short edit cooldown be sent at once. A delivery backing off after a failure waits longer and is left alone. */
+  skipEditCooldowns(): void {
+    const now = Date.now();
+    this.db.query('UPDATE outbox SET nextAttempt = 0 WHERE pending = 1 AND blocked = 0 AND attempts = 0 AND nextAttempt > ? AND nextAttempt <= ?').run(now, now + 1500);
+  }
   outgoing(): Outgoing[] {
     return this.db.query<Outgoing, [number, number]>(`SELECT * FROM outbox AS o WHERE pending = 1 AND blocked = 0 AND nextAttempt <= ?
       AND NOT EXISTS (SELECT 1 FROM outbox AS prior WHERE prior.channel = o.channel AND prior.rowid < o.rowid

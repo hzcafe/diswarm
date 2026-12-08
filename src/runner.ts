@@ -5,7 +5,7 @@ import type { Store } from './store.js';
 /** Coordinate CLI startup with signals, including a signal during Discord login. */
 export function bridgeRunner(
   codex: Pick<CodexClient, 'start' | 'stop'>,
-  discord: { login(token: string): Promise<void>; close(): Promise<void> },
+  discord: { login(token: string): Promise<void>; quiesce(): Promise<void>; close(): Promise<void> },
   bridge: Pick<Bridge, 'start' | 'stop'>,
   store: Pick<Store, 'close'>,
   prepare: () => Promise<void>,
@@ -35,7 +35,8 @@ export function bridgeRunner(
         // Login must settle before close, so it cannot resurrect a destroyed client.
         await login?.catch(() => {});
         const errors: unknown[] = [];
-        for (const close of [() => codex.stop(), () => discord.close(), () => bridge.stop(), () => store.close()]) {
+        // Discord stops taking input first and disconnects last, so a session's last word, such as a paused turn, is still posted.
+        for (const close of [() => codex.stop(), () => discord.quiesce(), () => bridge.stop(), () => discord.close(), () => store.close()]) {
           try { await close(); } catch (error) { errors.push(error); }
         }
         if (errors.length) throw new AggregateError(errors, 'Bridge shutdown failed');

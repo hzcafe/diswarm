@@ -930,6 +930,8 @@ test('a message sent during a Claude turn joins the turn when Claude reads it, a
   await h.bridge.stop();
   expect(h.payload('uncertain:902')).toBeUndefined();
   expect(h.payload('harness-reply:902')?.content).toBe('Diswarm stopped during this turn. It continues when Diswarm is back.');
+  // The paused card is sent before the bridge is gone, so Discord does not go on showing a turn at work.
+  expect(h.deliveries.at(-1)?.delivery.content).toBe('Diswarm stopped during this turn. It continues when Diswarm is back.');
   const file = join(h.dir, 'restarted.sqlite');
   h.store.db.query('VACUUM INTO ?').run(file);
   const next = await host(settings, { projectRoots: [h.dir] }, file);

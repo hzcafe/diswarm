@@ -1385,16 +1385,22 @@ export class DiscordAdapter implements ChatPort {
       throw error;
     }
   }
+  private quiet?: Promise<void>;
+  /** Stop taking input and finish what is in flight. Discord stays connected, so the bridge can still post what its sessions say on stopping. */
+  quiesce(): Promise<void> {
+    return this.quiet ??= (async () => {
+      this.approvalReviews.close();
+      this.closed = true; clearInterval(this.inboxTimer);
+      await this.boardInbox?.close();
+      await this.recovery;
+      await Promise.allSettled(this.incoming.values());
+      await this.swarm?.close();
+      await this.board?.factory?.posts.settled();
+      await this.board?.factory?.replies.settled();
+      await this.board?.close();
+    })();
+  }
   async close(): Promise<void> {
-    this.approvalReviews.close();
-    this.closed = true; clearInterval(this.inboxTimer);
-    await this.boardInbox?.close();
-    await this.recovery;
-    await Promise.allSettled(this.incoming.values());
-    await this.swarm?.close();
-    await this.board?.factory?.posts.settled();
-    await this.board?.factory?.replies.settled();
-    await this.board?.close();
-    await this.client.destroy();
+    try { await this.quiesce(); } finally { await this.client.destroy(); }
   }
 }

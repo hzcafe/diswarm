@@ -52,6 +52,12 @@ export class Bridge {
       await this.chain;
       await Promise.allSettled(this.linking.values());
       await this.activeFlush;
+      // What the sessions said on stopping goes out now, without the one-second pause between edits of a card.
+      // Anything that fails stays queued for the next start.
+      try {
+        this.store.skipEditCooldowns();
+        await this.flushBatch();
+      } catch (error) { this.log(`Final delivery: ${error}`); }
     }
   }
   eligible(thread: Pick<Thread, 'cwd'>): boolean {
