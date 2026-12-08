@@ -112,6 +112,9 @@ interface SessionGrants { tools: string[]; directories: string[] }
 const restartDelayMs = 500;
 /** How long a continuation after a restart keeps trying while the previous Claude process still holds the session. */
 const restartGraceMs = 20_000;
+/** A continued turn that ran this long before the next restart was working, so that restart starts the count of three again. */
+const restartSettledMs = 10 * 60_000;
+interface CutOffTurn { inputId: string; cursor: string; attempt: number; since?: number }
 /** Every token a response consumed, cached input included. */
 function responseTokens(usage: unknown): number {
   const u = (usage ?? {}) as Record<string, unknown>;
@@ -283,7 +286,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     }
   }
   /** Read and clear the record of the turn that was running when the bridge last stopped. */
-  private cutOffTurn(binding: Binding): { inputId: string; cursor: string; attempt: number } | undefined {
+  private cutOffTurn(binding: Binding): CutOffTurn | undefined {
     const saved = this.store.getMeta(runningTurnMeta + binding.threadId);
     if (!saved) return;
     this.store.setMeta(runningTurnMeta + binding.threadId, '');
@@ -293,9 +296,12 @@ export class ClaudeSdkSessions implements SessionHarness {
    * A Codex turn carries on in its daemon while the bridge restarts. A Claude turn ends with the
    * bridge, so with `autoContinueAfterRestart` the session is asked to continue it, under the same
    * checks as a continuation after a usage limit: nothing newer in the thread, and at most three in a row.
+   * Three in a row stops a turn that keeps bringing the bridge down. A turn that worked for a while
+   * before a restart is not such a turn, so a long task outlives any number of restarts, as on Codex.
    */
-  private continueAfterRestart(binding: Binding, cut: { inputId: string; cursor: string; attempt: number }): void {
-    const attempt = cut.attempt + 1;
+  private continueAfterRestart(binding: Binding, cut: CutOffTurn): void {
+    const settled = typeof cut.since === 'number' && Date.now() - cut.since >= restartSettledMs;
+    const attempt = settled ? 1 : cut.attempt + 1;
     const wait = this.settings.autoContinueAfterRestart && attempt <= maxUsageContinuations
       ? this.waits.schedule(binding, cut.inputId, cut.cursor, Date.now() + restartDelayMs, attempt, 'restart') : undefined;
     // The card can already say the turn failed, for example when the setting was turned on while Diswarm was stopped.
@@ -589,8 +595,13 @@ export class ClaudeSdkSessions implements SessionHarness {
       // Only the newest input is continued after a restart, as with a usage limit.
       if (current && live.latest && live.turn.includes(live.latest.uuid)) {
         const prior = this.waits.get(live.key);
-        this.store.setMeta(runningTurnMeta + live.key, JSON.stringify({ inputId: this.inputFor(live, live.latest.uuid), cursor: live.latest.cursor,
-          attempt: prior?.phase === 'dispatched' && prior.reason === 'restart' && prior.token === live.latest.uuid ? prior.attempt : 0 }));
+        const turn: CutOffTurn = { inputId: this.inputFor(live, live.latest.uuid), cursor: live.latest.cursor,
+          attempt: prior?.phase === 'dispatched' && prior.reason === 'restart' && prior.token === live.latest.uuid ? prior.attempt : 0, since: Date.now() };
+        // A turn keeps the time it first started under this attempt, however often Claude announces it.
+        let known: Partial<CutOffTurn> = {};
+        try { known = JSON.parse(this.store.getMeta(runningTurnMeta + live.key) || '{}'); } catch { /* Replaced below. */ }
+        if (known.inputId === turn.inputId && known.attempt === turn.attempt && typeof known.since === 'number') turn.since = known.since;
+        this.store.setMeta(runningTurnMeta + live.key, JSON.stringify(turn));
       }
       if (current && target) this.changeGoal(current, 'active', live.turn);
       if (current && target && !live.approvals.size) { this.publish(current, this.inputFor(live, target), { status: 'working', text: 'Working…', model: this.model(current) }); void this.host.flush(); }

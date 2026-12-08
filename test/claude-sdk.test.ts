@@ -936,7 +936,7 @@ test('with autoContinueAfterRestart a turn cut off by a bridge restart continues
   const thread = h.binding.threadId, marker = 'claude-sdk:running-turn:' + thread;
   h.query.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('501')] } as never);
   await until(() => h.payload('harness-reply:501')?.content === 'Working…');
-  expect(JSON.parse(h.store.getMeta(marker)!)).toEqual({ inputId: '501', cursor: '501', attempt: 0 });
+  expect(JSON.parse(h.store.getMeta(marker)!)).toEqual({ inputId: '501', cursor: '501', attempt: 0, since: expect.any(Number) });
   const copy = async (name: string) => { const file = join(h.dir, name + '.sqlite'); h.store.db.query('VACUUM INTO ?').run(file); return file; };
   // A crash leaves the card as it was. A clean stop says the turn is paused, not failed.
   const crashed = await copy('crashed');
@@ -1015,9 +1015,14 @@ test('with autoContinueAfterRestart a turn cut off by a bridge restart continues
   await eventually(() => !savedWait(newer.store));
   expect(newer.payload('harness-reply:501')?.content).toContain('newer message superseded');
   expect(newer.sdk.queries).toHaveLength(0);
-  // Three continuations in a row is the limit.
-  h.store.setMeta(marker, JSON.stringify({ inputId: '501', cursor: '501', attempt: 3 }));
+  // Three continuations in a row is the limit, which stops a turn that keeps bringing the bridge down.
+  h.store.setMeta(marker, JSON.stringify({ inputId: '501', cursor: '501', attempt: 3, since: Date.now() - 60_000 }));
   const capped = await host(settings, { projectRoots: [h.dir] }, await copy('capped'));
   expect(savedWait(capped.store)).toBeNull();
   expect(capped.payload('harness-reply:501')?.content).toContain('Send a message to continue.');
+  // A turn that had worked for ten minutes since its last continuation starts the count again, so a long task outlives any number of restarts.
+  h.store.setMeta(marker, JSON.stringify({ inputId: '501', cursor: '501', attempt: 3, since: Date.now() - 11 * 60_000 }));
+  const settled = await host(settings, { projectRoots: [h.dir] }, await copy('settled'));
+  expect(savedWait(settled.store)).toMatchObject({ inputId: '501', attempt: 1, phase: 'waiting', reason: 'restart' });
+  expect(settled.payload('harness-reply:501')?.content).toBe('Diswarm restarted during this turn. Continuing it shortly (attempt 1 of 3).');
 }, 30000);
