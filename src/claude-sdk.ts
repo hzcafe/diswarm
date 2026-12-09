@@ -12,7 +12,7 @@ import { Goals, type GoalBackend } from './goals.js';
 import { Models, type ModelCatalog, type ModelOption } from './models.js';
 import { compact, inline, inputNotice } from './render.js';
 import { usageReportCard } from './usage.js';
-import { maxUsageContinuations, UsageContinuations, type UsageContinuation } from './usage-continuations.js';
+import { lostContact, maxUsageContinuations, UsageContinuations, type UsageContinuation } from './usage-continuations.js';
 import type { ApprovalResponse, SessionHarness, TurnControl } from './session-harness.js';
 import type { Bridge } from './bridge.js';
 import type { Approval, SteerStatus, Store } from './store.js';
@@ -278,10 +278,9 @@ export class ClaudeSdkSessions implements SessionHarness {
       // A continuation that was running when the bridge stopped is itself the turn to pick up again.
       if (cut && wait?.phase === 'dispatched' && this.settings.autoContinueAfterRestart && this.matches(b, wait)) { this.waits.forget(wait); wait = null; }
       if (wait) {
-        if (!this.matches(b, wait)) this.waits.forget(wait);
-        else if (wait.phase === 'dispatched') this.unconfirmed(b, wait);
-        else if (!(wait.reason === 'restart' ? this.settings.autoContinueAfterRestart : this.settings.autoContinueAtUsageLimit)) this.endWait(b, wait, 'Automatic continuation was turned off.');
-        else this.waits.arm(wait);
+        const kept = wait;
+        if (!this.matches(b, kept)) this.waits.forget(kept);
+        else this.waits.restore(kept, 'Claude', Boolean(kept.reason === 'restart' ? this.settings.autoContinueAfterRestart : this.settings.autoContinueAtUsageLimit), text => this.endWait(b, kept, text));
       } else if (cut) this.continueAfterRestart(b, cut);
       this.retire(b);
     }
@@ -475,9 +474,6 @@ export class ClaudeSdkSessions implements SessionHarness {
     })();
     void this.host.flush();
   }
-  private unconfirmed(binding: Binding, wait: UsageContinuation): void {
-    this.endWait(binding, wait, 'Diswarm lost contact after dispatching the continuation. Claude may already have acted. Check the session before continuing.');
-  }
   private cancelWaiting(binding: Binding, text: string): boolean {
     const live = this.lives.get(binding.threadId);
     if (live?.limitedTurn) {
@@ -493,10 +489,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     return true;
   }
   cancelContinuation(binding: Binding, token: string): void {
-    const wait = this.waits.pending(binding.threadId, token);
-    if (!wait || !this.matches(binding, wait))
-      throw Error('This automatic continuation is no longer pending.');
-    this.endWait(binding, wait, 'Automatic continuation cancelled.');
+    this.endWait(binding, this.waits.cancellable(binding.threadId, token, wait => this.matches(binding, wait)), 'Automatic continuation cancelled.');
   }
   private scheduleLimitedTurn(live: Live, binding: Binding): void {
     const turn = live.limitedTurn;
@@ -926,7 +919,7 @@ export class ClaudeSdkSessions implements SessionHarness {
       // A continuation Claude already started is the turn to pick up after the restart. Any other one may or may not have arrived.
       if (wait?.phase === 'dispatched' && wait.inputId !== resumes) {
         live.pending.delete(wait.token);
-        this.unconfirmed(binding, wait);
+        this.endWait(binding, wait, lostContact('Claude'));
       }
       // Inputs Claude already acknowledged end with the reason; unacknowledged ones become uncertain.
       for (const inputId of new Set([...live.pending.values()].map(p => p.inputId))) {

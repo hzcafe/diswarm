@@ -20,6 +20,8 @@ export interface UsageContinuation {
   reason: 'usage' | 'restart';
 }
 
+/** A continuation was sent and the process stopped before the agent confirmed it. */
+export const lostContact = (agent: string) => `Diswarm lost contact after dispatching the continuation. ${agent} may already have acted. Check the session before continuing.`;
 export class UsageContinuations {
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   constructor(private store: Store, private due: (wait: UsageContinuation) => void) {
@@ -53,6 +55,20 @@ export class UsageContinuations {
   hasNewerInput(wait: UsageContinuation): boolean {
     return !!this.store.db.query(`SELECT 1 FROM inputs WHERE threadId = ? AND
       (length(id), id) > (length(?), ?) LIMIT 1`).get(wait.threadId, wait.cursor, wait.cursor);
+  }
+
+  /** The waiting continuation a Cancel button names, for a session that may still use it. */
+  cancellable(threadId: string, token: string, allowed: (wait: UsageContinuation) => boolean): UsageContinuation {
+    const wait = this.pending(threadId, token);
+    if (!wait || !allowed(wait)) throw Error('This automatic continuation is no longer pending.');
+    return wait;
+  }
+
+  /** What becomes of a continuation the previous process left behind. `end` closes it with the reason its card shows. */
+  restore(wait: UsageContinuation, agent: string, enabled: boolean, end: (text: string) => void): void {
+    if (wait.phase === 'dispatched') end(lostContact(agent));
+    else if (!enabled) end('Automatic continuation was turned off.');
+    else this.arm(wait);
   }
 
   arm(wait: UsageContinuation): void {

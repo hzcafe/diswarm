@@ -112,11 +112,9 @@ export class CodexSessions implements SessionHarness {
     for (const binding of this.store.bindings()) {
       const wait = this.owns(binding) ? this.waits.get(binding.threadId) : null;
       if (!wait) continue;
-      if (wait.phase === 'dispatched') this.endWait(wait, 'Diswarm lost contact after dispatching the continuation. Codex may already have acted. Check the session before continuing.');
-      else if (!this.continues) this.endWait(wait, 'Automatic continuation was turned off.');
       // Discord messages sent while the bridge was down may not be read yet, so a reset this close is not trusted.
-      else if (wait.resetsAt - Date.now() < 60_000) this.endWait(wait, 'Diswarm restarted too close to the reset to continue safely. Send a message to continue.');
-      else this.waits.arm(wait);
+      if (wait.phase === 'waiting' && this.continues && wait.resetsAt - Date.now() < 60_000) this.endWait(wait, 'Diswarm restarted too close to the reset to continue safely. Send a message to continue.');
+      else this.waits.restore(wait, 'Codex', this.continues, text => this.endWait(wait, text));
     }
     this.listen('ready', () => { this.scheduleSync(); });
     this.listen('disconnected', () => { this.subscribed.clear(); this.expireApprovals(); this.invalidateGoals(); });
@@ -532,9 +530,7 @@ export class CodexSessions implements SessionHarness {
     void this.host.flush();
   }
   cancelContinuation(binding: Binding, token: string): void {
-    const wait = this.waits.pending(binding.threadId, token);
-    if (!wait || !this.owns(binding)) throw Error('This automatic continuation is no longer pending.');
-    this.endWait(wait, 'Automatic continuation cancelled.');
+    this.endWait(this.waits.cancellable(binding.threadId, token, () => this.owns(binding)), 'Automatic continuation cancelled.');
   }
   /**
    * A turn that failed on the usage limit is continued when the exhausted allowance resets, up to
