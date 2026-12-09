@@ -87,6 +87,8 @@ interface SessionState {
   agents: Map<string, string>;
   /** What Claude last wrote without calling a tool: the answer it is about to end the turn with. */
   said: string;
+  /** What Claude last said in this turn. It stays on the working card above the tool in use, since a tool call usually follows at once. */
+  commentary: string;
 }
 
 const permissionModes = { default: 'Default (ask before edits and commands)', acceptEdits: 'Accept edits (edit files without asking)',
@@ -399,7 +401,7 @@ export class ClaudeSdkSessions implements SessionHarness {
       const inbox = new Inbox();
       const epoch = crypto.randomUUID();
       const state: SessionState = { key: binding.threadId, nativeId, epoch, inbox, pending: new Map(), turn: [], interrupting: false,
-        closed: false, rateErrors: new Set(), responses: new Map(), agents: new Map(), said: '',
+        closed: false, rateErrors: new Set(), responses: new Map(), agents: new Map(), said: '', commentary: '',
         approvals: new PermissionRelay(this.store, epoch, work => void this.host.serial(async () => work())) };
       const canUseTool: CanUseTool = (tool, input, options) => this.permission(state, tool, input, options);
       // Restore the settings this thread last ran with or chose from Discord.
@@ -603,7 +605,8 @@ export class ClaudeSdkSessions implements SessionHarness {
         else live.rateErrors.delete(target);
         this.changeGoal(binding, 'active', [target]);
         const doing = activity(message, calls);
-        if (doing) this.publish(binding, this.inputFor(live, target), { status: 'working', text: doing });
+        if (message.message.model !== '<synthetic>' && saidText(message)) live.commentary = compact(saidText(message), 1100);
+        if (doing) this.publish(binding, this.inputFor(live, target), { status: 'working', text: calls.length && live.commentary ? live.commentary + '\n\n-# ' + doing : doing });
       }
       void this.host.flush();
       return;
@@ -674,6 +677,7 @@ export class ClaudeSdkSessions implements SessionHarness {
         // The turn carries on, so the answer Claude gave would never be shown. A Codex goal posts each turn's answer; this posts it the same way.
         this.publish(binding, bridgeTurn + 'report-' + crypto.randomUUID(), { status: 'complete', text: live.said.trim() });
       }
+      if (blocked) live.commentary = '';
       live.said = '';
       // The sub-agent's report comes back to Claude as the result of the tool call that started it.
       for (const block of message.message.content) {
@@ -709,7 +713,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     if (message.type === 'result') {
       const targets = this.targets(live, message.user_message_uuids, message.user_message_uuid);
       live.turn = [];
-      live.said = '';
+      live.said = live.commentary = '';
       const httpLimit = message.subtype === 'success' && message.is_error && message.api_error_status === 429;
       const failed = message.is_error || message.subtype !== 'success';
       const last = targets.at(-1);

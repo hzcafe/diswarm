@@ -1006,12 +1006,14 @@ test('the working card shows what Claude says between steps, as a Codex card sho
   says(null, { type: 'text', text: 'The date handling looks wrong. Checking the tests first.' });
   await until(() => card()?.content === 'The date handling looks wrong. Checking the tests first.');
   expect(card()?.card?.footer).toBe('Claude Code SDK · claude-opus-5-5 · Working');
-  // Thinking alone changes nothing; a tool call takes the card over.
+  // Thinking alone changes nothing. A tool call usually follows at once, so what was said stays above the tool in use.
   says(null, { type: 'thinking', thinking: '' });
   await Bun.sleep(20);
   expect(card()?.content).toBe('The date handling looks wrong. Checking the tests first.');
+  says(null, { type: 'tool_use', id: 't0', name: 'Bash', input: { command: 'ls test' } });
+  await until(() => card()?.content === 'The date handling looks wrong. Checking the tests first.\n\n-# Using `Bash` · `ls test`');
   says(null, { type: 'text', text: 'Running them now.' }, { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'bun test' } });
-  await until(() => card()?.content === 'Using `Bash` · `bun test`');
+  await until(() => card()?.content === 'Running them now.\n\n-# Using `Bash` · `bun test`');
   // A sub-agent's card shows what it says, too.
   says(null, { type: 'tool_use', id: 'agent-1', name: 'Agent', input: { description: 'Look at the dates' } });
   says('agent-1', { type: 'text', text: 'The parser drops the time zone.' });
@@ -1023,6 +1025,12 @@ test('the working card shows what Claude says between steps, as a Codex card sho
   q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'Fixed.', user_message_uuids: [turn], usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, total_cost_usd: 0 } as never);
   await until(() => card()?.card?.footer === 'Claude Code SDK · claude-opus-5-5 · Complete');
   expect(card()?.content).toBe('Fixed.');
+  // The next turn starts with a clean card: nothing said in the earlier turn carries over.
+  await h.submit(b.channelId, '822', 'And the docs');
+  const next = messageUuid('822');
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [next] } as never);
+  q.emit({ type: 'assistant', parent_tool_use_id: null, user_message_uuids: [next], message: { id: 'n1', content: [{ type: 'tool_use', id: 't9', name: 'Bash', input: { command: 'ls docs' } }] } } as never);
+  await until(() => h.payload('harness-reply:822')?.content === 'Using `Bash` · `ls docs`');
 });
 
 test('when a Stop hook keeps a Claude turn going, the answer Claude gave is posted as its own card, as each turn of a Codex goal is', async () => {
