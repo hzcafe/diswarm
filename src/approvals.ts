@@ -90,12 +90,12 @@ function legacy(ready: boolean) {
 }
 const handlers = new Map(Object.entries({
   'harness/permission': p => menu(p.request?.preview?.trim() ? 'ready' : 'unsupported',
-    // A session's request can also end the turn, as a Codex command request can. A swarm worker's turn belongs to its run.
+    // Cancel also ends the turn, as on a Codex command request.
     [...(p.suggestions?.length ? ['accept', 'acceptForSession', 'decline'] : ['accept', 'decline']), ...(p.cancellable ? ['cancel'] : [])]
       .map(action => option(action, ordinaryDecisions[action]!)), 'permission'),
   'harness/plan': p => {
     const ready = typeof p.plan === 'string' && !!p.plan.trim();
-    // Auto-accept is a Claude mode. A plan from a harness without it offers approve and keep planning only.
+    // Codex already edits inside its sandbox without asking, so its plan has one way to approve.
     return menu(ready ? 'ready' : 'unsupported', (!ready ? ['decline'] : p.autoAccept === false ? ['accept', 'decline'] : ['accept', 'acceptEdits', 'decline'])
       .map(action => option(action, planDecisions[action]!)), 'plan');
   },

@@ -261,6 +261,7 @@ const declaredDifferences = {
   privateReviewOnCodexRequests: 'A Codex request can carry choices that only fit a private review, such as saving a command rule, so its card adds Review privately. A Claude request offers all of its choices on the card.',
   whatASteerDoes: 'Codex adds a steer to the running turn, which reads it at its next step, and an open request stays open. Claude reads new input only between steps and not while a request is open, so Diswarm sends a steer at interrupt priority: the card shows Steering…, an open request is declined, and the turn carries on from the steer.',
   howLongForThisSessionLasts: 'Codex keeps an approval given for the session in its daemon, for as long as the daemon has that session loaded. Diswarm stores a Claude one with the linked session and hands it to each new Claude process, so it also holds after a restart (the owner chose this); the Claude card says so.',
+  howAPlanIsReviewed: 'A Claude plan is a request made inside its running turn, so the review card carries the plan and offers approval with or without auto-accepting edits. A Codex plan is the answer of a finished plan-mode turn, so the review card points to the plan on the card above, and because Codex already edits inside its sandbox without asking there is one way to approve.',
   whenADecisionIsFinal: 'Codex confirms a decision after it is sent, so its card reads as submitted until then. Claude takes the decision at once.',
   whenAMidTurnMessageIsRead: 'Codex queues a message sent while a turn runs and starts it as the next turn. Claude reads it at its next step and carries on in the same turn, so the earlier card points to the later message.',
   whereAContinuationShows: 'A Codex turn that hits the usage limit has ended, so its card stays failed and a notice announces the continuation, which is a new turn with its own card. A Claude continuation is a message into the same session, so the card of the message it continues shows the wait and then the answer.',
@@ -777,4 +778,38 @@ test('the usage card has the same sections on both harnesses; the cost line is t
   const lines = async (channel: string) => (await h.bridge.usage(channel, 'owner')).content.split('\n');
   expect((await lines(h.claudeChannel)).filter(l => /allowance|Session tokens|in · /.test(l)).map(l => l.replace(/<t:\d+:R>/, '<t>')))
     .toEqual((await lines(h.codexChannel)).filter(l => /allowance|Session tokens|in · /.test(l)).map(l => l.replace(/<t:\d+:R>/, '<t>')));
+});
+
+test('a plan and an MCP question are reviewed on the same cards; how a plan is approved is the declared difference', async () => {
+  const h = await sideBySide();
+  const cards = (thread: string) => h.store.pendingApprovals().filter(a => a.threadId === thread).map(a => {
+    const d = JSON.parse(h.store.db.query<{ payload: string }, [string]>('SELECT payload FROM outbox WHERE key=?').get('approval:' + a.token)!.payload) as Delivery;
+    return { title: d.card?.title, buttons: (d.buttons ?? []).map(b => b.label), content: d.content };
+  });
+  const plan = '# Add hello.txt\n\n1. Create the file.';
+  const turn = { id: 'P1', status: 'completed', items: [{ id: 'P1-plan', type: 'plan', text: plan }] } as never as Turn;
+  await h.note('turn/started', { turn: { id: 'P1', status: 'inProgress' } });
+  await h.note('item/completed', { turnId: 'P1', item: turn.items![0] });
+  h.turns.push(turn);
+  await h.note('turn/completed', { turn });
+  await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '997', 'owner', 'Alice', 'Plan it'));
+  const q = h.sdk.queries[0]!;
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', permissionMode: 'plan', user_message_uuids: [messageUuid('997')] } as never);
+  const thread = h.store.bindings().find(b => b.channelId === h.claudeChannel)!.threadId;
+  void (q.options.canUseTool as CanUseTool)('ExitPlanMode', { plan }, { signal: new AbortController().signal, toolUseID: 'p1', requestId: 'r1' } as never);
+  for (let i = 0; i < 200 && !cards(thread).length; i++) await Bun.sleep(5);
+  // howAPlanIsReviewed: the plan is on the Codex turn card and on the Claude review card.
+  expect(h.card('turn:t1:P1')).toEqual([plan, 'Complete']);
+  expect(cards('t1')).toEqual([{ title: 'Plan ready for review', buttons: ['Approve plan', 'Keep planning'],
+    content: 'Codex proposed the plan above.\n\n-# Approving switches this session to its default mode and tells Codex to implement the plan.' }]);
+  expect(cards(thread)).toEqual([{ title: 'Plan ready for review', buttons: ['Approve plan', 'Approve and auto-accept edits', 'Keep planning'],
+    content: plan + '\n\n-# Approving lets Claude leave plan mode and start. Auto-accept also lets it edit files without asking.' }]);
+
+  // An MCP server's question reads the same on both.
+  const form = { serverName: 'deploy', mode: 'form', message: 'Which environment?', requestedSchema: { type: 'object', properties: { env: { type: 'string', title: 'Environment' } }, required: ['env'] } };
+  await h.bridge.serial(() => h.bridge.codexSessions.serverRequest({ id: 9, method: 'mcpServer/elicitation/request', params: { threadId: 't1', turnId: 'P1', ...form } } as never));
+  void (q.options.onElicitation as (request: object, options: object) => Promise<unknown>)(form, { signal: new AbortController().signal, requestId: 'e1' });
+  for (let i = 0; i < 200 && cards(thread).length < 2; i++) await Bun.sleep(5);
+  expect(cards('t1').at(-1)!.title).not.toBe('Plan ready for review');
+  expect(cards(thread).at(-1)).toEqual(cards('t1').at(-1)!);
 });
