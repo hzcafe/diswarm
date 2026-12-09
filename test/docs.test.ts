@@ -48,7 +48,8 @@ test('every relative link and anchor in the docs resolves', () => {
 
 test('every file, identifier, command and environment variable the docs name exists in the code', () => {
   const missing: string[] = [];
-  const subcommands = new Set([...sources.matchAll(/setName\('([a-z-]+)'\)/g)].map(m => m[1]!));
+  // A command is declared by name on a builder, or as a key of a command table whose entry starts with its description.
+  const subcommands = new Set([...sources.matchAll(/setName\('([a-z-]+)'\)/g), ...sources.matchAll(/^\s+'?([a-z-]+)'?: \['/gm)].map(m => m[1]!));
   for (const path of markdown) {
     const body = text(path);
     for (const [, code] of body.matchAll(/`([^`\n]+)`/g)) {
