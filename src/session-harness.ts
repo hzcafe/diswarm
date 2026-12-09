@@ -9,6 +9,10 @@ export type SessionSummary = Pick<Thread, 'id' | 'cwd' | 'name' | 'agentNickname
 
 /** What stop and steer say when nothing is running, on every harness. */
 export const noActiveTurn = 'This session has no active turn.';
+/** What the notice becomes once the agent's own history shows the message. */
+export const confirmedDelivery = 'Delivery of this message is confirmed. No need to resend it.';
+/** The notice under a message the agent may or may not have received. */
+export const uncertainDelivery = (agent: string) => `Could not confirm that ${agent} received this message. It may already have acted on it. Check its latest reply before sending it again.`;
 export interface ApprovalResponse {
   action: string;
   actor: string;

@@ -56,10 +56,13 @@ export function fakeSdk() {
   const queries: FakeQuery[] = [];
   const sessions: SDKSessionInfo[] = [];
   const open = new Set<string>();
+  /** Message uuids the saved session history holds. */
+  const history = new Set<string>();
   const port: ClaudeSdkPort = {
     async query(prompt, options) { const q = new FakeQuery(options, prompt); queries.push(q); return q.asQuery(); },
     async listSessions() { return sessions; },
     async openElsewhere(id) { return open.has(id); },
+    async received() { return history; },
   };
-  return { port, queries, sessions, open };
+  return { port, queries, sessions, open, history };
 }

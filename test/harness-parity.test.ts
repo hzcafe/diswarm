@@ -258,6 +258,8 @@ const declaredDifferences = {
   whatAModeMeans: 'The five modes map onto each agent’s own permission model, so the description of a mode names what that agent does in it.',
   allowanceBeforeAnyReply: 'Codex reads the account’s limits from its daemon on request. Claude reports them only from a running process, so until one Claude session has answered, the Claude usage card has no allowance to show.',
   privateReviewOnCodexRequests: 'A Codex request can carry choices that only fit a private review, such as saving a command rule, so its card adds Review privately. A Claude request offers all of its choices on the card.',
+  whatASteerDoes: 'Codex adds a steer to the running turn, which reads it at its next step, and an open request stays open. Claude reads new input only between steps and not while a request is open, so Diswarm sends a steer at interrupt priority: the card shows Steering…, an open request is declined, and the turn carries on from the steer.',
+  howLongForThisSessionLasts: 'Codex keeps an approval given for the session in its daemon, for as long as the daemon has that session loaded. Diswarm stores a Claude one with the linked session and hands it to each new Claude process, so it also holds after a restart (the owner chose this); the Claude card says so.',
   whenADecisionIsFinal: 'Codex confirms a decision after it is sent, so its card reads as submitted until then. Claude takes the decision at once.',
   whenAMidTurnMessageIsRead: 'Codex queues a message sent while a turn runs and starts it as the next turn. Claude reads it at its next step and carries on in the same turn, so the earlier card points to the later message.',
   whereAContinuationShows: 'A Codex turn that hits the usage limit has ended, so its card stays failed and a notice announces the continuation, which is a new turn with its own card. A Claude continuation is a message into the same session, so the card of the message it continues shows the wait and then the answer.',
@@ -278,6 +280,7 @@ async function sideBySide(autoContinueAtUsageLimit = false) {
   const turns: Turn[] = [];
   const status = { type: 'idle' };
   const goal: { now: ThreadGoal | null } = { now: null };
+  const sent: string[] = [];
   const limit: { usedPercent: number; resetsAt: number | null } = { usedPercent: 35, resetsAt: null };
   const queue: Array<{ id: string; clientUserMessageId: string; input?: Array<{ type: string; text?: string; url?: string }> }> = [], started = { count: 0 };
   const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner', 'member'],
@@ -290,6 +293,7 @@ async function sideBySide(autoContinueAtUsageLimit = false) {
       if (method === 'thread/queue/list') return { data: queue };
       if (method === 'thread/queue/add') { queue.push({ id: 'q' + queue.length, clientUserMessageId: params.clientUserMessageId, input: params.input }); return { queuedSubmission: queue.at(-1) }; }
       if (method === 'thread/queue/start') { queue.splice(queue.findIndex(e => e.id === params.queuedSubmissionId), 1); return { turn: { id: 'T' + ++started.count } }; }
+      if (method === 'turn/steer' || method === 'turn/interrupt') { sent.push(method); return { turnId: params.expectedTurnId }; }
       if (method === 'model/list') return { data: [{ id: 'gpt-6', model: 'gpt-6', displayName: 'GPT-6', description: 'Most capable', hidden: false, supportedReasoningEfforts: [{ reasoningEffort: 'high', description: '' }], defaultReasoningEffort: 'high' }] };
       if (method === 'thread/goal/get') return { goal: goal.now };
       if (method === 'thread/goal/set') return { goal: goal.now = { ...(params.objective ? { threadId: 't1', tokensUsed: 0, timeUsedSeconds: 0, createdAt: 1, tokenBudget: null } : goal.now!), ...params, updatedAt: 2 } as ThreadGoal };
@@ -316,7 +320,7 @@ async function sideBySide(autoContinueAtUsageLimit = false) {
     return delivery ? [delivery.content, delivery.card?.footer?.split(' · ').at(-1)] : undefined;
   };
   const said = async (fn: () => Promise<unknown>) => fn().then(String, error => 'Error: ' + (error as Error).message);
-  return { bridge, store, sdk, turns, status, goal, limit, queue, note, card, said, codexChannel: 'codex-channel', claudeChannel: claude.channelId };
+  return { bridge, store, sdk, turns, status, goal, limit, queue, sent, note, card, said, codexChannel: 'codex-channel', claudeChannel: claude.channelId };
 }
 
 test('the same steps read the same on a Codex card and a Claude card', async () => {
@@ -690,4 +694,58 @@ test('sessions are listed and linked the same way; one that a terminal has open 
   expect(await h.said(() => h.bridge.linkSession('claude-sdk/' + other, 'owner'))).toBe('Error: This Claude session is open in another Claude process. Close it there first.');
   h.sdk.open.delete(other);
   expect((await h.bridge.linkSession('claude-sdk/' + other, 'owner')).channelId).toBeTruthy();
+});
+
+test('an approval for the session is offered on both harnesses; how long it lasts is the declared difference', async () => {
+  const h = await sideBySide();
+  const shown = (token: string) => {
+    const d = JSON.parse(h.store.db.query<{ payload: string }, [string]>('SELECT payload FROM outbox WHERE key=?').get('approval:' + token)!.payload) as Delivery;
+    return { buttons: (d.buttons ?? []).map(b => b.label), content: d.content };
+  };
+  const open = (thread: string) => h.store.pendingApprovals().filter(a => a.threadId === thread).at(-1)!;
+  await h.note('turn/started', { turn: { id: 'T1', status: 'inProgress' } });
+  await h.bridge.serial(() => h.bridge.codexSessions.serverRequest({ id: 7, method: 'item/commandExecution/requestApproval',
+    params: { threadId: 't1', turnId: 'T1', itemId: 'c1', command: 'git push', cwd: '/work/app', availableDecisions: ['accept', 'acceptForSession', 'decline', 'cancel'] } } as never));
+  // privateReviewOnCodexRequests: the session-wide choice sits behind the private review there.
+  expect(shown(open('t1').token).buttons).toEqual(['Approve once', 'Decline', 'Cancel turn', 'Review privately']);
+
+  await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '990', 'owner', 'Alice', 'Go'));
+  const q = h.sdk.queries[0]!;
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('990')] } as never);
+  const thread = h.store.bindings().find(b => b.channelId === h.claudeChannel)!.threadId;
+  const answer = (q.options.canUseTool as CanUseTool)('Bash', { command: 'git push' }, { signal: new AbortController().signal, toolUseID: 'p1', requestId: 'r1',
+    suggestions: [{ type: 'addRules', behavior: 'allow', destination: 'session', rules: [{ toolName: 'Bash', ruleContent: 'git push:*' }] }] } as never);
+  for (let i = 0; i < 200 && !open(thread); i++) await Bun.sleep(5);
+  const card = shown(open(thread).token);
+  expect(card.buttons).toEqual(['Approve once', 'Approve for this session', 'Decline', 'Cancel turn']);
+  // howLongForThisSessionLasts: the card says the rule outlives a restart, and the grant is stored with the linked session.
+  expect(card.content).toEndWith('Approve for this session also allows, for the rest of this session and after a restart: `Bash(git push:*)`');
+  await h.bridge.decide(open(thread).token, 'acceptForSession', h.claudeChannel, 'owner', undefined, 'i9');
+  expect(await answer).toMatchObject({ behavior: 'allow' });
+  expect(JSON.parse(h.store.getMeta('claude-sdk:session-grants:' + thread)!)).toEqual({ tools: ['Bash(git push:*)'], directories: [] });
+});
+
+test('a steer and a stop on a running turn are acknowledged the same way; what a steer does to the turn is the declared difference', async () => {
+  const h = await sideBySide();
+  await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '995', 'owner', 'Alice', 'Go'));
+  h.turns.push({ id: 'T1', status: 'inProgress', items: [] } as never);
+  await h.note('turn/started', { turn: { id: 'T1', status: 'inProgress' } });
+  const q = h.sdk.queries[0]!;
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('995')] } as never);
+  const control = (channel: string, action: 'steer' | 'stop', text?: string) =>
+    h.said(() => h.bridge.control(channel, action, text, 'owner', 'Alice', action + channel + (text ?? ''), 'response-' + channel));
+  expect(await control(h.codexChannel, 'steer', 'go left')).toBe('Accepted');
+  expect(await control(h.claudeChannel, 'steer', 'go left')).toBe('Accepted');
+  expect(await control(h.codexChannel, 'steer', ' ')).toBe('Error: Steering needs a message.');
+  expect(await control(h.claudeChannel, 'steer', ' ')).toBe(await control(h.codexChannel, 'steer', ' '));
+  // whatASteerDoes: Codex takes it into the turn. Claude gets it at interrupt priority and its card says it is steering.
+  expect(h.sent).toEqual(['turn/steer']);
+  expect(q.received.at(-1)).toMatchObject({ priority: 'now', message: { content: '[Discord steer: Alice; user ID: owner]\ngo left' } });
+  q.emit({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['aborted'], user_message_uuids: [messageUuid('995')], usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, total_cost_usd: 0 } as never);
+  await Bun.sleep(30);
+  expect(h.card('harness-reply:995')).toEqual(['Steering…', 'Working']);
+  expect(h.card('turn:t1:T1')).toEqual(['Working…', 'Working']);
+  expect(await control(h.codexChannel, 'stop')).toBe('Accepted');
+  expect(await control(h.claudeChannel, 'stop')).toBe('Accepted');
+  expect(h.sent).toEqual(['turn/steer', 'turn/interrupt']);
 });

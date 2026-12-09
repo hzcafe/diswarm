@@ -830,7 +830,7 @@ test('a genuinely uncertain submission warning is corrected when delivery is lat
   codex.thread.status = { type: 'active' };
   await bridge.codexSessions.sync(); await bridge.flush();
   // The notice is a reply to the message it is about, so nobody has to look up a message ID.
-  expect(chat.sent[0]!.delivery).toMatchObject({ content: 'Could not confirm delivery of this message. Check Codex history before resending it.', replyTo: 'm1' });
+  expect(chat.sent[0]!.delivery).toMatchObject({ content: 'Could not confirm that Codex received this message. It may already have acted on it. Check its latest reply before sending it again.', replyTo: 'm1' });
   codex.turns = [{ id: 'turn1', status: 'inProgress', items: [{ id: 'u1', type: 'userMessage', clientId: 'm1' }] }];
   await bridge.codexSessions.sync(); await bridge.flush();
   expect(chat.edits.at(-1)!.delivery).toMatchObject({ content: 'Delivery of this message is confirmed. No need to resend it.', replyTo: 'm1' });

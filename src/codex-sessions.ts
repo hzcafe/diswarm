@@ -15,7 +15,7 @@ import { codexModelCatalog, Models } from './models.js';
 import { isSwarmWorker } from './swarm-provider.js';
 import { maxUsageContinuations, UsageContinuations, type UsageContinuation } from './usage-continuations.js';
 import type { AccountRateLimits, Binding, CodexEvents, CodexPort, Delivery, RpcNotification, ServerRequest, Page, Thread, Turn } from './types.js';
-import { noActiveTurn, type ApprovalResponse, type SessionHarness, type TurnControl } from './session-harness.js';
+import { confirmedDelivery, noActiveTurn, uncertainDelivery, type ApprovalResponse, type SessionHarness, type TurnControl } from './session-harness.js';
 
 /**
  * The same five modes a Claude session has, in Codex's terms: an approval policy, a collaboration
@@ -467,7 +467,7 @@ export class CodexSessions implements SessionHarness {
     this.store.db.transaction(() => {
       this.store.inputState(id, 'delivered');
       this.store.bindInputMediaTurn(id, turnId);
-      this.store.revise(`uncertain:${id}`, inputNotice(id, 'Delivery of this message is confirmed. No need to resend it.'));
+      this.store.revise(`uncertain:${id}`, inputNotice(id, confirmedDelivery));
     })();
   }
   private queuedInputs(threadId: string) {
@@ -488,7 +488,7 @@ export class CodexSessions implements SessionHarness {
       if (queued) this.store.inputState(input.id, 'queued', queued.id);
       else if (input.state === 'submitting' || input.state === 'unknown') {
         this.store.inputState(input.id, 'unknown');
-        this.store.enqueue(`uncertain:${input.id}`, binding.channelId, inputNotice(input.id, 'Could not confirm delivery of this message. Check Codex history before resending it.'));
+        this.store.enqueue(`uncertain:${input.id}`, binding.channelId, inputNotice(input.id, uncertainDelivery('Codex')));
       } else if (input.state === 'new') {
         this.store.inputState(input.id, 'submitting');
         try {
@@ -617,7 +617,7 @@ export class CodexSessions implements SessionHarness {
       await this.codex.request('turn/interrupt', { threadId: binding.threadId, turnId: turn.id });
       return 'Accepted';
     }
-    if (!text?.trim()) throw new Error('Steering needs a message');
+    if (!text?.trim()) throw new Error('Steering needs a message.');
     if (!responseId) throw new Error('Missing Discord interaction response');
     if (!this.store.beginSteer(interactionId, binding, turn.id, responseId)) {
       return this.store.steerStatus(interactionId)!;

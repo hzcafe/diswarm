@@ -13,7 +13,7 @@ import { Models, type ModelCatalog, type ModelOption } from './models.js';
 import { compact, inputNotice, progressText } from './render.js';
 import { usageReportCard } from './usage.js';
 import { lostContact, maxUsageContinuations, UsageContinuations, type UsageContinuation } from './usage-continuations.js';
-import { noActiveTurn, type ApprovalResponse, type SessionHarness, type TurnControl } from './session-harness.js';
+import { confirmedDelivery, noActiveTurn, uncertainDelivery, type ApprovalResponse, type SessionHarness, type TurnControl } from './session-harness.js';
 import type { Bridge } from './bridge.js';
 import type { Approval, SteerStatus, Store } from './store.js';
 import type { Binding, SessionResponse, ThreadGoal } from './types.js';
@@ -29,6 +29,8 @@ export interface ClaudeSdkPort {
   listSessions(options: { limit: number }): Promise<SDKSessionInfo[]>;
   /** True when another live Claude process has this session open. */
   openElsewhere(sessionId: string): Promise<boolean>;
+  /** The uuids of the user messages in a session's saved history. */
+  received(sessionId: string, cwd: string): Promise<Set<string>>;
 }
 
 /** Claude's own process registry: `<config dir>/sessions/<pid>.json`. Undocumented, so used only as a guard. */
@@ -53,6 +55,10 @@ export function claudeSdkPort(config: ClaudeSdkConfig): ClaudeSdkPort {
     query,
     async listSessions(options) { return (await load()).listSessions(options); },
     openElsewhere: openInClaudeProcess,
+    async received(sessionId, cwd) {
+      const messages = await (await load()).getSessionMessages(sessionId, { dir: cwd });
+      return new Set(messages.filter(m => m.type === 'user').map(m => m.uuid));
+    },
   };
 }
 
@@ -920,7 +926,22 @@ export class ClaudeSdkSessions implements SessionHarness {
 
   private uncertain(binding: Binding, id: string): void {
     this.store.inputState(id, 'unknown');
-    this.store.enqueue('uncertain:' + id, binding.channelId, inputNotice(id, 'The Claude session stopped before it confirmed reading this message. It may already have acted on it. Send it again if it did not.'));
+    this.store.enqueue('uncertain:' + id, binding.channelId, inputNotice(id, uncertainDelivery('Claude')));
+    void this.confirmFromHistory(binding, id);
+  }
+  /** Claude's saved history settles an uncertain message when it holds it, as Codex's turn history does. */
+  private async confirmFromHistory(binding: Binding, id: string): Promise<void> {
+    try {
+      if (!(await this.sdk.received(this.nativeIn(binding), binding.cwd)).has(messageUuid(id))) return;
+      await this.host.serial(async () => {
+        if (this.stopped || this.store.input(id)?.state !== 'unknown') return;
+        this.store.db.transaction(() => {
+          this.store.inputState(id, 'delivered');
+          this.store.revise('uncertain:' + id, inputNotice(id, confirmedDelivery));
+        })();
+        void this.host.flush();
+      });
+    } catch (error) { this.log('Claude history for ' + id + ': ' + error); }
   }
   private retire(binding: Binding, epoch?: string): void {
     for (const i of this.store.pendingInputs(binding.threadId)) {

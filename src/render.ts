@@ -171,7 +171,7 @@ export function approvalDelivery(approval: Approval, binding?: Binding): Deliver
     const note = approval.state === 'pending' && previewNote(preview);
     if (note) details.push(note);
     if (approval.state === 'pending' && typeof p.sessionRule === 'string' && p.sessionRule) {
-      details.push('Approve for this session also allows, until this Claude session ends: ' + inline(p.sessionRule));
+      details.push('Approve for this session also allows, for the rest of this session and after a restart: ' + inline(p.sessionRule));
     }
   }
   if (packet.method === 'harness/plan') {

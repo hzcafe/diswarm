@@ -877,7 +877,7 @@ test('a crashed session leaves its in-flight input uncertain and the next messag
   // The first input was acknowledged by its waiting card, so it ends with the failure instead of uncertainty.
   expect(h.store.input('801')?.state).toBe('delivered');
   expect(h.payload('harness-reply:801')).toMatchObject({ content: 'Turn failed: The Claude session stopped: process exited', card: { footer: 'Claude Code SDK · sonnet · high · Failed' } });
-  expect(h.payload('uncertain:802')).toMatchObject({ replyTo: '802', content: 'The Claude session stopped before it confirmed reading this message. It may already have acted on it. Send it again if it did not.' });
+  expect(h.payload('uncertain:802')).toMatchObject({ replyTo: '802', content: 'Could not confirm that Claude received this message. It may already have acted on it. Check its latest reply before sending it again.' });
   expect(h.payload('uncertain:801')).toBeUndefined();
   await h.submit(b.channelId, '803', 'Try again');
   expect(h.sdk.queries).toHaveLength(2);
@@ -885,6 +885,21 @@ test('a crashed session leaves its in-flight input uncertain and the next messag
   h.sdk.open.add(sid);
   await h.bridge.stop();
   expect(h.sdk.queries[1]!.calls).toContain('close');
+});
+
+test('an uncertain message that Claude’s saved history holds is confirmed afterwards, as Codex history confirms one', async () => {
+  const h = await host();
+  const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  await h.submit(b.channelId, '811', 'Start');
+  await h.submit(b.channelId, '812', 'Read before the crash');
+  // Claude wrote the second message to its history, but the process ended before it acknowledged it.
+  h.sdk.history.add(messageUuid('812'));
+  h.sdk.queries[0]!.fail(Error('process exited'));
+  await until(() => h.store.input('812')?.state === 'delivered');
+  expect(h.payload('uncertain:812')).toMatchObject({ replyTo: '812', content: 'Delivery of this message is confirmed. No need to resend it.' });
+  // The first message is not in the history, so it stays uncertain.
+  expect(h.store.input('811')?.state).toBe('unknown');
+  expect(h.payload('uncertain:811')?.content).toStartWith('Could not confirm that Claude received this message.');
 });
 
 test('a Claude goal can be paused, resumed and capped by a token budget that the bridge enforces', async () => {
