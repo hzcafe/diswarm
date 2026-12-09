@@ -1,7 +1,7 @@
 import { withDeadline } from './deadline.js';
 import { shareInFlight } from './keyed-queue.js';
 import { z } from 'zod';
-import { claudeSdkModule, Inbox, liveUsage, recordResponse, restartSettledMs, saidText, seededUuid, toolActivity, toolCalls, toolResultText, totalResponseTokens, validCost } from './claude-query.js';
+import { claudeSdkModule, Inbox, liveUsage, recordResponse, restartSettledMs, resultFailure, saidText, seededUuid, toolActivity, toolCalls, toolResultText, totalResponseTokens, validCost } from './claude-query.js';
 import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -443,7 +443,13 @@ export class ClaudeSdkSessions implements SessionHarness {
     const b = this.store.binding(live.key);
     return b && this.owns(b) && this.host.eligible(b) ? b : undefined;
   }
+  /** Turns the bridge sent to keep Claude's goal in step with the goal card, which shows their outcome. Only a failure gets a card. */
+  private quiet = new Set<string>();
   private publish(binding: Binding, inputId: string, response: Omit<SessionResponse, 'model'>): void {
+    if (this.quiet.has(inputId)) {
+      if (response.status !== 'failed') return void (response.status === 'working' || this.quiet.delete(inputId));
+      this.quiet.delete(inputId);
+    }
     // The bridge owns this progress, so a repeated working or waiting text is a real update.
     const source = inputId.startsWith(bridgeTurn) ? { turnId: inputId.slice(bridgeTurn.length) } : { messageId: inputId };
     const model = binding.model ? { name: binding.model, effort: binding.reasoningEffort ?? null } : undefined;
@@ -552,7 +558,7 @@ export class ClaudeSdkSessions implements SessionHarness {
       live.inbox.send('Continue the interrupted task from where you left off.', { uuid: wait.token });
       this.publish(binding, wait.inputId, wait.reason === 'restart'
         ? { status: 'paused', text: 'Diswarm is back. Waiting for Claude to continue the turn.' }
-        : { status: 'usageLimited', text: 'Reset reached. Waiting for Claude to start the continuation.' });
+        : { status: 'usageLimited', text: 'Reset reached. Continuing the interrupted task.' });
       void this.host.flush();
     });
   }
@@ -729,12 +735,13 @@ export class ClaudeSdkSessions implements SessionHarness {
       const limitFailure = httpLimit || ((message.subtype === 'success' || message.subtype === 'error_during_execution')
         && failed && !!last && live.rateErrors.has(last));
       for (const target of targets) live.rateErrors.delete(target);
-      const text = message.subtype === 'success' ? message.result || live.localOutput || '' : '';
+      // A failed result's text is the error itself, shown once as the reason.
+      const text = message.subtype === 'success' && !failed ? message.result || live.localOutput || '' : '';
       live.localOutput = undefined;
       // An interrupt that lands after Claude finished leaves a normal answer; show it as complete.
       const interrupted = live.interrupting && (failed || !text.trim());
       const status = interrupted ? 'interrupted' : failed ? 'failed' : 'complete';
-      const error = failed && !interrupted ? (message.subtype !== 'success' && message.errors?.length ? message.errors.join('; ') : message.subtype) : undefined;
+      const error = failed && !interrupted ? resultFailure(message) : undefined;
       // One card per Discord input: a steer answers on the card of the input it steered.
       const inputs = [...new Set(targets.map(uuid => this.inputFor(live, uuid)))];
       for (const uuid of targets) live.pending.delete(uuid);
@@ -766,7 +773,7 @@ export class ClaudeSdkSessions implements SessionHarness {
             return;
           }
           this.publish(binding, inputId, i === inputs.length - 1 ? { status, text, ...(error ? { error } : {}) }
-            : { status: 'complete', text: 'Answered together with a later message in this thread.' });
+            : { status: 'complete', text: status === 'complete' ? 'Answered together with a later message in this thread.' : 'This turn ended under a later message in this thread.' });
         });
       })();
       live.interrupting = false;
@@ -990,9 +997,9 @@ export class ClaudeSdkSessions implements SessionHarness {
    * Claude reads a queued prompt only after the running turn ends, and a goal keeps its turn going.
    * `now` ends the running turn at its next tool boundary so the prompt takes effect.
    */
-  private async command(binding: Binding, text: string, interactionId?: string, now = false): Promise<string> {
+  private async command(binding: Binding, text: string, interactionId?: string, now = false, quiet = false): Promise<string> {
     if (!this.owns(binding) || !this.host.eligible(binding)) throw Error('This project is outside the configured projectRoots');
-    this.cancelWaiting(binding, 'A new session command superseded the automatic continuation.');
+    this.cancelWaiting(binding, 'New work in this session superseded the automatic continuation.');
     const live = await this.ensure(binding);
     const urgent = now && live.pending.size > 0;
     // The turn this prompt cuts short ends without an answer. Show it as interrupted.
@@ -1001,7 +1008,8 @@ export class ClaudeSdkSessions implements SessionHarness {
     live.latest = interactionId ? { uuid: id, cursor: interactionId } : undefined;
     live.pending.set(id, { kind: 'input', inputId: bridgeTurn + id });
     live.inbox.send([{ type: 'text', text }], { uuid: id, ...(urgent && { priority: 'now' }) });
-    this.publish(binding, bridgeTurn + id, { status: 'working', text: 'Sent `' + compact(text.split('\n')[0]!, 80) + '`…' });
+    if (quiet) this.quiet.add(bridgeTurn + id);
+    this.publish(binding, bridgeTurn + id, { status: 'working', text: 'Working…' });
     void this.host.flush();
     return id;
   }
@@ -1070,7 +1078,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     if (!run || run.held || run.goal.status !== 'active' || run.goal.tokenBudget === null) return;
     if (this.currentGoal(binding)!.tokensUsed < run.goal.tokenBudget) return;
     this.holdGoal(binding, 'budgetLimited');
-    void this.command(binding, '/goal clear', undefined, true).catch(error => this.log('Claude goal budget: ' + error));
+    void this.command(binding, '/goal clear', undefined, true, true).catch(error => this.log('Claude goal budget: ' + error));
   }
   /**
    * While a goal is active, Claude's goal check blocks every stop until it judges the condition met
@@ -1113,7 +1121,7 @@ export class ClaudeSdkSessions implements SessionHarness {
         } else if (change.status === 'paused') {
           if (run.held) throw Error('This goal is already stopped. Choose Resume to continue it.');
           this.holdGoal(binding, 'paused');
-          await this.command(binding, '/goal clear', interactionId, true);
+          await this.command(binding, '/goal clear', interactionId, true, true);
         } else {
           // Claude starts the goal again from its condition. The usage so far stays on the card.
           const goal = { ...this.currentGoal(binding)!, status: 'active' as const };
@@ -1128,7 +1136,7 @@ export class ClaudeSdkSessions implements SessionHarness {
       clear: async (binding, interactionId) => {
         const goal = this.currentGoal(binding);
         const had = !!goal && goal.status !== 'complete';
-        const id = await this.command(binding, '/goal clear', interactionId, true);
+        const id = await this.command(binding, '/goal clear', interactionId, true, true);
         this.noteGoalCommand(binding, 'clear', id, false);
         return had;
       },

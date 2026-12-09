@@ -1,7 +1,7 @@
 import { withDeadline } from './deadline.js';
 import { sha256Hex } from './digest.js';
 import { inline } from './render.js';
-import type { Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { Options, Query, SDKMessage, SDKResultMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 
 type Sdk = typeof import('@anthropic-ai/claude-agent-sdk');
 
@@ -110,4 +110,16 @@ type Uuid = `${string}-${string}-${string}-${string}-${string}`;
 export function seededUuid(seed: string): Uuid {
   const h = sha256Hex(seed);
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${((parseInt(h[16]!, 16) & 3) | 8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+const failures: Record<string, string> = {
+  error_during_execution: 'Claude stopped with an error while working.',
+  error_max_turns: 'Claude reached its turn limit.',
+  error_max_budget_usd: 'Claude reached its spending limit.',
+  error_max_structured_output_retries: 'Claude could not produce the requested output.',
+};
+/** Why a failed result failed, in words: Claude's own error text when it gave one. */
+export function resultFailure(message: SDKResultMessage): string {
+  if (message.subtype === 'success') return message.result?.trim() || 'Claude reported an error.';
+  return message.errors?.join('; ') || failures[message.subtype] || message.subtype.replaceAll('_', ' ');
 }

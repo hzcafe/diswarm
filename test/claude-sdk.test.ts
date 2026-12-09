@@ -920,7 +920,9 @@ test('a Claude goal can be paused, resumed and capped by a token budget that the
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [q.received[1]!.uuid] } as never);
   q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'Goal cleared: The build is green', user_message_uuids: [q.received[1]!.uuid],
     usage: { input_tokens: 0, output_tokens: 0 }, modelUsage: {}, total_cost_usd: 0.01 } as never);
-  await until(() => h.payload('turn:' + b.threadId + ':' + q.received[1]!.uuid)?.content === 'Goal cleared: The build is green');
+  await Bun.sleep(30);
+  // The goal card says Paused. Claude's own "Goal cleared" for the bridge's housekeeping message gets no card, as a Codex pause posts none.
+  expect(h.payload('turn:' + b.threadId + ':' + q.received[1]!.uuid)).toBeUndefined();
   expect(goal()).toMatchObject({ status: 'paused', tokensUsed: 100 });
 
   // A budget below what is already used cannot be resumed. Raising it can.
@@ -952,6 +954,12 @@ test('a Claude goal can be paused, resumed and capped by a token budget that the
   respond('msg-4');
   await Bun.sleep(20);
   expect(q.received).toHaveLength(4);
+  // If Claude fails to take the clear, that failure has a card.
+  q.emit({ type: 'result', subtype: 'success', is_error: false, result: '', user_message_uuids: [resumed], usage, modelUsage: {}, total_cost_usd: 0 } as never);
+  await until(() => h.payload('turn:' + b.threadId + ':' + resumed)?.card?.footer?.endsWith('Interrupted') === true);
+  q.emit({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['boom'], user_message_uuids: [q.received[3]!.uuid],
+    usage: { input_tokens: 0, output_tokens: 0 }, modelUsage: {}, total_cost_usd: 0 } as never);
+  await until(() => h.payload('turn:' + b.threadId + ':' + q.received[3]!.uuid)?.card?.footer?.endsWith('Failed') === true);
   await expect(act('resume')).rejects.toThrow('used its token budget');
   // A held goal survives a bridge restart as held: a new turn does not mark it active.
   expect(h.store.getMeta('claude-sdk:goal-held:' + b.threadId)).toBe('1');

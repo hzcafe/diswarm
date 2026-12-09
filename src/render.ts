@@ -67,7 +67,10 @@ export function taskReplyCard(actor: string, text: string, artifacts: Delivery['
 export function sessionCard(binding: Binding, controls: { steer: boolean; stop: boolean } = { steer: true, stop: true }): Delivery {
   const hint = controls.steer && controls.stop ? ' Use `/diswarm steer` to guide an active turn, or `/diswarm stop` to interrupt it.'
     : controls.steer ? ' Use `/diswarm steer` to guide an active turn.' : controls.stop ? ' Use `/diswarm stop` to interrupt an active turn.' : '';
-  return card('Messages here reach this agent.' + hint, {
+  // A sub-agent shares its parent's thread, and messages there go to the parent.
+  const text = binding.parentThreadId ? 'A sub-agent of this session. Its work shows on its own cards here. Messages in this thread still reach the main session.'
+    : 'Messages here reach this agent.' + hint;
+  return card(text, {
     title: binding.label, subtitle: `Connected · ${basename(binding.cwd)}${binding.parentThreadId ? ' · Subagent' : ''}`, tone: 'success',
   });
 }

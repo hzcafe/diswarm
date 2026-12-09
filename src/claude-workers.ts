@@ -1,6 +1,6 @@
 import { withDeadline } from './deadline.js';
 import { addColumns } from './sqlite-columns.js';
-import { claudeSdkModule, Inbox, liveUsage, recordResponse, responseTokens, restartSettledMs, saidText, seededUuid, toolActivity, toolCalls, toolResultText, totalResponseTokens, validCost } from './claude-query.js';
+import { claudeSdkModule, Inbox, liveUsage, recordResponse, responseTokens, restartSettledMs, resultFailure, saidText, seededUuid, toolActivity, toolCalls, toolResultText, totalResponseTokens, validCost } from './claude-query.js';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -415,7 +415,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
       }
       if (message.subtype === 'error_max_budget_usd') return { status: 'failed', error: 'The run’s USD budget ran out during this turn.' };
       if (message.subtype !== 'success' || message.is_error)
-        return { status: 'failed', error: message.subtype === 'success' ? 'Claude reported an error.' : (message.errors?.join('; ') || message.subtype) };
+        return { status: 'failed', error: resultFailure(message) };
       const output = message.structured_output;
       if (!output || typeof output !== 'object') return { status: 'failed', error: 'Claude returned no structured result.' };
       return { status: 'completed', text: JSON.stringify(output) };
