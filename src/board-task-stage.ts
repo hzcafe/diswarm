@@ -406,7 +406,7 @@ type StageOperation =
 
 export async function buildStageReport(dir: string, db: Database, source: Source, operation: StageOperation) {
   const native = await openBoardAuthority(dir);
-  let mappings: Mapping[], discussion: Discussion | undefined;
+  let mappings: Mapping[], discussion: Discussion | undefined, nativeHistory: ReturnType<typeof nativeCheckpoint>;
   try {
     if (operation.kind === 'import') await importTasks(native, source);
     mappings = await verifyTasks(native, source);
@@ -414,12 +414,15 @@ export async function buildStageReport(dir: string, db: Database, source: Source
       ? operation.manifest.format === 3 && discussionPlan(db, source, operation.manifest.discussion)
       : operation.plan;
     if (plan) discussion = await stageDiscussion(db, plan, source, mappings, native, dir, operation.kind === 'import');
+    // Read the journal while the board still has it open. Once it is closed, the SQLite that macOS ships
+    // cannot open this database read-only; the release smoke test on macOS covers this.
+    nativeHistory = nativeCheckpoint(dir);
   } finally {
     await native.close();
   }
   const format: StageFormat = discussion ? { format: 3, discussion } : { format: 2 };
   return {
-    ...format, nativeHistory: nativeCheckpoint(dir), authority: '@vercel/board@0.57.0', forum: source.forum,
+    ...format, nativeHistory, authority: '@vercel/board@0.57.0', forum: source.forum,
     sourceDigest: source.sourceDigest, sourceCursor: source.cursor, events: source.events, requestReceipts: source.receipts,
     deliveries: source.deliveries, ingress: source.ingress, mappings
   };
