@@ -826,6 +826,8 @@ test('steer, stop, model and usage use the native SDK controls', async () => {
   const chosen = await h.bridge.modelAction(b.channelId, 'owner', picker.token, 0, 'model', '2');
   const effort = await h.bridge.modelAction(b.channelId, 'owner', chosen.token, 1, 'effort', '1');
   const applied = await h.bridge.modelAction(b.channelId, 'owner', effort.token, 2, 'apply');
+  // Claude takes the change before its next response, so the receipt does not promise that a running turn is untouched.
+  expect(applied.notice).toBe('Saved. It applies from the next response, also in a turn that is running.');
   expect(q.calls).toEqual(expect.arrayContaining(['setModel:sonnet', 'effort:high']));
   expect(applied.current).toEqual({ model: 'sonnet', effort: 'high', provider: null });
   expect(h.store.binding(b.threadId)).toMatchObject({ model: 'sonnet', reasoningEffort: 'high' });

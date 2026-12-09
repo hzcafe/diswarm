@@ -1201,6 +1201,7 @@ export class ClaudeSdkSessions implements SessionHarness {
       supportedReasoningEfforts: (m.supportedEffortLevels ?? []).map(e => ({ reasoningEffort: e, description: '' })), defaultReasoningEffort: '' });
     return {
       name: this.name,
+      immediate: true,
       epoch: () => this.generation,
       check,
       read: async (binding, epoch) => {

@@ -7,6 +7,7 @@ import { Bridge } from '../src/bridge.js';
 import { RpcError } from '../src/codex.js';
 import { approvalTransitions, inputTransitions, Store, type ApprovalState, type InputState } from '../src/store.js';
 import { ClaudeSdkSessions, messageUuid } from '../src/claude-sdk.js';
+import { modelPickerPayload } from '../src/models.js';
 import { parityGaps, sessionControls, type SessionControl, type SessionHarness } from '../src/session-harness.js';
 import type { Config } from '../src/config.js';
 import { storedApproval, type ChatPort, type CodexPort, type Delivery, type ThreadGoal, type Turn } from '../src/types.js';
@@ -252,6 +253,7 @@ test('every worker-job stage the swarm writes is a move its stage table allows',
 const declaredDifferences = {
   whoMayDrive: 'A Claude session runs with its owner’s Claude account and permissions, so only that owner may message, steer or stop it. A Codex session is shared by every allowed user.',
   whenAModeApplies: 'Codex reads a session’s mode when a turn starts, so a change applies from the next turn. Claude takes it at once, from the next tool call.',
+  whenAModelChangeApplies: 'Codex reads a session’s model and effort when a turn starts, so a change leaves a running turn as it is. Claude takes it before its next response, also in a running turn (checked on the real SDK). The picker says which.',
   whatAModeMeans: 'The five modes map onto each agent’s own permission model, so the description of a mode names what that agent does in it.',
   allowanceBeforeAnyReply: 'Codex reads the account’s limits from its daemon on request. Claude reports them only from a running process, so until one Claude session has answered, the Claude usage card has no allowance to show.',
   privateReviewOnCodexRequests: 'A Codex request can carry choices that only fit a private review, such as saving a command rule, so its card adds Review privately. A Claude request offers all of its choices on the card.',
@@ -283,6 +285,7 @@ async function sideBySide(autoContinueAtUsageLimit = false) {
       if (method === 'thread/queue/list') return { data: queue };
       if (method === 'thread/queue/add') { queue.push({ id: 'q' + queue.length, clientUserMessageId: params.clientUserMessageId }); return { queuedSubmission: queue.at(-1) }; }
       if (method === 'thread/queue/start') { queue.splice(queue.findIndex(e => e.id === params.queuedSubmissionId), 1); return { turn: { id: 'T' + ++started.count } }; }
+      if (method === 'model/list') return { data: [{ id: 'gpt-6', model: 'gpt-6', displayName: 'GPT-6', description: 'Most capable', hidden: false, supportedReasoningEfforts: [{ reasoningEffort: 'high', description: '' }], defaultReasoningEffort: 'high' }] };
       if (method === 'thread/goal/get') return { goal: goal.now };
       if (method === 'thread/goal/set') return { goal: goal.now = { ...(params.objective ? { threadId: 't1', tokensUsed: 0, timeUsedSeconds: 0, createdAt: 1, tokenBudget: null } : goal.now!), ...params, updatedAt: 2 } as ThreadGoal };
       if (method === 'thread/goal/clear') { goal.now = null; return { cleared: true }; }
@@ -396,6 +399,15 @@ test('controls answer in the same words on both harnesses, and the declared diff
     expect(a).toMatch(/^Mode: .+\. It applies from the next turn\.$/);
     expect(b).toMatch(/^Mode: .+\. It applies from the next tool call\.$/);
   }
+  // whenAModelChangeApplies: one picker, each agent's own timing.
+  const pickers = [await h.bridge.modelPicker(h.codexChannel, 'owner'), await h.bridge.modelPicker(h.claudeChannel, 'owner')];
+  expect(pickers.map(p => p.notice)).toEqual(['Choose a model and effort, then Apply. Changes affect subsequent turns.', 'Choose a model and effort, then Apply. Changes apply from the next response.']);
+  /** The picker's words and controls, without the model names, which are each agent's own. */
+  const layout = (p: typeof pickers[0]) => [...JSON.stringify(modelPickerPayload(p).components[0]!.toJSON()).matchAll(/"(content|placeholder|label)":"((?:[^"\\]|\\.)*)"/g)]
+    .filter(m => m[1] !== 'label' || ['Apply', 'Refresh'].includes(m[2]!)).map(m => m[1] + ': ' + m[2]!.replace(/Current: .*?\\n/, 'Current: <model · effort>\\n'));
+  expect(layout(pickers[0]!)).toEqual(['content: **Session model**\\nCurrent: <model · effort>\\nChoose a model and effort, then Apply. Changes affect subsequent turns.',
+    'placeholder: Model', 'placeholder: Reasoning effort', 'label: Apply', 'label: Refresh']);
+  expect(layout(pickers[1]!).map(l => l.replace('Changes apply from the next response.', 'Changes affect subsequent turns.'))).toEqual(layout(pickers[0]!));
   // allowanceBeforeAnyReply: Codex shows the account's limits at once, Claude once any Claude session has reported.
   expect(await codex.usage()).toContain('5-hour allowance · 65% left');
   expect(await claude.usage()).not.toContain('allowance ·');

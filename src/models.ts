@@ -25,7 +25,7 @@ const modelActions = ['model', 'effort', 'prev', 'next', 'refresh', 'apply'] as 
 export type ModelAction = typeof modelActions[number];
 export interface ModelPicker {
   token: string; revision: number; userId: string; threadId: string; channelId: string; epoch: string; expiresAt: number;
-  current: Settings; models: ModelOption[]; selected: number; effort: string | null; page: number; notice?: string;
+  current: Settings; models: ModelOption[]; selected: number; effort: string | null; page: number; notice: string;
 }
 const expired = () => new Error('This model picker is out of date. Run `/diswarm model` again.');
 const settings = (thread: Thread): Settings => ({ model: thread.model ?? null,
@@ -76,6 +76,8 @@ export async function availableModels(
  */
 export interface ModelCatalog {
   readonly name: string;
+  /** The agent takes a change before its next response, even in a running turn. Otherwise it reads settings as a turn starts. */
+  readonly immediate?: true;
   epoch(): string;
   /** Throws when the connection is gone or changed since `epoch`. */
   check(epoch: string): void;
@@ -112,7 +114,12 @@ export function codexModelCatalog(codex: CodexPort, eligible: (thread: Thread) =
 export class Models {
   private pickers = new Map<string, ModelPicker>();
   constructor(private catalog: ModelCatalog) {}
-  private remember(binding: Binding, userId: string, epoch: string, current: Settings, models: ModelOption[], notice?: string): ModelPicker {
+  private get words() {
+    return this.catalog.immediate
+      ? { hint: 'Choose a model and effort, then Apply. Changes apply from the next response.', saved: 'Saved. It applies from the next response, also in a turn that is running.' }
+      : { hint: 'Choose a model and effort, then Apply. Changes affect subsequent turns.', saved: 'Saved for subsequent turns. Any current turn keeps its existing settings.' };
+  }
+  private remember(binding: Binding, userId: string, epoch: string, current: Settings, models: ModelOption[], notice = this.words.hint): ModelPicker {
     for (const [token, picker] of this.pickers) if (picker.expiresAt <= Date.now() || picker.epoch !== epoch) this.pickers.delete(token);
     if (this.pickers.size >= 200) this.pickers.delete(this.pickers.keys().next().value!);
     const selected = models.findIndex(m => m.model === current.model);
@@ -136,7 +143,7 @@ export class Models {
     this.catalog.check(picker.epoch);
     // Claim this revision before awaiting anything; duplicate Apply clicks cannot write twice.
     picker.revision++;
-    picker.notice = undefined;
+    picker.notice = this.words.hint;
     if (action === 'model') {
       const selected = index(value, picker.models.length);
       if (Math.floor(selected / 25) !== picker.page) throw expired();
@@ -170,7 +177,7 @@ export class Models {
         const confirmed = await this.catalog.read(binding, picker.epoch);
         if (confirmed.provider !== current.provider || confirmed.model !== chosen.model ||
           (picker.effort !== null && confirmed.effort !== picker.effort)) throw new Error('Different settings reported');
-        return this.remember(binding, userId, picker.epoch, confirmed, models, 'Saved for subsequent turns. Any current turn keeps its existing settings.');
+        return this.remember(binding, userId, picker.epoch, confirmed, models, this.words.saved);
       } catch {
         throw new Error('Could not confirm the model change. Run `/diswarm model` to check the current settings before trying again.');
       }
@@ -203,7 +210,7 @@ export function modelPickerPayload(picker: ModelPicker) {
   const offPage = selected && Math.floor(picker.selected / 25) !== picker.page
     ? `\nSelected: ${escapeMarkdown(compact(`${selected.displayName || selected.model} · ${picker.effort ?? 'No effort selected'}`, 160))}` : '';
   const container = new ContainerBuilder().setAccentColor(0x7289da)
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**Session model**\nCurrent: ${escapeMarkdown(compact(current, 160))}${offPage}\n${picker.notice ?? 'Choose a model and effort, then Apply. Changes affect subsequent turns.'}`))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**Session model**\nCurrent: ${escapeMarkdown(compact(current, 160))}${offPage}\n${picker.notice}`))
     .addActionRowComponents(actionRow(modelMenu))
     .addActionRowComponents(actionRow(effortMenu))
     .addActionRowComponents(buttons);
