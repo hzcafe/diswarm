@@ -13,7 +13,7 @@ import { CodexPlanReviews } from './codex-plan-review.js';
 import { codexGoals, Goals } from './goals.js';
 import { codexModelCatalog, Models } from './models.js';
 import { isSwarmWorker } from './swarm-provider.js';
-import { maxUsageContinuations, UsageContinuations, type UsageContinuation } from './usage-continuations.js';
+import { turnedOff, maxUsageContinuations, UsageContinuations, type UsageContinuation } from './usage-continuations.js';
 import type { AccountRateLimits, Binding, CodexEvents, CodexPort, Delivery, RpcNotification, ServerRequest, Page, Thread, Turn } from './types.js';
 import { confirmedDelivery, noActiveTurn, uncertainDelivery, type ApprovalResponse, type SessionHarness, type TurnControl } from './session-harness.js';
 
@@ -571,7 +571,7 @@ export class CodexSessions implements SessionHarness {
       if (this.stopped || !this.waits.pending(wait.threadId, wait.token)) return;
       const binding = this.store.binding(wait.threadId);
       if (!binding || !this.owns(binding) || !this.host.eligible(binding) || binding.channelId !== wait.channelId || binding.cwd !== wait.cwd) return this.waits.forget(wait);
-      if (!this.continues) return this.endWait(wait, 'Automatic continuation was turned off.');
+      if (!this.continues) return this.endWait(wait, turnedOff);
       if (!this.codex.connected) return this.endWait(wait, 'Codex was not connected at the reset time. Send a message to continue.');
       if (this.waits.hasNewerInput(wait)) return this.endWait(wait, 'A newer message superseded the automatic continuation.');
       const epoch = this.codex.epoch;

@@ -95,6 +95,8 @@ function activity(item: Item | undefined, completed: boolean): string {
   if (item.type === 'webSearch') return completed ? 'Search complete' : 'Searching the web…';
   if (item.type === 'collabAgentToolCall') return 'Coordinating agents…';
   if (item.type === 'imageGeneration') return 'Generating an image…';
+  // The same words a Claude card shows while Claude compacts.
+  if (item.type === 'contextCompaction') return completed ? 'Working…' : 'Compacting the conversation…';
   return 'Working…';
 }
 

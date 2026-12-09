@@ -271,6 +271,7 @@ const declaredDifferences = {
   whichWorkersRunOnClaude: 'Swarm workers run on Codex unless the config names Claude for reviewers or for implementers, because Claude workers spend the harness owner’s Claude allowance. Launch, model choice, run budget, steering and the worker card are the same for both.',
   howAWorkerIsConfined: 'A Codex worker runs inside the sandbox of its permission profile, and an implementer asks Discord when it wants to step outside it. A Claude worker has a fixed tool list instead: a reviewer may only read, and an implementer edits its checkout freely and asks Discord before any other command. Both ask on the same card with the same choices.',
   howASubAgentIsAnnounced: 'A Codex sub-agent is a session of its own in the daemon, linked like any session, so a card announces it and each of its turns has a card. A Claude sub-agent is a tool call inside its parent, so it has one card from its first step to its result. Both show in the parent’s thread under the sub-agent’s name.',
+  whyAContinuationIsCalledOff: 'A waiting continuation can end early for reasons that belong to each agent’s connection: Codex’s daemon was reconnecting at the reset, or Claude’s process could not be reopened or its limit moved. Each notice names its reason and ends with the same next step.',
   whoChecksAGoal: 'Codex tracks a goal in its daemon and starts each further turn itself. Claude checks its goal with a stop hook at the end of each turn, so the goal card names that check and says what a completed or blocked check means.',
   whatPausingAGoalStops: 'Pausing or clearing a Codex goal leaves a running turn to finish, so the receipt points to stop. A Claude goal keeps its turn going until Claude is told, so pausing or clearing ends the turn at its next tool boundary.',
   whatAnExpiredRequestSays: 'Codex sends an unanswered request again after a reconnect, so its expired card points to the new one. A Claude request ends with its turn or process, so its card says it is closed.',
@@ -360,6 +361,10 @@ test('the same steps read the same on a Codex card and a Claude card', async () 
   claude({ type: 'assistant', message: { id: 'm4', content: [{ type: 'tool_use', id: 't3', name: 'WebSearch', input: { query: 'bun test flags' } }] } });
   await both('a web search');
 
+  await h.note('item/started', { turnId: 'T1', item: { id: 'compact', type: 'contextCompaction' } });
+  q.emit({ type: 'system', subtype: 'status', status: 'compacting' } as never);
+  await both('compacting the conversation');
+
   const done: Turn = { id: 'T1', status: 'completed', items: [{ id: 'f', type: 'agentMessage', phase: 'final_answer', text: 'Fixed.' }] };
   h.turns.push(done);
   await h.note('item/completed', { turnId: 'T1', item: done.items![0] });
@@ -374,6 +379,7 @@ test('the same steps read the same on a Codex card and a Claude card', async () 
     ['the command finished', ['Looking at the tests first.\n\n-# Finished `bun test`', 'Working']],
     ['a command that failed', ['Looking at the tests first.\n\n-# Command failed: `make`', 'Working']],
     ['a web search', ['Looking at the tests first.\n\n-# Searching the web…', 'Working']],
+    ['compacting the conversation', ['Looking at the tests first.\n\n-# Compacting the conversation…', 'Working']],
     ['the answer', ['Fixed.', 'Complete']],
   ]);
   for (const [label, codex, claudeSide] of steps) expect([label, claudeSide]).toEqual([label, codex]);
@@ -812,4 +818,33 @@ test('a plan and an MCP question are reviewed on the same cards; how a plan is a
   for (let i = 0; i < 200 && cards(thread).length < 2; i++) await Bun.sleep(5);
   expect(cards('t1').at(-1)!.title).not.toBe('Plan ready for review');
   expect(cards(thread).at(-1)).toEqual(cards('t1').at(-1)!);
+});
+
+test('every notice that ends a waiting continuation says what to do next, on both harnesses', () => {
+  // The next step, or the outcome of a continuation that did run.
+  const next = /(Send a message to continue\.|Automatic continuation cancelled\.|superseded the automatic continuation\.|Check the session before continuing\.|Continued after the usage limit reset\.|^The continued turn ended as )$|^The continued turn ended as /;
+  /** The string literals on one source line, in order. */
+  const literals = (line: string) => {
+    const found: string[] = [];
+    for (let i = 0; i < line.length; i++) {
+      const quote = line[i]!;
+      if (quote !== '\'' && quote !== '`') continue;
+      let end = i + 1;
+      while (end < line.length && (line[end] !== quote || line[end - 1] === '\\')) end++;
+      found.push(line.slice(i + 1, end));
+      i = end;
+    }
+    return found;
+  };
+  const ended: string[] = [];
+  for (const file of ['claude-sdk.ts', 'codex-sessions.ts', 'usage-continuations.ts']) {
+    for (const line of readFileSync(join(import.meta.dir, '../src', file), 'utf8').split('\n')) {
+      if (!/endWait\(|cancelWaiting\(|const superseded =|export const (turnedOff|lostContact) =/.test(line) || /private (endWait|cancelWaiting)\(/.test(line)) continue;
+      // A reason spliced into a notice leaves several literals; the last one carries the next step.
+      const sentence = literals(line).filter(text => /[.!]$/.test(text.trim()) && text.length > 3).at(-1) ?? literals(line).filter(text => text.length > 20).at(-1);
+      if (sentence) ended.push(sentence.trim());
+    }
+  }
+  expect(ended.length).toBeGreaterThan(10);
+  expect(ended.filter(text => !next.test(text))).toEqual([]);
 });

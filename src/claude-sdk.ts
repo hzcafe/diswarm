@@ -554,7 +554,7 @@ export class ClaudeSdkSessions implements SessionHarness {
         // Just after a restart the Claude process of the stopped bridge can still be exiting and holds the session.
         if (wait.reason === 'restart' && Date.now() - wait.resetsAt < restartGraceMs && await this.sdk.openElsewhere(this.nativeIn(binding)))
           return this.waits.arm({ ...wait, resetsAt: Date.now() + 1000 });
-        return this.endWait(binding, wait, 'Could not reopen the Claude session. ' + String(error));
+        return this.endWait(binding, wait, 'Could not reopen the Claude session: ' + String(error).replace(/\.$/, '') + '. Send a message to continue.');
       }
       if (this.stopped) { this.close(live, 'Diswarm stopped.'); return; }
       if (live.pending.size || this.waits.hasNewerInput(wait)) return this.endWait(binding, wait, superseded);
@@ -726,7 +726,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     if (message.type === 'system' && message.subtype === 'status' && message.status === 'compacting') {
       // Compaction runs before the turn's init, so the card is the latest waiting message's.
       const inputId = this.currentInput(live);
-      if (inputId) this.publish(binding, inputId, { status: 'working', text: 'Compacting the conversation…' });
+      if (inputId) this.publish(binding, inputId, { status: 'working', text: progressText(live.commentary, 'Compacting the conversation…') });
       void this.host.flush();
       return;
     }

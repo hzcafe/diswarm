@@ -21,6 +21,7 @@ export interface UsageContinuation {
 }
 
 /** A continuation was sent and the process stopped before the agent confirmed it. */
+export const turnedOff = 'Automatic continuation was turned off. Send a message to continue.';
 export const lostContact = (agent: string) => `Diswarm lost contact after dispatching the continuation. ${agent} may already have acted. Check the session before continuing.`;
 export class UsageContinuations {
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -67,7 +68,7 @@ export class UsageContinuations {
   /** What becomes of a continuation the previous process left behind. `end` closes it with the reason its card shows. */
   restore(wait: UsageContinuation, agent: string, enabled: boolean, end: (text: string) => void): void {
     if (wait.phase === 'dispatched') end(lostContact(agent));
-    else if (!enabled) end('Automatic continuation was turned off.');
+    else if (!enabled) end(turnedOff);
     else this.arm(wait);
   }
 
