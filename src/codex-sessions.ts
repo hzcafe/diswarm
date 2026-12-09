@@ -15,7 +15,7 @@ import { codexModelCatalog, Models } from './models.js';
 import { isSwarmWorker } from './swarm-provider.js';
 import { maxUsageContinuations, UsageContinuations, type UsageContinuation } from './usage-continuations.js';
 import type { AccountRateLimits, Binding, CodexEvents, CodexPort, Delivery, RpcNotification, ServerRequest, Page, Thread, Turn } from './types.js';
-import type { ApprovalResponse, SessionHarness, TurnControl } from './session-harness.js';
+import { noActiveTurn, type ApprovalResponse, type SessionHarness, type TurnControl } from './session-harness.js';
 
 /**
  * The same five modes a Claude session has, in Codex's terms: an approval policy, a collaboration
@@ -101,7 +101,7 @@ export class CodexSessions implements SessionHarness {
     await this.codex.request('thread/settings/update', { threadId: binding.threadId, approvalPolicy: mode.policy, ...sandbox,
       collaborationMode: { mode: mode.collaboration, settings: { model, reasoning_effort: now.reasoningEffort ?? now.thread.reasoningEffort ?? null, developer_instructions: null } } });
     if (!bypass && saved) this.store.setMeta(sandboxBeforeBypass + binding.threadId, '');
-    return 'Approval mode: ' + mode.label + '. It applies from the next turn.';
+    return 'Mode: ' + mode.label + '. It applies from the next turn.';
   }
 
   start(): void {
@@ -612,7 +612,7 @@ export class CodexSessions implements SessionHarness {
     }
     const page = await this.latestTurns(binding.threadId);
     const turn = page.data.find(t => t.status === 'inProgress');
-    if (!turn) throw new Error('This session has no active turn');
+    if (!turn) throw new Error(noActiveTurn + (action === 'steer' ? ' Send a message instead.' : ''));
     if (action === 'stop') {
       await this.codex.request('turn/interrupt', { threadId: binding.threadId, turnId: turn.id });
       return 'Accepted';

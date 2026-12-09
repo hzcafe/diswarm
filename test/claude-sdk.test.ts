@@ -339,7 +339,7 @@ test('Discord input resumes the session, and each SDK result completes exactly t
   q.emit({ type: 'assistant', parent_tool_use_id: null, user_message_uuids: [messageUuid('501')],
     message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'ls' } }] } } as never);
   await until(() => h.payload('harness-reply:501')?.card?.footer === 'Claude Code SDK · claude-opus-5-5 · Working');
-  expect(h.payload('harness-reply:501')?.content).toBe('Using `Bash` · `ls`');
+  expect(h.payload('harness-reply:501')?.content).toBe('Running `ls`');
   expect(h.store.input('501')?.state).toBe('delivered');
 
   // Two messages sent close together run as one turn.
@@ -738,6 +738,14 @@ test('the usage card asks a running Claude process for the allowance and cost no
   expect((await h.bridge.usage(b.channelId, 'owner')).content).toContain('**5-hour allowance · 45% left**');
   q.liveUsage = async () => ({ session: {}, rate_limits: null });
   expect((await h.bridge.usage(b.channelId, 'owner')).content).toContain('**5-hour allowance · 45% left**');
+
+  // The allowance is the account's: a session that has not answered yet shows what another session last reported, not an empty card.
+  const other = '1c5a4d3b-0e2f-4a7b-9c8d-6e5f4a3b2c1d';
+  h.sdk.sessions.push({ sessionId: other, summary: 'Second', lastModified: 2, cwd: h.dir });
+  const second = await h.bridge.linkSession('claude-sdk/' + other, 'owner');
+  const unused = (await h.bridge.usage(second.channelId, 'owner')).content;
+  expect(unused).toContain('**5-hour allowance · 45% left**');
+  expect(unused).not.toContain('$0.75');
 });
 
 test('when Claude moves a session to its fallback model the card and the session name that model, as a Codex reroute does', async () => {
@@ -762,7 +770,7 @@ test('when Claude moves a session to its fallback model the card and the session
 test('steer, stop, model and usage use the native SDK controls', async () => {
   const h = await host();
   const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
-  await expect(h.bridge.control(b.channelId, 'stop', undefined, 'owner', 'Alice', 'x0')).rejects.toThrow('No Claude turn');
+  await expect(h.bridge.control(b.channelId, 'stop', undefined, 'owner', 'Alice', 'x0')).rejects.toThrow('This session has no active turn.');
   await h.submit(b.channelId, '701', 'Refactor');
   const q = h.sdk.queries[0]!;
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('701')] } as never);
@@ -785,7 +793,7 @@ test('steer, stop, model and usage use the native SDK controls', async () => {
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [steer] } as never);
   // Assistant messages without uuids belong to the running turn.
   q.emit({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'git add -p' } }] } } as never);
-  await until(() => h.payload('harness-reply:701')?.content === 'Using `Bash` · `git add -p`');
+  await until(() => h.payload('harness-reply:701')?.content === 'Running `git add -p`');
   expect(await h.bridge.control(b.channelId, 'stop', undefined, 'owner', 'Alice', 'x2')).toBe('Accepted');
   expect(q.calls).toContain('interrupt');
   q.emit({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['aborted'], user_message_uuids: [steer],
@@ -796,7 +804,7 @@ test('steer, stop, model and usage use the native SDK controls', async () => {
   q.emit({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', rateLimitType: 'seven_day_opus', utilization: 0.9, resetsAt: 1_900_000_000_000 } } as never);
   await until(() => h.payload('harness-reply:701')?.card?.footer === 'Claude Code SDK · claude-opus-5-5 · Interrupted');
   expect(h.payload('harness-reply:701')?.content).not.toContain('Turn failed');
-  await expect(h.bridge.control(b.channelId, 'stop', undefined, 'owner', 'Alice', 'x3')).rejects.toThrow('No Claude turn');
+  await expect(h.bridge.control(b.channelId, 'stop', undefined, 'owner', 'Alice', 'x3')).rejects.toThrow('This session has no active turn.');
 
   // An answer for a message this thread does not know never lands on another card.
   await h.submit(b.channelId, '702', 'Next');
@@ -891,7 +899,7 @@ test('a Claude goal can be paused, resumed and capped by a token budget that the
   const respond = (id: string) => q.emit({ type: 'assistant', parent_tool_use_id: null, user_message_uuids: [goalTurn],
     message: { id, usage, content: [{ type: 'tool_use', name: 'Bash', input: { command: 'make' } }] } } as never);
   respond('msg-1'); respond('msg-1');
-  await until(() => h.payload('turn:' + b.threadId + ':' + goalTurn)?.content === 'Using `Bash` · `make`');
+  await until(() => h.payload('turn:' + b.threadId + ':' + goalTurn)?.content === 'Running `make`');
 
   // Pause: Claude reads a queued prompt only after the goal's turn ends, so the clear goes in at interrupt priority.
   expect(await act('pause')).toBe('Goal paused. Claude stops at its next tool boundary.');
@@ -972,7 +980,7 @@ test('a message sent during a Claude turn joins the turn when Claude reads it, a
   expect(h.payload('harness-reply:901')).toMatchObject({ content: 'Carrying on under a later message in this thread.', card: { footer: 'Claude Code SDK · claude-opus-5-5 · Working' } });
   expect(marker()).toMatchObject({ inputId: '902', cursor: '902', attempt: 0 });
   q.emit({ type: 'assistant', parent_tool_use_id: null, message: { id: 'm1', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'make' } }] } } as never);
-  await until(() => h.payload('harness-reply:902')?.content === 'Using `Bash` · `make`');
+  await until(() => h.payload('harness-reply:902')?.content === 'Running `make`');
   // Reading it twice, or a message of another session, changes nothing.
   reads('902'); reads('elsewhere');
 
@@ -1011,9 +1019,9 @@ test('the working card shows what Claude says between steps, as a Codex card sho
   await Bun.sleep(20);
   expect(card()?.content).toBe('The date handling looks wrong. Checking the tests first.');
   says(null, { type: 'tool_use', id: 't0', name: 'Bash', input: { command: 'ls test' } });
-  await until(() => card()?.content === 'The date handling looks wrong. Checking the tests first.\n\n-# Using `Bash` · `ls test`');
+  await until(() => card()?.content === 'The date handling looks wrong. Checking the tests first.\n\n-# Running `ls test`');
   says(null, { type: 'text', text: 'Running them now.' }, { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'bun test' } });
-  await until(() => card()?.content === 'Running them now.\n\n-# Using `Bash` · `bun test`');
+  await until(() => card()?.content === 'Running them now.\n\n-# Running `bun test`');
   // A sub-agent's card shows what it says, too.
   says(null, { type: 'tool_use', id: 'agent-1', name: 'Agent', input: { description: 'Look at the dates' } });
   says('agent-1', { type: 'text', text: 'The parser drops the time zone.' });
@@ -1030,7 +1038,7 @@ test('the working card shows what Claude says between steps, as a Codex card sho
   const next = messageUuid('822');
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [next] } as never);
   q.emit({ type: 'assistant', parent_tool_use_id: null, user_message_uuids: [next], message: { id: 'n1', content: [{ type: 'tool_use', id: 't9', name: 'Bash', input: { command: 'ls docs' } }] } } as never);
-  await until(() => h.payload('harness-reply:822')?.content === 'Using `Bash` · `ls docs`');
+  await until(() => h.payload('harness-reply:822')?.content === 'Running `ls docs`');
 });
 
 test('when a Stop hook keeps a Claude turn going, the answer Claude gave is posted as its own card, as each turn of a Codex goal is', async () => {
@@ -1058,7 +1066,7 @@ test('when a Stop hook keeps a Claude turn going, the answer Claude gave is post
   expect(reports()[0]).toMatchObject({ content: 'Item one is done.\n\nTwo remain.', card: { footer: 'Claude Code SDK · claude-opus-5-5 · Complete' } });
   // The turn's own card keeps following the work.
   says({ type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'make' } });
-  await until(() => h.payload('harness-reply:811')?.content === 'Using `Bash` · `make`');
+  await until(() => h.payload('harness-reply:811')?.content === 'Running `make`');
   // A block with nothing said since the last tool call posts nothing.
   hook();
   says({ type: 'text', text: 'Everything is done.' });
@@ -1087,7 +1095,7 @@ test('a Claude sub-agent gets its own card that follows its work and ends with i
   await until(() => card('agent-1')?.content === 'Using `Grep` · `parseDate`');
   expect(card('agent-1')?.card?.footer).toBe('Agent · Explore · Find the date parser · claude-opus-5-5 · Working');
   // The parent's own card is not replaced by the sub-agent's activity.
-  expect(h.payload('harness-reply:801')?.content).toBe('Using `Agent` · `Check the tests`');
+  expect(h.payload('harness-reply:801')?.content).toBe('Coordinating agents…');
   q.emit({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'agent-1', content: [{ type: 'text', text: 'Dates are parsed in src/dates.ts.' }] }] } } as never);
   await until(() => card('agent-1')?.card?.footer === 'Agent · Explore · Find the date parser · claude-opus-5-5 · Complete');
   expect(card('agent-1')?.content).toBe('Dates are parsed in src/dates.ts.');

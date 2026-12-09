@@ -1,7 +1,7 @@
 import { withDeadline } from './deadline.js';
 import { shareInFlight } from './keyed-queue.js';
 import { z } from 'zod';
-import { claudeSdkModule, Inbox, liveUsage, recordResponse, restartSettledMs, saidText, seededUuid, toolCalls, toolResultText, totalResponseTokens, validCost } from './claude-query.js';
+import { claudeSdkModule, Inbox, liveUsage, recordResponse, restartSettledMs, saidText, seededUuid, toolActivity, toolCalls, toolResultText, totalResponseTokens, validCost } from './claude-query.js';
 import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -10,10 +10,10 @@ import { denyPermission, expireLinkedApproval, PermissionRelay, toolPermissionRe
 import { statusUsageReport, type HarnessStatus } from './harness-status.js';
 import { Goals, type GoalBackend } from './goals.js';
 import { Models, type ModelCatalog, type ModelOption } from './models.js';
-import { compact, inline, inputNotice } from './render.js';
+import { compact, inputNotice, progressText } from './render.js';
 import { usageReportCard } from './usage.js';
 import { lostContact, maxUsageContinuations, UsageContinuations, type UsageContinuation } from './usage-continuations.js';
-import type { ApprovalResponse, SessionHarness, TurnControl } from './session-harness.js';
+import { noActiveTurn, type ApprovalResponse, type SessionHarness, type TurnControl } from './session-harness.js';
 import type { Bridge } from './bridge.js';
 import type { Approval, SteerStatus, Store } from './store.js';
 import type { Binding, SessionResponse, ThreadGoal } from './types.js';
@@ -89,6 +89,8 @@ interface SessionState {
   said: string;
   /** What Claude last said in this turn. It stays on the working card above the tool in use, since a tool call usually follows at once. */
   commentary: string;
+  /** The tool call the working card names, so its result can mark the step finished. */
+  step?: { id?: string; name: string; input: Record<string, unknown> };
 }
 
 const permissionModes = { default: 'Default (ask before edits and commands)', acceptEdits: 'Accept edits (edit files without asking)',
@@ -202,9 +204,7 @@ function ruleName(rule: { toolName: string; ruleContent?: string }): string {
  */
 function activity(message: Extract<SDKMessage, { type: 'assistant' }>, calls: ReturnType<typeof toolCalls>): string | undefined {
   const tool = calls.at(-1);
-  if (!tool) return saidText(message) || undefined;
-  const detail = ['command', 'file_path', 'pattern', 'url', 'description'].map(k => tool.input[k]).find(v => typeof v === 'string');
-  return `Using ${inline(tool.name ?? 'tool')}${typeof detail === 'string' ? ' · ' + inline(detail) : ''}`;
+  return tool ? toolActivity(tool.name ?? 'tool', tool.input) : saidText(message) || undefined;
 }
 
 /**
@@ -605,8 +605,10 @@ export class ClaudeSdkSessions implements SessionHarness {
         else live.rateErrors.delete(target);
         this.changeGoal(binding, 'active', [target]);
         const doing = activity(message, calls);
-        if (message.message.model !== '<synthetic>' && saidText(message)) live.commentary = compact(saidText(message), 1100);
-        if (doing) this.publish(binding, this.inputFor(live, target), { status: 'working', text: calls.length && live.commentary ? live.commentary + '\n\n-# ' + doing : doing });
+        if (message.message.model !== '<synthetic>' && saidText(message)) live.commentary = saidText(message);
+        const tool = calls.at(-1);
+        if (tool) live.step = { id: tool.id, name: tool.name ?? 'tool', input: tool.input };
+        if (doing) this.publish(binding, this.inputFor(live, target), { status: 'working', text: progressText(live.commentary, tool ? doing : undefined) });
       }
       void this.host.flush();
       return;
@@ -682,6 +684,12 @@ export class ClaudeSdkSessions implements SessionHarness {
       // The sub-agent's report comes back to Claude as the result of the tool call that started it.
       for (const block of message.message.content) {
         if (block.type !== 'tool_result') continue;
+        const target = live.turn.at(-1);
+        if (live.step && live.step.id === block.tool_use_id && target && !live.approvals.size) {
+          // The step the card names has finished, as a Codex card says of a command or an edit.
+          this.publish(binding, this.inputFor(live, target), { status: 'working', text: progressText(live.commentary, toolActivity(live.step.name, live.step.input, block.is_error ? 'failed' : 'finished')) });
+          live.step = undefined;
+        }
         const agent = live.agents.get(block.tool_use_id);
         if (!agent) continue;
         live.agents.delete(block.tool_use_id);
@@ -714,6 +722,7 @@ export class ClaudeSdkSessions implements SessionHarness {
       const targets = this.targets(live, message.user_message_uuids, message.user_message_uuid);
       live.turn = [];
       live.said = live.commentary = '';
+      live.step = undefined;
       const httpLimit = message.subtype === 'success' && message.is_error && message.api_error_status === 429;
       const failed = message.is_error || message.subtype !== 'success';
       const last = targets.at(-1);
@@ -950,7 +959,7 @@ export class ClaudeSdkSessions implements SessionHarness {
   async stopTurn(binding: Binding): Promise<SteerStatus> {
     if (this.cancelWaiting(binding, 'Automatic continuation cancelled.')) return 'Accepted';
     const live = this.lives.get(binding.threadId);
-    if (!live || live.closed || !live.pending.size) throw Error('No Claude turn is running in this thread.');
+    if (!live || live.closed || !live.pending.size) throw Error(noActiveTurn);
     live.interrupting = true;
     try { await live.query.interrupt(); return 'Accepted'; }
     catch { return 'Unconfirmed'; }
@@ -961,7 +970,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     if (this.steered.has(request.interactionId)) return 'Accepted';
     // The steer answers on the card of the message being worked on, else the latest one waiting.
     const current = live && !live.closed ? this.currentInput(live) : undefined;
-    if (!live || !current) throw Error('No Claude turn is running. Send a message instead.');
+    if (!live || !current) throw Error(noActiveTurn + ' Send a message instead.');
     this.steered.add(request.interactionId);
     if (this.steered.size > 500) this.steered.delete(this.steered.values().next().value!);
     const id = messageUuid('steer:' + request.interactionId);
@@ -1130,7 +1139,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     const live = await this.ensure(binding);
     await live.query.setPermissionMode(mode);
     this.saveMode(binding.threadId, mode);
-    return 'Permission mode: ' + permissionModes[mode] + '. It applies from the next tool call.';
+    return 'Mode: ' + permissionModes[mode] + '. It applies from the next tool call.';
   }
 
   /**
@@ -1167,9 +1176,12 @@ export class ClaudeSdkSessions implements SessionHarness {
       } catch (error) { this.log('Claude context usage: ' + error); }
       await this.refreshAllowance(live);
     }
-    const report = statusUsageReport(this.name, this.statuses.get(binding.threadId), true);
+    // The allowance belongs to the account. A session that has not reported yet shows what another one last did, as a Codex session shows the account's limits from the start.
+    const account = [...this.statuses.values()].filter(s => s.limits?.length).sort((a, b) => b.reportedAt - a.reportedAt)[0];
+    const own = this.statuses.get(binding.threadId);
+    const report = statusUsageReport(this.name, own?.limits?.length || !account ? own : { ...own, limits: account.limits, reportedAt: account.reportedAt }, true);
     report.session = this.store.tokenUsage(binding.threadId) ?? null;
-    if (!this.statuses.has(binding.threadId)) report.empty = 'Usage appears after the session answers its first message.';
+    if (!own && !account) report.empty = 'Usage appears after the session answers its first message.';
     return usageReportCard(report);
   }
 

@@ -6,10 +6,10 @@ import { join } from 'node:path';
 import { Bridge } from '../src/bridge.js';
 import { RpcError } from '../src/codex.js';
 import { approvalTransitions, inputTransitions, Store, type ApprovalState, type InputState } from '../src/store.js';
-import { ClaudeSdkSessions } from '../src/claude-sdk.js';
+import { ClaudeSdkSessions, messageUuid } from '../src/claude-sdk.js';
 import { parityGaps, sessionControls, type SessionControl, type SessionHarness } from '../src/session-harness.js';
 import type { Config } from '../src/config.js';
-import { storedApproval, type ChatPort, type CodexPort } from '../src/types.js';
+import { storedApproval, type ChatPort, type CodexPort, type Turn } from '../src/types.js';
 import { ClaudeWorkers } from '../src/claude-workers.js';
 import { jobStages } from '../src/swarm.js';
 import { codexWorkers, type WorkerLauncher } from '../src/worker-launcher.js';
@@ -241,4 +241,144 @@ test('every worker-job stage the swarm writes is a move its stage table allows',
   expect([...new Set([...created, ...writes.map(w => w.to)])].sort()).toEqual([...stages].sort());
   expect(jobStages.ended).toEqual([]);
   for (const stage of stages) if (stage !== 'ended') expect((jobStages as Record<string, readonly string[]>)[stage]).toContain('ended');
+});
+
+/**
+ * Differences a Discord user can see between a Codex session and a Claude session that are meant
+ * to stay. Each has the reason it exists, and the test below shows each is still true, so a
+ * difference that disappears or a new one that appears both fail.
+ */
+const declaredDifferences = {
+  whoMayDrive: 'A Claude session runs with its owner’s Claude account and permissions, so only that owner may message, steer or stop it. A Codex session is shared by every allowed user.',
+  whenAModeApplies: 'Codex reads a session’s mode when a turn starts, so a change applies from the next turn. Claude takes it at once, from the next tool call.',
+  whatAModeMeans: 'The five modes map onto each agent’s own permission model, so the description of a mode names what that agent does in it.',
+  allowanceBeforeAnyReply: 'Codex reads the account’s limits from its daemon on request. Claude reports them only from a running process, so until one Claude session has answered, the Claude usage card has no allowance to show.',
+} as const;
+
+/** One session on each harness, driven through the same steps, with the cards Discord would show. */
+async function sideBySide() {
+  const turns: Turn[] = [];
+  const status = { type: 'idle' };
+  const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner', 'member'],
+    approverUserIds: ['owner', 'member'], autoDiscover: false, socketPath: '/unused' };
+  const codex = Object.assign(new EventEmitter(), { epoch: 'e1', connected: true, respond: async () => {},
+    request: async (method: string, params: any) => {
+      if (method === 'thread/read' || method === 'thread/resume') return { thread: { id: 't1', cwd: '/work/app', status, threadSource: null, model: 'gpt-6', reasoningEffort: null }, model: 'gpt-6' };
+      if (method === 'thread/turns/list') return { data: [...turns].reverse().slice(0, params.limit ?? 50) };
+      if (method === 'thread/queue/list') return { data: [] };
+      if (method === 'thread/goal/get') return { goal: null };
+      if (method === 'account/rateLimits/read') return { rateLimits: { limitId: 'codex', primary: { usedPercent: 35, windowDurationMins: 300, resetsAt: null } } };
+      return {};
+    } });
+  const chat: ChatPort = { createThread: async t => 'discord/' + t.id, checkThread: async () => {}, send: async () => '1', edit: async () => {} };
+  const store = new Store(':memory:');
+  const bridge = new Bridge(config, codex as unknown as CodexPort, store, chat, () => {});
+  cleanup.push(() => bridge.stop().finally(() => store.close()));
+  const sdk = fakeSdk();
+  bridge.runtimes.register(new ClaudeSdkSessions(bridge, sdk.port, { ownerUserId: 'owner' }, () => {}));
+  bridge.start();
+  store.saveBinding({ threadId: 't1', channelId: 'codex-channel', parentThreadId: null, label: 'App', cwd: '/work/app', since: 0, initialTurnId: null, checkpoint: null });
+  const sid = '0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b0c';
+  sdk.sessions.push({ sessionId: sid, summary: 'App', lastModified: 1, cwd: '/work/app' });
+  const claude = await bridge.linkSession('claude-sdk/' + sid, 'owner');
+  const note = (method: string, params: object) => bridge.serial(() => bridge.codexSessions.notification({ method, params: { threadId: 't1', ...params } }));
+  /** The text of the newest card whose key matches, without the footer, which names the agent and model. */
+  const card = (like: string) => {
+    const row = store.db.query<{ payload: string }, [string]>('SELECT payload FROM outbox WHERE key LIKE ? ORDER BY rowid DESC LIMIT 1').get(like);
+    const delivery = row && JSON.parse(row.payload) as { content: string; card?: { footer?: string } };
+    return delivery ? [delivery.content, delivery.card?.footer?.split(' · ').at(-1)] : undefined;
+  };
+  const said = async (fn: () => Promise<unknown>) => fn().then(String, error => 'Error: ' + (error as Error).message);
+  return { bridge, store, sdk, turns, status, note, card, said, codexChannel: 'codex-channel', claudeChannel: claude.channelId };
+}
+
+test('the same steps read the same on a Codex card and a Claude card', async () => {
+  const h = await sideBySide();
+  const steps: Array<[string, unknown, unknown]> = [];
+  const codexCard = () => h.card('turn:t1:T1'), claudeCard = () => h.card('harness-reply:101');
+  const both = async (label: string) => { await Bun.sleep(30); steps.push([label, codexCard(), claudeCard()]); };
+
+  await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '101', 'owner', 'Alice', 'Fix it'));
+  const q = h.sdk.queries[0]!, u = messageUuid('101');
+  const claude = (message: object) => q.emit({ parent_tool_use_id: null, user_message_uuids: [u], ...message } as never);
+  await h.note('turn/started', { turn: { id: 'T1', status: 'inProgress' } });
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [u] } as never);
+  await both('started');
+
+  await h.note('item/completed', { turnId: 'T1', item: { id: 'a', type: 'agentMessage', phase: 'commentary', text: 'Looking at the tests first.' } });
+  claude({ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'Looking at the tests first.' }] } });
+  await both('a remark');
+
+  await h.note('item/started', { turnId: 'T1', item: { id: 'cmd', type: 'commandExecution', command: 'bun test', status: 'inProgress' } });
+  claude({ type: 'assistant', message: { id: 'm2', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'bun test' } }] } });
+  await both('a command running');
+
+  await h.note('item/completed', { turnId: 'T1', item: { id: 'cmd', type: 'commandExecution', command: 'bun test', status: 'completed' } });
+  claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } });
+  await both('the command finished');
+
+  await h.note('item/started', { turnId: 'T1', item: { id: 'bad', type: 'commandExecution', command: 'make', status: 'inProgress' } });
+  await h.note('item/completed', { turnId: 'T1', item: { id: 'bad', type: 'commandExecution', command: 'make', status: 'failed' } });
+  claude({ type: 'assistant', message: { id: 'm3', content: [{ type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'make' } }] } });
+  claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't2', is_error: true, content: 'exit 2' }] } });
+  await both('a command that failed');
+
+  await h.note('item/started', { turnId: 'T1', item: { id: 'web', type: 'webSearch' } });
+  claude({ type: 'assistant', message: { id: 'm4', content: [{ type: 'tool_use', id: 't3', name: 'WebSearch', input: { query: 'bun test flags' } }] } });
+  await both('a web search');
+
+  const done: Turn = { id: 'T1', status: 'completed', items: [{ id: 'f', type: 'agentMessage', phase: 'final_answer', text: 'Fixed.' }] };
+  h.turns.push(done);
+  await h.note('item/completed', { turnId: 'T1', item: done.items![0] });
+  await h.note('turn/completed', { turn: done });
+  claude({ type: 'result', subtype: 'success', is_error: false, result: 'Fixed.', usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, total_cost_usd: 0 });
+  await both('the answer');
+
+  expect(steps.map(([label, codex]) => [label, codex])).toEqual([
+    ['started', ['Working…', 'Working']],
+    ['a remark', ['Looking at the tests first.', 'Working']],
+    ['a command running', ['Looking at the tests first.\n\n-# Running `bun test`', 'Working']],
+    ['the command finished', ['Looking at the tests first.\n\n-# Finished `bun test`', 'Working']],
+    ['a command that failed', ['Looking at the tests first.\n\n-# Command failed: `make`', 'Working']],
+    ['a web search', ['Looking at the tests first.\n\n-# Searching the web…', 'Working']],
+    ['the answer', ['Fixed.', 'Complete']],
+  ]);
+  for (const [label, codex, claudeSide] of steps) expect([label, claudeSide]).toEqual([label, codex]);
+});
+
+test('controls answer in the same words on both harnesses, and the declared differences still hold', async () => {
+  const h = await sideBySide();
+  const on = (channel: string) => ({
+    stop: (user = 'owner') => h.said(() => h.bridge.control(channel, 'stop', undefined, user, 'Alice', 'stop-' + channel + user)),
+    steer: () => h.said(() => h.bridge.control(channel, 'steer', 'go left', 'owner', 'Alice', 'steer-' + channel)),
+    mode: (mode: string, user = 'owner') => h.said(() => h.bridge.permissionMode(channel, user, mode)),
+    message: (user: string) => h.said(() => h.bridge.submit(channel, 'm-' + channel + user, user, 'Eve', 'hi')),
+    usage: () => h.bridge.usage(channel, 'owner').then(d => d.content),
+  });
+  const codex = on(h.codexChannel), claude = on(h.claudeChannel);
+  // Nothing is running: both say so in the same words.
+  expect(await codex.stop()).toBe('Error: This session has no active turn.');
+  expect(await claude.stop()).toBe(await codex.stop());
+  expect(await codex.steer()).toBe('Error: This session has no active turn. Send a message instead.');
+  expect(await claude.steer()).toBe(await codex.steer());
+  for (const refused of [(side: typeof codex) => side.mode('yolo'), (side: typeof codex) => side.mode('bypassPermissions'), (side: typeof codex) => side.message('stranger')]) {
+    const [a, b] = [await refused(codex), await refused(claude)];
+    expect(a).toStartWith('Error: ');
+    expect(b).toStartWith('Error: ');
+  }
+  expect(await claude.message('stranger')).toBe(await codex.message('stranger'));
+
+  // whoMayDrive: another allowed user reaches a Codex session and is turned away from a Claude one.
+  expect(await codex.stop('member')).toBe('Error: This session has no active turn.');
+  expect(await claude.stop('member')).toContain('belongs to another harness owner');
+  // whenAModeApplies and whatAModeMeans: one prefix, each agent's own description and timing.
+  for (const mode of ['default', 'acceptEdits', 'plan', 'dontAsk']) {
+    const [a, b] = [await codex.mode(mode), await claude.mode(mode)];
+    expect(a).toMatch(/^Mode: .+\. It applies from the next turn\.$/);
+    expect(b).toMatch(/^Mode: .+\. It applies from the next tool call\.$/);
+  }
+  // allowanceBeforeAnyReply: Codex shows the account's limits at once, Claude once any Claude session has reported.
+  expect(await codex.usage()).toContain('5-hour allowance · 65% left');
+  expect(await claude.usage()).not.toContain('allowance ·');
+  expect(Object.values(declaredDifferences).every(reason => reason.length > 40)).toBe(true);
 });

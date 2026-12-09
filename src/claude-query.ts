@@ -1,5 +1,6 @@
 import { withDeadline } from './deadline.js';
 import { sha256Hex } from './digest.js';
+import { inline } from './render.js';
 import type { Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 
 type Sdk = typeof import('@anthropic-ai/claude-agent-sdk');
@@ -49,6 +50,19 @@ export function liveUsage(query: Query) {
 
 export function validCost(usd: unknown): usd is number {
   return typeof usd === 'number' && Number.isFinite(usd) && usd >= 0;
+}
+/** What a working card says about one tool call, in the words a Codex card uses for the same kind of step. */
+export function toolActivity(name: string, input: Record<string, unknown>, state: 'started' | 'finished' | 'failed' = 'started'): string {
+  const text = (key: string) => typeof input[key] === 'string' ? inline(input[key]) : undefined;
+  const done = state !== 'started';
+  if (name === 'Bash' && text('command')) return `${state === 'failed' ? 'Command failed:' : done ? 'Finished' : 'Running'} ${text('command')}`;
+  const file = text('file_path') ?? text('notebook_path');
+  if (['Edit', 'Write', 'NotebookEdit'].includes(name) && file) return `${done ? 'Finished editing' : 'Editing'} ${file}`;
+  if (name === 'WebSearch') return done ? 'Search complete' : 'Searching the web…';
+  if (name === 'Agent' || name === 'Task') return 'Coordinating agents…';
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
+  const detail = ['file_path', 'pattern', 'path', 'url', 'description'].map(text).find(Boolean);
+  return `${done ? 'Finished' : 'Using'} ${inline(mcp ? mcp[1] + '/' + mcp[2] : name)}${!mcp && detail ? ' · ' + detail : ''}`;
 }
 /** What Claude wrote in one message, apart from thinking and tool calls. */
 export function saidText(message: Extract<SDKMessage, { type: 'assistant' }>): string {

@@ -7,6 +7,8 @@ import type { Binding, Delivery, Thread } from './types.js';
 
 export type SessionSummary = Pick<Thread, 'id' | 'cwd' | 'name' | 'agentNickname' | 'status'>;
 
+/** What stop and steer say when nothing is running, on every harness. */
+export const noActiveTurn = 'This session has no active turn.';
 export interface ApprovalResponse {
   action: string;
   actor: string;

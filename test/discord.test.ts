@@ -106,7 +106,8 @@ test('steer and stop show acceptance, rejection, and idle state on the original 
       expectPublicCard(await invoke(id, action), 'Accepted');
     }
     active = false;
-    for (const action of ['steer', 'stop']) expectPublicCard(await invoke('idle-' + action, action), 'This session has no active turn');
+    expectPublicCard(await invoke('idle-steer', 'steer'), 'This session has no active turn. Send a message instead.');
+    expectPublicCard(await invoke('idle-stop', 'stop'), 'This session has no active turn.');
     expectPublicCard(await invoke('accepted'), 'Accepted');
     expect(calls).toHaveLength(3);
     expect(calls[0].clientUserMessageId).toBe('rejected');

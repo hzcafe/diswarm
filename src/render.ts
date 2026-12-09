@@ -95,12 +95,22 @@ function activity(item: Item | undefined, completed: boolean): string {
   return 'Working…';
 }
 
+/**
+ * A working card's text: what the agent last said, with the step it is on beneath it. A step
+ * usually follows a remark at once, so the remark alone would be replaced before anyone saw it.
+ */
+export function progressText(said: string | undefined, doing: string | undefined): string {
+  if (!doing || doing === 'Working…') return said || 'Working…';
+  return said ? compact(said, 1100) + '\n\n-# ' + doing : doing;
+}
+
 export function turnResponse(state: TurnState, waiting = false): SessionResponse {
   const { turn, completedItemIds, lastItemId } = state;
   if (turn.status === 'inProgress') {
     const item = turn.items?.find(i => i.id === lastItemId);
+    const said = (turn.items ?? []).findLast(i => i !== item && completedItemIds.includes(i.id) && visibleMessage(i));
     return { status: waiting ? 'waiting' : 'working', model: state.model,
-      text: waiting ? 'Waiting for your response…' : activity(item, Boolean(item && completedItemIds.includes(item.id))) };
+      text: waiting ? 'Waiting for your response…' : progressText(said?.text, activity(item, Boolean(item && completedItemIds.includes(item.id)))) };
   }
   const text = (turn.items ?? []).filter(i => completedItemIds.includes(i.id) && ((visibleMessage(i) && i.phase !== 'commentary') || proposedPlan(i))).map(i => i.text).join('\n\n');
   return { status: turn.status === 'completed' ? 'complete' : turn.status, text, model: state.model, error: turn.error?.message };
