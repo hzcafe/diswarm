@@ -1,5 +1,6 @@
 import { withDeadline } from './deadline.js';
 import { addColumns } from './sqlite-columns.js';
+import { progressText } from './render.js';
 import { claudeSdkModule, Inbox, liveUsage, recordResponse, responseTokens, restartSettledMs, resultFailure, saidText, seededUuid, toolActivity, toolCalls, toolResultText, totalResponseTokens, validCost } from './claude-query.js';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
@@ -101,6 +102,9 @@ interface WorkerState {
   baseUsdMicros: number;
   /** Shell commands of this turn by tool call ID, recorded like Codex `commandExecution` items. */
   commands: Map<string, Item>;
+  /** What the worker last said, and the step its card names, shown as on a session's card. */
+  said?: string;
+  step?: { id: string; name: string; input: Record<string, unknown> };
 }
 const efforts = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 /**
@@ -368,7 +372,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
         void run.query.interrupt().catch(() => {});
         return { status: 'failed', error: 'Claude did not confirm the run’s model selection: it started ' + message.model + '.' };
       }
-      this.show(run, 'working', run.readOnly ? 'Reviewing…' : 'Working…');
+      this.show(run, 'working', 'Working…');
       return;
     }
     if (message.type === 'assistant' && recordResponse(run.responses, message.message)) this.meterTurn(run);
@@ -379,17 +383,19 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
           run.commands.set(block.id, { id: block.id, type: 'commandExecution', command: block.input.command, cwd: run.cwd, status: 'inProgress', exitCode: null, startedAtMs: Date.now() });
       }
       const tool = calls.findLast(b => b.name !== outputTool);
-      if (tool) {
-        this.show(run, 'working', toolActivity(tool.name ?? 'tool', tool.input));
-      } else if (!calls.length && saidText(message)) {
-        // What the worker says between steps shows on its card, as a session's commentary does.
-        this.show(run, 'working', saidText(message));
-      }
+      // What the worker says between steps stays on its card above the step it is on, as on a session's card.
+      run.said = saidText(message) || run.said;
+      run.step = tool?.id ? { id: tool.id, name: tool.name ?? 'tool', input: tool.input } : undefined;
+      if (tool || run.said) this.show(run, 'working', progressText(run.said, tool && toolActivity(tool.name ?? 'tool', tool.input)));
       return;
     }
     if (message.type === 'user' && message.parent_tool_use_id === null && Array.isArray(message.message?.content)) {
       for (const block of message.message.content) {
         if (block.type !== 'tool_result') continue;
+        if (run.step?.id === block.tool_use_id && !run.approvals.size && !run.interrupting) {
+          this.show(run, 'working', progressText(run.said, toolActivity(run.step.name, run.step.input, block.is_error ? 'failed' : 'finished')));
+          run.step = undefined;
+        }
         const command = run.commands.get(block.tool_use_id);
         if (command?.status !== 'inProgress') continue;
         const text = toolResultText(block, '');

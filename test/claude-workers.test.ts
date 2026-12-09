@@ -665,3 +665,47 @@ test('a Claude worker records its shell commands, so a regression receipt reads 
     workers.close();
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 }, 30000);
+
+test('a Claude worker’s card reads like a Codex worker’s: the remark stays above the step, and the step is marked finished or failed', async () => {
+  const dir = mkdtempSync('/tmp/dx-claude-card-');
+  const store = new Store(join(dir, 'state.sqlite'));
+  try {
+    const sdk = fakeSdk();
+    const host = { store, eligible: () => true, flush: async () => {},
+      bindSession: async (harness: string, s: { id: string; cwd: string; name: string }) => {
+        const binding = { threadId: harness + '/' + s.id, channelId: 'session-1', cwd: s.cwd, label: s.name, harness: { id: harness, nativeId: s.id } } as never;
+        store.saveBinding(binding); return binding;
+      } } as never;
+    const workers = new ClaudeWorkers(host, sdk.port, () => false, () => {});
+    const spec = { id: 'w6', cwd: join(dir, 'w6'), repository: '/r', revision: 'x', provider: 'claude' as const };
+    const thread = await workers.open(spec);
+    await workers.bindSession(thread, workers.epoch);
+    await workers.start(thread, { clientId: 'w6', spec, outputSchema: { type: 'object' }, text: 'Fix the bug' });
+    const q = sdk.queries[0]!;
+    const card = () => {
+      const row = store.db.query<{ payload: string }, []>("SELECT payload FROM outbox WHERE key LIKE 'turn:%' ORDER BY rowid DESC LIMIT 1").get();
+      const d = row && JSON.parse(row.payload) as { content: string; card?: { footer?: string } };
+      return d ? [d.content, d.card?.footer?.split(' · ').at(-1)] : undefined;
+    };
+    const says = (id: string, content: unknown[]) => q.emit({ type: 'assistant', parent_tool_use_id: null, message: { id, content } });
+    const result = (id: string, is_error = false) => q.emit({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: is_error ? 'Exit code 2' : 'ok', is_error }] } });
+    const steps: unknown[] = [];
+    const step = async (act: () => void) => { act(); await Bun.sleep(20); steps.push(card()); };
+    // The same steps, and the same words, as the session cards in the harness parity test.
+    await step(() => q.init(implementerInit));
+    await step(() => says('m1', [{ type: 'text', text: 'Looking at the tests first.' }]));
+    await step(() => says('m2', [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'bun test' } }]));
+    await step(() => result('t1'));
+    await step(() => says('m3', [{ type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'make' } }]));
+    await step(() => result('t2', true));
+    expect(steps).toEqual([
+      ['Working…', 'Working'],
+      ['Looking at the tests first.', 'Working'],
+      ['Looking at the tests first.\n\n-# Running `bun test`', 'Working'],
+      ['Looking at the tests first.\n\n-# Finished `bun test`', 'Working'],
+      ['Looking at the tests first.\n\n-# Running `make`', 'Working'],
+      ['Looking at the tests first.\n\n-# Command failed: `make`', 'Working'],
+    ]);
+    workers.close();
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+}, 30000);

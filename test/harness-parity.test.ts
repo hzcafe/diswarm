@@ -260,7 +260,11 @@ const declaredDifferences = {
   whenADecisionIsFinal: 'Codex confirms a decision after it is sent, so its card reads as submitted until then. Claude takes the decision at once.',
   whenAMidTurnMessageIsRead: 'Codex queues a message sent while a turn runs and starts it as the next turn. Claude reads it at its next step and carries on in the same turn, so the earlier card points to the later message.',
   whereAContinuationShows: 'A Codex turn that hits the usage limit has ended, so its card stays failed and a notice announces the continuation, which is a new turn with its own card. A Claude continuation is a message into the same session, so the card of the message it continues shows the wait and then the answer.',
-  whatARestartInterrupts: 'The Codex daemon keeps a turn running while Diswarm restarts, and the card catches up afterwards. A Claude session runs inside Diswarm, so a restart cuts its turn; its card says so and, with autoContinueAfterRestart, the turn is continued.',
+  whatARestartInterrupts: 'The Codex daemon keeps a turn running while Diswarm restarts, and the card catches up afterwards. A Claude session or worker runs in a process Diswarm starts, so a restart, or that process ending, cuts its turn; its card says so, the next message resumes the session and, with autoContinueAfterRestart, a restart continues the turn itself.',
+  whichSessionsCanBeLinked: 'The Codex daemon shares a session with every client, so one that is open in a terminal can also be driven from Discord. The Agent SDK cannot join another process’s session, so a Claude session that a terminal has open is refused until it is closed there. Linking and discovery are otherwise the same.',
+  slashCommandsInAMessage: 'Claude Code runs a message that starts with one of its own slash commands, such as /compact or a skill, as that command, so Diswarm sends it without the sender line. Codex’s daemon has no slash commands in messages, so the text goes to the model as written. The /diswarm commands for goal, model, mode, steer and stop work on both.',
+  whichWorkersRunOnClaude: 'Swarm workers run on Codex unless the config names Claude for reviewers or for implementers, because Claude workers spend the harness owner’s Claude allowance. Launch, model choice, run budget, steering and the worker card are the same for both.',
+  howAWorkerIsConfined: 'A Codex worker runs inside the sandbox of its permission profile, so it is refused what the profile forbids. A Claude worker has a fixed tool list instead: a reviewer may only read, and an implementer edits its checkout freely and asks Discord before any other command.',
   howASubAgentIsAnnounced: 'A Codex sub-agent is a session of its own in the daemon, linked like any session, so a card announces it and each of its turns has a card. A Claude sub-agent is a tool call inside its parent, so it has one card from its first step to its result. Both show in the parent’s thread under the sub-agent’s name.',
   whoChecksAGoal: 'Codex tracks a goal in its daemon and starts each further turn itself. Claude checks its goal with a stop hook at the end of each turn, so the goal card names that check and says what a completed or blocked check means.',
   whatPausingAGoalStops: 'Pausing or clearing a Codex goal leaves a running turn to finish, so the receipt points to stop. A Claude goal keeps its turn going until Claude is told, so pausing or clearing ends the turn at its next tool boundary.',
@@ -274,7 +278,7 @@ async function sideBySide(autoContinueAtUsageLimit = false) {
   const status = { type: 'idle' };
   const goal: { now: ThreadGoal | null } = { now: null };
   const limit: { usedPercent: number; resetsAt: number | null } = { usedPercent: 35, resetsAt: null };
-  const queue: Array<{ id: string; clientUserMessageId: string }> = [], started = { count: 0 };
+  const queue: Array<{ id: string; clientUserMessageId: string; input?: Array<{ type: string; text?: string; url?: string }> }> = [], started = { count: 0 };
   const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner', 'member'],
     approverUserIds: ['owner', 'member'], autoDiscover: false, socketPath: '/unused', harnesses: { codex: { autoContinueAtUsageLimit } } };
   const codex = Object.assign(new EventEmitter(), { epoch: 'e1', connected: true, respond: async () => {},
@@ -283,7 +287,7 @@ async function sideBySide(autoContinueAtUsageLimit = false) {
       if (method === 'thread/read' || method === 'thread/resume') return { thread: { id: 't1', cwd: '/work/app', status, threadSource: null, model: 'gpt-6', reasoningEffort: null }, model: 'gpt-6' };
       if (method === 'thread/turns/list') return { data: [...turns].reverse().slice(0, params.limit ?? 50) };
       if (method === 'thread/queue/list') return { data: queue };
-      if (method === 'thread/queue/add') { queue.push({ id: 'q' + queue.length, clientUserMessageId: params.clientUserMessageId }); return { queuedSubmission: queue.at(-1) }; }
+      if (method === 'thread/queue/add') { queue.push({ id: 'q' + queue.length, clientUserMessageId: params.clientUserMessageId, input: params.input }); return { queuedSubmission: queue.at(-1) }; }
       if (method === 'thread/queue/start') { queue.splice(queue.findIndex(e => e.id === params.queuedSubmissionId), 1); return { turn: { id: 'T' + ++started.count } }; }
       if (method === 'model/list') return { data: [{ id: 'gpt-6', model: 'gpt-6', displayName: 'GPT-6', description: 'Most capable', hidden: false, supportedReasoningEfforts: [{ reasoningEffort: 'high', description: '' }], defaultReasoningEffort: 'high' }] };
       if (method === 'thread/goal/get') return { goal: goal.now };
@@ -636,4 +640,51 @@ test('sub-agents show in the session’s thread under their own name on both har
   // howASubAgentIsAnnounced: only the Codex one is linked as a session, and its card does not claim that messages reach it.
   expect(shown('attached:child')[1]).toBe('A sub-agent of this session. Its work shows on its own cards here. Messages in this thread still reach the main session.');
   expect(h.store.db.query("SELECT 1 FROM outbox WHERE channel = ? AND key LIKE 'attached:%agent%'").get(h.claudeChannel)).toBeNull();
+});
+
+test('the same words and pictures reach both agents; a slash command in a message is the declared difference', async () => {
+  const h = await sideBySide();
+  const picture = { type: 'image' as const, url: 'data:image/png;base64,iVBORw0KGgo=' };
+  const send = (channel: string, id: string, text: string, images = [picture]) => h.bridge.serial(() => h.bridge.submit(channel, id, 'owner', 'Alice', text, images));
+  h.status.type = 'active';
+  await send(h.codexChannel, '960', 'Look at this');
+  await send(h.claudeChannel, '961', 'Look at this');
+  const q = h.sdk.queries[0]!;
+  for (let i = 0; i < 200 && !q.received.length; i++) await Bun.sleep(5);
+  const header = '[Discord: Alice; user ID: owner]\n';
+  expect(h.queue[0]!.input).toEqual([{ type: 'text', text: header + 'Look at this', text_elements: [] }, picture] as never);
+  expect(q.received[0]!.message.content).toEqual([{ type: 'text', text: header + 'Look at this' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } }]);
+
+  // slashCommandsInAMessage: Claude gets its own command bare, Codex gets the text as written.
+  q.commands = ['compact'];
+  await send(h.codexChannel, '970', '/compact', []);
+  await send(h.claudeChannel, '971', '/compact', []);
+  for (let i = 0; i < 200 && q.received.length < 2; i++) await Bun.sleep(5);
+  expect(h.queue[1]!.input).toEqual([{ type: 'text', text: header + '/compact', text_elements: [] }] as never);
+  expect(q.received[1]!.message.content).toEqual([{ type: 'text', text: '/compact' }]);
+  // A slash word Claude does not know is ordinary text there too.
+  await send(h.claudeChannel, '981', '/nonsense', []);
+  for (let i = 0; i < 200 && q.received.length < 3; i++) await Bun.sleep(5);
+  expect(q.received[2]!.message.content).toEqual([{ type: 'text', text: header + '/nonsense' }]);
+});
+
+test('sessions are listed and linked the same way; one that a terminal has open is the declared difference', async () => {
+  const h = await sideBySide();
+  const listed = await h.bridge.availableSessions('owner');
+  // One list for both agents, each entry with the same fields.
+  expect(listed.map(s => Object.keys(s).sort().join())).toEqual(Array(listed.length).fill(Object.keys(listed[0]!).sort().join()));
+  expect(listed.some(s => s.id.startsWith('claude-sdk/'))).toBe(true);
+  // The first card of a linked thread reads the same.
+  const first = (channel: string) => {
+    const d = JSON.parse(h.store.db.query<{ payload: string }, [string]>("SELECT payload FROM outbox WHERE channel = ? AND key LIKE 'attached:%'").get(channel)?.payload ?? 'null') as Delivery | null;
+    return d && [d.content, d.card?.subtitle];
+  };
+  expect(first(h.claudeChannel)).toEqual(['Messages here reach this agent. Use `/diswarm steer` to guide an active turn, or `/diswarm stop` to interrupt it.', 'Connected · app']);
+  // whichSessionsCanBeLinked
+  const other = 'a1b2c3d4-0000-4000-8000-000000000001';
+  h.sdk.sessions.push({ sessionId: other, summary: 'Other', lastModified: 2, cwd: '/work/app' });
+  h.sdk.open.add(other);
+  expect(await h.said(() => h.bridge.linkSession('claude-sdk/' + other, 'owner'))).toBe('Error: This Claude session is open in another Claude process. Close it there first.');
+  h.sdk.open.delete(other);
+  expect((await h.bridge.linkSession('claude-sdk/' + other, 'owner')).channelId).toBeTruthy();
 });
