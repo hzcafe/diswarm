@@ -9,7 +9,8 @@ import { approvalTransitions, inputTransitions, Store, type ApprovalState, type 
 import { ClaudeSdkSessions, messageUuid } from '../src/claude-sdk.js';
 import { parityGaps, sessionControls, type SessionControl, type SessionHarness } from '../src/session-harness.js';
 import type { Config } from '../src/config.js';
-import { storedApproval, type ChatPort, type CodexPort, type Turn } from '../src/types.js';
+import { storedApproval, type ChatPort, type CodexPort, type Delivery, type Turn } from '../src/types.js';
+import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk';
 import { ClaudeWorkers } from '../src/claude-workers.js';
 import { jobStages } from '../src/swarm.js';
 import { codexWorkers, type WorkerLauncher } from '../src/worker-launcher.js';
@@ -253,6 +254,9 @@ const declaredDifferences = {
   whenAModeApplies: 'Codex reads a session’s mode when a turn starts, so a change applies from the next turn. Claude takes it at once, from the next tool call.',
   whatAModeMeans: 'The five modes map onto each agent’s own permission model, so the description of a mode names what that agent does in it.',
   allowanceBeforeAnyReply: 'Codex reads the account’s limits from its daemon on request. Claude reports them only from a running process, so until one Claude session has answered, the Claude usage card has no allowance to show.',
+  privateReviewOnCodexRequests: 'A Codex request can carry choices that only fit a private review, such as saving a command rule, so its card adds Review privately. A Claude request offers all of its choices on the card.',
+  whenADecisionIsFinal: 'Codex confirms a decision after it is sent, so its card reads as submitted until then. Claude takes the decision at once.',
+  whatAnExpiredRequestSays: 'Codex sends an unanswered request again after a reconnect, so its expired card points to the new one. A Claude request ends with its turn or process, so its card says it is closed.',
 } as const;
 
 /** One session on each harness, driven through the same steps, with the cards Discord would show. */
@@ -381,4 +385,63 @@ test('controls answer in the same words on both harnesses, and the declared diff
   expect(await codex.usage()).toContain('5-hour allowance · 65% left');
   expect(await claude.usage()).not.toContain('allowance ·');
   expect(Object.values(declaredDifferences).every(reason => reason.length > 40)).toBe(true);
+});
+
+test('a command, an edit and a question are asked the same way on both harnesses', async () => {
+  const h = await sideBySide();
+  const card = (token: string) => {
+    const d = JSON.parse(h.store.db.query<{ payload: string }, [string]>('SELECT payload FROM outbox WHERE key=?').get('approval:' + token)!.payload) as Delivery;
+    return { title: d.card?.title, buttons: (d.buttons ?? []).map(b => b.label), content: d.content };
+  };
+  const open = (thread: string) => h.store.pendingApprovals().filter(a => a.threadId === thread).at(-1)!;
+  const codexAsks = async (id: number, method: string, params: object) => {
+    await h.bridge.serial(() => h.bridge.codexSessions.serverRequest({ id, method, params: { threadId: 't1', turnId: 'T1', ...params } } as never));
+    return open('t1');
+  };
+  await h.note('turn/started', { turn: { id: 'T1', status: 'inProgress' } });
+  await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '201', 'owner', 'Alice', 'Go'));
+  const q = h.sdk.queries[0]!;
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('201')] } as never);
+  const claudeThread = h.store.bindings().find(b => b.channelId === h.claudeChannel)!.threadId;
+  const claudeAsks = async (tool: string, input: object, id: string, title?: string) => {
+    const answer = (q.options.canUseTool as CanUseTool)(tool, input as Record<string, unknown>, { signal: new AbortController().signal, toolUseID: id, requestId: 'r' + id, title } as never);
+    for (let i = 0; i < 200 && open(claudeThread)?.rpcId !== JSON.stringify(id); i++) await Bun.sleep(5);
+    return { approval: open(claudeThread), answer };
+  };
+  const shell = '```sh\ngit push origin main\n```\n\n**Working directory**\n`/work/app`';
+
+  // A command: the reason, the command and where it runs, with the same decisions.
+  const codexCommand = await codexAsks(1, 'item/commandExecution/requestApproval', { itemId: 'c1', command: 'git push origin main', cwd: '/work/app', reason: 'Push the fix', availableDecisions: ['accept', 'decline', 'cancel'] });
+  const claudeCommand = await claudeAsks('Bash', { command: 'git push origin main' }, 'b1', 'Push the fix');
+  expect(card(codexCommand.token)).toEqual({ title: 'Approval needed', buttons: ['Approve once', 'Decline', 'Cancel turn'], content: 'Push the fix\n\n' + shell });
+  expect(card(claudeCommand.approval.token)).toEqual(card(codexCommand.token));
+  await h.bridge.decide(codexCommand.token, 'accept', h.codexChannel, 'owner', undefined, 'i1');
+  await h.bridge.decide(claudeCommand.approval.token, 'accept', h.claudeChannel, 'owner', undefined, 'i2');
+  // whenADecisionIsFinal: submitted on Codex until the daemon confirms, closed at once on Claude; then both read the same.
+  expect(card(codexCommand.token)).toMatchObject({ title: 'Response submitted', buttons: [], content: 'Push the fix\n\n' + shell + '\n\nDecision submitted; waiting for Codex.' });
+  await h.note('serverRequest/resolved', { requestId: 1 });
+  expect(card(codexCommand.token)).toEqual({ title: 'Prompt resolved', buttons: [], content: 'Push the fix\n\n' + shell + '\n\nThis request is closed.' });
+  expect(card(claudeCommand.approval.token)).toEqual(card(codexCommand.token));
+
+  // An edit: the change as a diff, with the same decisions.
+  const codexEdit = await codexAsks(2, 'item/fileChange/requestApproval', { itemId: 'f1', discordexDiff: 'src/a.ts\n-const a = 1;\n+const a = 2;' });
+  const claudeEdit = await claudeAsks('Edit', { file_path: 'src/a.ts', old_string: 'const a = 1;', new_string: 'const a = 2;' }, 'e1', 'Edit src/a.ts');
+  // privateReviewOnCodexRequests: Codex can also approve file changes for the session, which only its private review lists.
+  expect(card(codexEdit.token)).toMatchObject({ title: 'Approval needed', buttons: ['Approve once', 'Decline', 'Cancel turn', 'Review privately'], content: '```diff\nsrc/a.ts\n-const a = 1;\n+const a = 2;\n```' });
+  expect(card(claudeEdit.approval.token)).toMatchObject({ title: 'Approval needed', buttons: ['Approve once', 'Decline', 'Cancel turn'], content: 'Edit src/a.ts\n\n**File**\n`src/a.ts`\n\n```diff\n-const a = 1;\n+const a = 2;\n```' });
+
+  // A question: identical cards. whatAnExpiredRequestSays: left open, each says what becomes of it.
+  const questions = [{ header: 'Color', question: 'Which color?', options: [{ label: 'Red', description: 'Warm' }, { label: 'Blue', description: 'Cool' }] }];
+  const codexQuestion = await codexAsks(3, 'item/tool/requestUserInput', { questions: questions.map((q, i) => ({ id: 'q' + i, ...q })) });
+  const claudeQuestion = await claudeAsks('AskUserQuestion', { questions: questions.map(q => ({ ...q, multiSelect: false })) }, 'q1');
+  expect(card(codexQuestion.token)).toEqual({ title: 'Your input is needed', buttons: ['Answer', 'Review privately'], content: '**Which color?**\n- **Red** — Warm\n- **Blue** — Cool' });
+  expect(card(claudeQuestion.approval.token)).toEqual(card(codexQuestion.token));
+  (h.bridge.codexSessions as unknown as { expireApprovals(): void }).expireApprovals();
+  q.fail(Error('process exited'));
+  await claudeQuestion.answer;
+  for (let i = 0; i < 200 && h.store.approval(claudeQuestion.approval.token)?.state !== 'expired'; i++) await Bun.sleep(5);
+  expect(card(codexQuestion.token)).toMatchObject({ title: 'Prompt expired', buttons: [] });
+  expect(card(codexQuestion.token).content).toEndWith('Connection changed. Use the new card if Codex replays this request.');
+  expect(card(claudeQuestion.approval.token)).toMatchObject({ title: 'Prompt expired', buttons: [] });
+  expect(card(claudeQuestion.approval.token).content).toEndWith('This request is closed.');
 });

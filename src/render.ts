@@ -3,7 +3,7 @@ import type { Approval } from './store.js';
 import { approvalMenu, terminalInputReview } from './approvals.js';
 import { basename } from 'node:path';
 import { fileReferences } from './file-references.js';
-import { toolRequestDetails } from './tool-request.js';
+import { fenced, previewNote, toolRequestDetails } from './tool-request.js';
 import { storedApproval, type Binding, type Button, type Delivery, type Item, type SessionResponse, type TurnState } from './types.js';
 
 export function deliveryNonce(key: string): string {
@@ -150,7 +150,7 @@ const resolvedApproval = {
   submitted: { title: 'Response submitted', harness: 'Decision submitted.', codex: 'Decision submitted; waiting for Codex.' },
   uncertain: { title: 'Response unconfirmed', harness: 'Decision delivery is unconfirmed.', codex: 'Waiting for Codex to confirm or replay this request.' },
   expired: { title: 'Prompt expired', harness: 'This request is closed.', codex: 'Connection changed. Use the new card if Codex replays this request.' },
-  resolved: { title: 'Prompt resolved', harness: 'This request is closed.', codex: 'Resolved in Codex.' },
+  resolved: { title: 'Prompt resolved', harness: 'This request is closed.', codex: 'This request is closed.' },
 } satisfies Record<Exclude<Approval['state'], 'pending'>, { title: string; harness: string; codex: string }>;
 
 export function approvalDelivery(approval: Approval, binding?: Binding): Delivery {
@@ -164,10 +164,9 @@ export function approvalDelivery(approval: Approval, binding?: Binding): Deliver
     p.permissions ? `**Requested permissions**\n${JSON.stringify(p.permissions)}` : ''].filter(Boolean);
   if (packet.method === 'harness/permission') {
     const { tool, description, preview } = p.request;
-    if (approval.state === 'pending') details.push(preview.trim()
-      ? 'Approve once allows the entire tool call. The harness may shorten the preview.'
-      : 'The harness supplied no input preview. Approve once allows the entire tool call.');
     details.push(...toolRequestDetails({ tool, description, preview }, binding?.cwd));
+    const note = approval.state === 'pending' && previewNote(preview);
+    if (note) details.push(note);
     if (approval.state === 'pending' && typeof p.sessionRule === 'string' && p.sessionRule) {
       details.push('Approve for this session also allows, until this Claude session ends: ' + inline(p.sessionRule));
     }
@@ -176,7 +175,7 @@ export function approvalDelivery(approval: Approval, binding?: Binding): Deliver
     details.push(typeof p.plan === 'string' && p.plan.trim() ? p.plan.trim() : 'The plan text is missing, so only Keep planning is offered.');
     if (approval.state === 'pending') details.push('-# ' + (typeof p.approveNote === 'string' ? p.approveNote : 'Approving lets Claude leave plan mode and start. Auto-accept also lets it edit files without asking.'));
   }
-  if (packet.method === 'item/fileChange/requestApproval') details.push(p.discordexDiff || 'Waiting for the proposed diff.');
+  if (packet.method === 'item/fileChange/requestApproval') details.push(p.discordexDiff ? fenced('diff', p.discordexDiff) : 'Waiting for the proposed diff.');
   if (p.grantRoot) details.push('**Requested write root**\n' + p.grantRoot);
   if (p.questions && !p.questions.some(q => q.isSecret)) for (const q of p.questions) details.push(`**${q.question}**\n${(q.options ?? []).map(o => `- **${o.label}** — ${o.description}`).join('\n')}`);
   if (packet.method === 'mcpServer/elicitation/request') details.push('Input requested by ' + inline(p.serverName || 'MCP server') + '. Open the private review for details.');
@@ -185,7 +184,7 @@ export function approvalDelivery(approval: Approval, binding?: Binding): Deliver
   const actions = closed ? [] : review.card;
   const buttons: Button[] = actions.map(({ action, label }) => ({ id: `dx:${approval.token}:${action}`, label: action === 'answer' ? 'Answer' : label,
     style: action === 'accept' ? 'success' : action === 'cancel' ? 'secondary' : action === 'decline' ? 'danger' : 'primary' }));
-  if (closed) details.push(binding?.harness || !review.needsReceipt ? closed.harness : `**${closed.codex}**`);
+  if (closed) details.push(binding?.harness || !review.needsReceipt ? closed.harness : closed.codex);
   else if (!actions.length) details.push(review.state === 'loading'
     ? 'Waiting for the review details from Codex. Controls will appear when the details are available.'
     : 'Open the private review to respond.');

@@ -399,7 +399,7 @@ test('tool permissions become one-time Discord decisions and resolve the SDK cal
   await until(() => h.store.pendingApprovals().length === 1);
   const approval = h.store.pendingApprovals()[0]!;
   const card = h.payload('approval:' + approval.token)!;
-  expect(card.buttons?.map(x => x.label)).toEqual(['Approve once', 'Decline']);
+  expect(card.buttons?.map(x => x.label)).toEqual(['Approve once', 'Decline', 'Cancel turn']);
   expect(card.content).toContain('Claude wants to write report.md');
   expect(card.content).toContain('report.md');
   expect(h.payload('harness-reply:601')?.content).toBe('Waiting for your response…');
@@ -425,6 +425,11 @@ test('tool permissions become one-time Discord decisions and resolve the SDK cal
   expect(command).not.toContain('input_preview');
   await h.bridge.decide(h.store.pendingApprovals()[0]!.token, 'accept', b.channelId, 'owner', undefined, 'i5');
   expect(await shell).toEqual({ behavior: 'allow', toolUseID: 'tool-3' });
+  // Cancel turn declines the request and ends the turn in one step, as it does on a Codex request. The turn then reads as stopped.
+  const cancelled = (q.options.canUseTool as CanUseTool)('Bash', { command: 'rm -rf build' }, { signal: new AbortController().signal, toolUseID: 'tool-9', requestId: 'r-tool-9' } as never);
+  await until(() => h.store.pendingApprovals().length === 1);
+  await h.bridge.decide(h.store.pendingApprovals()[0]!.token, 'cancel', b.channelId, 'owner', undefined, 'i9');
+  expect(await cancelled).toEqual({ behavior: 'deny', message: 'The user cancelled this turn from Discord.', interrupt: true, toolUseID: 'tool-9' });
   // A new file and an edit read as a diff of the file, as a Codex file change does.
   expect(card.content).toContain('Claude wants to write report.md\n\n**File**\n`report.md`\n\n```diff\n+x\n```');
   const edit = (q.options.canUseTool as CanUseTool)('Edit', { file_path: 'src/a.ts', old_string: 'const a = 1;\nlet b;', new_string: 'const a = 2;', replace_all: true },
@@ -515,7 +520,7 @@ test('Claude questions use the answer form, plans get a plan review, and suggest
   const rule = { type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }], behavior: 'allow', destination: 'localSettings' } satisfies PermissionUpdate;
   const ruled = can('Bash', { command: 'npm test' }, opts('b1', { suggestions: [rule, { type: 'removeRules', rules: [], behavior: 'deny', destination: 'userSettings' }] }));
   const approval = await pending();
-  expect(h.payload('approval:' + approval.token)?.buttons?.map(x => x.label)).toEqual(['Approve once', 'Approve for this session', 'Decline']);
+  expect(h.payload('approval:' + approval.token)?.buttons?.map(x => x.label)).toEqual(['Approve once', 'Approve for this session', 'Decline', 'Cancel turn']);
   expect(h.payload('approval:' + approval.token)?.content).toContain('`Bash(npm test:*)`');
   await h.bridge.decide(approval.token, 'acceptForSession', b.channelId, 'owner', undefined, 'i6');
   expect(await ruled).toEqual({ behavior: 'allow', toolUseID: 'b1', updatedPermissions: [{ ...rule, destination: 'session' }] });

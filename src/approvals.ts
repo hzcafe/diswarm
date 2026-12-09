@@ -90,7 +90,8 @@ function legacy(ready: boolean) {
 }
 const handlers = new Map(Object.entries({
   'harness/permission': p => menu(p.request?.preview?.trim() ? 'ready' : 'unsupported',
-    (p.suggestions?.length ? ['accept', 'acceptForSession', 'decline'] : ['accept', 'decline'])
+    // A session's request can also end the turn, as a Codex command request can. A swarm worker's turn belongs to its run.
+    [...(p.suggestions?.length ? ['accept', 'acceptForSession', 'decline'] : ['accept', 'decline']), ...(p.cancellable ? ['cancel'] : [])]
       .map(action => option(action, ordinaryDecisions[action]!)), 'permission'),
   'harness/plan': p => {
     const ready = typeof p.plan === 'string' && !!p.plan.trim();

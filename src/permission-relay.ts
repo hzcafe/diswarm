@@ -36,16 +36,20 @@ export function denyPermission(message: string): PermissionResult {
 }
 
 export function toolPermissionReview(tool: string, input: Record<string, unknown>, options: Parameters<CanUseTool>[2],
-  scope: { turnId: string } | { suggestions: PermissionUpdate[]; sessionRule: string; remember(): void }): Review<PermissionResult> {
+  scope: { turnId: string } | { suggestions: PermissionUpdate[]; sessionRule: string; remember(): void; cancelled(): void }): Review<PermissionResult> {
   const toolUseID = options.toolUseID;
   const session = 'suggestions' in scope && scope.suggestions.length ? scope : undefined;
+  const cancel = 'cancelled' in scope ? scope.cancelled : undefined;
   const request = { tool: compact(tool, 256), description: compact(options.title ?? options.decisionReason ?? 'Use ' + tool, 16384),
     preview: compact(JSON.stringify(input, null, 2), 65536) };
   return {
-    id: toolUseID, method: 'harness/permission', params: { ...('turnId' in scope && { turnId: scope.turnId }), request, ...(session && { suggestions: session.suggestions, sessionRule: session.sessionRule }) },
+    id: toolUseID, method: 'harness/permission', params: { ...('turnId' in scope && { turnId: scope.turnId }), request, ...(cancel && { cancellable: true }),
+      ...(session && { suggestions: session.suggestions, sessionRule: session.sessionRule }) },
     actions: {
       accept: submit => submit({ behavior: 'allow', toolUseID }),
       decline: submit => submit({ behavior: 'deny', message: 'Declined from Discord.', toolUseID }),
+      // Declining and ending the turn in one step, as "Cancel turn" does on a Codex request.
+      ...(cancel && { cancel: (submit: (result: PermissionResult) => void) => { cancel(); submit({ behavior: 'deny', message: 'The user cancelled this turn from Discord.', interrupt: true, toolUseID }); } }),
       ...(session && { acceptForSession: submit => {
         submit({ behavior: 'allow', toolUseID, updatedPermissions: session.suggestions });
         session.remember();

@@ -815,7 +815,9 @@ export class ClaudeSdkSessions implements SessionHarness {
         }
       }).join('; ');
       return toolPermissionReview(tool, input, options, { suggestions, sessionRule: compact(sessionRule, 1000),
-        remember: () => this.rememberGrants(live.key, suggestions) });
+        remember: () => this.rememberGrants(live.key, suggestions),
+        // The interrupted turn then ends as stopped, not as failed.
+        cancelled: () => { live.interrupting = true; } });
     });
   }
 
