@@ -393,7 +393,8 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
       for (const block of message.message.content) {
         if (block.type !== 'tool_result') continue;
         if (run.step?.id === block.tool_use_id && !run.approvals.size && !run.interrupting) {
-          this.show(run, 'working', progressText(run.said, toolActivity(run.step.name, run.step.input, block.is_error ? 'failed' : 'finished')));
+          // A step a steer cut short is the steer taking over, not a failure.
+          this.show(run, 'working', progressText(run.said, run.steers.size ? 'Steering…' : toolActivity(run.step.name, run.step.input, block.is_error ? 'failed' : 'finished')));
           run.step = undefined;
         }
         const command = run.commands.get(block.tool_use_id);

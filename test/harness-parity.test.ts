@@ -749,6 +749,8 @@ test('a steer and a stop on a running turn are acknowledged the same way; what a
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('995')] } as never);
   const control = (channel: string, action: 'steer' | 'stop', text?: string) =>
     h.said(() => h.bridge.control(channel, action, text, 'owner', 'Alice', action + channel + (text ?? ''), 'response-' + channel));
+  q.emit({ type: 'assistant', parent_tool_use_id: null, user_message_uuids: [messageUuid('995')], message: { id: 'm1', content: [{ type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'sleep 60' } }] } } as never);
+  await Bun.sleep(20);
   expect(await control(h.codexChannel, 'steer', 'go left')).toBe('Accepted');
   expect(await control(h.claudeChannel, 'steer', 'go left')).toBe('Accepted');
   expect(await control(h.codexChannel, 'steer', ' ')).toBe('Error: Steering needs a message.');
@@ -756,6 +758,10 @@ test('a steer and a stop on a running turn are acknowledged the same way; what a
   // whatASteerDoes: Codex takes it into the turn. Claude gets it at interrupt priority and its card says it is steering.
   expect(h.sent).toEqual(['turn/steer']);
   expect(q.received.at(-1)).toMatchObject({ priority: 'now', message: { content: '[Discord steer: Alice; user ID: owner]\ngo left' } });
+  // The command the steer cut short did not fail: its card says the steer is taking over.
+  q.emit({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'b1', is_error: true, content: 'interrupted' }] } } as never);
+  await Bun.sleep(30);
+  expect(h.card('harness-reply:995')).toEqual(['Steering…', 'Working']);
   q.emit({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['aborted'], user_message_uuids: [messageUuid('995')], usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, total_cost_usd: 0 } as never);
   await Bun.sleep(30);
   expect(h.card('harness-reply:995')).toEqual(['Steering…', 'Working']);

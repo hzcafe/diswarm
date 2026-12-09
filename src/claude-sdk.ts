@@ -97,6 +97,8 @@ interface SessionState {
   commentary: string;
   /** The tool call the working card names, so its result can mark the step finished. */
   step?: { id?: string; name: string; input: Record<string, unknown> };
+  /** The step a steer cut short. Its result is the steer taking over, not a failure. */
+  steered?: string;
 }
 
 const permissionModes = { default: 'Default (ask before edits and commands)', acceptEdits: 'Accept edits (edit files without asking)',
@@ -697,9 +699,11 @@ export class ClaudeSdkSessions implements SessionHarness {
       for (const block of message.message.content) {
         if (block.type !== 'tool_result') continue;
         const target = live.turn.at(-1);
-        if (live.step && live.step.id === block.tool_use_id && target && !live.approvals.size) {
+        // A step the user cut short by stopping the turn is not reported as failed; the turn's own ending follows.
+        if (live.step && live.step.id === block.tool_use_id && target && !live.approvals.size && !live.interrupting) {
           // The step the card names has finished, as a Codex card says of a command or an edit.
-          this.publish(binding, this.inputFor(live, target), { status: 'working', text: progressText(live.commentary, toolActivity(live.step.name, live.step.input, block.is_error ? 'failed' : 'finished')) });
+          const doing = live.steered === block.tool_use_id ? 'Steering…' : toolActivity(live.step.name, live.step.input, block.is_error ? 'failed' : 'finished');
+          this.publish(binding, this.inputFor(live, target), { status: 'working', text: progressText(live.commentary, doing) });
           live.step = undefined;
         }
         const agent = live.agents.get(block.tool_use_id);
@@ -734,7 +738,7 @@ export class ClaudeSdkSessions implements SessionHarness {
       const targets = this.targets(live, message.user_message_uuids, message.user_message_uuid);
       live.turn = [];
       live.said = live.commentary = '';
-      live.step = undefined;
+      live.step = live.steered = undefined;
       const httpLimit = message.subtype === 'success' && message.is_error && message.api_error_status === 429;
       const failed = message.is_error || message.subtype !== 'success';
       const last = targets.at(-1);
@@ -1008,6 +1012,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     live.pending.set(id, { kind: 'steer', inputId: current });
     // Claude reads the steer only after an open permission request is answered, so the steer declines it.
     live.approvals.end('The user steered the turn from Discord instead of answering.');
+    live.steered = live.step?.id;
     void this.host.flush();
     live.inbox.send(`[Discord steer: ${request.name.replace(/[\r\n]/g, ' ')}; user ID: ${request.actor}]\n${request.text}`, { uuid: id, priority: 'now' });
     return 'Accepted';
