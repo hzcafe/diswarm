@@ -56,6 +56,13 @@ try {
       board.act('discord:'+id,'create',{action:'create',text:'Release smoke test',needs:[],channel:id,recordAfter:id});
       await notes.save(notes.member(id,id),'doc',0,doc);
     } finally {await notes.close();await board.close();store.close();}
+    // TEMPORARY PROBE (removed with the fix): the same staging in this process, to get a stack trace on macOS.
+    try {
+      const { stageBoardTasks } = await import('../src/board-task-stage.js');
+      const probe = await stageBoardTasks(snapshot, '200000000000000000', join(temp, 'stages-probe'));
+      console.error('PROBE in-process staging ok:', JSON.stringify(probe).slice(0, 120));
+    } catch (error) { console.error('PROBE in-process staging failed:', error); }
+    console.error('PROBE sqlite', new Store(':memory:').db.query('select sqlite_version() v').get(), 'tmpdir', tmpdir(), 'TMPDIR', process.env.TMPDIR);
     let previousStage:string|undefined;
     for (const executable of [standalone, join(temp, name, 'diswarm')]) {
       const bundle = join(import.meta.dir,'../test/fixtures/msgboard-public-channel.zip');
