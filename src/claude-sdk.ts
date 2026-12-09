@@ -273,7 +273,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     this.goals = new Goals(this.store, this.goalBackend());
   }
 
-  status(): string { return this.lives.size + ' running sessions'; }
+  status(): string { return 'ready · ' + this.lives.size + (this.lives.size === 1 ? ' session' : ' sessions') + ' running'; }
   start(): void {
     this.stopped = false;
     for (const b of this.store.bindings()) if (this.owns(b)) {

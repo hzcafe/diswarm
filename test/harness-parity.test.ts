@@ -254,6 +254,7 @@ const declaredDifferences = {
   whoMayDrive: 'A Claude session runs with its owner’s Claude account and permissions, so only that owner may message, steer or stop it. A Codex session is shared by every allowed user.',
   whenAModeApplies: 'Codex reads a session’s mode when a turn starts, so a change applies from the next turn. Claude takes it at once, from the next tool call.',
   whenAModelChangeApplies: 'Codex reads a session’s model and effort when a turn starts, so a change leaves a running turn as it is. Claude takes it before its next response, also in a running turn (checked on the real SDK). The picker says which.',
+  whatStatusReports: 'Codex is reached through one daemon, so its status line says whether that connection is up. Claude has no daemon: each session is a process started on demand, so its line says it is ready and how many are running.',
   whatAModeMeans: 'The five modes map onto each agent’s own permission model, so the description of a mode names what that agent does in it.',
   allowanceBeforeAnyReply: 'Codex reads the account’s limits from its daemon on request. Claude reports them only from a running process, so until one Claude session has answered, the Claude usage card has no allowance to show.',
   privateReviewOnCodexRequests: 'A Codex request can carry choices that only fit a private review, such as saving a command rule, so its card adds Review privately. A Claude request offers all of its choices on the card.',
@@ -412,6 +413,8 @@ test('controls answer in the same words on both harnesses, and the declared diff
   expect(layout(pickers[0]!)).toEqual(['content: **Session model**\\nCurrent: <model · effort>\\nChoose a model and effort, then Apply. Changes affect subsequent turns.',
     'placeholder: Model', 'placeholder: Reasoning effort', 'label: Apply', 'label: Refresh']);
   expect(layout(pickers[1]!).map(l => l.replace('Changes apply from the next response.', 'Changes affect subsequent turns.'))).toEqual(layout(pickers[0]!));
+  // whatStatusReports: one line per agent, state first.
+  expect(h.bridge.runtimes.status('owner')).toEqual(['Codex: connected', 'Claude Code SDK: ready · 1 session running']);
   // allowanceBeforeAnyReply: Codex shows the account's limits at once, Claude once any Claude session has reported.
   expect(await codex.usage()).toContain('5-hour allowance · 65% left');
   expect(await claude.usage()).not.toContain('allowance ·');
