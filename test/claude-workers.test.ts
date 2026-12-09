@@ -1,3 +1,4 @@
+import { toolPermissionReview } from '../src/permission-relay.js';
 import { expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';
@@ -388,6 +389,9 @@ test('a Claude implementer edits its checkout, asks Discord for other commands, 
     await until(() => approvals().length === 1);
     const card = approvals()[0]!;
     expect(card).toMatchObject({ threadId: j.thread, channel: binding.channelId });
+    // The same choices as on a Codex worker's request.
+    expect((JSON.parse(store.db.query<{ payload: string }, [string]>('SELECT payload FROM outbox WHERE key=?').get('approval:' + card.token)!.payload) as Delivery).buttons?.map(b => b.label))
+      .toEqual(['Approve once', 'Decline', 'Cancel turn']);
     await until(() => turnCard()?.includes('Waiting for approval'));
     await expect(bridge.decide(card.token, 'accept', binding.channelId, other)).rejects.toThrow('approver');
     await bridge.decide(card.token, 'decline', binding.channelId, actor);
@@ -709,3 +713,15 @@ test('a Claude worker’s card reads like a Codex worker’s: the remark stays a
     workers.close();
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 }, 30000);
+
+test('Cancel turn on a Claude worker’s request declines it and ends the turn, as on a Codex worker’s request', () => {
+  let cancelled = 0, verdict: unknown;
+  const review = toolPermissionReview('Bash', { command: 'curl https://example.com' }, { signal: new AbortController().signal, toolUseID: 't1' } as never,
+    { turnId: 'turn-1', cancelled: () => { cancelled++; } });
+  expect(review.params).toMatchObject({ turnId: 'turn-1', cancellable: true });
+  if (review.method !== 'harness/permission') throw Error('unexpected request kind');
+  void review.actions.cancel(v => { verdict = v; }, undefined);
+  // The worker marks its turn as interrupting, so the result that follows ends the turn as interrupted.
+  expect(cancelled).toBe(1);
+  expect(verdict).toEqual({ behavior: 'deny', message: 'The user cancelled this turn from Discord.', interrupt: true, toolUseID: 't1' });
+});

@@ -474,7 +474,8 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
     if (this.closed || run.interrupting || !binding || options.signal.aborted || this.stopped(run.thread, run.turn))
       return Promise.resolve(denyPermission('This worker cannot request permissions now.'));
     try {
-      const review = toolPermissionReview(tool, input, options, { turnId: run.turn });
+      // Cancel turn declines and ends the worker's turn, as it does on a Codex worker's request.
+      const review = toolPermissionReview(tool, input, options, { turnId: run.turn, cancelled: () => { run.interrupting = true; } });
       const verdict = run.approvals.ask(binding, review, options.signal, denyPermission, () => this.resume(run));
       this.show(run, 'waiting', 'Waiting for approval…');
       void this.host.flush();
