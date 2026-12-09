@@ -1,3 +1,4 @@
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -9,9 +10,28 @@ import {
   checkedReport,
   checkedVerdicts,
   reviewAreas,
-  reviewInputFile
+  reviewInputFile,
+  reviewSchema
 } from '../src/review-evidence.js';
 import { prepareWorkerCheckout } from '../src/swarm-provider.js';
+
+test('verifier reports preserve legacy receipts and require severity only on confirmed findings in format 2', () => {
+  const legacy = { finding: 1, disposition: 'confirmed', reason: 'The line matches.' } as const;
+  const confirmed = { ...legacy, severity: 'high' } as const;
+  const rejected = { finding: 2, disposition: 'rejected', reason: 'Different path.', severity: null } as const;
+  expect(checkedVerdicts([confirmed], 1)).toEqual([legacy]);
+  expect(checkedVerdicts([rejected, confirmed], 2, 2)).toEqual([confirmed, rejected]);
+  for (const invalid of [legacy, { ...legacy, severity: null }, { ...rejected, finding: 1, severity: 'low' }])
+    expect(() => checkedVerdicts([invalid], 1, 2)).toThrow();
+
+  const wire = new AjvJsonSchemaValidator();
+  const accepts = (format: 2 | undefined, verdicts: unknown[]) =>
+    wire.getValidator(reviewSchema('verify', format))({ status: 'completed', summary: 'Checked.', verdicts }).valid;
+  expect(accepts(undefined, [legacy])).toBe(true);
+  expect(accepts(2, [confirmed, rejected])).toBe(true);
+  expect(accepts(2, [legacy])).toBe(false);
+  expect(accepts(2, [{ ...rejected, severity: 'high' }])).toBe(false);
+});
 
 test('report grouping covers all confirmed citations exactly once and follows the verified severities', () => {
   const confirmed = [

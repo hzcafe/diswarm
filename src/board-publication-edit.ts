@@ -1,3 +1,4 @@
+import { retainBoardFile } from './artifacts.js';
 import { sha256Json } from './digest.js';
 import type { Database } from 'bun:sqlite';
 import { isDeepStrictEqual } from 'node:util';
@@ -137,19 +138,7 @@ export function publishEdits(
   if (!added.length && copy.state !== 'incomplete') return;
   const key = 'board-entry:' + board.forum + ':' + copy.entry;
   const retain = () => {
-    for (const f of files)
-      if (
-        !store.saveArtifact(
-          key + ':' + f.hash,
-          key,
-          JSON.stringify({ name: f.name }),
-          f.hash,
-          f.data,
-          limits.cacheBytes,
-          Date.now() + limits.retentionDays * 86400000
-        )
-      )
-        throw new Error('Board evidence storage is full');
+    for (const file of files) retainBoardFile(store, key + ':' + file.hash, key, file, limits);
   };
   if (!added.length) {
     retain();

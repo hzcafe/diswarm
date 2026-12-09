@@ -1,6 +1,7 @@
-import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder,
+import { ActionRowBuilder, type AnyComponentBuilder, type APISelectMenuOption, AttachmentBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder,
+  FileUploadBuilder, LabelBuilder, ModalBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle,
   FileBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags, TextDisplayBuilder, escapeMarkdown } from 'discord.js';
-import type { Delivery, UploadedFile, UploadFile } from './types.js';
+import { sameNamedFile, type Delivery, type UploadedFile, type UploadFile } from './types.js';
 import { compact } from './render.js';
 import { prepareUploads } from './uploads.js';
 import type { ArtifactConfig } from './config.js';
@@ -9,8 +10,55 @@ export function discordButton(id: string, label: string, style = ButtonStyle.Sec
   return new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
 }
 
-export function buttonRow(...buttons: ButtonBuilder[]) {
-  return new ActionRowBuilder<ButtonBuilder>().addComponents(buttons);
+export function actionRow<T extends AnyComponentBuilder>(...components: T[]) {
+  return new ActionRowBuilder<T>().addComponents(components);
+}
+export type ControlRows = (ActionRowBuilder<ButtonBuilder> | ActionRowBuilder<StringSelectMenuBuilder>)[];
+export const buttonRow = actionRow<ButtonBuilder>;
+export function buttonRows(...groups: ButtonBuilder[][]) {
+  return groups.filter(group => group.length).map(group => buttonRow(...group));
+}
+
+export function pageButtons(page: number, more: boolean, make: (label: string, target: number) => ButtonBuilder, first = 0) {
+  const buttons: ButtonBuilder[] = [];
+  if (page - 1 >= first) buttons.push(make('Previous', page - 1));
+  if (more) buttons.push(make('Next', page + 1));
+  return buttons;
+}
+
+export function selectRow(id: string, placeholder: string, options: APISelectMenuOption[], max?: number) {
+  const menu = new StringSelectMenuBuilder().setCustomId(id).setPlaceholder(placeholder).addOptions(options);
+  if (max !== undefined) menu.setMaxValues(max);
+  return actionRow(menu);
+}
+
+export function indexedSelect(id: string, label: string, choices: readonly string[]) {
+  return selectRow(id, label, choices.map((name, index) => ({ label: compact(name, 100), value: String(index) })));
+}
+
+export function modalText(id: string, maxLength: number, style = TextInputStyle.Short, required = true) {
+  return new TextInputBuilder().setCustomId(id).setMaxLength(maxLength).setStyle(style).setRequired(required);
+}
+
+export function textInput(id: string, label: string, maxLength: number, style = TextInputStyle.Short, required = true) {
+  return modalText(id, maxLength, style, required).setLabel(label);
+}
+
+export function fileField(id: string, label: string, description: string, required: boolean) {
+  const upload = new FileUploadBuilder().setCustomId(id).setRequired(required).setMinValues(Number(required)).setMaxValues(1);
+  return new LabelBuilder().setLabel(label).setDescription(description).setFileUploadComponent(upload);
+}
+
+export function textModal(id: string, title: string, ...fields: TextInputBuilder[]) {
+  return new ModalBuilder().setCustomId(id).setTitle(title).addComponents(...fields.map(field => actionRow(field)));
+}
+
+export function entryDetail(heading: string, detail: string, kind: 'entry' | 'reply', id: number) {
+  const body = escapeMarkdown(detail);
+  if (heading.length + body.length > 1950) {
+    return { content: `${heading}\nFull ${kind} attached.`, files: [{ name: `${kind}-${id}.txt`, attachment: Buffer.from(detail) }] };
+  }
+  return { content: detail ? heading + '\n' + body : heading, files: [] };
 }
 
 export function displayText(text: string, limit: number) {
@@ -28,14 +76,8 @@ export function renderedFooter(footer:string,tone:NonNullable<Delivery['card']>[
 }
 
 /** Serialize both new cards and persisted legacy deliveries using Components V2. */
-export function deliveryFiles(delivery: Delivery, artifacts: UploadFile[] = [], limits?: ArtifactConfig): UploadFile[] {
-  return prepareUploads(delivery, artifacts, limits).files;
-}
-
-export function prepareDiscordPayload(delivery: Delivery, artifacts: UploadFile[] = [], retained: UploadedFile[] = [], limits?: ArtifactConfig) {
-  const prepared = prepareUploads(delivery, artifacts, limits);
-  delivery = prepared.delivery;
-  const files = prepared.files;
+export function prepareDiscordPayload(source: Delivery, artifacts: UploadFile[] = [], retained: UploadedFile[] = [], limits?: ArtifactConfig) {
+  const { delivery, files } = prepareUploads(source, artifacts, limits);
   const meta = delivery.card;
   const tone = meta?.tone ?? 'info';
   const title = heading(meta?.title ?? 'Diswarm', 180);
@@ -58,16 +100,15 @@ export function prepareDiscordPayload(delivery: Delivery, artifacts: UploadFile[
     if (notes.length && budget > 30) container.addTextDisplayComponents(new TextDisplayBuilder().setContent(compact(notes.join('\n'), budget)));
     if (meta?.footer) container.addTextDisplayComponents(new TextDisplayBuilder()
       .setContent(renderedFooter(meta.footer,tone)));
-    if (delivery.buttons?.length) container.addActionRowComponents(new ActionRowBuilder<ButtonBuilder>().addComponents(delivery.buttons.map(button =>
-        new ButtonBuilder().setCustomId(button.id).setLabel(button.label)
-          .setStyle(styles[button.style ?? (button.danger ? 'danger' : 'primary')]))));
+    if (delivery.buttons?.length) container.addActionRowComponents(actionRow(...delivery.buttons.map(button =>
+        discordButton(button.id, button.label, styles[button.style ?? (button.danger ? 'danger' : 'primary')]))));
     components = [container];
   }
-  return { approvalReview: delivery.approvalReview,
-    retained: retained.filter(r => files.some(f => f.hash === r.hash && f.name === r.name)), payload: {
+  return { source, files, approvalReview: delivery.approvalReview,
+    retained: retained.filter(r => files.some(f => sameNamedFile(f, r))), payload: {
     flags: MessageFlags.IsComponentsV2 as const,
     components,
-    files: files.filter(file => !retained.some(r => r.hash === file.hash && r.name === file.name))
+    files: files.filter(file => !retained.some(r => sameNamedFile(r, file)))
       .map(file => new AttachmentBuilder(file.data, { name: file.name })),
     allowedMentions: { parse: [] as const, repliedUser: false },
   } };
@@ -78,12 +119,11 @@ export function discordPayload(delivery: Delivery, artifacts: UploadFile[] = [],
 }
 
 /** V2 is irreversible per message; clear legacy text/embeds when converting an edit. */
-export function prepareDiscordEditPayload(delivery: Delivery, artifacts: UploadFile[] = [], retained: UploadedFile[] = [], limits?: ArtifactConfig) {
-  const prepared = prepareDiscordPayload(delivery, artifacts, retained, limits);
-  return { approvalReview: prepared.approvalReview, payload: { ...prepared.payload, content: null, embeds: [],
-    attachments: prepared.retained.map(r => ({ id: r.id, filename: r.name })) } };
+export function asDiscordEdit(prepared: ReturnType<typeof prepareDiscordPayload>) {
+  return { ...prepared.payload, content: null, embeds: [],
+    attachments: prepared.retained.map(r => ({ id: r.id, filename: r.name })) };
 }
 
 export function discordEditPayload(delivery: Delivery, artifacts: UploadFile[] = [], retained: UploadedFile[] = [], limits?: ArtifactConfig) {
-  return prepareDiscordEditPayload(delivery, artifacts, retained, limits).payload;
+  return asDiscordEdit(prepareDiscordPayload(delivery, artifacts, retained, limits));
 }

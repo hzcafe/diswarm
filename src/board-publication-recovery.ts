@@ -1,11 +1,11 @@
+import { matchesFields } from './validation.js';
+import { journalPayload, matchesJournalAuthor } from './board-managed-history.js';
+import { recordRecoveredCopy, restoreReplyUpload, reviseRecoveredCopy } from './board-recovered-files.js';
+import type { ReplyReplay } from './board-task-recovery.js';
 import { isDeepStrictEqual } from 'node:util';
-import type { MessageView } from '@vercel/board';
-import { boardPrincipal } from './board-authority.js';
+import { boardAuthor, boardPrincipal } from './board-authority.js';
 import { artifactKind, safeName } from './artifacts.js';
 import { publicationReceipt, publicationDigest, publicationTable, type PublishedCopy } from './board-publication.js';
-import type { Task, TaskBoard } from './board.js';
-import type { Store } from './store.js';
-import type { NativeRow } from './board-task-stage.js';
 import {
   editJournal,
   recordCopyEdit,
@@ -15,51 +15,30 @@ import {
 } from './board-publication-edit.js';
 import type { Artifact, Delivery } from './types.js';
 
-export function recoverPublishedReply(
-  store: Store,
-  board: TaskBoard,
-  task: Task,
-  origin: string,
-  copy: PublishedCopy,
-  m: MessageView,
-  event: string,
-  actor: string,
-  at: number,
-  parent?: string
-) {
+function matchesPublication({ task, actor, origin, message }: ReplyReplay, copy: PublishedCopy) {
+  const principal = boardPrincipal(actor);
+  return matchesFields(copy, { origin, native: message.id, task: task.id, actor }) &&
+    matchesFields(task, { channel: copy.post, recordAfter: copy.boundary }) &&
+    matchesFields(message.by, { actor: principal, principal }) && !message.by.profile && !message.deleted && message.noSync;
+}
+
+export function recoverPublishedReply(replay: ReplyReplay, copy: PublishedCopy, parent?: string) {
+  const { store, board, task, actor, origin, message: m, row: { event_id: event, created_at: at } } = replay;
   const invalid = () => new Error('Native publication differs from the confirmed Discord copy or original audience.');
   const base = copy.edits?.[0]?.before ?? copy;
   const d = base.delivery,
     mark = d.boardTask?.publication,
     forum = board.forum;
   if (
-    copy.origin !== origin ||
-    copy.native !== m.id ||
-    copy.task !== task.id ||
-    copy.actor !== actor ||
-    m.by.principal !== boardPrincipal(actor) ||
-    m.by.actor !== boardPrincipal(actor) ||
-    m.by.profile ||
-    m.deleted ||
-    !m.noSync ||
-    m.editedAt ||
-    m.revision !== Number(m.id) ||
-    task.channel !== copy.post ||
-    task.recordAfter !== copy.boundary ||
+    !matchesPublication(replay, copy) || m.editedAt || m.revision !== Number(m.id) ||
     board.snapshotDiscussion(task).after !== copy.adoption ||
     !/^[1-9]\d{0,19}$/.test(copy.message) ||
     BigInt(copy.message) <= BigInt(copy.boundary) ||
-    d.boardTask?.forum !== forum ||
-    d.boardTask.id !== task.id ||
-    mark?.origin !== origin ||
-    mark.native !== m.id ||
-    mark.recordAfter !== copy.boundary ||
-    mark.adoption !== copy.adoption ||
-    !mark.marker ||
+    !d.boardTask || !matchesFields(d.boardTask, { forum, id: task.id, replyTo: parent }) ||
+    !mark?.marker || !matchesFields(mark, { origin, native: m.id, recordAfter: copy.boundary, adoption: copy.adoption }) ||
     (d.file?.content ?? d.content) !== (m.text || 'Attached evidence') ||
     d.card?.subtitle !== actor ||
     !d.card.footer?.endsWith(' · ' + mark.marker) ||
-    d.boardTask.replyTo !== parent ||
     (m.replyTo && !parent) ||
     base.files.length !== m.attachments.length + Number(Boolean(d.file))
   )
@@ -67,13 +46,8 @@ export function recoverPublishedReply(
   const binding = { task: task.id, post: copy.post, boundary: copy.boundary, adoption: copy.adoption };
   const artifacts: Artifact[] = [];
   for (const a of m.attachments) {
-    const file = store.db
-      .query<
-        { name: string; type: string; size: number; sha256: string; bytes: Uint8Array },
-        [string, string, string, string]
-      >('SELECT name,type,size,sha256,bytes FROM board_native_files WHERE forum=? AND authority=? AND id=? AND owner=?')
-      .get(forum, origin, a.id, actor);
-    if (!file || file.name !== a.name || file.type !== a.type || file.size !== a.size) throw invalid();
+    const file = restoreReplyUpload(replay, a);
+    if (!file) throw invalid();
     const name = safeName(file.name),
       kind = artifactKind(name, Buffer.from(file.bytes));
     if (!base.files.some((f) => f.hash === file.sha256 && f.name === name)) throw invalid();
@@ -96,14 +70,8 @@ export function recoverPublishedReply(
   store.db
     .query('INSERT INTO outbox(key,channel,message,payload,pending,firstSendRevision) VALUES(?,?,?,?,0,1)')
     .run(key, copy.post, copy.message, JSON.stringify({ ...d, boardTask: { ...d.boardTask, entry } }));
-  for (const [i, f] of artifacts.entries()) {
-    store.db
-      .query(
-        'INSERT OR IGNORE INTO artifact_blobs(hash,content,touchedAt) SELECT sha256,bytes,? FROM board_native_files WHERE forum=? AND authority=? AND id=?'
-      )
-      .run(at, forum, origin, m.attachments[i]!.id);
+  for (const f of artifacts)
     store.saveArtifactResult(key + ':' + f.hash, key, JSON.stringify({ name: f.name }), f.hash);
-  }
   store.setMeta('attachments:' + copy.post + ':' + copy.message, JSON.stringify(base.files));
   publicationTable(store);
   store.db
@@ -111,9 +79,9 @@ export function recoverPublishedReply(
       'INSERT INTO board_native_publications(forum,origin,native,task,actor,digest,entry,post,boundary,adoption) VALUES(?,?,?,?,?,?,?,?,?,?)'
     )
     .run(forum, origin, m.id, task.id, actor, copy.digest, entry, copy.post, copy.boundary, copy.adoption);
-  store.db
-    .query('INSERT INTO board_native_discussion_copies VALUES(?,?,?,?,?,?,?,?,?,?)')
-    .run(forum, origin, m.id, task.id, entry, entry, copy.post, copy.message, copy.boundary, 'outgoing');
+  recordRecoveredCopy(store.db, forum, origin, {
+    ...copy, native: m.id, task: task.id, entry, revision: entry, direction: 'outgoing'
+  });
   return entry;
 }
 
@@ -138,42 +106,16 @@ export function publicationEditSteps(copies: Map<string, PublishedCopy>) {
   }
   return result;
 }
-export function recoverPublishedEdit(
-  store: Store,
-  board: TaskBoard,
-  task: Task,
-  origin: string,
-  step: ConfirmedEdit,
-  m: MessageView,
-  row: NativeRow,
-  actor: string,
-  entry: number
-) {
-  const { copy, edit, after } = step,
-    payload = JSON.parse(row.payload);
+export function recoverPublishedEdit(replay: ReplyReplay, step: ConfirmedEdit, entry: number) {
+  const { store, board, task, origin, row, message: m } = replay;
+  const { copy, edit, after } = step;
+  const payload = journalPayload(row);
   const invalid = () => new Error('Native edit differs from the confirmed revision or Discord recipient.');
   if (
-    copy.origin !== origin ||
-    copy.task !== task.id ||
-    copy.native !== m.id ||
-    m.revision !== row.idx ||
-    m.deleted ||
-    !m.noSync ||
-    !m.editedAt ||
-    m.by.actor !== boardPrincipal(actor) ||
-    m.by.principal !== m.by.actor ||
-    m.by.profile ||
-    copy.actor !== actor ||
-    payload.by?.actor !== m.by.actor ||
-    payload.by.principal !== m.by.principal ||
-    payload.by.profile !== null ||
-    payload.text !== m.text ||
-    payload.from !== null ||
-    payload.thread !== m.thread ||
-    payload.id !== Number(m.id) ||
+    !matchesPublication(replay, copy) || m.revision !== row.idx || !m.editedAt ||
+    !matchesJournalAuthor(payload.by, boardAuthor(replay.actor)) ||
+    !matchesFields(payload, { text: m.text, from: null, thread: m.thread, id: Number(m.id) }) ||
     edit.journal !== editJournal(row) ||
-    task.channel !== copy.post ||
-    task.recordAfter !== copy.boundary ||
     board.snapshotDiscussion(task).after !== copy.adoption
   )
     throw invalid();
@@ -213,8 +155,6 @@ export function recoverPublishedEdit(
     store.setMeta('attachments:' + copy.post + ':' + copy.message, JSON.stringify(after.files));
     if (publicationReceipt(store, board.forum, origin, m.id)?.state !== 'delivered') throw invalid();
   }
-  store.db
-    .query('UPDATE board_native_discussion_copies SET revision=? WHERE forum=? AND authority=? AND native=?')
-    .run(seq, board.forum, origin, m.id);
+  reviseRecoveredCopy(store.db, board.forum, origin, m.id, seq);
   return seq;
 }

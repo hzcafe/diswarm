@@ -1,16 +1,18 @@
 import { execFile } from 'node:child_process';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
+import type { ReviewCandidate } from './board.js';
 import type { PullRequestConfig } from './config.js';
 
-import { githubAPI as api, connectGitHubApp, PublicationDenied } from './github-app.js';
+import { connectGitHubApp, positiveId, PublicationDenied, PublicationThrottled, type GitHubHTTP, type GitHubPull } from './github-app.js';
 export { PublicationDenied, PublicationThrottled } from './github-app.js';
 export class UnconfirmedPublication extends Error {}
 export type PublicationGuard = () => Promise<void>;
-export type ForgeTransport = {
-  request: (url: string, init: RequestInit) => Promise<Response>;
+export type ForgeTransport = GitHubHTTP & {
   remote: (target: PullRequestConfig) => string;
 };
-const realTransport: ForgeTransport = {
+export const realTransport: ForgeTransport = {
   request: (url, init) => fetch(url, init),
   remote: (target) => 'https://github.com/' + target.repository + '.git'
 };
@@ -51,49 +53,63 @@ export async function publicationGit(cwd: string, args: string[], auth?: { remot
   }
 }
 
-type RepoIdentity = { id: number; full_name: string };
-type Pull = {
-  id: number;
-  number: number;
-  state: string;
-  body: string | null;
-  user: { id: number } | null;
-  head: { ref: string; sha: string; repo: RepoIdentity | null };
-  base: { ref: string; sha: string; repo: RepoIdentity | null };
-};
-type Comment = { id: number; body: string; user: { id: number } | null };
-export class PipelineGitHub {
-  private get repo() {
-    return '/repos/' + this.target.repository;
+export type PublicationNamespace = 'discordex' | 'diswarm';
+export type PublicationCandidate = Omit<ReviewCandidate, 'base'> & { base?: string | null };
+export function publicationRefs(namespace: PublicationNamespace, run: string, task: string, source: string, candidate: PublicationCandidate) {
+  const prefix = `${namespace}/${run}/${task}`;
+  const base = candidate.base ?? candidate.revision;
+  return {
+    namespace, source, base, branch: prefix + '/work',
+    baseRef: base === candidate.revision ? source : prefix + '/base',
+    marker: `<!-- ${namespace} run ${run} task ${task} entry ${candidate.entry} sha256 ${candidate.hash} -->`
+  };
+}
+
+export async function commitReviewedPatch(cwd: string, parent: string, patch: Buffer, marker: string, namespace: PublicationNamespace) {
+  const file = join(cwd, '.git', 'reviewed.patch');
+  await writeFile(file, patch, { mode: 0o600, flag: 'wx' });
+  await publicationGit(cwd, ['apply', '--cached', '--binary', '--whitespace=nowarn', '--', file]);
+  const tree = await publicationGit(cwd, ['write-tree']);
+  const author = namespace === 'diswarm' ? 'Diswarm' : 'Discordex';
+  return publicationGit(cwd, ['-c', 'user.name=' + author, '-c', 'user.email=board@localhost',
+    'commit-tree', tree, '-p', parent, '-m', marker]);
+}
+
+export async function publishOnce<T>(changes: number, pending: string, submit: () => Promise<T>, release: () => void) {
+  if (!changes) throw new UnconfirmedPublication(pending);
+  try {
+    return await submit();
+  } catch (error) {
+    if (error instanceof PublicationThrottled) release();
+    throw error;
   }
+}
+
+type Comment = { id: number; body: string; user: { id: number } | null };
+type Issue = { id: number; number: number; state: string; url?: string; title: string; body: string | null; pull_request?: unknown };
+export class PipelineGitHub {
   private constructor(
     private target: PullRequestConfig,
-    private token: string,
-    private io: ForgeTransport,
-    readonly checkGrant: () => Promise<void>
+    private app: Awaited<ReturnType<typeof connectGitHubApp>>,
+    private io: ForgeTransport
   ) {}
   static async connect(c: PullRequestConfig, io: ForgeTransport = realTransport, readIssue = false) {
-    const session=await connectGitHubApp(c,{contents:'write',pull_requests:'write', ...(readIssue && {issues:'read'})},io);
-    return new PipelineGitHub({...c},session.token,io,session.checkGrant);
+    const session = await connectGitHubApp(c, { contents: 'write', pull_requests: 'write', ...(readIssue && { issues: 'read' }) }, io);
+    return new PipelineGitHub({ ...c }, session, io);
   }
+  get checkGrant() { return this.app.checkGrant; }
   async requireIssue({number, externalId, title, body}: { number: number; externalId: number; title: string; body: string }) {
-    const path = this.repo + '/issues/' + number;
-    const issue = await api<{ id: number; number: number; state: string; url: string; title: string; body: string | null; pull_request?: unknown }>(
-      this.io, this.token, path
-    );
+    const path = '/issues/' + number;
+    const issue = await this.app.api<Issue>(path);
     if (issue.id !== externalId || issue.number !== number || issue.state !== 'open' || issue.pull_request ||
-        issue.url?.toLowerCase() !== 'https://api.github.com' + path.toLowerCase())
+        issue.url?.toLowerCase() !== this.app.url(path).toLowerCase())
       throw new PublicationDenied('GitHub could not confirm the original open issue in the registered repository.');
     if (issue.title !== title || (issue.body === null ? '' : issue.body) !== body)
       throw new PublicationDenied('The issue on GitHub differs from the report that received independent review.');
   }
   async ref(branch: string) {
-    const ref = await api<{ ref: string; object: { type: string; sha: string } } | null>(
-      this.io,
-      this.token,
-      this.repo + '/git/ref/heads/' + branch.split('/').map(encodeURIComponent).join('/'),
-      undefined,
-      'optional'
+    const ref = await this.app.optional<{ ref: string; object: { type: string; sha: string } }>(
+      '/git/ref/heads/' + branch.split('/').map(encodeURIComponent).join('/')
     );
     if (!ref) return null;
     if (ref.ref !== 'refs/heads/' + branch || ref.object.type !== 'commit')
@@ -110,15 +126,7 @@ export class PipelineGitHub {
       if (prior !== sha) throw new PublicationDenied('A Pipeline branch already points to another commit.');
       return;
     }
-    const ref = 'refs/heads/' + branch,
-      remote = this.io.remote(this.target);
-    await guard();
-    await publicationGit(
-      cwd,
-      ['push', '--no-verify', '--no-follow-tags', '--force-with-lease=' + ref + ':', '--', remote, sha + ':' + ref],
-      { remote, token: this.token }
-    );
-    await this.requireRef(branch, sha);
+    await this.pushRef(cwd, branch, '', sha, guard);
   }
   async updateReviewedHead(cwd: string, branch: string, expected: string, next: string, guard: PublicationGuard) {
     if (await publicationGit(cwd,['rev-parse',next+'^']) !== expected)
@@ -126,10 +134,14 @@ export class PipelineGitHub {
     const prior=await this.ref(branch);
     if (prior===next) return;
     if (prior!==expected) throw new PublicationDenied('The PR branch moved after the change was reviewed.');
-    const ref='refs/heads/'+branch, remote=this.io.remote(this.target);
+    await this.pushRef(cwd, branch, expected, next, guard);
+  }
+  private async pushRef(cwd: string, branch: string, expected: string, next: string, guard: PublicationGuard) {
+    const ref = 'refs/heads/' + branch, remote = this.io.remote(this.target);
     await guard();
-    await publicationGit(cwd,['push','--no-verify','--no-follow-tags','--force-with-lease='+ref+':'+expected,'--',remote,next+':'+ref],{remote,token:this.token});
-    await this.requireRef(branch,next);
+    await publicationGit(cwd, ['push', '--no-verify', '--no-follow-tags', '--force-with-lease=' + ref + ':' + expected,
+      '--', remote, next + ':' + ref], { remote, token: this.app.token });
+    await this.requireRef(branch, next);
   }
   async findPull(head: string, base: string) {
     const q = new URLSearchParams({
@@ -138,20 +150,19 @@ export class PipelineGitHub {
       base,
       per_page: '100'
     });
-    const rows = await api<Pull[]>(this.io, this.token, this.repo + '/pulls?' + q);
+    const rows = await this.app.api<GitHubPull[]>('/pulls?' + q);
     if (rows.length > 1) throw new PublicationDenied('Multiple pull requests match this run branch.');
     return rows[0];
   }
   pull(number: number) {
-    return api<Pull>(this.io, this.token, this.repo + '/pulls/' + number);
+    return this.app.api<GitHubPull>('/pulls/' + number);
   }
   open(title: string, body: string, head: string, base: string) {
-    return api<Pull>(this.io, this.token, this.repo + '/pulls', { title, body, head, base, draft: true });
+    return this.app.api<GitHubPull>('/pulls', { title, body, head, base, draft: true });
   }
-  verifyPull(p: Pull, head: string, sha: string, base: string, baseSha: string, marker: string) {
+  verifyPull(p: GitHubPull, head: string, sha: string, base: string, baseSha: string, marker: string) {
     if (
-      !Number.isSafeInteger(p.id) || p.id < 1 || !Number.isSafeInteger(p.number) ||
-      p.number < 1 ||
+      !positiveId(p.id) || !positiveId(p.number) ||
       p.user?.id !== this.target.botUserId ||
       p.head.repo?.id !== this.target.repositoryId ||
       p.base.repo?.id !== this.target.repositoryId ||
@@ -170,14 +181,10 @@ export class PipelineGitHub {
     let match: number | undefined;
     for (let page = 1; ; page++) {
       await guard();
-      const rows = await api<Comment[]>(
-        this.io,
-        this.token,
-        this.repo + '/issues/' + number + '/comments?per_page=100&page=' + page
-      );
+      const rows = await this.app.api<Comment[]>('/issues/' + number + '/comments?per_page=100&page=' + page);
       for (const c of rows)
         if (c.user?.id === this.target.botUserId && c.body.split('\n').includes(marker)) {
-          if (match || c.body !== body || !Number.isSafeInteger(c.id) || c.id < 1)
+          if (match || c.body !== body || !positiveId(c.id))
             throw new PublicationDenied('The published reviewer comment is ambiguous or has changed.');
           match = c.id;
         }
@@ -185,8 +192,8 @@ export class PipelineGitHub {
     }
   }
   async comment(number: number, body: string) {
-    const c = await api<Comment>(this.io, this.token, this.repo + '/issues/' + number + '/comments', { body });
-    if (c.body !== body || c.user?.id !== this.target.botUserId || !Number.isSafeInteger(c.id) || c.id < 1)
+    const c = await this.app.api<Comment>('/issues/' + number + '/comments', { body });
+    if (c.body !== body || c.user?.id !== this.target.botUserId || !positiveId(c.id))
       throw new PublicationDenied('GitHub did not return the original reviewer comment.');
     return c.id;
   }

@@ -217,6 +217,26 @@ test('a Review run on Claude uses only read-only tools, confirms them, and compl
   }
 }, 30000);
 
+test('reopening a partially upgraded worker keeps its model and token count and fills missing columns', () => {
+  const store = new Store(':memory:');
+  const host = { store, bindSession: async () => { throw Error('unused'); }, eligible: () => true, flush: async () => {} };
+  const sdk = fakeSdk();
+  try {
+    const install = () => new ClaudeWorkers(host, sdk.port).close();
+    install();
+    store.db.exec(`ALTER TABLE claude_workers DROP COLUMN effort;
+      ALTER TABLE claude_worker_turns DROP COLUMN usdMicros;
+      ALTER TABLE claude_worker_turns DROP COLUMN resumes;
+      INSERT INTO claude_workers(thread,worker,cwd,session,model) VALUES ('t','w','/work','s','chosen');
+      INSERT INTO claude_worker_turns(turn,thread,client,status,items,at,tokens) VALUES ('v','t','c','completed','[]',1,17);`);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      install();
+      expect(store.db.query('SELECT model,effort FROM claude_workers').get()).toEqual({ model: 'chosen', effort: null });
+      expect(store.db.query('SELECT tokens,usdMicros,resumes FROM claude_worker_turns').get()).toEqual({ tokens: 17, usdMicros: 0, resumes: 0 });
+    }
+  } finally { store.close(); }
+});
+
 test('a Claude worker that loads extra tools fails its turn, and a turn cut off by a restart is picked up again', async () => {
   const dir = mkdtempSync('/tmp/dx-claude-worker-');
   const store = new Store(join(dir, 'state.sqlite'));

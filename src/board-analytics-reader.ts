@@ -6,24 +6,22 @@ import { activityMentions } from './board-activity.js';
 import { confirmedFiles } from './board-publication.js';
 import { discordFileId, type BoardEntry, type DiscussionSnapshot } from './board.js';
 import { ConversationAnalytics, type AnalyticsMessage } from './conversation-analytics.js';
-import type { Delivery } from './types.js';
+import { sameNamedFile, type Delivery } from './types.js';
 
 type RecordedTask = {
   id: string;
   channel: string;
-  recordAfter: string;
   cursor: number;
   snapshot: DiscussionSnapshot;
 };
-export type AnalyticsQuery = {
+export type AnalyticsScope = {
   forum: string;
   partition: string;
-  member: string;
-  from: number;
-  to: number;
   tasks: RecordedTask[];
-  participant?: string;
 };
+type ReportQuery = AnalyticsScope & { kind: 'report'; member: string; from: number; to: number };
+type ProfileQuery = AnalyticsScope & { kind: 'profile'; target: string };
+export type AnalyticsQuery = ReportQuery | ProfileQuery;
 export type AnalyticsRead = ReturnType<typeof readAnalytics> | ReturnType<typeof readProfile>;
 
 type Item = {
@@ -62,7 +60,7 @@ const currentDiscussion =
     LEFT JOIN outbox o ON o.key='board-entry:'||?1||':'||c.entry AND o.channel=?7
   WHERE ${liveMessages}`;
 
-function readProfile(db: Database, query: AnalyticsQuery, target: string) {
+function readProfile(db: Database, { forum, partition, tasks, target }: ProfileQuery) {
   const activity = new ProfileActivity(target);
   const rows = db.query<
     { actor: string; at: number; message: string | null },
@@ -71,11 +69,11 @@ function readProfile(db: Database, query: AnalyticsQuery, target: string) {
     currentVersions +
       ` SELECT first.actor,first.at,json_extract(first.fact,'$.source.message') AS message ${currentRows} WHERE ${liveMessages}`
   );
-  for (const task of query.tasks) {
+  for (const task of tasks) {
     const { after, through, recordAfter } = task.snapshot;
     for (const r of rows.iterate(
-      query.forum,
-      query.partition,
+      forum,
+      partition,
       task.id,
       after,
       through,
@@ -89,7 +87,7 @@ function readProfile(db: Database, query: AnalyticsQuery, target: string) {
   return { target, authors: [...activity.authors], activity: activity.result() };
 }
 
-function readAnalytics(db: Database, { forum, partition, member, from, to, tasks }: AnalyticsQuery) {
+function readAnalytics(db: Database, { forum, partition, member, from, to, tasks }: ReportQuery) {
   const enrolled = new Set(
     db
       .query<{ agent: string }, [string]>('SELECT agent FROM board_agents WHERE forum=?')
@@ -169,7 +167,7 @@ function discussion(
     const external =
       source?.message ??
       row.message ??
-      (row.entry === task.cursor && channel === task.recordAfter ? channel : undefined);
+      (row.entry === task.cursor && channel === snapshot.recordAfter ? channel : undefined);
     if (external) authors.set(external, row.actor);
     metrics.channelHistory(channel, 1, at);
     if (metrics.inWindow(at)) {
@@ -191,7 +189,7 @@ function discussion(
     for (const [i, file] of current.files.entries()) {
       const id = source
         ? discordFileId(file, i, current.files, source.attachmentIds)
-        : sent?.find((item) => item.hash === file.hash && item.name === file.name)?.id;
+        : sent?.find((item) => sameNamedFile(item, file))?.id;
       if (id) metrics.file(id, messageTime(id, row.at), row.actor, file.size);
     }
   }
@@ -200,24 +198,21 @@ function discussion(
   metrics.conversation(channel, messages);
 }
 
-export type ReaderJob = { query: AnalyticsQuery; filename: string; bytes?: Uint8Array };
+export type ReaderJob = { query: AnalyticsQuery } & ({ filename: string; bytes?: never } | { bytes: Uint8Array; filename?: never });
 export type ReaderReply = { data: AnalyticsRead } | { error: string };
 parentPort?.on('message', (job: ReaderJob) => {
-  let db: Database | undefined;
   try {
-    db = job.bytes
+    using db = job.bytes
       ? Database.deserialize(job.bytes, { readonly: true, strict: true })
       : new Database(job.filename, { readonly: true, strict: true });
     db.exec('PRAGMA query_only = ON; PRAGMA busy_timeout = 5000');
     const data = db.transaction(() =>
-      job.query.participant ? readProfile(db!, job.query, job.query.participant) : readAnalytics(db!, job.query)
+      job.query.kind === 'profile' ? readProfile(db, job.query) : readAnalytics(db, job.query)
     )();
     parentPort!.postMessage({ data } satisfies ReaderReply);
   } catch (error) {
     parentPort!.postMessage({
       error: error instanceof Error ? error.message : String(error)
     } satisfies ReaderReply);
-  } finally {
-    db?.close();
   }
 });

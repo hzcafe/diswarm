@@ -187,7 +187,7 @@ test('a listener retries a full Unix accept queue; aborts and mutations keep the
   const full = Object.assign(new TypeError('Full local accept queue'), { code: 'EAGAIN' });
   const request = spyOn(globalThis, 'fetch');
   const poll = (signal?: AbortSignal) =>
-    boardSocketRequest('/unused', undefined, { args: ['chat-wait', '0'], request: 'stable' }, signal);
+    boardSocketRequest('/unused', undefined, { args: ['chat-wait', '0'], profile: 'operator', request: 'stable' }, signal);
   try {
     request.mockRejectedValueOnce(full).mockResolvedValueOnce(Response.json({ recovered: true }));
     expect(await (await poll()).json()).toEqual({ recovered: true });
@@ -201,7 +201,7 @@ test('a listener retries a full Unix accept queue; aborts and mutations keep the
     await expect(stopped).rejects.toThrow();
     expect(request).toHaveBeenCalledTimes(1);
     request.mockClear().mockRejectedValueOnce(full);
-    await expect(boardSocketRequest('/unused', undefined, { args: ['post', 'task', 'text'] })).rejects.toThrow(
+    await expect(boardSocketRequest('/unused', undefined, { args: ['post', 'task', 'text'], profile: 'operator', request: 'post' })).rejects.toThrow(
       'Full local accept queue'
     );
     expect(request).toHaveBeenCalledTimes(1);

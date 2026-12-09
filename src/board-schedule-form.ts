@@ -1,12 +1,9 @@
-export type ScheduleDraft = {
-  text: string;
-  at: string;
-  every?: string;
-  times?: number;
-  until?: string;
-  for?: string;
-  noSync: boolean;
-};
+export type ScheduleDraft = { text: string; at: string; noSync: boolean } & (
+  | { every?: string; times?: never; until?: never; for?: never }
+  | { every: string; times: number; until?: never; for?: never }
+  | { every: string; times?: never; until: string; for?: never }
+  | { every: string; times?: never; until?: never; for: string }
+);
 const units: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
 const year = 366 * units.d!;
 function duration(input: string) {
@@ -34,26 +31,28 @@ export function scheduleDraft(
   if (!Number.isFinite(at) || at <= now || at > now + year)
     throw Error('Enter a future time with a UTC offset or a delay such as 30m, within a year.');
   if (!['', 'board', 'synced'].includes(delivery)) throw Error('Enter board or synced for delivery.');
-  const draft: ScheduleDraft = { text, at: new Date(at).toISOString(), noSync: delivery !== 'synced' };
-  if (repeat) draft.every = repeat;
-  if (!end) return draft;
-  if (!repeat) throw Error('Add a repeat interval before choosing an end.');
+  const firstSend = { text, at: new Date(at).toISOString(), noSync: delivery !== 'synced' };
+  if (!repeat) {
+    if (end) throw Error('Add a repeat interval before choosing an end.');
+    return firstSend;
+  }
+  const recurring = { ...firstSend, every: repeat };
+  if (!end) return recurring;
   if (/^\d+\s+sends?$/i.test(end)) {
     const count = Number(end.split(/\s/)[0]);
     if (!Number.isSafeInteger(count) || count < 1) throw Error('Use a positive number of sends.');
-    draft.times = count;
-  } else if (end.startsWith('for ')) {
-    const time = end.slice(4);
-    if (!(duration(time) > 0) || at + duration(time) > now + year)
-      throw Error('Enter a repeat duration within a year.');
-    draft.for = time;
-  } else {
-    const until = instant(end.replace(/^until /, ''));
-    if (!Number.isFinite(until) || until < at || until > now + year)
-      throw Error('Use 3 sends, for 2d, or until a time with a UTC offset.');
-    draft.until = new Date(until).toISOString();
+    return { ...recurring, times: count };
   }
-  return draft;
+  if (end.startsWith('for ')) {
+    const time = end.slice(4);
+    const span = duration(time);
+    if (!(span > 0) || at + span > now + year) throw Error('Enter a repeat duration within a year.');
+    return { ...recurring, for: time };
+  }
+  const until = instant(end.replace(/^until /, ''));
+  if (!Number.isFinite(until) || until < at || until > now + year)
+    throw Error('Use 3 sends, for 2d, or until a time with a UTC offset.');
+  return { ...recurring, until: new Date(until).toISOString() };
 }
 
 export function repeatInterval(ms: number) {

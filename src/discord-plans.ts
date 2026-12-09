@@ -1,4 +1,6 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle,
+import { threadIn, taskControlError } from './discord-board-interaction.js';
+import { textModal, actionRow, discordButton } from './components.js';
+import { ButtonStyle, ChannelType, MessageFlags, TextInputBuilder, TextInputStyle,
   type ButtonInteraction, type ChatInputCommandInteraction, type ModalSubmitInteraction } from 'discord.js';
 import { planBytes } from './board-plans.js';
 import type { BoardService } from './board-service.js';
@@ -7,11 +9,11 @@ import { compact } from './render.js';
 
 export async function interactPlan(interaction: ChatInputCommandInteraction | ButtonInteraction | ModalSubmitInteraction,
   board: BoardService | undefined, guild: string, forum?: string) {
-  const channel = interaction.channel;
+  const channel = threadIn(interaction.channel, forum);
   const privateReply = { flags: MessageFlags.Ephemeral as const, allowedMentions: { parse: [] as never[] } };
   const actor = 'discord:' + interaction.user.id;
   try {
-    if (!board || !channel?.isThread() || channel.parentId !== forum || channel.guildId !== guild)
+    if (!board || channel?.guildId !== guild)
       throw new Error('Use a post in the configured task forum');
     const parent = channel.parent ?? await channel.client.channels.fetch(channel.parentId!);
     if (parent?.type !== ChannelType.GuildForum || parent.guildId !== guild) throw new Error('The configured forum is unavailable');
@@ -30,9 +32,11 @@ export async function interactPlan(interaction: ChatInputCommandInteraction | Bu
         const field = new TextInputBuilder().setCustomId('needs').setLabel('Prerequisite task IDs, separated by spaces')
           .setStyle(TextInputStyle.Paragraph).setRequired(false);
         if (task.needs.length) field.setValue(task.needs.join('\n'));
-        await interaction.showModal(new ModalBuilder().setTitle('Change prerequisites')
-          .setCustomId(`dx:plan:needs:${task.id}:${task.needsRevision ?? 0}:${task.recordAfter}`)
-          .addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(field)));
+        await interaction.showModal(textModal(
+          `dx:plan:needs:${task.id}:${task.needsRevision ?? 0}:${task.recordAfter}`,
+          'Change prerequisites',
+          field
+        ));
         return;
       }
       await interaction.deferReply(privateReply);
@@ -79,8 +83,11 @@ https://discord.com/channels/${guild}/${current.channel}` : '') +
       const description = heading+'\n'+graph.join('\n');
       await interaction.editReply({content:compact(description), allowedMentions:{parse:[]},
         files:description.length > 1800 ? [{attachment:Buffer.from(graph.join('\n')),name:'plan-preview.txt'}] : [],
-        components:[new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId('dx:plan:apply:'+name+':'+version)
-          .setLabel('Apply plan').setStyle(ButtonStyle.Primary))]});
+        components:[actionRow(discordButton(
+          'dx:plan:apply:'+name+':'+version,
+          'Apply plan',
+          ButtonStyle.Primary
+        ))]});
       return;
     }
     const [, ,action,key,revision,boundary] = interaction.customId.split(':');
@@ -98,9 +105,6 @@ https://discord.com/channels/${guild}/${current.channel}` : '') +
     const updated = board.act(actor,interaction.id,{action:'needs',id:task.id,needs,expectedRevision:Number(revision)});
     await interaction.editReply({ content:`${updated.needs.length} prerequisites · ${updated.state}`,allowedMentions:{parse:[]} });
   } catch (error) {
-    const content = compact(error instanceof Error ? error.message : String(error));
-    if (interaction.isButton() && interaction.deferred) await interaction.followUp({content,...privateReply});
-    else if (interaction.deferred) await interaction.editReply({content,allowedMentions:{parse:[]}});
-    else await interaction.reply({content,...privateReply});
+    await taskControlError(interaction, error, interaction.isButton() && interaction.deferred);
   }
 }

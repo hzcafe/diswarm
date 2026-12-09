@@ -3,7 +3,7 @@ import { boardPrincipal } from '../src/board-authority.js';
 import { DiscordAdapter } from '../src/discord.js';
 import { interactSpaces } from '../src/discord-spaces.js';
 import { chatDevice } from '../scripts/swarm-chat-fixture.js';
-import { test, expect } from 'bun:test';
+import { test, expect, spyOn } from 'bun:test';
 import { join } from 'node:path';
 import type { REST } from 'discord.js';
 import { alice, bob, config, fixture } from './board-navigation-fixture.js';
@@ -233,12 +233,13 @@ test('the live interaction proves only the invoking member’s read permission a
     });
     const local = { ...config, ...opts },
       adapter = new DiscordAdapter(local, f.store, f.board);
-    const choices = async (member: boolean, app: boolean, type: number = ChannelType.PublicThread) => {
+    let replies = 0;
+    const choices = async (member: boolean, app: boolean, type: number = ChannelType.PublicThread, createdTimestamp = Date.now()) => {
       let result: { value: string }[] = [];
       await (adapter as any).interact({
         commandName: 'diswarm',
         isAutocomplete: () => true,
-        channelId: '81',
+        channelId: '81', createdTimestamp,
         guildId: local.guildId,
         user: { id: alice },
         channel: { type, isThread: () => true, parentId: local.boardForumId },
@@ -251,6 +252,7 @@ test('the live interaction proves only the invoking member’s read permission a
           getString: (k: string) => (k === 'board' ? name : path)
         },
         respond: async (v: typeof result) => {
+          replies++;
           result = v;
         }
       });
@@ -272,6 +274,18 @@ test('the live interaction proves only the invoking member’s read permission a
         signal: expired.signal
       })
     ).rejects.toThrow();
+    const late = Promise.withResolvers<Awaited<ReturnType<typeof b.candidates>>>();
+    const lookup = spyOn(b, 'candidates').mockReturnValue(late.promise);
+    const before = replies;
+    try {
+      expect(await choices(true, true, ChannelType.PublicThread, Date.now() - 2500)).toEqual([]);
+      expect(lookup).not.toHaveBeenCalled();
+      expect(await choices(true, true, ChannelType.PublicThread, Date.now() - 2200)).toEqual([]);
+      expect(lookup.mock.calls[0]?.[5]?.signal.aborted).toBe(true);
+      late.resolve({ items: [], groups: [], next: null });
+      await Bun.sleep(0);
+      expect(replies - before).toBe(2);
+    } finally { lookup.mockRestore(); }
   } finally {
     await f.close();
   }

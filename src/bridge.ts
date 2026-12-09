@@ -1,3 +1,4 @@
+import { shareInFlight } from './keyed-queue.js';
 import { basename, relative, isAbsolute } from 'node:path';
 import type { Config } from './config.js';
 import { CodexSessions } from './codex-sessions.js';
@@ -10,7 +11,7 @@ import { prepareUploads } from './uploads.js';
 import { deliveryNonce, message, sessionCard } from './render.js';
 import type { GoalAction, GoalInput, GoalReply } from './goals.js';
 import type { ModelAction } from './models.js';
-import type { Binding, ChatPort, CodexPort, Delivery, InputImage, Packet, Thread, ThreadDescriptor } from './types.js';
+import { storedApproval, type Binding, type ChatPort, type CodexPort, type Delivery, type InputImage, type Thread, type ThreadDescriptor } from './types.js';
 
 export class Bridge {
   resumeWorkerBinding?: (binding: Binding) => Promise<Thread | undefined>;
@@ -82,7 +83,7 @@ export class Bridge {
       if (!existing.parentThreadId) await this.recoverChannel(existing.channelId);
       return this.store.binding(key)!;
     }
-    const create = async (): Promise<Binding> => {
+    return shareInFlight(this.linking, key, async () => {
       const channelId = parent?.channelId ?? await this.chat.createThread({ ...thread, id: key });
       if (this.stopped || this.runtimes.provider(id) !== provider) throw Error('The harness changed while linking the session.');
       const binding: Binding = { threadId: key, channelId, cwd: thread.cwd,
@@ -94,10 +95,7 @@ export class Bridge {
         this.store.enqueue('attached:' + key, channelId, sessionCard(binding, { steer: !!provider.steer, stop: !!provider.stopTurn }));
       })();
       return binding;
-    };
-    const pending = create();
-    this.linking.set(key, pending);
-    try { return await pending; } finally { this.linking.delete(key); }
+    });
   }
 
   private goalControls(channelId: string, userId: string, threadId?: string) {
@@ -158,8 +156,14 @@ export class Bridge {
   }
   approvalActive(binding: Binding, approval: Approval, actor: string): boolean {
     return approval.state === 'pending' && approval.channel === binding.channelId && approval.threadId === binding.threadId &&
-      this.eligible(binding) && this.config.approverUserIds.includes(actor) && this.runtimes.canUse(binding, actor) &&
+      this.config.approverUserIds.includes(actor) && this.runtimes.canUse(binding, actor) &&
       !!this.runtimes.enabled(binding)?.approvals?.current(binding, approval);
+  }
+  reviewApproval(token: string, channel: string | null, actor: string): Approval {
+    const approval = this.store.approval(token);
+    const binding = approval && this.store.binding(approval.threadId);
+    if (!binding || approval.channel !== channel || !this.approvalActive(binding, approval, actor)) throw Error('This prompt is no longer active.');
+    return approval;
   }
   /** Changing the permission mode changes what needs approval, so it takes an approver who may use the session. */
   async permissionMode(channelId: string, userId: string, mode: string): Promise<string> {
@@ -268,7 +272,7 @@ export class Bridge {
             const { boardTask, swarmRun, approvalReview, card, buttons } = JSON.parse(row.payload) as Delivery;
             if (card && approvalReview && row.key === 'approval:' + approvalReview.token) {
               const approval = this.store.approval(approvalReview.token);
-              if (approval?.state === 'pending' && JSON.parse(approval.packet).method === 'harness/permission') {
+              if (approval?.state === 'pending' && storedApproval(approval).method === 'harness/permission') {
                 const review = { id: 'dx:review:' + approval.token, label: 'Review privately' };
                 const controls = [...(buttons ?? []).filter(b => b.id !== review.id), review];
                 this.store.revise(row.key, {

@@ -1,6 +1,7 @@
+import { addColumns } from './sqlite-columns.js';
 import { sha256Hex } from './digest.js';
 import type { Database } from 'bun:sqlite';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ReviewCandidate } from './board.js';
@@ -9,16 +10,18 @@ import { pullRequestTarget, type PullRequestConfig } from './config.js';
 import {
   PipelineGitHub,
   PublicationDenied,
-  PublicationThrottled,
   UnconfirmedPublication,
-  publicationGit,
+  commitReviewedPatch,
+  publicationRefs,
+  publishOnce,
   type ForgeTransport,
+  type PublicationNamespace,
   type PublicationGuard
 } from './github-pipeline.js';
 import { prepareWorkerCheckout } from './swarm-provider.js';
 import { rememberPullPublisher } from './factory-publications.js';
 
-type Target = { version: string; repository: string; base: string; namespace: 'discordex' | 'diswarm' };
+type Target = { version: string; repository: string; base: string; namespace: PublicationNamespace };
 type Receipt = {
   head: string;
   opening: number;
@@ -40,6 +43,7 @@ type IssueOrigin = {
   channel: string; boundary: string; mapping: string; number: number; externalId: number;
   work: string; scope: string; command: string; title: string; body: string;
 };
+type Publication = { issue?: undefined; verdict?: Verdict } | { issue: IssueOrigin; verdict: Verdict };
 
 export class PipelinePulls {
   constructor(
@@ -53,10 +57,7 @@ export class PipelinePulls {
       db.exec(`CREATE TABLE IF NOT EXISTS board_pull_targets(run TEXT PRIMARY KEY,version TEXT NOT NULL,repository TEXT NOT NULL,base TEXT NOT NULL,namespace TEXT NOT NULL DEFAULT 'discordex');
       CREATE TABLE IF NOT EXISTS board_pull_receipts(run TEXT NOT NULL,task TEXT NOT NULL,entry INTEGER NOT NULL,hash TEXT NOT NULL,head TEXT NOT NULL,
       opening INTEGER NOT NULL DEFAULT 0,number INTEGER,reviewer TEXT,verdict TEXT,status TEXT,comment INTEGER,PRIMARY KEY(run,task),UNIQUE(run,number));`);
-      const columns = db.query<{ name: string }, []>('PRAGMA table_info(board_pull_targets)').all();
-      if (!columns.some(column => column.name === 'namespace')) {
-        db.exec("ALTER TABLE board_pull_targets ADD COLUMN namespace TEXT NOT NULL DEFAULT 'discordex'");
-      }
+      addColumns(db, 'board_pull_targets', { namespace: "TEXT NOT NULL DEFAULT 'discordex'" });
     }).immediate();
   }
 
@@ -112,32 +113,20 @@ export class PipelinePulls {
 
   private assertSource(r: Review, target: Target) {
     const c = r.candidate;
-    const parents = this.db
-      .query<{ implementer: string; reviewer: string | null; candidate: string }, (string | number)[]>(
-        `SELECT v.implementer,v.reviewer,v.candidate FROM board_worker_reviews v
-      JOIN board_run_workers l ON l.worker=v.implementer JOIN board_workers w ON w.id=l.worker
-      WHERE l.run=? AND w.task=? AND v.hash=? AND json_extract(v.candidate,'$.entry')=? AND json_extract(v.candidate,'$.revision')=?`
-      )
-      .all(r.run, r.task, c.hash, c.entry, c.revision);
-    const parent = parents[0];
     // A replacement after a blocked review must belong to the same run and hold the same accepted candidate.
-    const worker = this.db
-      .query(
-        `SELECT 1 FROM board_workers w JOIN board_run_workers l ON w.id=l.worker
-      WHERE l.run=? AND w.task=? AND w.id=? AND json_extract(w.spec,'$.candidate.entry')=? AND json_extract(w.spec,'$.candidate.hash')=?
-        AND json_extract(w.spec,'$.candidate.revision')=? AND coalesce(json_extract(w.spec,'$.candidate.base'),json_extract(w.spec,'$.candidate.revision'))=?`
-      )
-      .get(r.run, r.task, r.worker, c.entry, c.hash, c.revision, c.base ?? c.revision);
-    if (
-      parents.length !== 1 ||
-      !parent ||
-      !worker ||
-      parent.implementer === r.worker ||
-      parent.reviewer === null ||
-      (JSON.parse(parent.candidate).base ?? c.revision) !== (c.base ?? c.revision) ||
-      (parent.reviewer !== r.worker &&
-        this.db.query("SELECT 1 FROM board_workers WHERE id=? AND stage<>'ended'").get(parent.reviewer))
-    )
+    const pair = this.db.query(`WITH parents AS (
+      SELECT v.implementer,v.reviewer,coalesce(json_extract(v.candidate,'$.base'),$revision) base
+      FROM board_worker_reviews v JOIN board_run_workers l ON l.worker=v.implementer JOIN board_workers w ON w.id=l.worker
+      WHERE l.run=$run AND w.task=$task AND v.hash=$hash AND json_extract(v.candidate,'$.entry')=$entry
+        AND json_extract(v.candidate,'$.revision')=$revision LIMIT 2)
+      SELECT 1 FROM parents p JOIN board_run_workers l ON l.worker=$worker AND l.run=$run
+      JOIN board_workers w ON w.id=l.worker AND w.task=$task
+      WHERE (SELECT count(*) FROM parents)=1 AND p.implementer<>w.id AND p.base=$base AND p.reviewer IS NOT NULL
+        AND (p.reviewer=w.id OR NOT EXISTS (SELECT 1 FROM board_workers WHERE id=p.reviewer AND stage<>'ended'))
+        AND json_extract(w.spec,'$.candidate.entry')=$entry AND json_extract(w.spec,'$.candidate.hash')=$hash
+        AND json_extract(w.spec,'$.candidate.revision')=$revision AND coalesce(json_extract(w.spec,'$.candidate.base'),$revision)=$base`)
+      .get({ $run: r.run, $task: r.task, $worker: r.worker, $entry: c.entry, $hash: c.hash, $revision: c.revision, $base: c.base ?? c.revision });
+    if (!pair)
       throw new PublicationDenied('The accepted patch and independent reviewer do not belong to this run.');
     for (const dep of r.prerequisites ?? []) {
       if (
@@ -155,7 +144,7 @@ export class PipelinePulls {
   private async publishBranches(
     r: Review,
     github: PipelineGitHub,
-    refs: { source: string; base: string; baseRef: string; branch: string; marker: string; namespace: Target['namespace'] },
+    refs: ReturnType<typeof publicationRefs>,
     guard: PublicationGuard
   ) {
     const { source, base, baseRef, branch, marker } = refs,
@@ -169,7 +158,7 @@ export class PipelinePulls {
         .get(r.run, r.task, candidate.entry, candidate.hash);
 
     let saved = receipt();
-    if (!saved || !saved.opening) {
+    if (!saved?.opening) {
       const temp = await mkdtemp(join(tmpdir(), 'discordex-publish-')),
         cwd = join(temp, 'repo');
       try {
@@ -188,22 +177,7 @@ export class PipelinePulls {
             deps
           );
           if (prepared !== base) throw new Error();
-          const patch = join(cwd, '.git', 'candidate.patch');
-          await writeFile(patch, bytes, { mode: 0o600, flag: 'wx' });
-          await publicationGit(cwd, ['apply', '--cached', '--binary', '--whitespace=nowarn', '--', patch]);
-          const tree = await publicationGit(cwd, ['write-tree']);
-          head = await publicationGit(cwd, [
-            '-c',
-            'user.name=' + (refs.namespace === 'diswarm' ? 'Diswarm' : 'Discordex'),
-            '-c',
-            'user.email=board@localhost',
-            'commit-tree',
-            tree,
-            '-p',
-            base,
-            '-m',
-            marker
-          ]);
+          head = await commitReviewedPatch(cwd, base, bytes, marker, refs.namespace);
         } catch {
           throw new PublicationDenied('Could not reproduce the accepted candidate tree on its reviewed base.');
         }
@@ -213,7 +187,7 @@ export class PipelinePulls {
             .run(r.run, r.task, candidate.entry, candidate.hash, head);
           saved = receipt();
         }
-        if (!saved || saved.head !== head)
+        if (saved?.head !== head)
           throw new PublicationDenied('The original publication has a different candidate or commit.');
         const branchGuard = async () => {
           await github.requireRef(source, candidate.revision);
@@ -265,19 +239,10 @@ export class PipelinePulls {
           'UPDATE board_pull_receipts SET reviewer=?,verdict=?,status=? WHERE run=? AND task=? AND verdict IS NULL'
         )
         .run(r.worker, hash, verdict.status, r.run, r.task);
-      if (!attempt.changes)
-        throw new UnconfirmedPublication('Waiting for GitHub to confirm the original verdict comment.');
-      try {
-        comment = await github.comment(number, body);
-      } catch (error) {
-        if (error instanceof PublicationThrottled)
-          this.db
-            .query(
-              'UPDATE board_pull_receipts SET verdict=NULL,reviewer=NULL,status=NULL WHERE run=? AND task=? AND comment IS NULL AND verdict=?'
-            )
-            .run(r.run, r.task, hash);
-        throw error;
-      }
+      comment = await publishOnce(attempt.changes, 'Waiting for GitHub to confirm the original verdict comment.',
+        () => github.comment(number, body),
+        () => this.db.query('UPDATE board_pull_receipts SET verdict=NULL,reviewer=NULL,status=NULL WHERE run=? AND task=? AND comment IS NULL AND verdict=?')
+          .run(r.run, r.task, hash));
       if (readBack) {
         const actual = await github.findComment(number, stamp, body, guard);
         if (actual === undefined) throw new UnconfirmedPublication('Waiting for the published review to appear on GitHub.');
@@ -301,7 +266,7 @@ export class PipelinePulls {
       this.config(target.version);
       this.assertSource(r, target);
     };
-    return this.publishReviewed(r, target, authorizeSource, verdict);
+    return this.publishReviewed(r, target, authorizeSource, { verdict });
   }
 
   async publishIssue(review: Omit<Review, 'run' | 'prerequisites'>, version: string, issue: IssueOrigin,
@@ -323,10 +288,10 @@ export class PipelinePulls {
         throw new PublicationDenied('The approved issue publication has a different origin or destination.');
       return target;
     }).immediate();
-    return this.publishReviewed({ ...review, run }, target, authorize, verdict, issue);
+    return this.publishReviewed({ ...review, run }, target, authorize, { issue, verdict });
   }
 
-  private async publishReviewed(r: Review, target: Target, authorizeSource: PublicationGuard, verdict?: Verdict, issue?: IssueOrigin) {
+  private async publishReviewed(r: Review, target: Target, authorizeSource: PublicationGuard, { issue, verdict }: Publication) {
     const c = this.config(target.version), candidate = r.candidate;
     await authorizeSource();
     const github = await PipelineGitHub.connect(c, this.transport, !!issue);
@@ -336,26 +301,17 @@ export class PipelinePulls {
       await authorizeSource();
       this.config(target.version);
     };
-    const base = candidate.base ?? candidate.revision;
-    const prefix = target.namespace + '/' + r.run + '/' + r.task;
-    const baseRef = base === candidate.revision ? c.baseBranch : prefix + '/base',
-      branch = prefix + '/work';
-    const marker =
-      '<!-- ' + target.namespace + ' run ' +
-      r.run +
-      ' task ' +
-      r.task +
-      ' entry ' +
-      candidate.entry +
-      ' sha256 ' +
-      candidate.hash +
-      ' -->';
-    const saved = await this.publishBranches(r, github, { source: c.baseBranch, base, baseRef, branch, marker, namespace: target.namespace }, guard);
+    const branches = publicationRefs(target.namespace, r.run, r.task, c.baseBranch, candidate);
+    const { base, baseRef, branch, marker } = branches;
+    const saved = await this.publishBranches(r, github, branches, guard);
     const { head } = saved;
-    const issueLink = issue && 'Refs ' + target.repository + '#' + issue.number;
     const description = [marker, 'Candidate commit `' + head + '`.'];
-    if (issue) description.push(issueLink!, 'Approved scope\n\n    ' + issue.scope.replace(/\r\n?|\n/g, '\n    '),
-      'Verified with `' + issue.command + '`.');
+    let title = 'Diswarm task ' + r.task, issueLink: string | undefined;
+    if (issue) {
+      title = ('#' + issue.number + ' · ' + issue.title).slice(0, 240);
+      issueLink = 'Refs ' + target.repository + '#' + issue.number;
+      description.push(issueLink, 'Approved scope\n\n    ' + issue.scope.replace(/\r\n?|\n/g, '\n    '), 'Verified with `' + issue.command + '`.');
+    }
     const refs = async () => {
       await github.requireRef(c.baseBranch, candidate.revision);
       if (baseRef !== c.baseBranch) await github.requireRef(baseRef, base);
@@ -370,22 +326,10 @@ export class PipelinePulls {
       const attempt = this.db
         .query('UPDATE board_pull_receipts SET opening=1 WHERE run=? AND task=? AND opening=0 AND number IS NULL')
         .run(r.run, r.task);
-      if (!attempt.changes)
-        throw new UnconfirmedPublication('Waiting for GitHub to confirm the original draft pull request.');
-      try {
-        pull = await github.open(
-          issue ? ('#' + issue.number + ' · ' + issue.title).slice(0, 240) : 'Diswarm task ' + r.task,
-          description.join('\n\n'),
-          branch,
-          baseRef
-        );
-      } catch (error) {
-        if (error instanceof PublicationThrottled)
-          this.db
-            .query('UPDATE board_pull_receipts SET opening=0 WHERE run=? AND task=? AND number IS NULL')
-            .run(r.run, r.task);
-        throw error;
-      }
+      pull = await publishOnce(attempt.changes, 'Waiting for GitHub to confirm the original draft pull request.',
+        () => github.open(title, description.join('\n\n'), branch, baseRef),
+        () => this.db.query('UPDATE board_pull_receipts SET opening=0 WHERE run=? AND task=? AND number IS NULL')
+          .run(r.run, r.task));
     }
     const verify = (p: typeof pull) => {
       github.verifyPull(p, branch, head, baseRef, base, marker);

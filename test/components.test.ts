@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { ComponentType, MessageFlags, ButtonStyle } from 'discord.js';
 import { discordPayload, discordEditPayload } from '../src/components.js';
-import { approvalDelivery, card, turnDelivery } from '../src/render.js';
+import { approvalDelivery, card, taskReplyCard, textPages, turnDelivery } from '../src/render.js';
 import type { Approval } from '../src/store.js';
 import type { Binding, Item, UploadFile } from '../src/types.js';
 import { defaultArtifacts } from '../src/config.js';
@@ -154,4 +154,25 @@ test('long escaped headings, footers, notices and controls fit the shared messag
   expect(components.length).toBeLessThanOrEqual(40);
   expect(components.some(c => c.type === ComponentType.Button && c.custom_id === 'dx:prompt:accept')).toBe(true);
   expect(payload.allowedMentions).toEqual({ parse: [], repliedUser: false });
+});
+
+test('review and Board pages keep astral characters intact at their Discord limits', () => {
+  for (const limit of [1600, 3800]) {
+    const prefix = 'a'.repeat(limit - 1);
+    expect(textPages(prefix + '😀z', limit)).toEqual([prefix, '😀z']);
+    expect(textPages('', limit)).toEqual([]);
+  }
+});
+
+test('task reply footers identify the original receipt when writer and audience metadata overlap', () => {
+  const root = { forum: '7', id: 'task', state: 'ready', entry: 42, scopedNonce: true } as const;
+  const scope = { task: 'task', channel: '20', recordAfter: '30' }, marker = 'same-receipt';
+  const assigned = { actor: 'agent:worker', scope, recordAfter: '30', marker };
+  const managedReply = { origin: 'stage', native: '5', recordAfter: '30', marker };
+  const contributor = { member: '8', recordAfter: '30', marker };
+  const footer = (binding: Parameters<typeof taskReplyCard>[3]) => taskReplyCard('agent:worker', 'reply', [], binding).card?.footer;
+  expect(footer(root)).toBeUndefined();
+  expect(footer({ ...root, assigned })).toBe('Worker entry 42 · same-receipt');
+  expect(footer({ ...root, assigned, managedReply })).toBe('Board reply 42 · same-receipt');
+  expect(footer({ ...root, contributor, decision: { owner: '8', id: 5, marker } })).toBe('Board reply 42 · same-receipt');
 });

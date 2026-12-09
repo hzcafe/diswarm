@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { pullRequestTarget, type PullRequestConfig } from './config.js';
 import type { FactoryChange } from './factory.js';
+import type { PRCheckDelivery } from './types.js';
 
 export type PublishedPull = {
   mapping: string;
@@ -17,6 +18,20 @@ export type PublishedPull = {
   entry: number;
   hash: string;
 };
+
+export function checkInAccess(
+  { member, number, generation, scope }: PRCheckDelivery & { member: string },
+  recordAfter: string,
+  authorize: () => Promise<unknown>
+) {
+  return {
+    audit: { member, recordAfter, checkIn: { number, generation, scope } },
+    async withAccess<T>(work: () => T) {
+      await authorize();
+      return work();
+    }
+  };
+}
 
 export const ownedPulls = `SELECT i.mapping,i.number
       FROM board_factory_items i JOIN board_factory_changes c ON c.id=i.mapping WHERE i.kind='pull' AND (

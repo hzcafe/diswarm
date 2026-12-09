@@ -14,6 +14,22 @@ import { stageBoardTasks, taskLog, type StageReport } from '../src/board-task-st
 import { activateTaskWriter, checkTaskCutover } from '../src/board-task-cutover.js';
 import { BoardService, boardCli } from '../src/board-service.js';
 import { Store } from '../src/store.js';
+import { storedManagedFiles } from '../src/board-recovered-files.js';
+import { revisionObservation, type AuthorCorrection } from '../src/board-reply-revision.js';
+
+test('replaying attachment metadata preserves the signed author correction', () => {
+  const artifact = { size: 3, hash: 'abc', kind: 'file' as const, name: 'draft.txt' };
+  const file = { type: 'text/plain', native: '15', artifact, archivedField: true };
+  const actor = 'discord:' + alice;
+  const command: AuthorCorrection = {
+    action: 'correct-reply', id: 'task-1', root: '12', target: '14', revision: 14, previous: 3,
+    selection: { task: 'task-1', channel: '90', boundary: '1', entry: 3 },
+    text: 'updated', message: '501', files: [file]
+  };
+  const files = storedManagedFiles.parse(JSON.parse(JSON.stringify(command.files)));
+  expect(revisionObservation(actor, { ...command, files })).toBe(revisionObservation(actor, command));
+  expect(storedManagedFiles.safeParse([{ ...file, artifact: { ...artifact, size: '3' } }]).success).toBe(false);
+});
 
 type Fixture = ReturnType<typeof fixture>;
 const control = (v: any, i = 0) => v.components[0].components[i].data.custom_id as string;

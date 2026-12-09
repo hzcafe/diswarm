@@ -1,8 +1,8 @@
 import { registryPath } from './install.js';
 import { Database } from 'bun:sqlite';
 import { lstatSync, openSync, closeSync } from 'node:fs';
-import { cp, lstat } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { cp, lstat, mkdir, realpath, rename } from 'node:fs/promises';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 
 export async function present(path: string) {
   try {
@@ -10,6 +10,27 @@ export async function present(path: string) {
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+export async function outputDirectory(output: string, inputs: string[], conflict: string) {
+  const requested = resolve(output);
+  let ancestor = requested;
+  while (!(await present(ancestor))) ancestor = dirname(ancestor);
+  const parent = resolve(await realpath(ancestor), relative(ancestor, requested));
+  if (inputs.some(input => parent === input || parent.startsWith(input + sep))) throw Error(conflict);
+  await mkdir(parent, { recursive: true, mode: 0o700 });
+  return parent;
+}
+
+export async function publishDirectory(build: string, destination: string) {
+  try {
+    await rename(build, destination);
+    return true;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === 'EEXIST' || code === 'ENOTEMPTY') return false;
     throw error;
   }
 }
@@ -40,11 +61,7 @@ export function snapshotLiveRegistry(source: string, scratch: string) {
   if (!lstatSync(registry).isFile()) throw new Error('Expected a regular Diswarm registry.');
   const destination = join(scratch, basename(registry));
   closeSync(openSync(destination, 'wx', 0o600));
-  const db = new Database(registry, { readonly: true, strict: true });
-  try {
-    db.exec('PRAGMA busy_timeout=5000');
-    db.query('VACUUM main INTO ?').run(destination);
-  } finally {
-    db.close();
-  }
+  using db = new Database(registry, { readonly: true, strict: true });
+  db.exec('PRAGMA busy_timeout=5000');
+  db.query('VACUUM main INTO ?').run(destination);
 }

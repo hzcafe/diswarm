@@ -1,3 +1,7 @@
+import { cursorPage } from './pagination.js';
+import { commandRoute } from './validation.js';
+import { z } from 'zod';
+import { boardFileResponse } from './board-file-transfer.js';
 import { sha256Hex, sha256Json } from './digest.js';
 import { randomUUID } from 'node:crypto';
 import { safeName } from './artifacts.js';
@@ -43,6 +47,10 @@ const unavailable = () => new DMUnavailable();
 export type DMPosition = { id: string; version: string; head: number };
 const human = (id: string) => 'discord:' + id;
 
+const dmUsage = 'Use dm list [CURSOR], open PRINCIPAL, read ID [AFTER], send ID AUDIENCE MESSAGE [REPLY_POSITION], or seen ID AUDIENCE POSITION.';
+const route = commandRoute<{ reader: { credential: string }; request: string; signal: AbortSignal }>(dmUsage);
+const text = z.string(), word = text.min(1), after = z.tuple([text.optional()]), position = text.transform(Number);
+
 export class BoardDirectMessages {
   private readonly forum: string;
   constructor(
@@ -64,16 +72,14 @@ export class BoardDirectMessages {
       CREATE TABLE IF NOT EXISTS board_dm_blobs(forum TEXT,hash TEXT,size INTEGER NOT NULL,data BLOB NOT NULL,PRIMARY KEY(forum,hash));
       CREATE TABLE IF NOT EXISTS board_dm_reads(forum TEXT,pair TEXT,actor TEXT,seen INTEGER NOT NULL,PRIMARY KEY(forum,pair,actor));`);
   }
-  private who(reader: DMReader) {
-    if (reader.member !== undefined) return human(reader.member);
-    const observer = this.board.decisions.readerEnrollment(reader.credential);
-    return 'agent:' + (observer?.agent ?? this.board.decisions.agentIdentity(reader.credential));
+  private caller(reader: DMReader) {
+    if (reader.member !== undefined) return { actor: human(reader.member) };
+    const { agent, role, owner } = this.board.decisions.agentEnrollment(reader.credential, 'either');
+    return { actor: 'agent:' + agent, observerOwner: role === 'reader' ? owner : undefined };
   }
-  private viewer(reader: DMReader, actor: string) {
-    const observer = reader.credential && this.board.decisions.readerEnrollment(reader.credential);
-    return observer
-      ? { owner: observer.owner, observer: true }
-      : { owner: this.identity(actor).owner, observer: false };
+  private viewer(reader: DMReader) {
+    const { actor, observerOwner } = this.caller(reader);
+    return { actor, owner: observerOwner ?? this.identity(actor).owner, observer: observerOwner !== undefined };
   }
   private identity(actor: string, requireConsent = true): Identity {
     if (actor.startsWith('discord:') && this.people.includes(actor.slice(8))) {
@@ -144,9 +150,8 @@ export class BoardDirectMessages {
     work: (actor: string, version: string, writers: string[], readers: string[], current: () => boolean) => T,
     readAccess?: Map<string, boolean>
   ) {
-    const actor = this.who(reader),
+    const me = this.viewer(reader), { actor } = me,
       writers = [pair.a, pair.b],
-      me = this.viewer(reader, actor),
       participants = writers.map((id) => this.identity(id));
     const owners = [...new Set(participants.map((p) => p.owner))];
     if (participants[0]!.owner !== pair.ownerA || participants[1]!.owner !== pair.ownerB) throw unavailable();
@@ -172,7 +177,7 @@ export class BoardDirectMessages {
     const rolesVersion = JSON.stringify(enrolled);
     const revision = this.board.agentAccess.readerRevision();
     const current = () => {
-      if (this.who(reader) !== actor) throw unavailable();
+      if (this.caller(reader).actor !== actor) throw unavailable();
       try {
         return this.board.agentAccess.readerRevision() === revision && JSON.stringify(readerRoles()) === rolesVersion && participants.every((p) => {
           const now = this.identity(p.actor);
@@ -189,12 +194,12 @@ export class BoardDirectMessages {
     return work(actor, sha256Json([pair.id, participants, readers, ...(revision ? [revision,enrolled] : [])]), writers, readers, current);
   }
   async open(reader: DMReader, peer: string) {
-    const actor = this.who(reader),
+    const actor = this.caller(reader).actor,
       self = this.identity(actor, false);
     if (!(await this.board.postAccess(self.owner, this.forum, 'write')) || actor === peer) throw unavailable();
     const target = this.identity(peer, false);
     if (self.owner === target.owner && [actor, peer].includes(human(self.owner))) {
-      if (this.who(reader) !== actor) throw unavailable();
+      if (this.caller(reader).actor !== actor) throw unavailable();
       return { kind: 'owner-chat' as const, agent: (actor.startsWith('agent:') ? actor : peer).slice(6) };
     }
     const [a, b] = [self, target].sort((x, y) => (x.actor < y.actor ? -1 : 1));
@@ -239,8 +244,7 @@ export class BoardDirectMessages {
         ${incoming ? 'AND m.author<>?' : ''} ORDER BY position ${forward ? 'ASC' : 'DESC'} LIMIT 4`
         )
         .all(this.forum, id, after ?? before, ...(incoming ? [actor] : []));
-      const more = rows.length > 3,
-        items = rows.slice(0, 3);
+      const { items, next } = cursorPage(rows, 3, row => row.position);
       if (!forward) items.reverse();
       const writing = writers.includes(actor);
       return {
@@ -252,8 +256,8 @@ export class BoardDirectMessages {
         unread: writing ? this.unread(id, actor) : 0,
         items,
         head: items.at(-1)?.position ?? 0,
-        older: !forward && more ? items[0]!.position : null,
-        next: forward && more ? items.at(-1)!.position : null
+        older: forward ? null : next,
+        next: forward ? next : null
       };
     });
   }
@@ -440,8 +444,7 @@ export class BoardDirectMessages {
       .get(this.forum, id, actor, head)!;
   }
   async list(reader: DMReader, observed = false, after = '') {
-    const actor = this.who(reader),
-      me = this.viewer(reader, actor);
+    const me = this.viewer(reader), { actor } = me;
     observed ||= me.observer;
     if (!(await this.board.postAccess(me.owner, this.forum, 'read')) || (observed && actor !== human(me.owner) && !me.observer))
       throw unavailable();
@@ -483,11 +486,11 @@ export class BoardDirectMessages {
       }
       if (page.length < 24) break;
     }
-    if (!(await this.board.postAccess(me.owner, this.forum, 'read')) || this.who(reader) !== actor) throw unavailable();
+    if (!(await this.board.postAccess(me.owner, this.forum, 'read')) || this.caller(reader).actor !== actor) throw unavailable();
     this.board.checkOpen();
-    if (this.viewer(reader, actor).observer !== me.observer) throw unavailable();
+    if (this.viewer(reader).observer !== me.observer) throw unavailable();
     const items = found.filter((f) => f.current()).map((f) => f.entry);
-    return { items: items.slice(0, 12), next: items.length > 12 ? items[11]!.id : null };
+    return cursorPage(items, 12, item => item.id);
   }
   async prepareAttention(member: string, previous?: DMPosition[]) {
     const reader = { member },
@@ -541,7 +544,7 @@ export class BoardDirectMessages {
     };
   }
   async contacts(reader: DMReader, after = '') {
-    const actor = this.who(reader),
+    const actor = this.caller(reader).actor,
       self = this.identity(actor);
     if (!(await this.board.postAccess(self.owner, this.forum, 'write'))) throw unavailable();
     const roster = [
@@ -582,7 +585,7 @@ export class BoardDirectMessages {
       if (!currentOwners.has(owner))
         currentOwners.set(owner, !!(await this.board.postAccess(owner, this.forum, 'read')));
     }
-    if (!(await this.board.postAccess(self.owner, this.forum, 'write')) || this.who(reader) !== actor)
+    if (!(await this.board.postAccess(self.owner, this.forum, 'write')) || this.caller(reader).actor !== actor)
       throw unavailable();
     this.board.checkOpen();
     if (this.identity(actor).owner !== self.owner) throw unavailable();
@@ -594,16 +597,13 @@ export class BoardDirectMessages {
         throw e;
       }
     });
-    return {
-      items: visible.slice(0, 12).map((c) => c.id),
-      labels: visible.slice(0, 12).map((c) => c.label),
-      next: visible.length > 12 ? visible[11]!.id : null
-    };
+    const { items: contacts, next } = cursorPage(visible, 12, contact => contact.id);
+    return { items: contacts.map(c => c.id), labels: contacts.map(c => c.label), next };
   }
   async wait(token: string, id: string, after: number, signal: AbortSignal) {
     const reader = { credential: token },
       pair = this.pair(id),
-      viewer = this.who(reader);
+      viewer = this.caller(reader).actor;
     const start = await this.access(reader, pair, 'read', (_, version) => version);
     return this.board.watch(
       ['dm:' + id, 'dm-access:' + pair.a, 'dm-access:' + pair.b, 'dm-observers', 'credential:' + viewer],
@@ -615,21 +615,20 @@ export class BoardDirectMessages {
       }
     );
   }
-  command(token: string, args: string[], request: string, signal: AbortSignal) {
-    const reader = { credential: token },
-      [op, id, version, value, reply] = args;
-    if (op === 'contacts' && args.length <= 2) return this.contacts(reader, id);
-    if (op === 'list' && args.length <= 2) return this.list(reader, false, id);
-    if (op === 'open' && id && args.length === 2) return this.open(reader, id);
-    if (op === 'wait' && id && args.length === 3) return this.wait(token, id, Number(version), signal);
-    if (op === 'read' && id && args.length <= 3)
-      return this.view(reader, id, Number.MAX_SAFE_INTEGER, Number(version ?? 0));
-    if (op === 'send' && id && version && value && (args.length === 4 || args.length === 5))
-      return this.send(reader, id, version, request, value, reply === undefined ? undefined : Number(reply));
-    if (op === 'seen' && id && version && value && args.length === 4)
-      return this.mark(reader, id, version, Number(value));
-    throw Error(
-      'Use dm list [CURSOR], open PRINCIPAL, read ID [AFTER], send ID AUDIENCE MESSAGE [REPLY_POSITION], or seen ID AUDIENCE POSITION.'
-    );
+  private readonly routes = new Map(Object.entries({
+    contacts: route(after, ({ reader }, [cursor]) => this.contacts(reader, cursor)),
+    list: route(after, ({ reader }, [cursor]) => this.list(reader, false, cursor)),
+    open: route(z.tuple([word]), ({ reader }, [principal]) => this.open(reader, principal)),
+    wait: route(z.tuple([word, position]), ({ reader, signal }, [id, after]) => this.wait(reader.credential, id, after, signal)),
+    read: route(z.tuple([word, position.optional()]), ({ reader }, [id, after]) => this.view(reader, id, Number.MAX_SAFE_INTEGER, after ?? 0)),
+    send: route(z.tuple([word, word, word, position.optional()]), ({ reader, request }, [id, version, body, reply]) =>
+      this.send(reader, id, version, request, body, reply)),
+    seen: route(z.tuple([word, word, word.transform(Number)]), ({ reader }, [id, version, head]) => this.mark(reader, id, version, head)),
+    file: route(z.tuple([text, position]), ({ reader }, [id, n]) => this.download(reader, id, n).then(file => boardFileResponse(file.bytes, file.hash)))
+  }));
+  command(token: string, [verb = '', ...args]: string[], request: string, signal: AbortSignal) {
+    const route = this.routes.get(verb);
+    if (!route) throw Error(dmUsage);
+    return route({ reader: { credential: token }, request, signal }, args);
   }
 }

@@ -1,22 +1,27 @@
+import type { ReplyReplay } from './board-task-recovery.js';
 import { sha256Hex, sha256Json } from './digest.js';
 import type { Database } from 'bun:sqlite';
 import { taskLog } from './board-task-stage.js';
-import { refreshRecoveredCopy, linkRecoveredFiles } from './board-recovered-files.js';
+import {
+  type ManagedFile,
+  refreshRecoveredCopy,
+  linkRecoveredFiles,
+  reviseRecoveredCopy
+} from './board-recovered-files.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { MessageView } from '@vercel/board';
-import { boardPrincipal } from './board-authority.js';
+import { matchesNativeRevision, type AuthorCorrection, type ReplySelection } from './board-reply-revision.js';
 import { confirmedFiles } from './board-publication.js';
-import { withdrawnReplyText, type BoardFact, type TaskBoard, type Task } from './board.js';
+import type { BoardFact, Task } from './board.js';
 import { replyTip } from './board-reply-tip.js';
-import { historyPartition } from './board-managed-history.js';
-import type { JournalChange } from './board-managed-create.js';
+import { acceptedReplyEntry, historyPartition, type JournalChange } from './board-managed-history.js';
 import type { ManagedReply } from './board-managed-replies.js';
 import type { DiscussionCopy } from './board-task-discussion.js';
-import { card } from './render.js';
-import type { Store } from './store.js';
-import type { Delivery, UploadedFile } from './types.js';
+import { authorDelivery, revisedDelivery } from './board-author-delivery.js';
+import { outboxDelivery, type Store } from './store.js';
+import { sameNamedFile, sameArtifactFile, type Delivery } from './types.js';
 
-export type ReplySelection = { task: string; channel: string; boundary: string; entry: number };
+export type { ReplySelection } from './board-reply-revision.js';
 export class RetryCorrection extends Error {}
 export class UnavailableReply extends Error {
   constructor() {
@@ -24,6 +29,10 @@ export class UnavailableReply extends Error {
   }
 }
 const invalid = () => new Error('The author correction differs from its original reply, revision or evidence.');
+export function checkCorrectionText(text: string | null, files: readonly unknown[] | undefined) {
+  if (text !== null && (text.length > 4000 || (!text.trim() && !files?.length)))
+    throw new Error('Supply a reply of up to 4000 characters.');
+}
 export function correctionInput(selection: ReplySelection, revision: number, text: string | null) {
   return {
     action: 'correct-reply' as const,
@@ -35,79 +44,6 @@ export function correctionInput(selection: ReplySelection, revision: number, tex
     text
   };
 }
-export type AuthorCorrection = {
-  action: 'correct-reply';
-  id: string;
-  root: string;
-  target: string;
-  revision: number;
-  selection: ReplySelection;
-  previous: number;
-  text: string | null;
-  message: string;
-  files: ManagedReply['files'];
-};
-export const observation = (actor: string, command: AuthorCorrection) =>
-  sha256Json([actor, command]);
-export function authorDelivery(
-  delivery: Delivery | undefined,
-  forum: string,
-  selection: ReplySelection,
-  member: string
-) {
-  const task = delivery?.boardTask,
-    author = task?.contributor;
-  return !!(
-    task &&
-    task.id === selection.task &&
-    task.forum === forum &&
-    task.entry === selection.entry &&
-    !task.assigned &&
-    !task.publication &&
-    !task.decision &&
-    !task.plan &&
-    author?.member === member &&
-    author.recordAfter === selection.boundary &&
-    author.marker &&
-    delivery.card?.subtitle === 'discord:' + member &&
-    delivery.card.footer
-  );
-}
-export function revisedDelivery(
-  before: Delivery,
-  entry: number,
-  message: string,
-  previous: number,
-  previousFiles: UploadedFile[],
-  text: string | null,
-  ticket?: string
-): Delivery {
-  const task = before.boardTask!,
-    author = task.contributor!;
-  return {
-    ...card(
-      text === null ? withdrawnReplyText : text || 'Attached evidence',
-      { ...before.card!, footer: 'Board reply ' + task.entry + ' · Revision ' + entry + ' · ' + author.marker },
-      'reply.txt'
-    ),
-    artifacts: text === null ? [] : before.artifacts,
-    boardTask: {
-      ...task,
-      managedReply: undefined,
-      contributor: {
-        ...author,
-        correction: {
-          message,
-          previous,
-          previousFooter: before.card!.footer!,
-          previousFiles,
-          ...(ticket ? { ticket } : {})
-        }
-      }
-    }
-  };
-}
-
 export type CorrectionCopy = {
   entry: number;
   id: string;
@@ -169,12 +105,7 @@ export function originalDelivery(
   member: string
 ) {
   const raw =
-    store.db
-      .query<
-        CopyRow,
-        [string, string]
-      >('SELECT payload,message,revision,generation,(pending=0 AND partial=0 AND blocked=0 AND failure IS NULL) AS delivered FROM outbox WHERE key=? AND channel=?')
-      .get('board-entry:' + forum + ':' + selection.entry, selection.channel) ??
+    outboxDelivery(store.db, 'board-entry:' + forum + ':' + selection.entry, selection.channel) ??
     store.db
       .query<
         CopyRow,
@@ -189,9 +120,7 @@ export function originalDelivery(
 export function authorBinding(
   store: Store,
   forum: string,
-  ticket: string,
-  origin: string,
-  copies: readonly DiscussionCopy[],
+  { ticket, nativeOrigin: origin, copies }: { ticket: string; nativeOrigin: string; copies: readonly DiscussionCopy[] },
   task: Task,
   selection: ReplySelection,
   actor: string
@@ -218,7 +147,7 @@ export function authorBinding(
       c.boundary === selection.boundary &&
       c.actor === actor
   );
-  let files: ManagedReply['files'], target: string, initial: number;
+  let files: ManagedFile[], target: string, initial: number;
   if (staged) {
     const frozen = replyTip(store.db, forum, task, forum, selection.entry);
     const settled = settledFiles(store, selection.channel, message, copy.delivery);
@@ -228,7 +157,7 @@ export function authorBinding(
       frozen.revision !== staged.revision ||
       frozen.removed !== !!staged.withdrawn ||
       sha256Hex(frozen.text) !== staged.textSha256 ||
-      (copy.delivery.boardTask!.replyTo ?? null) !== staged.replyTo
+      (copy.delivery.boardTask.replyTo ?? null) !== staged.replyTo
     )
       throw invalid();
     target = staged.native;
@@ -237,17 +166,14 @@ export function authorBinding(
       const artifact = copy.delivery.artifacts?.[i];
       if (
         !artifact ||
-        artifact.name !== f.name ||
-        artifact.kind !== f.kind ||
-        artifact.size !== f.size ||
-        artifact.hash !== f.hash ||
-        !settled.some((u) => u.id === f.discordId && u.hash === f.hash && u.name === f.name)
+        !sameArtifactFile(artifact, f) ||
+        !settled.some((u) => u.id === f.discordId && sameNamedFile(u, f))
       )
         throw invalid();
       return { native: f.native, type: f.type, artifact };
     });
   } else {
-    const managed = copy.delivery.boardTask!.managedReply;
+    const managed = copy.delivery.boardTask.managedReply;
     const row =
       managed &&
       store.db
@@ -261,7 +187,7 @@ export function authorBinding(
       !managed ||
       !row ||
       managed.origin !== origin ||
-      managed.marker !== copy.delivery.boardTask!.contributor!.marker ||
+      managed.marker !== copy.delivery.boardTask.contributor.marker ||
       managed.native !== String(row.native_cursor) ||
       managed.recordAfter !== selection.boundary
     )
@@ -296,14 +222,15 @@ export function authorBinding(
     if (!prior || prior.message !== message || !prior.payload || JSON.parse(prior.command).target !== target)
       throw invalid();
     verifyCorrectionCopy(store, forum, ticket, prior, !!prior.delivered);
-    before = JSON.parse(prior.payload);
+    const revised: Delivery = JSON.parse(prior.payload);
     revision = prior.native_cursor;
     delivered = prior.delivered;
     if (
-      !authorDelivery(before, forum, selection, actor.slice(8)) ||
-      before.boardTask!.contributor!.correction?.ticket !== ticket
+      !authorDelivery(revised, forum, selection, actor.slice(8)) ||
+      revised.boardTask.contributor.correction?.ticket !== ticket
     )
       throw invalid();
+    before = revised;
   }
   if (
     !tip.removed &&
@@ -316,61 +243,31 @@ export function authorBinding(
   return { before, message, files, revision, target, tip, delivered };
 }
 
-export function correctionFact(
+export function verifiedCorrection(
   command: AuthorCorrection,
   actor: string,
   row: JournalChange,
   message: MessageView,
   forum: string,
   before: Delivery
-): BoardFact {
-  const payload = JSON.parse(row.payload),
-    by = { actor: boardPrincipal(actor), principal: boardPrincipal(actor), profile: null };
-  const deleted = command.text === null,
-    artifacts = command.files.map((file) => file.artifact);
-  const attachments = command.files.map((file) => ({
-    id: file.native,
-    type: file.type,
-    name: file.artifact.name,
-    size: file.artifact.size
-  }));
+) {
   if (
     !authorDelivery(before, forum, command.selection, actor.slice(8)) ||
     command.id !== command.selection.task ||
-    !isDeepStrictEqual(before.artifacts ?? [], artifacts) ||
-    !message ||
-    row.event_type !== (deleted ? 'message.deleted' : 'message.edited') ||
-    row.idx <= command.revision ||
-    String(payload.id) !== command.target ||
-    payload.thread !== message.thread ||
-    !isDeepStrictEqual(payload.by, by) ||
-    payload.from ||
-    !isDeepStrictEqual(message.by, by) ||
-    message.channel !== 'tasks/' + forum ||
-    message.id !== command.target ||
-    message.re !== command.root ||
-    !message.noSync ||
-    message.revision !== row.idx ||
-    message.deleted !== deleted ||
-    message.text !== (command.text ?? '') ||
-    !isDeepStrictEqual(message.attachments, deleted ? [] : attachments) ||
-    (!deleted &&
-      (payload.text !== command.text ||
-        !isDeepStrictEqual(payload.attachments, attachments) ||
-        payload.discordObservation !== observation(actor, command) ||
-        !message.editedAt ||
-        Date.parse(message.editedAt) !== row.created_at))
+    !isDeepStrictEqual(before.artifacts ?? [], command.files.map(file => file.artifact)) ||
+    !matchesNativeRevision(command, actor, row, message, forum)
   )
     throw invalid();
-  return deleted
+  const fact: BoardFact = command.text === null
     ? { type: 'message.deleted', revises: command.selection.entry }
     : {
         type: 'message.edited',
         revises: command.selection.entry,
-        text: command.text!,
+        text: command.text,
         ...(before.artifacts ? { files: before.artifacts } : {}),
-        ...(before.boardTask!.replyTo ? { replyTo: before.boardTask!.replyTo } : {})
+        ...(before.boardTask.replyTo ? { replyTo: before.boardTask.replyTo } : {})
       };
+  return { fact, before };
 }
 export function settledFiles(store: Store, channel: string, message: string, before: Delivery) {
   const files = confirmedFiles(store, channel, message, before);
@@ -379,18 +276,9 @@ export function settledFiles(store: Store, channel: string, message: string, bef
 }
 
 export function recoverAuthorCorrection(
-  store: Store,
-  board: TaskBoard,
-  journal: Database,
-  forum: string,
-  ticket: string,
-  origin: string,
-  task: Task,
-  actor: string,
-  row: JournalChange,
-  message: MessageView,
-  add: (fact: BoardFact) => number
+  { store, board, task, actor, origin, row, message, add }: ReplyReplay, ticket: string, journal: Database
 ) {
+  const { forum } = board;
   const receipt = store.db
     .query<
       CorrectionCopy & {
@@ -450,13 +338,12 @@ export function recoverAuthorCorrection(
     task.recordAfter !== selection.boundary ||
     receipt.boundary !== selection.boundary ||
     receipt.message !== command.message ||
-    receipt.entry !== JSON.parse(receipt.response).seq ||
+    receipt.entry !== acceptedReplyEntry(receipt.response) ||
     receipt.digest !==
       sha256Json(correctionInput(selection, command.previous, command.text))
   )
     throw invalid();
-  const before: Delivery = JSON.parse(copy.payload);
-  const fact = correctionFact(command, actor, row, message, forum, before);
+  const { fact, before } = verifiedCorrection(command, actor, row, message, forum, JSON.parse(copy.payload));
   for (const { native, type, artifact } of command.files) {
     const file = store.db
       .query<{ bytes: Uint8Array }, (string | number)[]>(
@@ -487,9 +374,7 @@ export function recoverAuthorCorrection(
   store.revise(key, revisedDelivery(before, seq, command.message, command.previous, files, command.text));
   store.db.query('UPDATE outbox SET pending=0 WHERE key=?').run(key);
   store.setMeta('attachments:' + selection.channel + ':' + command.message, JSON.stringify(settled));
-  store.db
-    .query('UPDATE board_native_discussion_copies SET revision=? WHERE forum=? AND authority=? AND native=?')
-    .run(seq, forum, origin, message.id);
+  reviseRecoveredCopy(store.db, forum, origin, message.id, seq);
   if (command.text === null) {
     refreshRecoveredCopy(store.db, forum, selection.channel, command.message, []);
     board.activity.removed(task.id, selection.entry);
@@ -503,7 +388,7 @@ export function recoverAuthorCorrection(
       seq,
       message.attachments,
       command.files.map(
-        (artifact) => settled.find((u) => u.hash === artifact.artifact.hash && u.name === artifact.artifact.name)?.id
+        (artifact) => settled.find((u) => sameNamedFile(u, artifact.artifact))?.id
       )
     );
     board.activity.posted(task, selection.entry, seq, actor, command.text, true);

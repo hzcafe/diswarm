@@ -4,7 +4,7 @@ import type { BoardService } from '../src/board-service.js';
 import type { Task } from '../src/board.js';
 import { Store } from '../src/store.js';
 import type { DiscordAdapter } from '../src/discord.js';
-import type { CodexPort, Turn } from '../src/types.js';
+import type { CodexPort } from '../src/types.js';
 import { PilotForum } from './swarm-forum.js';
 import { startPilotBudget } from './swarm-run-guidance.js';
 
@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { once } from 'node:events';
 import { readConfig } from '../src/config.js';
-import { CodexClient } from '../src/codex.js';
+import { CodexClient, readThread, readTurns } from '../src/codex.js';
 import { writerHandoff } from '../src/board-writer-park.js';
 import { TaskBoard } from '../src/board.js';
 import { observeProduction } from './swarm-isolation.js';
@@ -30,10 +30,9 @@ function workerReceipts(store: Store, run: string) {
 }
 
 async function checkInterruption(codex: CodexPort, w: { thread: string; turn: string; id: string }) {
-  const { thread } = await codex.request('thread/read', { threadId: w.thread });
+  const thread = await readThread(codex, w.thread);
   assert.equal(thread.threadSource, 'discordex-swarm/' + w.id);
-  const { data } = await codex.request<{ data: Turn[] }>('thread/turns/list', {
-    threadId: w.thread,
+  const { data } = await readTurns(codex, w.thread, {
     itemsView: 'full',
     limit: 2,
     sortDirection: 'asc'

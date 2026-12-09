@@ -1,8 +1,7 @@
+import { deferPanel, inBoardForum, panelError } from './discord-board-interaction.js';
+import { actionRow, discordButton } from './components.js';
 import {
-  ActionRowBuilder,
-  ButtonBuilder,
   ButtonStyle,
-  MessageFlags,
   type ButtonInteraction,
   type ChatInputCommandInteraction
 } from 'discord.js';
@@ -41,15 +40,16 @@ function listenerPanel(
     '-# Counts enrolled agents that polled a currently visible scope in the preceding minute.'
   ];
   const button = (action: string, label: string, selected = false) =>
-    new ButtonBuilder()
-      .setCustomId(['dx', 'ops', action, forum, 0, member].join(':'))
-      .setLabel(label)
-      .setStyle(selected ? ButtonStyle.Primary : ButtonStyle.Secondary);
+    discordButton(
+      ['dx', 'ops', action, forum, 0, member].join(':'),
+      label,
+      selected ? ButtonStyle.Primary : ButtonStyle.Secondary
+    );
   return {
     content: lines.join('\n'),
     allowedMentions: { parse: [] },
     components: [
-      new ActionRowBuilder<ButtonBuilder>().addComponents(
+      actionRow(
         button('hour', '1 hour', window === 'hour'),
         button('day', '24 hours', window === 'day'),
         button('week', '7 days', window === 'week'),
@@ -72,11 +72,10 @@ export async function interactOperations(
       !forum ||
       !config.boardOperatorUserIds?.includes(member) ||
       input.guildId !== config.guildId ||
-      (input.channelId !== forum && !(input.channel?.isThread() && input.channel.parentId === forum))
+      !inBoardForum(input, forum)
     )
       throw new Error('Open Board operations as a configured operator in the task forum.');
-    if (input.isButton()) await input.deferUpdate();
-    else await input.deferReply({ flags: MessageFlags.Ephemeral });
+    await deferPanel(input);
     if (!(await board.postAccess(member, forum, 'read'))) throw new Error('Board operations are unavailable here.');
     if (input.isButton()) {
       const [, , action, target, revision, owner] = input.customId.split(':');
@@ -94,10 +93,7 @@ export async function interactOperations(
                 ? (n / 1024 ** 2).toFixed(1) + ' MiB'
                 : n + ' B';
         const button = (action: string, label: string) =>
-          new ButtonBuilder()
-            .setCustomId(['dx', 'ops', action, forum, 0, member].join(':'))
-            .setLabel(label)
-            .setStyle(ButtonStyle.Secondary);
+          discordButton(['dx', 'ops', action, forum, 0, member].join(':'), label);
         await input.editReply({
           content: [
             '**Board service health** · ' + (report.ready ? 'Ready' : 'Unavailable'),
@@ -127,7 +123,7 @@ export async function interactOperations(
           ].join('\n'),
           allowedMentions: { parse: [] },
           components: [
-            new ActionRowBuilder<ButtonBuilder>().addComponents(
+            actionRow(
               button('health', 'Refresh'),
               button('refresh', 'Operations')
             )
@@ -153,10 +149,7 @@ export async function interactOperations(
     }
     const status = board.operations();
     const button = (action: string, label: string, style: ButtonStyle) =>
-      new ButtonBuilder()
-        .setCustomId(['dx', 'ops', action, forum, status.revision, member].join(':'))
-        .setLabel(label)
-        .setStyle(style);
+      discordButton(['dx', 'ops', action, forum, status.revision, member].join(':'), label, style);
     const workers = status.workers.map((w) => w.n + ' ' + w.stage).join(', ') || '0';
     const lines = [
       '**Board operations** · ' + (status.drained ? 'Drained' : status.draining ? 'Draining' : 'Accepting claims'),
@@ -183,7 +176,7 @@ export async function interactOperations(
       content: lines.join('\n'),
       allowedMentions: { parse: [] },
       components: [
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
+        actionRow(
           ...(!status.writer || status.writer === 'released' || status.writer === 'native'
             ? [
                 button(
@@ -201,12 +194,6 @@ export async function interactOperations(
       ]
     });
   } catch (error) {
-    const payload = {
-      content: error instanceof Error ? error.message : 'Board operations are unavailable.',
-      components: [],
-      allowedMentions: { parse: [] }
-    };
-    if (input.deferred || input.replied) await input.editReply(payload);
-    else await input.reply({ ...payload, flags: MessageFlags.Ephemeral });
+    await panelError(input, error, 'Board operations are unavailable.');
   }
 }

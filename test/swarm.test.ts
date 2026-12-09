@@ -977,9 +977,15 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
     expect(codex.starts).toBe(4);
     expect(store.binding('foreign')).toBeUndefined();
     const independent = await cli('create', 'Standalone instructions', task.id, '--claim', '--profile', 'cli-worker');
-    await cli('ask', independent.id, '1', 'Which file?', '--profile', 'cli-worker');
+    const ask = () => cli('ask', independent.id, '1', 'Which file?', '--profile', 'cli-worker', '--request-id', 'which-file');
+    const question = await ask();
+    const last = (await cli('history', independent.id, '--profile', 'cli-worker')).at(-1);
+    expect(last).toMatchObject({ type: 'task.blocked', question: 'Which file?' });
+    expect(question.holdRevision).toBe(last.seq);
+    expect((await board.readTask(independent.id)).holdRevision).toBe(last.seq);
     const unblocked = await cli('unblock', independent.id, '1', '--profile', 'cli-worker');
     expect(unblocked.state).toBe('ready');
+    expect(await ask()).toEqual(question);
     await deliver();
     await cli('drain');
     const seal = await cli('seal-native', park.ticket);
@@ -2807,6 +2813,20 @@ for (const writer of ['source', 'native'])
         await restart();
         await wait(() => f.store.db.query("SELECT 1 FROM board_runs WHERE id=? AND phase='completed'").get(run));
         const verified = forge.readBack(run, first.id, reviewer.id, reviewer.turn, bytes, summary, namespace);
+        // Even an unusable second parent makes the candidate's origin ambiguous.
+        const duplicate = f.store.db.query(`INSERT INTO board_worker_reviews(implementer,hash,candidate)
+          SELECT ?,hash,json_set(candidate,'$.base','other-base') FROM board_worker_reviews WHERE reviewer=?`)
+          .run(reviewer.id, reviewer.id);
+        expect(duplicate.changes).toBe(1);
+        try {
+          const candidate = f.board.scopedTask(first.id).reviewedPatch!;
+          const requests = forge.requests;
+          await expect(f.swarm.runs.pulls.publish({ run, task: first.id, worker: reviewer.id, repository: repo, candidate },
+            async () => {})).rejects.toThrow('independent reviewer');
+          expect(forge.requests).toBe(requests);
+        } finally {
+          f.store.db.query('DELETE FROM board_worker_reviews WHERE implementer=?').run(reviewer.id);
+        }
         const published = await item('801');
         expect(published.publication).toMatchObject({
           mapping,
@@ -3836,7 +3856,7 @@ for (const writer of ['source', 'native'] as const)
     60000
   );
 
-test.each(['question', 'native question', 'bug', 'feature', 'bad citation', 'edited while running', 'lost source access', 'implement bug', 'native implement bug', 'implement feature', 'review missing failure', 'resume scoped review', 'stale approval'] as const)(
+test.each(['question', 'native question', 'bug', 'feature', 'bad citation', 'edited before dispatch', 'edited while running', 'lost source access', 'implement bug', 'native implement bug', 'implement feature', 'review missing failure', 'resume scoped review', 'stale approval'] as const)(
   'Factory issue triage checks the signed report and pinned source for %s', async scenario => {
     const implement = ['implement bug', 'native implement bug', 'implement feature', 'review missing failure', 'resume scoped review', 'stale approval'].includes(scenario);
     const dir = mkdtempSync(join(tmpdir(), 'diswarm-triage-'));
@@ -3896,6 +3916,10 @@ test.each(['question', 'native question', 'bug', 'feature', 'bad citation', 'edi
       await board.factory!.posts.deliver(async (_step, begin, authorize) => {
         await authorize(); expect(begin()).toBe(true); return '701';
       });
+      const settle = async () => {
+        for (let i = 0; i < 200 && board.inThread('701')?.state === 'claimed'; i++) await Bun.sleep(20);
+        return board.inThread('701')!;
+      };
       const preview = () => mobile(actor, '701', 'triage');
       const starterTask = board.inThread('701')!;
       const issueCard = board.taskCard(starterTask);
@@ -3916,7 +3940,25 @@ test.each(['question', 'native question', 'bug', 'feature', 'bad citation', 'edi
       expect(codex.starts).toBe(0);
       const card = await preview();
       expect(card.content).toContain(repo.head);
+      if (scenario === 'edited before dispatch') {
+        const factory = board.factory!;
+        const access = factory.triageAccess.bind(factory);
+        spyOn(factory, 'triageAccess').mockImplementation(async (...args) => {
+          const permitted = await access(...args);
+          if (permitted && store.db.query(`SELECT 1 FROM board_workers w JOIN board_requests r
+            ON r.request=w.id||'-session' AND r.forum=w.forum WHERE w.stage='bound'`).get())
+            expect(await send('Changed before dispatch', late, 2000)).toBe(204);
+          return permitted;
+        });
+      }
       expect((await mobile(actor, '701', '', {}, card.controls[0]!.custom_id)).content).toContain('Started read-only');
+      if (scenario === 'edited before dispatch') {
+        const task = await settle();
+        expect(task.state).toBe('failed');
+        expect(task.reason).toContain('changed');
+        expect(request.mock.calls.some(([method]) => method === 'turn/start')).toBe(false);
+        return;
+      }
       await codex.live.promise;
       const dispatch = request.mock.calls.find(([method]) => method === 'turn/start')![1];
       expect(dispatch.input[0].text).toContain(late);
@@ -3933,8 +3975,7 @@ test.each(['question', 'native question', 'bug', 'feature', 'bad citation', 'edi
         summary: 'The README identifies the alpha fixture.', citations: [{ path: 'README.md', line: scenario === 'bad citation' ? 2 : 1 }]
       }) });
       codex.emit('notification', { method: 'turn/completed', params: { threadId: 'owned', turn } });
-      for (let i = 0; i < 200 && board.inThread('701')?.state === 'claimed'; i++) await Bun.sleep(20);
-      const task = board.inThread('701')!;
+      const task = await settle();
       if (scenario === 'bad citation' || scenario === 'edited while running' || scenario === 'lost source access') {
         expect(task.state).toBe('failed');
         expect(task.reason).toContain(scenario === 'bad citation' ? 'outside the pinned source' : scenario === 'lost source access' ? 'access' : 'changed');
@@ -3992,10 +4033,6 @@ test.each(['question', 'native question', 'bug', 'feature', 'bad citation', 'edi
         turn.items!.push({ type: 'commandExecution', id: 'after', cwd, command: choices.check, exitCode: 0, status:'completed' });
         turn.items!.push({ type: 'agentMessage', id: 'final', phase:'final_answer', text:JSON.stringify({status,summary:'Checked README in its pinned checkout.'}) });
         turn.status='completed'; codex.emit('notification', {method:'turn/completed',params:{threadId:thread,turn}});
-      };
-      const settle = async () => {
-        for (let i=0;i<250 && board.inThread('701')?.state==='claimed';i++) await Bun.sleep(15);
-        return board.inThread('701')!;
       };
       expect(first.revision).toBe(repo.head); expect(first.readOnly).toBeUndefined();
       writeFileSync(join(first.cwd, 'README.md'), 'Updated fixture name\n');

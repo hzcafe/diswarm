@@ -1,17 +1,17 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, escapeMarkdown, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle,
-  type ButtonInteraction, type ChatInputCommandInteraction, type ModalSubmitInteraction, type SlashCommandSubcommandGroupBuilder } from 'discord.js';
+import { threadIn, taskControlError, deferPanel, inBoardForum } from './discord-board-interaction.js';
+import { textModal, actionRow, discordButton, entryDetail, textInput } from './components.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, escapeMarkdown, MessageFlags, TextInputStyle,
+  type ButtonInteraction, type ChatInputCommandInteraction, type ModalSubmitInteraction } from 'discord.js';
 import type { BrowseRequest } from './board-browser.js';
 import type { DiscordBoardReactions } from './discord-reactions.js';
 import { reactionDisplay } from './board-emoji.js';
 import { taskFilter } from './board-labels.js';
 import type { BoardService } from './board-service.js';
-import { taskStates, type BoardFact, type Task } from './board.js';
+import { isBoardReply, type BoardHistoryEntry, type Task } from './board.js';
 import { compact, inline } from './render.js';
-
-import { notesCommand } from './discord-notes.js';
 import { correctionLink } from './discord-reply-corrections.js';
 
-function historyDetail(entry: BoardFact): string {
+function historyDetail(entry: BoardHistoryEntry): string {
   switch (entry.type) {
     case 'message.replied':
     case 'message.edited':
@@ -52,6 +52,7 @@ function historyDetail(entry: BoardFact): string {
     case 'task.unblocked':
       return entry.state ?? '';
     default:
+      entry.type satisfies 'thread.linked' | 'thread.unlinked' | 'task.ready' | 'task.released' | 'task.expired';
       return '';
   }
 }
@@ -61,10 +62,9 @@ export async function interactTaskHistory(
   board: BoardService | undefined,
   forum?: string
 ) {
-  if (input.isButton()) await input.deferUpdate();
-  else await input.deferReply({ flags: MessageFlags.Ephemeral });
+  await deferPanel(input);
   try {
-    if (!board || !forum || !input.channel?.isThread() || input.channel.parentId !== forum)
+    if (!board || !threadIn(input.channel, forum))
       throw new Error('Open history in a task post.');
     const [, , id, boundary, cursor] = input.isButton() ? input.customId.split(':') : [];
     if (input.isButton() && (!id || !boundary || !cursor)) throw new Error('Open task history again.');
@@ -81,24 +81,10 @@ export async function interactTaskHistory(
     if (selected !== null) {
       const entry = page.entries[0];
       if (entry?.seq !== selected) throw new Error('That entry is unavailable in this task post.');
-      const detail = historyDetail(entry);
-      const header =
-        '**Entry #' +
-        selected +
-        '** · ' +
-        entry.type +
-        ' · ' +
-        inline(entry.actor) +
-        ' · <t:' +
-        Math.floor(entry.at / 1000) +
-        ':f>';
-      // Preserve the exact recorded text in an attachment when escaping it would exceed a Discord message.
-      const body = escapeMarkdown(detail),
-        attach = header.length + body.length > 1950;
+      const header = `**Entry #${selected}** · ${entry.type} · ${inline(entry.actor)} · <t:${Math.floor(entry.at / 1000)}:f>`;
       await input.editReply({
-        content: header + (attach ? '\nFull entry attached.' : detail ? '\n' + body : ''),
-        files: attach ? [{ name: 'entry-' + selected + '.txt', attachment: Buffer.from(detail) }] : [],
-        components: entry.actor==='discord:'+input.user.id && ['message.replied','message.edited'].includes(entry.type)
+        ...entryDetail(header, historyDetail(entry), 'entry', selected),
+        components: entry.actor==='discord:'+input.user.id && isBoardReply(entry)
           ? await correctionLink(board,input.user.id,{task:page.id,entry:entry.revises ?? selected,channel:input.channelId!,boundary:page.boundary},selected)
           : [],
         allowedMentions: { parse: [] }
@@ -123,10 +109,7 @@ export async function interactTaskHistory(
     });
     const nav = new ActionRowBuilder<ButtonBuilder>();
     const go = (label: string, before: number) =>
-      new ButtonBuilder()
-        .setStyle(ButtonStyle.Secondary)
-        .setLabel(label)
-        .setCustomId(['dx', 'history', page.id, page.boundary, before].join(':'));
+      discordButton(['dx', 'history', page.id, page.boundary, before].join(':'), label);
     if (page.older) nav.addComponents(go('Older', page.entries.at(-1)!.seq));
     if (cursor && Number(cursor) !== Number.MAX_SAFE_INTEGER) nav.addComponents(go('Latest', Number.MAX_SAFE_INTEGER));
     await input.editReply({
@@ -139,35 +122,18 @@ export async function interactTaskHistory(
   }
 }
 
-export function taskBrowserCommands(group: SlashCommandSubcommandGroupBuilder,notes=true) {
-  if (notes) notesCommand(group);
-  group.addSubcommand(c => c.setName('reply').setDescription('Read and reply to the latest task message'));
-  group.addSubcommand(c=>c.setName('history').setDescription('Browse this task’s history')
-    .addIntegerOption(o=>o.setName('entry').setDescription('Read a full entry').setMinValue(1)));
-  return group.addSubcommand(c => c.setName('list').setDescription('Browse tasks or claim from your queue')
-    .addBooleanOption(o=>o.setName('ready').setDescription('Show claimable work'))
-    .addStringOption(o=>o.setName('labels').setDescription('Comma-separated key=value labels'))
-    .addStringOption(o=>o.setName('from').setDescription('Space-separated trusted owner IDs'))
-    .addStringOption(o=>o.setName('state').setDescription('Task state').addChoices(...taskStates.map(value=>({name:value,value}))))
-    .addStringOption(o=>o.setName('by').setDescription('Exact task owner ID'))
-    .addStringOption(o=>o.setName('for').setDescription('Assignee ID or pool'))
-    .addStringOption(o=>o.setName('post').setDescription('Linked post ID'))
-    .addIntegerOption(o=>o.setName('after').setDescription('Creation cursor for next page').setMinValue(0)))
-    .addSubcommand(c=>c.setName('labels').setDescription('Edit task or reply labels')
-      .addIntegerOption(o=>o.setName('entry').setDescription('Reply sequence').setMinValue(1)))
-    .addSubcommand(c=>c.setName('reactions').setDescription('See who reacted to a task or reply')
-      .addStringOption(o=>o.setName('message').setDescription('Message ID or link from this post'))
-      .addIntegerOption(o=>o.setName('entry').setDescription('Reply sequence').setMinValue(1)));
-}
 
 export const discordLabelPairs = (value: string|null) => value ? value.split(',').map(pair=>pair.trim()) : undefined;
-const button = (action:string,token:string,label:string,primary=false)=>new ButtonBuilder().setCustomId('dx:browse:'+action+':'+token)
-  .setLabel(label).setStyle(primary ? ButtonStyle.Primary : ButtonStyle.Secondary);
+const button = (action:string,token:string,label:string,primary=false)=>discordButton(
+  'dx:browse:'+action+':'+token,
+  label,
+  primary ? ButtonStyle.Primary : ButtonStyle.Secondary
+);
 
 function leaseReply(task:Task, token:string) {
   return { content:'Claimed '+inline(compact(task.text,110))+' · epoch '+task.epoch+'\n'+inline(task.id)+
     ' · expires <t:'+Math.floor(task.until!/1000)+':R>',allowedMentions:{parse:[]},
-    components:[new ActionRowBuilder<ButtonBuilder>().addComponents(button('renew',token,'Renew'),button('release',token,'Release'),
+    components:[actionRow(button('renew',token,'Renew'),button('release',token,'Release'),
       button('complete',token,'Complete'),button('first',token,'Open ready queue'))] };
 }
 
@@ -175,21 +141,19 @@ export async function interactTaskBrowser(input:ChatInputCommandInteraction|Butt
   const member = input.user.id, channel = input.channelId!;
   let editing = false;
   try {
-    if (!board || !forum || (channel!==forum && !(input.channel?.isThread() && input.channel.parentId===forum))) throw new Error('Open the configured task forum.');
+    if (!board || !forum || !inBoardForum(input, forum)) throw new Error('Open the configured task forum.');
     const [, ,action,token] = input.isChatInputCommand() ? [] : input.customId.split(':');
     if (input.isButton() && action==='edit' && token) {
-      if (board.browser.load(member,channel,token).kind!=='editor') throw new Error('Open the label editor again.');
-      const field = (id:string,title:string,required:boolean,max:number)=>new ActionRowBuilder<TextInputBuilder>().addComponents(
-        new TextInputBuilder().setCustomId(id).setLabel(title).setStyle(TextInputStyle.Short).setRequired(required).setMaxLength(max));
-      await input.showModal(new ModalBuilder().setCustomId('dx:browse:save:'+token).setTitle('Edit one label')
-        .addComponents(field('key','Label key',true,64),field('value','New value (leave blank to remove)',false,256)));
+      board.browser.load(member,channel,token, 'Open the label editor again.', 'editor');
+      await input.showModal(textModal('dx:browse:save:'+token, 'Edit one label',
+        textInput('key', 'Label key', 64),
+        textInput('value', 'New value (leave blank to remove)', 256, TextInputStyle.Short, false)));
       return;
     }
     if (input.isButton() && action==='complete' && token) {
-      if (board.browser.load(member,channel,token).kind!=='page') throw new Error('Open your ready queue again.');
-      await input.showModal(new ModalBuilder().setCustomId('dx:browse:finish:'+token).setTitle('Complete task')
-        .addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId('result')
-          .setLabel('Result (optional)').setStyle(TextInputStyle.Paragraph).setRequired(false).setMaxLength(2000))));
+      board.browser.load(member,channel,token, 'Open your ready queue again.', 'page');
+      await input.showModal(textModal('dx:browse:finish:'+token, 'Complete task',
+        textInput('result', 'Result (optional)', 2000, TextInputStyle.Paragraph, false)));
       return;
     }
     if (input.isButton() || (input.isModalSubmit() && input.isFromMessage() && action==='finish')) {
@@ -202,7 +166,7 @@ export async function interactTaskBrowser(input:ChatInputCommandInteraction|Butt
         input.isModalSubmit() ? input.fields.getTextInputValue('result') : undefined);
       await input.editReply(task.state==='claimed' ? leaseReply(task,token) : {
         content:inline(compact(task.text,110))+' · '+task.state,allowedMentions:{parse:[]},components:[
-          new ActionRowBuilder<ButtonBuilder>().addComponents(button('first',token,'Open ready queue'))]});
+          actionRow(button('first',token,'Open ready queue'))]});
       return;
     }
     if (input.isModalSubmit() && action==='save' && token) {
@@ -233,8 +197,7 @@ export async function interactTaskBrowser(input:ChatInputCommandInteraction|Butt
     if (input.isChatInputCommand() && input.options.getSubcommand()==='labels') {
       const editor = await board.browser.editor(member,channel,input.options.getInteger('entry') ?? undefined);
       const pairs = Object.entries(editor.before).map(([k,v])=>inline(k+'='+v)).join('\n');
-      await input.editReply({content:compact(pairs) || 'This message has no labels.',components:[new ActionRowBuilder<ButtonBuilder>()
-        .addComponents(button('edit',editor.token,'Edit a label'))],allowedMentions:{parse:[]}});
+      await input.editReply({content:compact(pairs) || 'This message has no labels.',components:[actionRow(button('edit',editor.token,'Edit a label'))],allowedMentions:{parse:[]}});
       return;
     }
     let query: BrowseRequest;
@@ -251,8 +214,7 @@ export async function interactTaskBrowser(input:ChatInputCommandInteraction|Butt
       query = {filter,owners,ready,after,rank:0};
     } else {
       if (!input.isButton() || !token) throw new Error('Unknown task browser control.');
-      const view = board.browser.load(member,channel,token);
-      if (view.kind!=='page') throw new Error('Open your task list again.');
+      const view = board.browser.load(member,channel,token, 'Open your task list again.', 'page');
       query = {...view.query};
       if (action==='take') {
         const task = await board.browser.take(member,channel,token);
@@ -273,11 +235,8 @@ export async function interactTaskBrowser(input:ChatInputCommandInteraction|Butt
     controls.push(button('refresh',page.token,'Refresh'));
     const info = Object.entries(query.filter.labels ?? {}).map(([k,v])=>escapeMarkdown(k+'='+v.join('|'))).join(', ');
     await input.editReply({content:[title,info && compact(info,150),...rows,rows.length ? '' : 'No matching tasks.'].filter(Boolean).join('\n'),
-      components:[new ActionRowBuilder<ButtonBuilder>().addComponents(controls)],allowedMentions:{parse:[]}});
+      components:[actionRow(...controls)],allowedMentions:{parse:[]}});
   } catch (error) {
-    const content=compact(error instanceof Error ? error.message : String(error));
-    if (editing) await input.followUp({content,flags:MessageFlags.Ephemeral,allowedMentions:{parse:[]}});
-    else if (input.deferred) await input.editReply({content,allowedMentions:{parse:[]}});
-    else await input.reply({content,flags:MessageFlags.Ephemeral,allowedMentions:{parse:[]}});
+    await taskControlError(input, error, editing);
   }
 }

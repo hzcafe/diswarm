@@ -1,3 +1,4 @@
+import { cursorPage } from './pagination.js';
 import type { ActivityView } from './board-activity.js';
 import type { AssignmentAudience } from './board-assigned-work.js';
 import type { BoardService } from './board-service.js';
@@ -148,8 +149,7 @@ export class BoardPresence {
     const items = this.store.db
       .query<Enrollment & { position: number }, (string | number)[]>(sql)
       .all(this.forum, after, ...(admin ? [] : [member]));
-    const shown = items.slice(0, 20);
-    return { items: shown, next: items.length > 20 ? shown.at(-1)!.position : null };
+    return cursorPage(items, 20, item => item.position);
   }
   async detail(member: string, agent: string, credential?: string) {
     await this.forumAccess(member);

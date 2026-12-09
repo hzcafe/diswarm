@@ -1,17 +1,8 @@
 import { sha256Json } from './digest.js';
 import type { PullRequestConfig } from './config.js';
-import { connectGitHubApp, matchesRepository, positiveId, githubAPI, PublicationDenied, type GitHubHTTP, type RepoIdentity } from './github-app.js';
+import { connectGitHubApp, matchesPublishedPull, positiveId, PublicationDenied, type GitHubHTTP, type GitHubPull } from './github-app.js';
 
-type Pull = {
-  id: number;
-  number: number;
-  state: string;
-  merged: boolean;
-  user: { id: number };
-  draft: boolean;
-  head: { sha: string; repo: RepoIdentity | null };
-  base: { repo: RepoIdentity };
-};
+type Pull = GitHubPull & { merged: boolean; draft: boolean };
 type Review = {
   id: number;
   state: string;
@@ -34,6 +25,7 @@ type Comment = {
 type Check = { id: number; head_sha: string; name: string; status: string; conclusion: string | null };
 type Status = { id: number; context: string; state: string; created_at: string };
 type Entry = { label: string; link: string };
+const anchors = { inline: '#discussion_r', discussion: '#issuecomment-', review: '#pullrequestreview-' };
 export type PRObservation = {
   head: string;
   state: 'open' | 'closed' | 'merged';
@@ -62,29 +54,23 @@ export async function inspectPull(
   number: number,
   id: number,
   guard: () => Promise<void>,
-  io: GitHubHTTP = { request: (url, init) => fetch(url, init) },
+  io?: GitHubHTTP,
   reviewContext?: (excerpts: string[]) => void
 ): Promise<PRObservation> {
   await guard();
   const app = await connectGitHubApp(target, { pull_requests: 'read', checks: 'read', statuses: 'read' }, io);
-  const root = '/repos/' + target.repository;
   const api = async <T>(path: string) => {
     await app.checkGrant();
     await guard();
-    return githubAPI<T>(io, app.token, root + path);
+    return app.api<T>(path);
   };
   const pullPath = '/pulls/' + number;
   const link = 'https://github.com/' + target.repository + '/pull/' + number;
   const read = async () => {
     const p = await api<Pull>(pullPath);
     if (
-      p.id !== id ||
-      p.number !== number ||
-      p.user?.id !== target.botUserId ||
-      !matchesRepository(target, p.base.repo) ||
-      !['open', 'closed'].includes(p.state) ||
+      !matchesPublishedPull(target, p, { number, pullId: id }) ||
       !sha(p.head.sha) ||
-      (p.state === 'open' && !matchesRepository(target, p.head.repo)) ||
       typeof p.merged !== 'boolean' ||
       typeof p.draft !== 'boolean'
     )
@@ -124,10 +110,9 @@ export async function inspectPull(
   }
   const reviews = await pages<Review>(pullPath + '/reviews');
   const latest = new Map<string, Review>();
-  const discussion: [string, number, string][] = [];
-  const location = (path: string) => 'https://api.github.com' + root.toLowerCase() + path;
+  const discussion: [keyof typeof anchors, number, string][] = [];
   for (const r of reviews) {
-    if (r.pull_request_url.toLowerCase() !== location(pullPath))
+    if (r.pull_request_url.toLowerCase() !== app.url(pullPath).toLowerCase())
       throw Error('GitHub returned a review from another PR.');
     if (!r.submitted_at || r.state === 'PENDING') continue;
     if (r.state === 'COMMENTED') discussion.push(['review', r.id, r.submitted_at]);
@@ -149,14 +134,13 @@ export async function inspectPull(
         excerpts.push('Review ' + r.id + ' · ' + r.body.trim().slice(0, 600));
     }
   }
-  for (const [kind, path] of [
-    ['inline', pullPath + '/comments'],
-    ['discussion', '/issues/' + number + '/comments']
+  for (const [kind, parent, urlField] of [
+    ['inline', pullPath, 'pull_request_url'],
+    ['discussion', '/issues/' + number, 'issue_url']
   ] as const) {
-    for (const c of await pages<Comment>(path)) {
+    for (const c of await pages<Comment>(parent + '/comments')) {
       if (c.user?.id === target.botUserId) continue;
-      const url = kind === 'inline' ? c.pull_request_url : c.issue_url;
-      if (url?.toLowerCase() !== location(kind === 'inline' ? pullPath : '/issues/' + number))
+      if (c[urlField]?.toLowerCase() !== app.url(parent).toLowerCase())
         throw Error('GitHub returned a comment from another PR.');
       if (!Number.isFinite(Date.parse(c.updated_at))) throw Error('Invalid GitHub comment date.');
       if (
@@ -177,11 +161,7 @@ export async function inspectPull(
   if (last)
     result.latestComment = {
       label: 'Latest comment',
-      link:
-        link +
-        ({ inline: '#discussion_r', discussion: '#issuecomment-', review: '#pullrequestreview-' }[last[0]] ??
-          '#') +
-        last[1]
+      link: link + anchors[last[0]] + last[1]
     };
   const commit = '/commits/' + p.head;
   const runs = await pages<Check>(commit + '/check-runs?filter=latest', true);

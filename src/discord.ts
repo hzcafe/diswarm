@@ -1,13 +1,17 @@
+import { shareInFlight } from './keyed-queue.js';
+import { hasTable } from './sqlite-columns.js';
+import { diswarmCommand, type BoardSlashRoute } from './discord-commands.js';
+import { threadIn, buttonPanel, commandPanel, componentForm, deferPanel, formPanel, inBoardForum, menuPanel, panelRoutes } from './discord-board-interaction.js';
 import { sha256Hex } from './digest.js';
 import { interactProfile } from './discord-profiles.js';
-import { enrollmentCommand, interactEnrollment } from './discord-enrollment.js';
-import { guestCommand, interactGuests } from './discord-guests.js';
-import { memberAccessCommand, interactMemberAccess } from './discord-member-access.js';
-import { agentAccessCommand, interactAgentAccess, autocompleteAgentAccess } from './discord-agent-access.js';
-import { discordDirectoryNames } from './discord-directory.js';
+import { interactEnrollment } from './discord-enrollment.js';
+import { interactGuests } from './discord-guests.js';
+import { interactMemberAccess } from './discord-member-access.js';
+import { interactAgentAccess, autocompleteAgentAccess } from './discord-agent-access.js';
+import { discordBotId, discordDirectoryNames } from './discord-directory.js';
 import { autocompleteSpaceRecipient } from './discord-mention-picker.js';
-import { factoryCommands, interactFactory, interactIssueControl, interactWorkflowRetry } from './discord-factory.js';
-import { runCommands, interactRun, autocompleteRun } from './discord-runs.js';
+import { interactFactory, interactIssueControl, interactWorkflowRetry } from './discord-factory.js';
+import { interactRun, autocompleteRun } from './discord-runs.js';
 import { discordPlanPublisher } from './discord-plan-post.js';
 import { attachmentReceiptKey } from './board-publication.js';
 import { historyPartition } from './board-managed-history.js';
@@ -15,8 +19,8 @@ import { interactTaskReply } from './discord-task-reply.js';
 import { interactCorrection } from './discord-reply-corrections.js';
 import { isDeepStrictEqual } from 'node:util';
 import { currentPublication } from './board-publication.js';
-import { ActionRowBuilder, ApplicationCommandType, ChannelType, Client, ComponentType,
-  Events, GatewayDispatchEvents, GatewayIntentBits, MessageFlags, ModalBuilder, Partials, PermissionFlagsBits, Routes, type APIUser, type DMChannel, SlashCommandBuilder, TextInputBuilder,
+import { ApplicationCommandType, ChannelType, Client, ComponentType,
+  Events, GatewayDispatchEvents, GatewayIntentBits, MessageFlags, Partials, PermissionFlagsBits, type DMChannel,
   TextInputStyle, type APIMessageComponent, type APIUnfurledMediaItem,
   type ButtonInteraction, type ChatInputCommandInteraction, type Interaction, type Message, type ModalSubmitInteraction, type TextChannel, type ThreadChannel } from 'discord.js';
 import { basename } from 'node:path';
@@ -24,29 +28,28 @@ import { hostname } from 'node:os';
 import { defaultArtifacts, type Config } from './config.js';
 import type { Bridge } from './bridge.js';
 import { InboxDMUnavailable } from './board-notices.js';
-import { decisionCommands, discordDecisionAccess, discordThreadAccess, interactDecisions } from './discord-decisions.js';
-import { taskBrowserCommands, interactTaskBrowser, interactTaskHistory, discordLabelPairs } from './discord-task-browser.js';
+import { discordDecisionAccess, discordThreadAccess, interactDecisions } from './discord-decisions.js';
+import { interactTaskBrowser, interactTaskHistory, discordLabelPairs } from './discord-task-browser.js';
 import { labelEdits, planLabels } from './board-labels.js';
 import { interactAssignment } from './discord-assignments.js';
 import { interactPlan } from './discord-plans.js';
-import { interactSpaces,spaceCommand } from './discord-spaces.js';
-import { directMessageCommand,interactDirectMessages } from './discord-direct-messages.js';
-import { agentChatCommand,interactAgentChat } from './discord-agent-chat.js';
+import { interactSpaces } from './discord-spaces.js';
+import { interactDirectMessages } from './discord-direct-messages.js';
+import { interactAgentChat } from './discord-agent-chat.js';
 import { interactPresence } from './discord-presence.js';
-import { activityCommand, interactActivity } from './discord-activity.js';
-import { boardSearchCommand, interactSearch } from './discord-search.js';
+import { interactActivity } from './discord-activity.js';
+import { interactSearch } from './discord-search.js';
 import { interactOperations } from './discord-operations.js';
 import { interactNotes } from './discord-notes.js';
-import { hasRecoveredMemberFiles } from './board-recovered-files.js';
-import { BoardService } from './board-service.js';
+import { BoardService, isCardLaunch, nativeCardControls } from './board-service.js';
 import { taskStates, type BoardEntry } from './board.js';
 import { DiscordBoardReactions, discordReactionSnapshot } from './discord-reactions.js';
 import { BoardInbox } from './board-inbox.js';
 import { Swarm } from './swarm.js';
-import { card, compact, deliveryNonce, inline } from './render.js';
-import { approvalControls } from './approvals.js';
+import { card, compact, compactError, deliveryNonce, inline, replyReceipts } from './render.js';
+import { approvalMenu } from './approvals.js';
 import { DiscordApprovalReviews } from './discord-approval-review.js';
-import { renderedFooter, deliveryFiles, discordPayload, discordEditPayload, prepareDiscordPayload, prepareDiscordEditPayload } from './components.js';
+import { textModal, actionRow, textInput, renderedFooter, discordPayload, discordEditPayload, prepareDiscordPayload, asDiscordEdit } from './components.js';
 import { goalCard, parseGoalControl } from './goals.js';
 import { modelPickerPayload, parseModelControl } from './models.js';
 import { InputCapacityError, Store, type SteerStatus } from './store.js';
@@ -55,10 +58,30 @@ import { InboundMediaCache } from './inbound-cache.js';
 import { discordNotFound, InactiveBoardPost, MissingMessageError, MissingThreadError, temporaryUploadFailure, uploadRejected } from './chat.js';
 import { artifactUploads } from './artifacts.js';
 import { rejectedReviewNotice, retryingReviewNotice, withoutGeneratedFile } from './uploads.js';
-import type { Binding, ChatPort, Delivery, DeliveryReceipt, Packet, ThreadDescriptor, UploadedFile, UploadFile } from './types.js';
+import { storedApproval, sameNamedFile, type Binding, type ChatPort, type Delivery, type DeliveryReceipt, type ThreadDescriptor, type UploadedFile, type UploadFile } from './types.js';
+
+const taskForms = new Map<string, { actor: 'owner' | 'holder'; title: string }>([
+  ['cancel', { actor: 'owner', title: 'Cancel task' }], ['hold', { actor: 'owner', title: 'Hold task' }],
+  ['complete', { actor: 'holder', title: 'Complete task' }], ['fail', { actor: 'holder', title: 'Report task failure' }]
+]);
+const accountControls = new Set(['dx:enroll', 'dx:profile']);
+const sourceControls = new Set(['dx:inbox', 'dx:act', 'dx:search', 'dx:notes', 'dx:browse', 'dx:plan', 'dx:board']);
+const transferCommands: ReadonlySet<string> = new Set<BoardSlashRoute>([
+  'task/history', 'task/create', 'task/assign', 'task/reply', 'board/operations', 'board/guest',
+  'board/space', 'board/chat', 'board/dm', 'board/agent-access', 'board/member-access', 'board/rotate'
+]);
 
 const mediaRetryWindowMs = 2 * 60_000;
 interface InboxSource { userId: string; name: string; content: string; attachments: [string, InputAttachment][] }
+
+type DiscordPayload = ReturnType<typeof prepareDiscordPayload>;
+type ReceiptFooter = { exact: string } | { marker: string };
+type MessageWrite = { kind: 'send'; nonce: string } | { kind: 'edit'; id: string };
+
+function requiresDeliveryCheck(delivery: Delivery, kind: MessageWrite['kind']): boolean {
+  const task = delivery.boardTask;
+  return Boolean((kind === 'send' && delivery.swarmRun) || task?.audit || task?.contributor || task?.publication || task?.managedReply);
+}
 
 function turnControlCard(content: string, tone: 'success' | 'warning'): Delivery {
   return card(content, { title: 'Diswarm', hideHeader: true, tone });
@@ -70,6 +93,23 @@ const withoutFiles = (delivery: Delivery, retrying: boolean): Delivery => ({ ...
     : [retrying ? 'Attachments are temporarily unavailable. Diswarm is retrying automatically; you do not need to do anything.'
       : 'Discord rejected the file upload; the text reply is shown here.',
       ...(!retrying && delivery.file ? ['The full text attachment could not be delivered.'] : [])])] });
+
+function hasReceiptFooter(message: Message, receipt: ReceiptFooter) {
+  return message.components.some(part => {
+    const group = part.toJSON();
+    if (group.type !== ComponentType.Container) return false;
+    if ('exact' in receipt) return group.components.findLast(c => c.type === ComponentType.TextDisplay)?.content === receipt.exact;
+    const last = group.components.at(-1);
+    return last?.type === ComponentType.TextDisplay && last.content.startsWith('-# ') && last.content.endsWith(' · ' + receipt.marker);
+  });
+}
+
+function containerText(parts: { toJSON(): APIMessageComponent }[]) {
+  return parts.flatMap(part => {
+    const group = part.toJSON();
+    return group.type === ComponentType.Container ? group.components.filter(c => c.type === ComponentType.TextDisplay).map(c => c.content) : [];
+  });
+}
 
 /** V2 file/gallery uploads may be present only in components, with an empty attachments collection. */
 function messageFiles(message: Message): { id: string; name: string; url?:string }[] {
@@ -117,84 +157,31 @@ export class DiscordAdapter implements ChatPort {
   }
 
   async login(token: string): Promise<void> {
-    let timer: ReturnType<typeof setTimeout>;
-    let onReady: () => void;
-    let onError: (error: Error) => void;
-    let onDisconnect: (event: { code: number }) => void;
-    const ready = new Promise<void>((resolve, reject) => {
-      onReady = resolve;
-      onError = reject;
-      onDisconnect = event => {
-        if (event.code === 4014) reject(new Error('Enable Message Content Intent in the Discord Developer Portal bot settings, then restart Diswarm'));
-        else if (event.code === 4004) reject(new Error('Discord rejected the bot token'));
-        else if (event.code === 4013) reject(new Error('Discord rejected the requested Gateway intents'));
-      };
-      timer = setTimeout(() => reject(new Error('Discord Gateway connection timed out')), 30_000);
-      this.client.once(Events.ClientReady, onReady);
-      this.client.once(Events.Error, onError);
-      this.client.on(Events.ShardDisconnect, onDisconnect);
-    });
-    try { await Promise.all([this.client.login(token), ready]); }
+    const ready = Promise.withResolvers<void>();
+    const errors = new Map([
+      [4014, 'Enable Message Content Intent in the Discord Developer Portal bot settings, then restart Diswarm'],
+      [4004, 'Discord rejected the bot token'], [4013, 'Discord rejected the requested Gateway intents'],
+    ]);
+    const disconnected = ({ code }: { code: number }) => {
+      const message = errors.get(code);
+      if (message) ready.reject(new Error(message));
+    };
+    const timer = setTimeout(() => ready.reject(new Error('Discord Gateway connection timed out')), 30_000);
+    const connected = () => ready.resolve();
+    this.client.once(Events.ClientReady, connected);
+    this.client.once(Events.Error, ready.reject);
+    this.client.on(Events.ShardDisconnect, disconnected);
+    try { await Promise.all([this.client.login(token), ready.promise]); }
     finally {
-      clearTimeout(timer!);
-      this.client.off(Events.ClientReady, onReady!);
-      this.client.off(Events.Error, onError!);
-      this.client.off(Events.ShardDisconnect, onDisconnect!);
+      clearTimeout(timer);
+      this.client.off(Events.ClientReady, connected);
+      this.client.off(Events.Error, ready.reject);
+      this.client.off(Events.ShardDisconnect, disconnected);
     }
     const channel = await this.client.channels.fetch(this.config.channelId);
     if (channel?.type !== ChannelType.GuildText || channel.guildId !== this.config.guildId) throw new Error('channelId must identify a text channel in the configured guild');
     this.parent = channel;
-    const command = new SlashCommandBuilder().setName('diswarm').setDescription('Manage coding agent sessions and swarms')
-      .addSubcommand(c => c.setName('sessions').setDescription('Find or link a session')
-        .addStringOption(o => o.setName('link').setDescription('Session ID to link')))
-      .addSubcommand(c => c.setName('steer').setDescription('Guide the active turn').addStringOption(o => o.setName('message').setDescription('Instructions').setRequired(true)))
-      .addSubcommand(c => c.setName('stop').setDescription('Interrupt this turn'))
-      .addSubcommand(c => c.setName('usage').setDescription('Check allowance and session tokens'))
-      .addSubcommand(c => c.setName('model').setDescription('Choose model and effort'))
-      .addSubcommand(c => c.setName('goal').setDescription('Show the session goal here'))
-      .addSubcommand(c => c.setName('mode').setDescription('Approval mode')
-        .addStringOption(o => o.setName('mode').setDescription('Mode').setRequired(true).addChoices(
-          { name: 'Default', value: 'default' }, { name: 'Accept edits', value: 'acceptEdits' },
-          { name: 'Plan', value: 'plan' }, { name: 'Don’t ask', value: 'dontAsk' }, { name: 'Bypass', value: 'bypassPermissions' })))
-      .addSubcommand(c => c.setName('status').setDescription('Show bridge status'));
-    if (this.config.boardForumId) command.addSubcommandGroup(g => taskBrowserCommands(g.setName('task').setDescription('Manage tasks')
-      .addSubcommand(c => c.setName('create').setDescription('Create a task and share future replies and files with workers')
-        .addStringOption(o => o.setName('text').setDescription('Instructions (default: post title)').setMaxLength(2000))
-        .addStringOption(o => o.setName('needs').setDescription('Space-separated prerequisite IDs'))
-        .addStringOption(o => o.setName('for').setDescription('Your agent ID or me'))
-        .addStringOption(o => o.setName('labels').setDescription('Comma-separated key=value labels'))
-        .addBooleanOption(o => o.setName('claim').setDescription('Claim as yourself'))),this.config.boardNotes!==false
-      )
-      .addSubcommand(c => c.setName('assign').setDescription('Assign to yourself, your agent or the pool'))
-      .addSubcommand(c => c.setName('needs').setDescription('Edit task prerequisites'))
-      .addSubcommand(c => c.setName('plan').setDescription('Preview a task plan')
-        .addAttachmentOption(o => o.setName('file').setDescription('JSON tasks and dependencies').setRequired(true))
-        .addStringOption(o => o.setName('key').setDescription('Key to resume a preview or import')))
-      .addSubcommand(c => c.setName('plan-status').setDescription('Read this post’s plan receipt')
-        .addStringOption(o => o.setName('key').setDescription('Plan key').setRequired(true))
-        .addIntegerOption(o => o.setName('position').setDescription('Task position in plan').setMinValue(1)))
-      .addSubcommand(c => c.setName('link').setDescription('Link a task and share future replies and files with workers')
-        .addStringOption(o => o.setName('id').setDescription('Board task ID').setRequired(true))));
-    if (this.config.boardForumId) {
-      if (
-        this.config.swarm ||
-        this.store.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='board_runs'").get()
-      )
-        command.addSubcommandGroup(g => runCommands(g,this.config.swarm?.pullRequests));
-      if(this.config.factory)command.addSubcommandGroup(factoryCommands());
-      const group=agentChatCommand(activityCommand(boardSearchCommand(decisionCommands())));
-      agentAccessCommand(group);
-      enrollmentCommand(group);
-      if(this.config.boardOperatorUserIds?.length)memberAccessCommand(group);
-      if (this.config.boardSpaces) {spaceCommand(group);guestCommand(group);}
-      if (this.config.boardDirectMessages) directMessageCommand(group);
-      if ((this.config.artifacts ?? defaultArtifacts).enabled && hasRecoveredMemberFiles(this.store.db,this.config.boardForumId))
-        group.addSubcommand(c=>c.setName('recovered-file').setDescription('Privately download your recovered upload')
-          .addStringOption(o=>o.setName('origin').setDescription('Origin from recovery receipt').setRequired(true))
-          .addStringOption(o=>o.setName('upload').setDescription('Original upload ID').setRequired(true)));
-      if (this.config.boardOperatorUserIds?.length) group.addSubcommand(c=>c.setName('operations').setDescription('Inspect work, drain claims or reopen the Board'));
-      command.addSubcommandGroup(group);
-    }
+    const command = diswarmCommand(this.config, this.store.db);
     // Upsert our command by name; do not overwrite other commands on the application.
     const commands = channel.guild.commands;
     const registered = await commands.fetch();
@@ -210,7 +197,7 @@ export class DiscordAdapter implements ChatPort {
       (kind,id)=>discordDirectoryNames(this.client,this.config.guildId,forum,kind,id));
     this.board.onNativeCard = () => { void this.deliverNativeCards().catch(error => console.error('Native task card:',error)); };
     this.board.listen(this.config.stateDir);
-    if (this.config.swarm || this.store.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='board_workers'").get())
+    if (this.config.swarm || hasTable(this.store.db, 'board_workers'))
       this.swarm = new Swarm(bridge, this.board, this.taskPostPublisher());
     this.board.onMemberReinstated=()=>{void this.boardInbox?.retryPending().catch(error=>console.error('Board pending messages:',error));};
     const inbox = (this.boardInbox = new BoardInbox(
@@ -366,9 +353,9 @@ export class DiscordAdapter implements ChatPort {
   }
   private receive(msg: Message): Promise<void> {
     if (this.closed || !this.bridge || msg.guildId !== this.config.guildId || msg.author.bot || msg.webhookId) return Promise.resolve();
-    if (this.boardInbox && msg.channel?.isThread() && msg.channel.parentId === this.config.boardForumId) return this.boardInbox.receive(msg);
+    if (this.boardInbox && threadIn(msg.channel, this.config.boardForumId)) return this.boardInbox.receive(msg);
     const binding = this.store.byChannel(msg.channelId);
-    if (!binding || !this.permitsInput(binding, msg.author.id) || !this.bridge.eligible(binding)) return Promise.resolve();
+    if (!binding || !this.permitsInput(binding, msg.author.id)) return Promise.resolve();
     const input = this.store.inputPreparation(msg.id);
     if (input && input.threadId !== binding.threadId) return Promise.resolve();
     if (input && input.state !== 'preparing') return Promise.resolve();
@@ -392,19 +379,12 @@ export class DiscordAdapter implements ChatPort {
     });
   }
   private runInput(id: string, threadId: string, work: () => Promise<unknown>): Promise<void> {
-    const existing = this.incoming.get(id);
-        if (existing) return existing;
-    const prior = this.threadInputs.get(threadId);
-    const running = prior ? prior.catch(() => {}).then(work) : work();
-    const pending = running
-      .then(() => {})
-      .finally(() => {
-        this.incoming.delete(id);
-        if (this.threadInputs.get(threadId) === pending) this.threadInputs.delete(threadId);
-      });
-    this.incoming.set(id, pending);
-    this.threadInputs.set(threadId, pending);
-    return pending;
+    return shareInFlight(this.incoming, id, () => {
+      const prior = this.threadInputs.get(threadId);
+      const active = (prior ? prior.then(work, work) : work()).then(() => {});
+      this.threadInputs.set(threadId, active);
+      return active.finally(() => { if (this.threadInputs.get(threadId) === active) this.threadInputs.delete(threadId); });
+    });
   }
   private async warnEmpty(msg: Message): Promise<void> {
       const key = `non-text-reply:${msg.id}`;
@@ -450,135 +430,106 @@ export class DiscordAdapter implements ChatPort {
       throw error;
     }
   }
+  private async recoveredFile(interaction: ChatInputCommandInteraction) {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const forum = this.config.boardForumId, artifacts = this.config.artifacts ?? defaultArtifacts;
+    if (!this.board || !forum || !artifacts.enabled || !inBoardForum(interaction, forum)) {
+      await interaction.editReply('Open the task forum to download a recovered file.');
+      return;
+    }
+    try {
+      const file = await this.board.recoveredFile(
+        interaction.options.getString('origin', true), interaction.options.getString('upload', true), { member: interaction.user.id }
+      );
+      if (file.bytes.length > artifacts.maxFileBytes) throw new Error('File exceeds the configured Discord limit.');
+      await interaction.editReply({ files: [{ name: file.name, attachment: file.bytes }], allowedMentions: { parse: [] } });
+    } catch {
+      await interaction.editReply('Recovered file unavailable.');
+    }
+  }
+  private readonly panels = panelRoutes([
+    [['board/recovered-file'], commandPanel(i => this.recoveredFile(i))],
+    [['factory/retry-ci', 'dx:factory:retryci', 'dx:factory:withdrawci', 'dx:factory:cireason'], formPanel(i =>
+      interactWorkflowRetry(i, this.board?.factory, this.config.boardForumId, this.swarm?.followups))],
+    [['dx:factory:openissue'], componentForm(i => interactIssueControl(i, this.board?.factory, this.config.boardForumId, this.swarm))],
+    [['factory/*', 'dx:factory'], buttonPanel(i => interactFactory(i, this.board?.factory, this.config.boardForumId, this.swarm))],
+    [['run/*', 'dx:run'], i => interactRun(i, this.swarm?.runs, this.config, (member, id, mode) => this.runSessionAccess(member, id, mode))],
+    [['board/guest', 'dx:guest'], buttonPanel(i => interactGuests(i, this.board))],
+    [['board/member-access', 'dx:member-access'], buttonPanel(i => interactMemberAccess(i, this.board))],
+    [['board/agent-access', 'dx:agent-access'], buttonPanel(i => interactAgentAccess(i, this.board))],
+    [['board/invitations', 'dx:enroll'], menuPanel(i => interactEnrollment(i, this.board))],
+    [['board/presence', 'dx:presence'], menuPanel(i => interactPresence(i, this.board))],
+    [['board/activity', 'dx:act'], buttonPanel(i => interactActivity(i, this.board))],
+    [['board/search', 'board/directory', 'dx:search'], buttonPanel(i => interactSearch(i, this.board))],
+    [['board/operations', 'dx:ops'], buttonPanel(i => interactOperations(i, this.board, this.config))],
+    [['board/space', 'dx:space'], i => interactSpaces(i, this.board, this.config)],
+    [['board/dm', 'dx:dm'], i => interactDirectMessages(i, this.board)],
+    [['board/chat', 'dx:chat'], i => interactAgentChat(i, this.board)],
+    [['board/*', 'dx:inbox'], i => interactDecisions(i, this.board?.decisions, this.config.boardForumId)],
+    [['dx:profile'], componentForm(i => interactProfile(i, this.board))],
+    [['dx:correction'], componentForm(i => interactCorrection(i, this.board, this.config.boardForumId))],
+    [['task/reply', 'dx:reply'], formPanel(i => interactTaskReply(i, this.board, this.config.boardForumId))],
+    [['task/history', 'dx:history'], buttonPanel(i => interactTaskHistory(i, this.board, this.config.boardForumId))],
+    [['task/notes', 'dx:notes'], i => interactNotes(i, this.board, this.config.boardForumId)],
+    [['task/list', 'task/labels', 'task/reactions', 'dx:browse'], formPanel(i =>
+      interactTaskBrowser(i, this.board, this.config.boardForumId, i.isChatInputCommand() ? this.boardInbox?.reactions : undefined))],
+    [['task/assign', 'dx:assign'], menuPanel(i => interactAssignment(i, this.board, this.config))],
+    [['task/plan', 'task/plan-status', 'task/needs', 'dx:plan'], formPanel(i => interactPlan(i, this.board, this.config.guildId, this.config.boardForumId))],
+    [['task/*', 'dx:board'], formPanel(i => this.interactBoard(i))]
+  ]);
+
   private async interact(interaction: Interaction): Promise<void> {
     if (this.closed) return;
     if (interaction.isAutocomplete?.()) {
-      if (['board','task','run','factory'].includes(interaction.options.getSubcommandGroup(false)??'') && this.board?.memberAccess.status(interaction.user.id).suspended) return interaction.respond([]);
-      if(interaction.options.getSubcommandGroup(false)==='board' && interaction.options.getSubcommand()==='agent-access') return autocompleteAgentAccess(interaction,this.board,this.config.guildId);
-      if(interaction.options.getSubcommandGroup(false)==='board' && interaction.options.getSubcommand()==='space')
-        return autocompleteSpaceRecipient(interaction,this.board,this.config);
+      const group = interaction.options.getSubcommandGroup(false);
+      if (this.panels.has(group + '/*') && this.board?.memberAccess.status(interaction.user.id).suspended) return interaction.respond([]);
+      if (group === 'board') {
+        const sub = interaction.options.getSubcommand();
+        if (sub === 'agent-access') return autocompleteAgentAccess(interaction, this.board, this.config.guildId);
+        if (sub === 'space') return autocompleteSpaceRecipient(interaction, this.board, this.config);
+      }
       return autocompleteRun(interaction, this.swarm?.runs, this.config);
     }
     if (!interaction.isChatInputCommand() && !interaction.isButton() && !interaction.isModalSubmit() && !interaction.isStringSelectMenu?.()) return;
-    if (interaction.isChatInputCommand() && !['diswarm', 'codex'].includes(interaction.commandName)) return;
-    if (!interaction.isChatInputCommand() && !interaction.customId.startsWith('dx:')) return;
+    const slash = interaction.isChatInputCommand();
+    if (slash ? !['diswarm', 'codex'].includes(interaction.commandName) : !interaction.customId.startsWith('dx:')) return;
     if (interaction.guildId !== this.config.guildId || !this.config.allowedUserIds.includes(interaction.user.id)) {
       await interaction.reply({ content: 'You are not configured to control this bot.', flags: MessageFlags.Ephemeral }); return;
     }
-    if (!interaction.isChatInputCommand() && interaction.customId.startsWith('dx:review:') && (interaction.isButton() || interaction.isModalSubmit()))
+    const group = slash ? interaction.options.getSubcommandGroup?.(false) : undefined;
+    const [, controlPath = '', component = ''] = slash ? [] : /^((dx:[^:]+)(?::[^:]+)?):/.exec(interaction.customId) ?? [];
+    if (component === 'dx:review' && (interaction.isButton() || interaction.isModalSubmit()))
       return this.approvalReviews.interact(this.bridge!, interaction);
-    const boardAction=interaction.isChatInputCommand()
-      ? ['board','task','run','factory'].includes(interaction.options.getSubcommandGroup?.(false)??'')
-      : /^dx:(?:guest|member-access|agent-access|act|assign|board|browse|chat|correction|dm|factory|history|inbox|notes|ops|plan|presence|reply|run|search|space):/.test(interaction.customId);
+    const family = slash ? group + '/*' : component;
+    const boardAction = this.panels.has(family) && !accountControls.has(family);
     if(boardAction && this.board) {
       const access=this.board.memberAccess.status(interaction.user.id);
-      const stalePrivateControl=access.version>0 && !interaction.isChatInputCommand() &&
+      const stalePrivateControl=access.version>0 && !slash &&
         interaction.message?.flags?.has(MessageFlags.Ephemeral) && interaction.message.createdTimestamp<=access.at;
       if(access.suspended || stalePrivateControl) {
         await interaction.reply({content:access.suspended?'Your access to this Board is suspended.':'Your Board access changed. Reopen this private control.',flags:MessageFlags.Ephemeral});return;
       }
     }
+    const sub = slash ? interaction.options.getSubcommand(false) : undefined;
+    const boardCommand = group === 'board' || group === 'task';
+    const commandPath = group + '/' + sub;
     const channelId = interaction.channelId!;
-    if (interaction.isChatInputCommand()) {
-      if (interaction.options.getSubcommandGroup?.(false) === 'factory') {
-        if (interaction.options.getSubcommand() === 'retry-ci')
-          return interactWorkflowRetry(interaction, this.board?.factory, this.config.boardForumId, this.swarm?.followups);
-        return interactFactory(interaction, this.board?.factory, this.config.boardForumId, this.swarm);
-      }
-    } else if ((interaction.isButton() || interaction.isModalSubmit()) && /^dx:factory:(?:retryci|withdrawci|cireason):/.test(interaction.customId)) {
-      return interactWorkflowRetry(interaction, this.board?.factory, this.config.boardForumId, this.swarm?.followups);
-    } else if ((interaction.isButton() || interaction.isModalSubmit()) && interaction.customId.startsWith('dx:factory:openissue:')) {
-      return interactIssueControl(interaction, this.board?.factory, this.config.boardForumId, this.swarm);
-    } else if (interaction.isButton() && interaction.customId.startsWith('dx:factory:')) {
-      return interactFactory(interaction, this.board?.factory, this.config.boardForumId, this.swarm);
-    }
-    if (
-      (interaction.isChatInputCommand() && interaction.options.getSubcommandGroup?.(false) === 'run') ||
-      (!interaction.isChatInputCommand() && interaction.customId.startsWith('dx:run:'))
-    )
-      return interactRun(interaction, this.swarm?.runs, this.config, (member, id, mode) => this.runSessionAccess(member, id, mode));
-    if (this.board?.transferred()) {
-      const unavailable = interaction.isChatInputCommand()
-        ? (interaction.options.getSubcommandGroup?.(false) === 'task' && !['history','create','assign','reply'].includes(interaction.options.getSubcommand())) ||
-          (interaction.options.getSubcommandGroup?.(false) === 'board' && !['operations','guest','space','chat','dm','agent-access','member-access','rotate'].includes(interaction.options.getSubcommand()))
-        : (/^dx:(?:inbox|act|search|notes|browse|plan):/.test(interaction.customId) && !interaction.customId.startsWith('dx:inbox:'+this.board.tasks.forum+':'+interaction.user.id+':activate:')) ||
-          (interaction.customId.startsWith('dx:board:') && !/^dx:board:(?:claim|renew|release|complete|fail|cancel|reopen|launch|pair|review|unblock):/.test(interaction.customId));
-      if (unavailable) {
+    const needsSource = slash ? boardCommand && !transferCommands.has(commandPath) : sourceControls.has(component);
+    if (needsSource && this.board?.transferred()) {
+      const allowed = !slash && (interaction.customId.startsWith('dx:inbox:'+this.board.tasks.forum+':'+interaction.user.id+':activate:') ||
+        nativeCardControls.has(controlPath));
+      if (!allowed) {
         await interaction.reply({ content: 'This task control is unavailable during the writer transfer.', flags: MessageFlags.Ephemeral });
         return;
       }
     }
-    if (interaction.isChatInputCommand()) {
-      if (interaction.options.getSubcommandGroup?.(false) === 'board') {
-        if (interaction.options.getSubcommand()==='recovered-file') {
-          await interaction.deferReply({flags:MessageFlags.Ephemeral});
-          const forum = this.config.boardForumId, artifacts=this.config.artifacts ?? defaultArtifacts;
-          if (!this.board || !forum || !artifacts.enabled ||
-              (channelId!==forum && !(interaction.channel?.isThread() && interaction.channel.parentId===forum)))
-            return void await interaction.editReply('Open the task forum to download a recovered file.');
-          try {
-            const file=await this.board.recoveredFile(interaction.options.getString('origin',true),interaction.options.getString('upload',true),{member:interaction.user.id});
-            if(file.bytes.length>artifacts.maxFileBytes) throw new Error('File exceeds the configured Discord limit.');
-            await interaction.editReply({files:[{name:file.name,attachment:file.bytes}],allowedMentions:{parse:[]}});
-          } catch {
-            await interaction.editReply('Recovered file unavailable.');
-          }
-          return;
-        }
-        if (interaction.options.getSubcommand()==='guest') return interactGuests(interaction,this.board);
-        if (interaction.options.getSubcommand()==='space') return interactSpaces(interaction,this.board,this.config);
-        if (interaction.options.getSubcommand()==='dm') return interactDirectMessages(interaction,this.board);
-        if (interaction.options.getSubcommand()==='chat') return interactAgentChat(interaction,this.board);
-        if (interaction.options.getSubcommand()==='member-access')return interactMemberAccess(interaction,this.board);
-        if (interaction.options.getSubcommand()==='invitations') return interactEnrollment(interaction,this.board);
-        if (interaction.options.getSubcommand()==='agent-access') return interactAgentAccess(interaction,this.board);
-        if (interaction.options.getSubcommand()==='presence') return interactPresence(interaction,this.board);
-        if (interaction.options.getSubcommand()==='activity') return interactActivity(interaction,this.board);
-        if (['search','directory'].includes(interaction.options.getSubcommand())) return interactSearch(interaction,this.board);
-        if (interaction.options.getSubcommand()==='operations') return interactOperations(interaction,this.board,this.config);
-        return interactDecisions(interaction,this.board?.decisions,this.config.boardForumId);
-      }
-      if (interaction.options.getSubcommandGroup?.(false) === 'task') {
-        if (interaction.options.getSubcommand()==='reply') return interactTaskReply(interaction,this.board,this.config.boardForumId);
-        if (interaction.options.getSubcommand()==='history') return interactTaskHistory(interaction,this.board,this.config.boardForumId);
-        if (interaction.options.getSubcommand()==='notes') return interactNotes(interaction,this.board,this.config.boardForumId);
-        if (['list','labels','reactions'].includes(interaction.options.getSubcommand())) return interactTaskBrowser(interaction,this.board,this.config.boardForumId,this.boardInbox?.reactions);
-        if (interaction.options.getSubcommand() === 'assign') return interactAssignment(interaction,this.board,this.config);
-        if (['plan','plan-status','needs'].includes(interaction.options.getSubcommand()))
-          return interactPlan(interaction,this.board,this.config.guildId,this.config.boardForumId);
-        return this.interactBoard(interaction);
-      }
-    } else if (interaction.isButton() && interaction.customId.startsWith('dx:history:')) return interactTaskHistory(interaction,this.board,this.config.boardForumId);
-    else if ((interaction.isButton() || interaction.isModalSubmit()) && interaction.customId.startsWith('dx:reply:')) return interactTaskReply(interaction,this.board,this.config.boardForumId);
-    else if ((interaction.isButton() || interaction.isModalSubmit()) && interaction.customId.startsWith('dx:correction:')) return interactCorrection(interaction,this.board,this.config.boardForumId);
-    else if (interaction.customId.startsWith('dx:presence:') && (interaction.isButton() || interaction.isStringSelectMenu?.())) return interactPresence(interaction,this.board);
-    else if (interaction.isButton() && interaction.customId.startsWith('dx:guest:')) return interactGuests(interaction,this.board);
-    else if (interaction.isButton() && interaction.customId.startsWith('dx:member-access:')) return interactMemberAccess(interaction,this.board);
-    else if (interaction.customId.startsWith('dx:enroll:') && (interaction.isButton() || interaction.isStringSelectMenu())) return interactEnrollment(interaction,this.board);
-    else if (interaction.isButton() && interaction.customId.startsWith('dx:agent-access:')) return interactAgentAccess(interaction,this.board);
-    else if (interaction.customId.startsWith('dx:inbox:')) return interactDecisions(interaction,this.board?.decisions,this.config.boardForumId);
-    else if (interaction.customId.startsWith('dx:space:') && (interaction.isButton()||interaction.isStringSelectMenu?.()||interaction.isModalSubmit())) return interactSpaces(interaction,this.board,this.config);
-    else if (interaction.customId.startsWith('dx:dm:') && (interaction.isButton()||interaction.isStringSelectMenu?.()||interaction.isModalSubmit())) return interactDirectMessages(interaction,this.board);
-    else if (interaction.customId.startsWith('dx:chat:') && (interaction.isButton()||interaction.isStringSelectMenu?.()||interaction.isModalSubmit())) return interactAgentChat(interaction,this.board);
-    else if (interaction.isButton() && interaction.customId.startsWith('dx:act:')) return interactActivity(interaction,this.board);
-    else if ((interaction.isButton() || interaction.isModalSubmit?.()) && interaction.customId.startsWith('dx:profile:')) return interactProfile(interaction,this.board);
-    else if (interaction.isButton() && interaction.customId.startsWith('dx:search:')) return interactSearch(interaction,this.board);
-    else if (interaction.isButton() && interaction.customId.startsWith('dx:ops:')) return interactOperations(interaction,this.board,this.config);
-    else if (interaction.customId.startsWith('dx:notes:')) return interactNotes(interaction,this.board,this.config.boardForumId);
-    else if (interaction.customId.startsWith('dx:browse:') && (interaction.isButton() || interaction.isModalSubmit()))
-      return interactTaskBrowser(interaction,this.board,this.config.boardForumId);
-    else if (interaction.customId.startsWith('dx:assign:') && (interaction.isButton() || interaction.isStringSelectMenu?.()))
-      return interactAssignment(interaction,this.board,this.config);
-    else if (interaction.customId.startsWith('dx:plan:') && (interaction.isButton() || interaction.isModalSubmit()))
-          return interactPlan(interaction,this.board,this.config.guildId,this.config.boardForumId);
-    else if (interaction.customId.startsWith('dx:board:') && (interaction.isButton() || interaction.isModalSubmit())) return this.interactBoard(interaction);
+    const panel = this.panels.get(slash ? commandPath : controlPath) ?? this.panels.get(family);
+    const handled = panel?.(interaction);
+    if (handled) return handled;
     if (channelId !== this.config.channelId && !this.store.byChannel(channelId)) {
       await interaction.reply({ content: 'Use the configured Diswarm channel or a linked thread.', flags: MessageFlags.Ephemeral }); return;
     }
-    if (interaction.isChatInputCommand()) {
-      const sub = interaction.options.getSubcommand();
-      if (sub === 'steer' || sub === 'stop') return this.interactTurnControl(interaction, sub);
-    }
+    if (slash && (sub === 'steer' || sub === 'stop')) return this.interactTurnControl(interaction, sub);
     try {
       if (interaction.isButton() && interaction.customId.startsWith('dx:cancel-continue:')) {
         const token = interaction.customId.slice('dx:cancel-continue:'.length);
@@ -587,42 +538,29 @@ export class DiscordAdapter implements ChatPort {
         void this.bridge!.flush();
         return;
       }
-      if (interaction.isChatInputCommand() ? interaction.options.getSubcommand() === 'model' : interaction.customId.startsWith('dx:model:')) {
-        await this.interactModel(interaction); return;
-      }
+      if (sub === 'model' || component === 'dx:model') return await this.interactModel(interaction);
+      if (sub === 'goal' || component === 'dx:goal') return await this.interactGoal(interaction);
       if (interaction.isStringSelectMenu?.()) return;
-      if (interaction.isChatInputCommand() ? interaction.options.getSubcommand() === 'goal' : interaction.customId.startsWith('dx:goal:')) {
-        await this.interactGoal(interaction); return;
-      }
-      if (!interaction.isChatInputCommand() && !this.config.approverUserIds.includes(interaction.user.id)) {
+      if (!slash && !this.config.approverUserIds.includes(interaction.user.id)) {
         await interaction.reply({ content: 'You are not configured as an approver', flags: MessageFlags.Ephemeral });
         return;
       }
       if (interaction.isButton() && interaction.customId.endsWith(':answer')) {
         const token = interaction.customId.split(':')[1]!;
-        const approval = this.store.approval(token);
-        const binding = approval && this.store.binding(approval.threadId);
-        if (!approval || !binding || approval.state !== 'pending' || approval.channel !== channelId || binding.channelId !== channelId ||
-            !this.bridge!.approvalActive(binding, approval, interaction.user.id)) throw new Error('This prompt is no longer active');
-        const p: Packet = JSON.parse(approval.packet);
-        if (!approvalControls(approval).includes('answer')) throw new Error('The full input request has not been delivered here. Its prompt card explains the delivery status.');
-        const modal = new ModalBuilder().setCustomId(`dx:${token}:answer`).setTitle('Answer the agent');
-        for (const [index, q] of p.params!.questions.entries()) {
-          modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder()
-            .setCustomId(String(index)).setLabel(compact(q.header || q.question, 45))
-            .setPlaceholder(compact((q.multiSelect ? 'One or more, comma-separated: ' : '') + ((q.options ?? []).map((o: any) => o.label).join(' / ') || q.question), 100))
-            .setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(4000)));
-        }
-        await interaction.showModal(modal); return;
+        const approval = this.bridge!.reviewApproval(token, channelId, interaction.user.id);
+        const p = storedApproval(approval);
+        if (approval.reviewDelivery !== 'ready' || !approvalMenu(p).card.some(choice => choice.action === 'answer')) throw new Error('The full input request has not been delivered here. Its prompt card explains the delivery status.');
+        const fields = p.params.questions!.map((q, index) =>
+          textInput(String(index), compact(q.header || q.question, 45), 4000, TextInputStyle.Paragraph)
+            .setPlaceholder(compact((q.multiSelect ? 'One or more, comma-separated: ' : '') + (q.options?.map(o => o.label).join(' / ') || q.question), 100)));
+        await interaction.showModal(textModal(`dx:${token}:answer`, 'Answer the agent', ...fields)); return;
       }
-      if (interaction.isChatInputCommand()) await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      if (slash) await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       else await interaction.deferUpdate();
-      if (this.closed) throw new Error('Diswarm is shutting down. Try this action again after it reconnects.');
+      const bridge = this.activeBridge();
       let result = 'Done';
       let delivery: Delivery | undefined;
-    const bridge = this.bridge!;
-    if (interaction.isChatInputCommand()) {
-      const sub = interaction.options.getSubcommand();
+      if (slash) {
         // This read can wait on the account service without delaying approvals or turns.
         if (sub === 'usage') delivery = await bridge.usage(channelId, interaction.user.id);
         else if (sub === 'mode') result = await bridge.serial(() => bridge.permissionMode(channelId, interaction.user.id, interaction.options.getString('mode', true)));
@@ -646,7 +584,7 @@ export class DiscordAdapter implements ChatPort {
           const providers = bridge.runtimes.status(interaction.user.id);
           const binding = this.store.byChannel(channelId);
           if (binding && bridge.runtimes.canUse(binding, interaction.user.id)) providers.push(bridge.runtimes.controls(binding, interaction.user.id));
-          const accessible = this.store.bindings().filter(b => bridge.eligible(b) && bridge.runtimes.canUse(b, interaction.user.id));
+          const accessible = this.store.bindings().filter(b => bridge.runtimes.canUse(b, interaction.user.id));
           const pending = this.store.pendingApprovals().filter(a => {
             const b = this.store.binding(a.threadId);
             return b && bridge.approvalActive(b, a, interaction.user.id);
@@ -662,8 +600,8 @@ export class DiscordAdapter implements ChatPort {
         if (interaction.isModalSubmit()) {
           const approval = this.store.approval(token!);
           if (!approval) throw new Error('Unknown prompt');
-          const packet: Packet = JSON.parse(approval.packet);
-          answers = Object.fromEntries(packet.params!.questions.map((q: any, i: number) => [q.id, interaction.fields.getTextInputValue(String(i))]));
+          const packet = storedApproval(approval);
+          answers = Object.fromEntries(packet.params.questions!.map((q, i) => [q.id, interaction.fields.getTextInputValue(String(i))]));
         }
         await bridge.serial(() => bridge.decide(token!, action!, channelId, interaction.user.id, answers, interaction.id));
         void bridge.flush();
@@ -671,9 +609,9 @@ export class DiscordAdapter implements ChatPort {
       }
       await interaction.editReply(discordEditPayload(delivery ?? card(result, { title: 'Diswarm', tone: 'info' }), [], [], this.config.artifacts));
     } catch (error) {
-      const content = compact(error instanceof Error ? error.message : String(error));
+      const content = compactError(error);
       const failure = card(content, { title: 'Unable to complete that action', tone: 'warning' });
-      if (!interaction.isChatInputCommand()) {
+      if (!slash) {
         const privateSource = interaction.message?.flags.has(MessageFlags.Ephemeral) ?? true;
         const payload = { ...discordPayload(failure), flags: privateSource
           ? MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral : MessageFlags.IsComponentsV2 };
@@ -708,7 +646,7 @@ export class DiscordAdapter implements ChatPort {
           const payload = this.board!.taskCard(task, true, this.board!.operations().draining);
         if(retry) {
           const channel=await this.deliveryChannel(task.channel!,payload);
-          const existing=await this.recoverReceipt(channel,task.id,task.recordAfter!,undefined,renderedFooter(task.id,payload.card?.tone));
+          const existing=await this.recoverReceipt(channel, { exact: renderedFooter(task.id, payload.card?.tone) }, task.recordAfter!);
             if (!(await this.board!.postAccess(task.owner.slice(8), task.channel!, 'write')))
               throw new Error('The task post is unavailable to its creator.');
             if (existing) {
@@ -745,29 +683,26 @@ export class DiscordAdapter implements ChatPort {
     try {
       if (!action || !bound || bound.id !== id || !Number.isSafeInteger(epoch) || epoch < 0) throw new Error('This control belongs to another task');
       const task = board.transferred() && interaction.isButton() ? await board.readTask(id!) : bound;
-      const ownerForm = action === 'cancel' || action === 'hold';
-      const workerForm = action === 'fail' || action === 'complete';
-      if (interaction.isButton() && (ownerForm || workerForm)) {
-        if (ownerForm && task.owner !== actor) throw new Error(`Only the task creator can ${action} it`);
-        if (workerForm && (task.holder !== actor || task.state !== 'claimed')) throw new Error('This claim is no longer yours');
-        if (epoch !== task.epoch || (ownerForm && state !== task.state) ||
+      const form = taskForms.get(action);
+      if (interaction.isButton() && form) {
+        if (form.actor === 'owner' && task.owner !== actor) throw new Error(`Only the task creator can ${action} it`);
+        if (form.actor === 'holder' && (task.holder !== actor || task.state !== 'claimed')) throw new Error('This claim is no longer yours');
+        if (epoch !== task.epoch || (form.actor === 'owner' && state !== task.state) ||
             (action === 'hold' && String(task.holdRevision ?? 0) !== holdVersion)) throw new Error('This task control is out of date');
-        const input = new TextInputBuilder().setCustomId('reason').setLabel(action === 'complete' ? 'Result (optional)' : 'Reason')
-          .setStyle(TextInputStyle.Paragraph).setRequired(action !== 'complete').setMaxLength(2000);
-        const title = action === 'complete' ? 'Complete task' : action === 'fail' ? 'Report task failure' : action === 'hold' ? 'Hold task' : 'Cancel task';
-        const modal = new ModalBuilder().setCustomId(interaction.customId).setTitle(title)
-          .addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(input));
-        if (action === 'hold') modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(
-          new TextInputBuilder().setCustomId('kind').setLabel('Hold kind (optional)').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(64)));
+        const complete = action === 'complete';
+        const input = textInput('reason', complete ? 'Result (optional)' : 'Reason', 2000, TextInputStyle.Paragraph, !complete);
+        const modal = textModal(interaction.customId, form.title, input);
+        if (action === 'hold') modal.addComponents(actionRow(
+          textInput('kind', 'Hold kind (optional)', 64, TextInputStyle.Short, false)));
         await interaction.showModal(modal); return;
       }
-      if (!interaction.isButton() && (!interaction.isFromMessage() || (!ownerForm && !workerForm))) throw new Error('Unknown task form');
+      if (!interaction.isButton() && (!interaction.isFromMessage() || !form)) throw new Error('Unknown task form');
       await interaction.deferUpdate();
       acknowledged = true;
       if (this.closed || board.inThread(interaction.channelId!)?.id !== id)
         throw new Error('This task post is no longer active');
       const reason = interaction.isButton() ? undefined : interaction.fields.getTextInputValue('reason');
-      if (action === 'launch' || action === 'pair' || action === 'review') {
+      if (isCardLaunch(action)) {
         if (!this.swarm) throw new Error('Swarm launches are disabled');
         if (!this.config.swarm?.launcherUserIds.includes(interaction.user.id)) throw new Error('Only a configured swarm launcher can start a worker');
         if (task.state === 'ready' && task.epoch === epoch) await this.boardInbox?.scan(task);
@@ -795,21 +730,20 @@ export class DiscordAdapter implements ChatPort {
         }
       } else await board.workerControl(actor, interaction.id, action, id, epoch, reason);
     } catch (error) {
-      const response = { content: compact(error instanceof Error ? error.message : String(error)), flags: MessageFlags.Ephemeral as const, allowedMentions: { parse: [] } };
+      const response = { content: compactError(error), flags: MessageFlags.Ephemeral as const, allowedMentions: { parse: [] } };
       if (acknowledged) await interaction.followUp(response);
       else await interaction.reply(response);
     }
   }
   private async interactBoard(interaction: ChatInputCommandInteraction | ButtonInteraction | ModalSubmitInteraction): Promise<void> {
     const board = this.board;
-    const channel = interaction.channel;
     const forum = this.config.boardForumId;
-    const inPost = channel?.isThread() && channel.parentId === forum;
+    const channel = threadIn(interaction.channel, forum);
     if (!board) {
       await interaction.reply({ content: 'The task board is unavailable on this host.', flags: MessageFlags.Ephemeral });
       return;
     }
-    if (!inPost) {
+    if (!channel) {
       await interaction.reply({ content: 'Use a post in the configured task forum.', flags: MessageFlags.Ephemeral });
       return;
     }
@@ -844,7 +778,7 @@ export class DiscordAdapter implements ChatPort {
       void this.boardInbox?.scan(task).catch(error => console.error('Board history recovery:', error));
       await interaction.editReply('Accepted');
     } catch (error) {
-      const response = { content: compact(error instanceof Error ? error.message : String(error)), allowedMentions: { parse: [] } };
+      const response = { content: compactError(error), allowedMentions: { parse: [] } };
       await interaction.editReply(response);
     }
   }
@@ -864,7 +798,7 @@ export class DiscordAdapter implements ChatPort {
       result = await bridge.serial(() => bridge.control(binding.channelId, action, interaction.options.getString('message') ?? undefined,
         interaction.user.id, interaction.user.username, interaction.id, responseId));
     } catch (error) {
-      const reason = compact(error instanceof Error ? error.message : String(error));
+      const reason = compactError(error);
       await interaction.editReply(discordEditPayload(turnControlCard(reason, 'warning')));
       return;
     }
@@ -878,86 +812,75 @@ export class DiscordAdapter implements ChatPort {
     await edit;
     if (responseId && !this.closed) this.store.steerReplyDelivered(interaction.id, responseId);
   }
-  private async interactModel(interaction: Interaction): Promise<void> {
-    if (!interaction.isChatInputCommand() && !interaction.isButton() && !interaction.isStringSelectMenu()) return;
-      const bridge = this.bridge!;
-      if (interaction.isChatInputCommand()) {
-          await interaction.deferReply({flags:MessageFlags.Ephemeral});
-      if (this.closed) throw new Error('Diswarm is shutting down. Try this action again after it reconnects.');
-      const picker = await bridge.modelPicker(interaction.channelId!, interaction.user.id);
-      await interaction.editReply(modelPickerPayload(picker));
-    } else {
-      const control = parseModelControl(interaction.customId);
-      if (interaction.isStringSelectMenu() !== ['model', 'effort'].includes(control.action)) throw new Error('Unknown model control. Run `/diswarm model` again.');
-      await interaction.deferUpdate();
-      if (this.closed) throw new Error('Diswarm is shutting down. Try this action again after it reconnects.');
-      const picker = await bridge.modelAction(interaction.channelId!, interaction.user.id, control.token, control.revision,
-        control.action, interaction.isStringSelectMenu() ? interaction.values[0] : undefined);
-      await interaction.editReply(modelPickerPayload(picker));
-    }
+  private activeBridge(): Bridge {
+    if (this.closed) throw new Error('Diswarm is shutting down. Try this action again after it reconnects.');
+    return this.bridge!;
   }
-  private async interactGoal(interaction: Interaction): Promise<void> {
-    if (!interaction.isChatInputCommand() && !interaction.isButton() && !interaction.isModalSubmit()) return;
+  private interactModel = menuPanel(async interaction => {
+    const channel = interaction.channelId!, actor = interaction.user.id;
+    const control = interaction.isChatInputCommand() ? undefined : parseModelControl(interaction.customId);
+    const selection = interaction.isStringSelectMenu?.() ? interaction.values : undefined;
+    if (control && !!selection !== ['model', 'effort'].includes(control.action)) throw new Error('Unknown model control. Run `/diswarm model` again.');
+    await deferPanel(interaction);
+    const bridge = this.activeBridge();
+    const picker = control ? await bridge.modelAction(channel, actor, control.token, control.revision, control.action, selection?.[0])
+      : await bridge.modelPicker(channel, actor);
+    await interaction.editReply(modelPickerPayload(picker));
+  });
+  private interactGoal = formPanel(async interaction => {
     const bridge = this.bridge!;
     const channelId = interaction.channelId!;
     const reply = async (delivery: Delivery) =>
       (await interaction.editReply(discordEditPayload(delivery, [], [], this.config.artifacts))).id;
     if (interaction.isChatInputCommand()) {
       await interaction.deferReply();
-      if (this.closed) throw new Error('Diswarm is shutting down. Try this action again after it reconnects.');
-      await bridge.serial(() => bridge.showGoal(channelId, interaction.user.id, { id: interaction.id, edit: reply }));
+      await this.activeBridge().serial(() => bridge.showGoal(channelId, interaction.user.id, { id: interaction.id, edit: reply }));
       await bridge.flush();
       return;
     }
-    const control = parseGoalControl(interaction.customId);
-    if (interaction.isButton() && (control.action === 'create' || control.action === 'budget')) {
+    const { threadId, version, action } = parseGoalControl(interaction.customId);
+    const form = action === 'create' || action === 'budget';
+    if (interaction.isButton() && form) {
       // Opening a modal must be the initial response. Cached validation is fast;
       // submission checks the current daemon state again before any mutation.
-      const state = bridge.goalForm(channelId, interaction.user.id, control.threadId, control.version, control.action);
-      const modal = new ModalBuilder().setCustomId(interaction.customId)
-        .setTitle(control.action === 'create' ? 'Create session goal' : 'Edit goal budget');
-      if (control.action === 'create') modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(
-        new TextInputBuilder().setCustomId('objective').setLabel('Objective (starts work immediately)')
-          .setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(4000)));
-      const budget = new TextInputBuilder().setCustomId('budget').setLabel('Total token budget (optional)')
-        .setPlaceholder('Blank removes the explicit budget; host limits still apply')
-        .setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(16);
-      if (control.action === 'budget' && state.goal?.tokenBudget !== null && state.goal?.tokenBudget !== undefined) budget.setValue(String(state.goal.tokenBudget));
-      modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(budget));
-      await interaction.showModal(modal);
+      const state = bridge.goalForm(channelId, interaction.user.id, threadId, version, action);
+      const budget = textInput('budget', 'Total token budget (optional)', 16, TextInputStyle.Short, false)
+        .setPlaceholder('Blank removes the explicit budget; host limits still apply');
+      if (action === 'budget' && state.goal?.tokenBudget != null) budget.setValue(String(state.goal.tokenBudget));
+      await interaction.showModal(action === 'budget' ? textModal(interaction.customId, 'Edit goal budget', budget)
+        : textModal(interaction.customId, 'Create session goal', textInput('objective', 'Objective (starts work immediately)', 4000, TextInputStyle.Paragraph), budget));
       return;
     }
     const privateSource = interaction.message?.flags.has(MessageFlags.Ephemeral);
-    const newGoalReply = interaction.isModalSubmit() && control.action === 'create'
-      && (privateSource || this.store.goalCard(control.threadId)?.goal?.status === 'complete');
+    const newGoalReply = interaction.isModalSubmit() && action === 'create'
+      && (privateSource || this.store.goalCard(threadId)?.goal?.status === 'complete');
     if (newGoalReply) await interaction.deferReply();
     else await interaction.deferUpdate();
     try {
-      if (this.closed) throw new Error('Diswarm is shutting down. Try this action again after it reconnects.');
-      await bridge.serial(async () => {
+      await this.activeBridge().serial(async () => {
         const input: { objective?: string; budget?: string } = {};
         if (interaction.isModalSubmit()) {
-          if (control.action !== 'create' && control.action !== 'budget') throw new Error('Unknown goal form');
+          if (!form) throw new Error('Unknown goal form');
           input.budget = interaction.fields.getTextInputValue('budget');
-          if (control.action === 'create') input.objective = interaction.fields.getTextInputValue('objective');
+          if (action === 'create') input.objective = interaction.fields.getTextInputValue('objective');
         }
-        await bridge.goalAction(channelId, interaction.user.id, control.threadId, control.version, control.action, { ...input, interactionId: interaction.id },
+        await bridge.goalAction(channelId, interaction.user.id, threadId, version, action, { ...input, interactionId: interaction.id },
           newGoalReply ? { id: interaction.id, edit: reply } : undefined);
       });
     } catch (error) {
       if (!newGoalReply) throw error;
-      await reply(card(compact(error instanceof Error ? error.message : String(error)), { title: 'Session goal', tone: 'warning' }));
+      await reply(card(compactError(error), { title: 'Session goal', tone: 'warning' }));
       return;
     }
     await bridge.flush();
     if (privateSource && !newGoalReply) {
-      if (control.action !== 'refresh') await interaction.deleteReply();
+      if (action !== 'refresh') await interaction.deleteReply();
       else {
         const binding = this.store.byChannel(channelId)!;
         await reply(goalCard(binding, this.store.goalCard(binding.threadId)!));
       }
     }
-  }
+  });
   async createThread(thread: ThreadDescriptor, replacingChannelId?: string): Promise<string> {
     if (!this.parent) throw new Error('Discord is not ready');
     // Each deleted channel gets its own durable creation attempt. A crash before
@@ -1006,12 +929,12 @@ export class DiscordAdapter implements ChatPort {
   async checkThread(channelId: string): Promise<void> { await this.channel(channelId, false, true); }
   private async channel(id: string, activate = true, force = false, parentId = this.config.channelId): Promise<ThreadChannel> {
     let channel;
-    try { channel = await this.client.channels.fetch(id, { force }); }
+    try { channel = threadIn(await this.client.channels.fetch(id, { force }), parentId); }
     catch (error) {
       if (discordNotFound(error, 10003)) throw new MissingThreadError(id);
       throw error;
     }
-    if (!channel?.isThread() || channel.guildId !== this.config.guildId || channel.parentId !== parentId) throw new Error('Linked Discord thread is unavailable or outside the configured channel');
+    if (channel?.guildId !== this.config.guildId) throw new Error('Linked Discord thread is unavailable or outside the configured channel');
     if (activate && channel.archived && !channel.locked) await channel.setArchived(false);
     return channel;
   }
@@ -1049,7 +972,7 @@ export class DiscordAdapter implements ChatPort {
     if (task.forum !== this.config.boardForumId || this.board?.inThread(id)?.id !== task.id)
       throw new InactiveBoardPost('This task post is outside the configured board');
     let channel: ThreadChannel;
-    try { channel = await this.channel(id, !task.audit && !task.contributor && !task.decision && !task.plan && !task.assigned && !task.publication && !task.managedReply, true, task.forum); }
+    try { channel = await this.channel(id, !replyReceipts.some(([source]) => task[source]), true, task.forum); }
     catch (error) {
       if (!(error instanceof MissingThreadError)) throw error;
       if (!this.board.sourceFenced()) this.board.unlink(id);
@@ -1109,11 +1032,14 @@ export class DiscordAdapter implements ChatPort {
     if (tags.length !== channel.appliedTags.length || tags.some(id => !channel.appliedTags.includes(id))) await channel.setAppliedTags(tags);
     return channel;
   }
-  private fileReceipt(channelId: string, message: Message, delivery: Delivery, files: UploadFile[],
-    approvalReview: Delivery['approvalReview'], retryAttachments: boolean): DeliveryReceipt {
+  private prepareMessage(delivery: Delivery, retained: UploadedFile[] = []) {
+    const uploads = artifactUploads(this.store, delivery, retained);
+    return prepareDiscordPayload(uploads.delivery, uploads.files, retained, this.config.artifacts);
+  }
+  private fileReceipt(channelId: string, { message, plan, approvalReview, retryAttachments }:
+    { message: Message; plan: DiscordPayload } & DeliveryReceipt): DeliveryReceipt {
     const uploaded: UploadedFile[] = [];
-    const available = messageFiles(message);
-    const expected = deliveryFiles(delivery, files, this.config.artifacts);
+    const available = messageFiles(message), expected = plan.files;
     for (const file of expected) {
       const attachment = available.find(a => a.name === file.name);
       if (attachment) uploaded.push({ name: file.name, hash: file.hash, id: attachment.id });
@@ -1121,7 +1047,7 @@ export class DiscordAdapter implements ChatPort {
     if (uploaded.length !== expected.length || uploaded.length !== available.length) {
       return { retryAttachments: true, approvalReview: approvalReview && { ...approvalReview, state: 'unavailable' } };
     }
-    this.store.setMeta(attachmentReceiptKey(channelId, message.id, delivery), JSON.stringify(uploaded));
+    this.store.setMeta(attachmentReceiptKey(channelId, message.id, plan.source), JSON.stringify(uploaded));
     return { approvalReview, ...(retryAttachments ? { retryAttachments: true } : {}) };
   }
   private async inboxNotice(owner: string, forum: string, marker: string, retry: boolean, allowed: () => Promise<boolean>) {
@@ -1129,7 +1055,7 @@ export class DiscordAdapter implements ChatPort {
       const channel = await this.client.users.createDM(owner);
       if (channel.recipientId !== owner) throw new Error('The private notification recipient could not be verified.');
       if (retry) {
-        const existing = await this.recoverReceipt(channel,marker,channel.id);
+        const existing = await this.recoverReceipt(channel, { marker }, channel.id);
         if (existing) return existing;
       }
       if (!await allowed()) return null;
@@ -1144,12 +1070,11 @@ export class DiscordAdapter implements ChatPort {
   }
   private async recoverReceipt(
     channel: ThreadChannel | DMChannel,
-    marker: string,
+    receipt: ReceiptFooter,
     boundary: string,
-    replyTo?: string,
-    exactFooter?: string
+    replyTo?: string
   ) {
-    const author = this.client.user?.id ?? (await this.client.rest.get(Routes.user('@me')) as APIUser).id;
+    const author = await discordBotId(this.client);
     let before: string | undefined;
     for (;;) {
       const page = await channel.messages.fetch({ before,limit:100,cache:false });
@@ -1157,12 +1082,7 @@ export class DiscordAdapter implements ChatPort {
       for (const msg of page.values()) {
         if (!oldest || BigInt(msg.id) < BigInt(oldest)) oldest = msg.id;
         if (BigInt(msg.id) <= BigInt(boundary) || msg.author.id !== author || msg.reference?.messageId !== replyTo) continue;
-        for (const part of msg.components) {
-          const container = part.toJSON();
-          if (container.type !== ComponentType.Container) continue;
-          const footer = exactFooter ? container.components.findLast(part=>part.type===ComponentType.TextDisplay) : container.components.at(-1);
-          if (footer?.type === ComponentType.TextDisplay && (exactFooter ? footer.content===exactFooter : footer.content.startsWith('-# ') && footer.content.endsWith(' · ' + marker))) return msg.id;
-        }
+        if (hasReceiptFooter(msg, receipt)) return msg.id;
       }
       if (page.size < 100 || !oldest || BigInt(oldest) <= BigInt(boundary)) return;
       if (before && BigInt(oldest) >= BigInt(before)) throw new Error('Could not advance the decision receipt lookup.');
@@ -1170,105 +1090,86 @@ export class DiscordAdapter implements ChatPort {
     }
   }
 
+  private async writeMessage(channel: ThreadChannel, channelId: string, target: MessageWrite, plan: DiscordPayload) {
+    const delivery = plan.source;
+    const write = () => {
+      if (target.kind === 'edit') return channel.messages.edit(target.id, asDiscordEdit(plan));
+      const reply = delivery.boardTask?.replyTo ? { messageReference: delivery.boardTask.replyTo, failIfNotExists: true }
+        : delivery.replyTo ? { messageReference: delivery.replyTo, failIfNotExists: false } : undefined;
+      return channel.send({ ...plan.payload, reply, nonce: target.nonce, enforceNonce: true });
+    };
+    let message: Message, retryAttachments = false;
+    try { message = await write(); }
+    catch (error) {
+      retryAttachments = temporaryUploadFailure(error);
+      if ((!uploadRejected(error) && !retryAttachments) || !plan.payload.files.length) throw error;
+      console.error(`Discord file upload rejected: ${compact(String(error), 1000)}`);
+      plan = prepareDiscordPayload(withoutFiles(delivery, retryAttachments), [], [], this.config.artifacts);
+      if (requiresDeliveryCheck(delivery, target.kind)) await this.deliveryChannel(channelId, delivery);
+      message = await write();
+    }
+    return { message, plan, approvalReview: plan.approvalReview, retryAttachments };
+  }
+
   async send(channelId: string, delivery: Delivery, nonce: string, revisedWithoutReceipt = false, unconfirmedSend = false): Promise<string | (DeliveryReceipt & { id: string; needsEdit?: true })> {
     try {
       const channel = await this.deliveryChannel(channelId,delivery);
-      const marker =
-        delivery.swarmRun?.id ??
-        delivery.boardTask?.audit?.marker ?? delivery.boardTask?.contributor?.marker ??
-        delivery.boardTask?.decision?.marker ??
-        delivery.boardTask?.plan?.marker ??
-        delivery.boardTask?.assigned?.marker ??
-        delivery.boardTask?.publication?.marker ??
-        delivery.boardTask?.managedReply?.marker;
-      if (unconfirmedSend && marker) {
+      const marker = unconfirmedSend && (delivery.swarmRun?.id ??
+        replyReceipts.map(([source]) => delivery.boardTask?.[source]?.marker).find(value => value != null));
+      if (marker) {
         const boundary = this.board?.inThread(channelId)?.recordAfter;
         if (!boundary) throw new InactiveBoardPost('The original receipt post is unavailable');
         const existing = await this.recoverReceipt(
           channel,
-          marker,
+          delivery.swarmRun ? { exact: renderedFooter(marker) } : { marker },
           boundary,
-          delivery.boardTask?.replyTo,
-          delivery.swarmRun ? renderedFooter(marker) : undefined
+          delivery.boardTask?.replyTo
         );
         if (existing) {
-          if (
-            delivery.swarmRun ||
-            delivery.boardTask?.audit || delivery.boardTask?.contributor ||
-            delivery.boardTask?.publication ||
-            delivery.boardTask?.managedReply
-          ) await this.deliveryChannel(channelId, delivery);
+          if (requiresDeliveryCheck(delivery, 'send')) await this.deliveryChannel(channelId, delivery);
           if (!delivery.artifacts?.length && !delivery.file && !revisedWithoutReceipt) return existing;
           if(!delivery.boardTask?.managedReply) this.store.setMeta(`attachments:${channelId}:${existing}`, '[]');
           return { id:existing,needsEdit:true };
         }
         await this.deliveryChannel(channelId,delivery);
       }
-      let prepared = artifactUploads(this.store, delivery);
-      let plan = prepareDiscordPayload(prepared.delivery, prepared.files, [], this.config.artifacts);
-      let retryAttachments = false;
-      const reply = delivery.boardTask?.replyTo ? { messageReference:delivery.boardTask.replyTo,failIfNotExists:true }
-        : delivery.replyTo ? { messageReference:delivery.replyTo,failIfNotExists:false } : undefined;
-      let sent: Message;
-      try { sent = await channel.send({ ...plan.payload, reply, nonce, enforceNonce: true }); }
-      catch (error) {
-        retryAttachments = temporaryUploadFailure(error);
-        if ((!uploadRejected(error) && !retryAttachments) || !plan.payload.files.length) throw error;
-        console.error(`Discord file upload rejected: ${compact(String(error), 1000)}`);
-        prepared = { delivery: withoutFiles(prepared.delivery, retryAttachments), files: [] };
-        plan = prepareDiscordPayload(prepared.delivery, [], [], this.config.artifacts);
-        if (
-          delivery.swarmRun ||
-          delivery.boardTask?.audit ||
-          delivery.boardTask?.contributor ||
-          delivery.boardTask?.publication ||
-          delivery.boardTask?.managedReply
-        )
-        await this.deliveryChannel(channelId,delivery);
-        sent = await channel.send({ ...plan.payload, reply, nonce, enforceNonce: true });
-      }
+      const sent = await this.writeMessage(channel, channelId, { kind: 'send', nonce }, this.prepareMessage(delivery));
+      const id = sent.message.id;
       // Discord can return an older revision for this nonce, even with identical
       // filenames. Only a successful edit establishes which bytes it now holds.
       if (revisedWithoutReceipt) {
-        this.store.setMeta(`attachments:${channelId}:${sent.id}`, '[]');
-        return { id: sent.id, needsEdit: true };
+        this.store.setMeta(`attachments:${channelId}:${id}`, '[]');
+        return { id, needsEdit: true };
       }
       // An enforced nonce may return a previous send with different attachments.
       // Record that message's ID so the outbox can reconcile by editing it.
-      const receipt = this.fileReceipt(channelId, sent, prepared.delivery, prepared.files, plan.approvalReview, retryAttachments);
-      return receipt.approvalReview || receipt.retryAttachments ? { id: sent.id, ...receipt } : sent.id;
+      const receipt = this.fileReceipt(channelId, sent);
+      return receipt.approvalReview || receipt.retryAttachments ? { id, ...receipt } : id;
     } catch (error) {
       if (delivery.boardTask?.replyTo && discordNotFound(error, 10008)) throw new InactiveBoardPost('The selected reply target is unavailable');
       if (discordNotFound(error, 10003)) throw new MissingThreadError(channelId);
       throw error;
     }
   }
-  private async inspectPublicationEdit(
-    current: Message,
-    delivery: Delivery,
-    prepared: ReturnType<typeof artifactUploads>,
-    retained: UploadedFile[]
-  ) {
+  private async inspectPublicationEdit(current: Message, plan: DiscordPayload) {
+    const { source: delivery, files: wanted, retained } = plan;
     const publication = delivery.boardTask!.publication,
       correction = delivery.boardTask!.contributor?.correction,
       previousFooter = correction?.previousFooter ?? publication?.previousFooter,
       presentation = delivery.card!;
-    const author = this.client.user?.id ?? (await this.client.rest.get(Routes.user('@me')) as APIUser).id;
-    const text = (parts: APIMessageComponent[]) =>
-      parts.flatMap((c) =>
-        c.type === ComponentType.Container
-      ? c.components.filter(p=>p.type===ComponentType.TextDisplay).map(p=>p.content):[]);
-    const actual=text(current.components.map(c=>c.toJSON())), footer=actual.at(-1);
-    const displayed=(d:Delivery,files:UploadFile[])=>text(prepareDiscordPayload(d,files,retained,this.config.artifacts).payload.components.map(c=>c.toJSON()));
-    const expected=displayed(prepared.delivery,prepared.files);
+    const author = await discordBotId(this.client);
+    const actual = containerText(current.components), footer = actual.at(-1);
+    const displayed = (d: Delivery, files: UploadFile[] = []) => containerText(prepareDiscordPayload(d, files, [], this.config.artifacts).payload.components);
+    const expected = containerText(plan.payload.components);
+    const sameRevision = footer === renderedFooter(presentation.footer!, presentation.tone);
     if (
       current.author.id !== author || (correction && current.id !== correction.message) ||
       current.reference?.messageId !== delivery.boardTask?.replyTo ||
-      (footer !== renderedFooter(presentation.footer!, presentation.tone) &&
+      (!sameRevision &&
         (!previousFooter || footer !== renderedFooter(previousFooter, presentation.tone)))
     )
       throw new InactiveBoardPost('The Discord copy no longer matches the expected publication revision.');
-    if (correction && footer !== renderedFooter(presentation.footer!, presentation.tone)) {
+    if (correction && !sameRevision) {
       const task = delivery.boardTask!;
       const old = this.store.db
         .query<{ fact: string }, [string, string, string, number, string, number, number]>(
@@ -1293,7 +1194,7 @@ export class DiscordAdapter implements ChatPort {
           visible.length !== correction.previousFiles.length ||
           !visible.every(f=>correction.previousFiles.some(p=>p.id===f.id && p.name===f.name)))
         throw new InactiveBoardPost('The previous Discord reply or its files changed independently.');
-    } else if (footer !== renderedFooter(presentation.footer!, presentation.tone)) {
+    } else if (!sameRevision) {
       if (!publication?.revision) throw new InactiveBoardPost('The previous Discord revision is unavailable.');
       const old = this.store.db
         .query<
@@ -1303,24 +1204,24 @@ export class DiscordAdapter implements ChatPort {
         .get(delivery.boardTask!.forum, publication.origin, publication.native, publication.revision);
       if (!old) throw new InactiveBoardPost('The previous Discord revision is unavailable.');
       const before: Delivery = JSON.parse(old.before_copy).delivery;
-      if (before.card?.footer !== publication?.previousFooter || actual[0] !== displayed(before, [])[0])
+      if (before.card?.footer !== publication.previousFooter || actual[0] !== displayed(before)[0])
         throw new InactiveBoardPost('The previous Discord text changed independently.');
-    } else if (actual[0] !== expected[0] && actual[0] !== displayed(withoutFiles(prepared.delivery, true), [])[0]) {
+    } else if (actual[0] !== expected[0] && actual[0] !== displayed(withoutFiles(delivery, true))[0]) {
       throw new InactiveBoardPost('The published Discord text changed independently.');
     }
     if (!isDeepStrictEqual(expected, actual)) return;
-    const visible=messageFiles(current), wanted=deliveryFiles(prepared.delivery,prepared.files,this.config.artifacts);
-    if(visible.length!==wanted.length || (delivery.artifacts??[]).some(a=>!wanted.some(f=>f.name===a.name && f.hash===a.hash))) return;
+    const visible = messageFiles(current);
+    if (visible.length !== wanted.length || delivery.artifacts?.some(a => !wanted.some(f => sameNamedFile(f, a)))) return;
     for (const file of wanted) {
       const seen = visible.find((f) => f.name === file.name);
       if (!seen) return;
-      if (retained.some((f) => f.name === file.name && f.hash === file.hash && f.id === seen.id)) continue;
+      if (retained.some((f) => sameNamedFile(f, file) && f.id === seen.id)) continue;
       const url = seen.url && discordMediaURL(seen.url);
       if (!url || !new URL(url).pathname.startsWith('/attachments/' + current.channelId + '/' + seen.id + '/')) return;
       const bytes=await downloadBoardAttachment({name:file.name,url,size:file.size,contentType:null},file.size);
       if(bytes.length!==file.size || sha256Hex(bytes)!==file.hash)return;
     }
-    return this.fileReceipt(current.channelId, current, prepared.delivery, prepared.files, undefined, false);
+    return this.fileReceipt(current.channelId, { plan, message: current });
   }
   async edit(channelId: string, id: string, delivery: Delivery): Promise<DeliveryReceipt> {
     try {
@@ -1342,43 +1243,20 @@ export class DiscordAdapter implements ChatPort {
         const available = messageFiles(current);
         retained = retained.filter(r => available.some(a => a.id === r.id && a.name === r.name));
       }
-      let prepared = artifactUploads(this.store, delivery, retained);
       if (delivery.swarmRun && current) {
-        const author = this.client.user?.id ?? ((await this.client.rest.get(Routes.user('@me'))) as APIUser).id;
-        const footer = renderedFooter(delivery.swarmRun.id);
-        if (
-          current.id !== id ||
-          current.author.id !== author ||
-          !current.components.some((part) => {
-            const group = part.toJSON();
-            return (
-              group.type === ComponentType.Container &&
-              group.components.findLast((c) => c.type === ComponentType.TextDisplay)?.content === footer
-            );
-          })
-        )
+        const author = await discordBotId(this.client);
+        if (current.id !== id || current.author.id !== author || !hasReceiptFooter(current, { exact: renderedFooter(delivery.swarmRun.id) }))
           throw new InactiveBoardPost('The Discord message no longer identifies this run.');
         await this.deliveryChannel(channelId,delivery);
       }
+      const plan = this.prepareMessage(delivery, retained);
       if (verifyCopy && current) {
-        const settled=await this.inspectPublicationEdit(current,delivery,prepared,retained);
+        const settled=await this.inspectPublicationEdit(current, plan);
         await this.deliveryChannel(channelId,delivery);
         if (settled) return settled;
       }
-      let plan = prepareDiscordEditPayload(prepared.delivery, prepared.files, retained, this.config.artifacts);
-      let retryAttachments = false;
-      let edited: Message;
-      try { edited = await channel.messages.edit(id, plan.payload); }
-      catch (error) {
-        retryAttachments = temporaryUploadFailure(error);
-        if ((!uploadRejected(error) && !retryAttachments) || !plan.payload.files.length) throw error;
-        console.error(`Discord file upload rejected: ${compact(String(error), 1000)}`);
-        prepared = { delivery: withoutFiles(prepared.delivery, retryAttachments), files: [] };
-        plan = prepareDiscordEditPayload(prepared.delivery, [], [], this.config.artifacts);
-        if(delivery.boardTask?.audit || delivery.boardTask?.contributor || delivery.boardTask?.publication || delivery.boardTask?.managedReply) await this.deliveryChannel(channelId,delivery);
-        edited = await channel.messages.edit(id, plan.payload);
-      }
-      return this.fileReceipt(channelId, edited, prepared.delivery, prepared.files, plan.approvalReview, retryAttachments);
+      const edited = await this.writeMessage(channel, channelId, { kind: 'edit', id }, plan);
+      return this.fileReceipt(channelId, edited);
     } catch (error) {
       if (discordNotFound(error, 10003)) throw new MissingThreadError(channelId);
       if (discordNotFound(error, 10008)) throw new MissingMessageError(channelId, id);

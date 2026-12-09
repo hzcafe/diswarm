@@ -1,10 +1,11 @@
+import { storedApproval, connectedAt } from './types.js';
 import { publishApprovalCard } from './permission-relay.js';
 import type { Bridge } from './bridge.js';
 import type { Config } from './config.js';
-import { RpcError } from './codex.js';
-import { Store, type Approval, type ApprovalState, type DiscordDecision, type SteerStatus } from './store.js';
-import { approvalActions, approvalControls, enrichApproval } from './approvals.js';
-import { reviewedResponse, reviewOptions } from './approval-options.js';
+import { requestedMode, type SessionMode } from './harness-config.js';
+import { loadedThreadIds, pagedItems, readThread, readTurns, RpcError } from './codex.js';
+import { Store, type Approval, type ApprovalChange, type SteerStatus } from './store.js';
+import { enrichApproval, offeredChoice, reviewedResponse } from './approvals.js';
 import { approvalDelivery, inputNotice, message } from './render.js';
 import { fullTurnItems, TurnCards } from './turns.js';
 import { tokenUsageSnapshot, usageCard } from './usage.js';
@@ -13,7 +14,7 @@ import { codexGoals, Goals } from './goals.js';
 import { codexModelCatalog, Models } from './models.js';
 import { isSwarmWorker } from './swarm-provider.js';
 import { maxUsageContinuations, UsageContinuations, type UsageContinuation } from './usage-continuations.js';
-import type { AccountRateLimits, Binding, CodexPort, Delivery, Packet, Thread, Turn } from './types.js';
+import type { AccountRateLimits, Binding, CodexEvents, CodexPort, Delivery, RpcNotification, ServerRequest, Page, Thread, Turn } from './types.js';
 import type { ApprovalResponse, SessionHarness, TurnControl } from './session-harness.js';
 
 /**
@@ -27,7 +28,7 @@ const codexModes = {
   plan: { policy: 'on-request', collaboration: 'plan', label: 'Plan (read and plan only)' },
   dontAsk: { policy: 'never', collaboration: 'default', label: 'Do not ask (never request approval; the sandbox still applies)' },
   bypassPermissions: { policy: 'never', collaboration: 'default', label: 'Bypass permissions (no sandbox and no approval requests)' },
-} as const;
+} satisfies Record<SessionMode, { policy: 'on-request' | 'never'; collaboration: 'default' | 'plan'; label: string }>;
 /** The sandbox a session had before it was switched to bypass, restored by any other mode. */
 const sandboxBeforeBypass = 'codex:sandbox-before-bypass:';
 type ThreadSettings = { thread: Thread; model?: string; reasoningEffort?: string | null; sandbox?: unknown; activePermissionProfile?: { id?: string } | null };
@@ -41,7 +42,7 @@ export class CodexSessions implements SessionHarness {
   readonly models: Models;
   private turns: TurnCards;
   private subscribed = new Set<string>();
-  private listeners: { event: string; listener: (...args: any[]) => void }[] = [];
+  private listeners: (() => void)[] = [];
   private timer?: ReturnType<typeof setInterval>;
   private syncPending = false;
   private stopped = false;
@@ -54,7 +55,8 @@ export class CodexSessions implements SessionHarness {
     this.models = new Models(codexModelCatalog(codex, thread => host.eligible(thread)));
     this.turns = new TurnCards(store);
     this.waits = new UsageContinuations(store, wait => void this.continueAtReset(wait).catch(error => this.log('Usage continuation: ' + error)));
-    this.plans = new CodexPlanReviews(store, codex, approval => this.publishApproval(approval), (token, state, decision) => this.finishApproval(token, state, decision),
+    this.plans = new CodexPlanReviews(store, codex, approval => this.publishApproval(approval),
+      (token, state, decision) => state === 'submitted' ? this.finishApproval(token, state, decision) : this.finishApproval(token, state),
       binding => this.permissionMode(binding, 'default'));
   }
 
@@ -65,17 +67,15 @@ export class CodexSessions implements SessionHarness {
   list() { return this.codex.connected ? this.sessions() : []; }
   link(id: string) { return this.attach(id); }
   readonly approvals = {
-    current: (_binding: Binding, a: Approval) => this.codex.connected && a.epoch === this.codex.epoch,
+    current: (_binding: Binding, a: Approval) => connectedAt(this.codex, a.epoch),
     decide: (_binding: Binding, a: Approval, response: ApprovalResponse) => this.decide(a, response),
   };
   steer(binding: Binding, request: TurnControl) { return this.control(binding, 'steer', request); }
   stopTurn(binding: Binding, request: TurnControl) { return this.control(binding, 'stop', request); }
   /** Switch the session's mode. It applies from the next turn. */
   async permissionMode(binding: Binding, name: string): Promise<string> {
-    const mode = Object.hasOwn(codexModes, name) ? codexModes[name as keyof typeof codexModes] : undefined;
-    if (!mode) throw Error('Choose default, acceptEdits, plan, dontAsk or bypassPermissions.');
-    const bypass = name === 'bypassPermissions';
-    if (bypass && !this.config.harnesses?.codex?.allowBypassPermissions) throw Error('Bypass permissions is off. Set "allowBypassPermissions": true under harnesses.codex to allow it.');
+    const selection = requestedMode(name, 'codex', this.config.harnesses?.codex?.allowBypassPermissions);
+    const mode = codexModes[selection], bypass = selection === 'bypassPermissions';
     if (!this.owns(binding) || !this.host.eligible(binding)) throw Error('This project is outside the configured projectRoots');
     if (!this.codex.connected) throw Error('Codex is reconnecting. Try again shortly.');
     const epoch = this.codex.epoch;
@@ -88,7 +88,7 @@ export class CodexSessions implements SessionHarness {
     }
     // The swarm sets and verifies a worker's permissions with every turn it starts.
     if (isSwarmWorker(now.thread)) throw Error('The swarm manages the permissions of worker sessions.');
-    if (!this.codex.connected || this.codex.epoch !== epoch) throw Error('Codex reconnected. Try again.');
+    if (!connectedAt(this.codex, epoch)) throw Error('Codex reconnected. Try again.');
     const model = now.model ?? now.thread.model ?? binding.model;
     if (!model) throw Error('Codex did not report this session’s model. Try again after its next turn.');
     const saved = this.store.getMeta(sandboxBeforeBypass + binding.threadId);
@@ -120,13 +120,13 @@ export class CodexSessions implements SessionHarness {
     }
     this.listen('ready', () => { this.scheduleSync(); });
     this.listen('disconnected', () => { this.subscribed.clear(); this.expireApprovals(); this.invalidateGoals(); });
-    this.listen('notification', (packet: Packet) => {
+    this.listen('notification', packet => {
       const epoch = this.codex.epoch;
       void this.host.serial(() => epoch === this.codex.epoch ? this.notification(packet) : Promise.resolve());
     });
-    this.listen('serverRequest', (packet: Packet) => {
+    this.listen('serverRequest', packet => {
       const epoch = this.codex.epoch;
-      void this.host.serial(() => epoch === this.codex.epoch && this.codex.connected ? this.serverRequest(packet) : Promise.resolve());
+      void this.host.serial(() => connectedAt(this.codex, epoch) ? this.serverRequest(packet) : Promise.resolve());
     });
     this.timer = setInterval(() => { this.scheduleSync(); }, 15_000);
     if (this.codex.connected) this.scheduleSync();
@@ -139,15 +139,15 @@ export class CodexSessions implements SessionHarness {
       finally { this.syncPending = false; }
     });
   }
-  private listen(event: string, listener: (...args: any[]) => void): void {
-    this.listeners.push({ event, listener }); this.codex.on(event, listener);
+  private listen<E extends keyof CodexEvents>(event: E, listener: Parameters<typeof this.codex.on<E>>[1]): void {
+    this.codex.on(event, listener);
+    this.listeners.push(() => this.codex.off(event, listener));
   }
   stop(): void {
     this.stopped = true;
     this.waits.stop();
     clearInterval(this.timer);
-    for (const { event, listener } of this.listeners) this.codex.off(event, listener);
-    this.listeners = [];
+    for (const off of this.listeners.splice(0)) off();
     this.subscribed.clear();
   }
   private invalidateGoals(): void {
@@ -164,7 +164,7 @@ export class CodexSessions implements SessionHarness {
       const epoch = this.codex.epoch;
       try {
         const response = await this.codex.request<AccountRateLimits>('account/rateLimits/read', { excludeResetCreditDetails: true });
-        if (epoch !== this.codex.epoch || !this.codex.connected) throw new Error('Codex reconnected during the usage read');
+        if (!connectedAt(this.codex, epoch)) throw new Error('Codex reconnected during the usage read');
         limits = response;
       } catch (error) {
         this.log(`Cannot read account limits: ${error}`);
@@ -188,17 +188,12 @@ export class CodexSessions implements SessionHarness {
   }
   async sessions(): Promise<Thread[]> {
     const loaded = new Map<string, Thread>();
-    let cursor: string | null = null;
-    do {
-      const page: { data: string[]; nextCursor?: string | null } = await this.codex.request('thread/loaded/list', { cursor, limit: 100 });
-      for (const threadId of page.data) {
-        try {
-          const { thread } = await this.codex.request<{ thread: Thread }>('thread/read', { threadId });
-          loaded.set(thread.id, thread);
-        } catch (error) { this.log(`Cannot inspect ${threadId}: ${error}`); }
-      }
-      cursor = page.nextCursor ?? null;
-    } while (cursor);
+    for await (const threadId of loadedThreadIds(this.codex)) {
+      try {
+        const thread = await readThread(this.codex, threadId);
+        loaded.set(thread.id, thread);
+      } catch (error) { this.log(`Cannot inspect ${threadId}: ${error}`); }
+    }
     const result: Thread[] = [];
     for (const thread of [...loaded.values()]) {
       if (thread.ephemeral || !this.host.eligible(thread)) continue;
@@ -213,16 +208,19 @@ export class CodexSessions implements SessionHarness {
       if (seen.has(thread.id)) return false;
       seen.add(thread.id);
       const parentId = thread.parentThreadId;
-      thread = loaded.get(parentId) ?? (await this.codex.request<{ thread: Thread }>('thread/read', { threadId: parentId })).thread;
+      thread = loaded.get(parentId) ?? await readThread(this.codex, parentId);
       loaded.set(parentId, thread);
     }
     return !isSwarmWorker(thread) || Boolean(this.store.binding(thread.id));
+  }
+  private latestTurns(threadId: string) {
+    return readTurns(this.codex, threadId, { limit: 1, itemsView: 'notLoaded', sortDirection: 'desc' });
   }
   async attach(threadId: string, ancestry = new Set<string>()): Promise<Binding> {
     if (threadId.includes('/') || this.config.harnesses?.codex?.enabled === false) throw Error('This session is unavailable through the Codex harness.');
     if (ancestry.has(threadId)) throw new Error('Cyclic Codex parent relationship');
     ancestry.add(threadId);
-    const { thread } = await this.codex.request<{ thread: Thread }>('thread/read', { threadId });
+    const thread = await readThread(this.codex, threadId);
     if (!this.host.eligible(thread)) throw new Error('This project is outside the configured projectRoots');
     if (thread.ephemeral) throw new Error('This Codex session is ephemeral. Linking requires a session with persistent turn history.');
     let binding = this.store.binding(threadId);
@@ -234,7 +232,7 @@ export class CodexSessions implements SessionHarness {
     }
     if (!binding) {
       const parent = thread.parentThreadId ? await this.attach(thread.parentThreadId, ancestry) : undefined;
-      const page = await this.codex.request<{ data: Turn[] }>('thread/turns/list', { threadId, limit: 1, itemsView: 'notLoaded', sortDirection: 'desc' });
+      const page = await this.latestTurns(threadId);
       const active = page.data.find(t => t.status === 'inProgress');
       binding = await this.host.bindSession(this.id, { ...thread, name: thread.agentNickname || thread.name },
         { parent, initialTurnId: active?.id, checkpoint: page.data.find(t => t.status !== 'inProgress')?.id });
@@ -245,9 +243,9 @@ export class CodexSessions implements SessionHarness {
   }
   async bindWorkerSession(thread: Thread, epoch: string): Promise<Binding> {
     if (this.config.harnesses?.codex?.enabled === false || thread.id.includes('/') || !isSwarmWorker(thread) || thread.ephemeral || thread.parentThreadId || !this.host.eligible(thread)) throw new Error('Worker cannot open a session thread in this bridge');
-    if (!this.codex.connected || this.codex.epoch !== epoch) throw new Error('Worker connection changed before session binding');
+    if (!connectedAt(this.codex, epoch)) throw new Error('Worker connection changed before session binding');
     const binding = this.store.binding(thread.id) ?? await this.host.bindSession(this.id, { ...thread, name: thread.agentNickname || thread.name });
-    if (this.codex.connected && this.codex.epoch === epoch) this.subscribed.add(thread.id);
+    if (connectedAt(this.codex, epoch)) this.subscribed.add(thread.id);
     return binding;
   }
   private async subscribe(binding: Binding): Promise<void> {
@@ -256,7 +254,7 @@ export class CodexSessions implements SessionHarness {
     const worker = await this.host.resumeWorkerBinding?.(binding);
     const response = worker ? { thread: worker } :
       await this.codex.request<{ thread: Thread; model?: string; reasoningEffort?: string | null }>('thread/resume', { threadId: binding.threadId, excludeTurns: true });
-    if (!this.codex.connected || this.codex.epoch !== epoch) throw Error('Codex reconnected while subscribing to the session.');
+    if (!connectedAt(this.codex, epoch)) throw Error('Codex reconnected while subscribing to the session.');
     this.saveModelSettings(binding, response.model ?? response.thread.model, response.reasoningEffort ?? response.thread.reasoningEffort);
     this.subscribed.add(binding.threadId);
   }
@@ -292,18 +290,13 @@ export class CodexSessions implements SessionHarness {
   async reconcile(binding: Binding): Promise<void> {
     if (!this.owns(binding)) throw Error('This session does not belong to the Codex harness.');
     let turns: Turn[] = [];
-    let cursor: string | null = null;
     let done = false;
-    do {
-      const page: { data: Turn[]; nextCursor?: string | null } = await this.codex.request('thread/turns/list', {
-        threadId: binding.threadId, cursor, limit: 50, itemsView: 'full', sortDirection: 'desc' });
-      for (const turn of page.data) {
-        if (turn.id === binding.checkpoint) { done = true; break; }
-        turns.push(turn);
-        if (turn.id === binding.initialTurnId) { done = true; break; }
-      }
-      cursor = page.nextCursor ?? null;
-    } while (cursor && !done);
+    const history = pagedItems(cursor => readTurns(this.codex, binding.threadId, { cursor, limit: 50, itemsView: 'full', sortDirection: 'desc' }));
+    for await (const turn of history) {
+      if (turn.id === binding.checkpoint) { done = true; break; }
+      turns.push(turn);
+      if (turn.id === binding.initialTurnId) { done = true; break; }
+    }
     const reanchored = !done && Boolean(binding.checkpoint || binding.initialTurnId);
     if (reanchored) {
       // thread/revert can remove both anchors while retaining pre-attachment history.
@@ -332,12 +325,9 @@ export class CodexSessions implements SessionHarness {
     this.store.saveBinding(binding);
   }
   private resolveTurnApprovals(binding: Binding, turnId: string): void {
-    for (const approval of this.store.pendingApprovals()) {
-      const packet: Packet = JSON.parse(approval.packet);
-      if (approval.threadId === binding.threadId && packet.params?.turnId === turnId) this.finishApproval(approval.token, 'resolved');
-    }
+    for (const token of this.store.pendingApprovalTokens(binding.threadId, turnId)) this.finishApproval(token, 'resolved');
   }
-  async notification(packet: Packet): Promise<void> {
+  async notification(packet: RpcNotification): Promise<void> {
     const p = packet.params ?? {};
     if (packet.method === 'serverRequest/resolved') {
       const approval = this.store.resolveApproval(this.codex.epoch, p.requestId);
@@ -380,7 +370,7 @@ export class CodexSessions implements SessionHarness {
       // The live read captures selected settings; it does not assert execution
       // identity. Later settings changes are only used for subsequent cards.
       try {
-        const { thread } = await this.codex.request<{ thread: Thread }>('thread/read', { threadId: binding.threadId });
+        const thread = await readThread(this.codex, binding.threadId);
         this.saveModelSettings(binding, thread.model, thread.reasoningEffort);
       } catch (error) {
         this.saveModelSettings(binding, null, null);
@@ -399,76 +389,75 @@ export class CodexSessions implements SessionHarness {
       binding.label = p.threadName; this.store.saveBinding(binding);
     }
   }
-  async serverRequest(packet: Packet): Promise<void> {
-    if (packet.method === 'execCommandApproval' || packet.method === 'applyPatchApproval')
-      packet = { ...packet, params: { ...packet.params, threadId: packet.params?.conversationId } };
+  async serverRequest(event: ServerRequest): Promise<void> {
+    const { method, params } = event;
+    if (!params) return;
+    const packet = { ...event, params: method === 'execCommandApproval' || method === 'applyPatchApproval'
+      ? { ...params, threadId: params.conversationId } : params };
     // These callbacks belong to the client that provides the tool or account credentials.
-    if (['account/chatgptAuthTokens/refresh', 'attestation/generate', 'item/tool/call'].includes(packet.method!)) return;
-    const binding = this.store.binding(packet.params?.threadId);
+    if (['account/chatgptAuthTokens/refresh', 'attestation/generate', 'item/tool/call'].includes(method)) return;
+    const binding = this.store.binding(packet.params.threadId);
     if (!binding || !this.owns(binding) || !this.host.eligible(binding)) return;
-    if (this.host.workerApprovalStopped?.(binding.threadId, packet.params?.turnId)) return;
-    packet = enrichApproval(packet, this.store.item(binding.threadId, packet.params!.itemId));
+    if (this.host.workerApprovalStopped?.(binding.threadId, packet.params.turnId)) return;
+    const request = enrichApproval(packet, this.store.item(binding.threadId, packet.params.itemId));
     const previous = this.store.resolveApproval(this.codex.epoch, packet.id);
-    const approval = this.store.addApproval(this.codex.epoch, packet, binding.channelId);
+    const approval = this.store.addApproval(this.codex.epoch, request, binding.channelId);
     if (previous && previous.token !== approval.token) this.publishApproval(this.store.approval(previous.token)!);
     this.publishApproval(approval);
-    if (packet.params?.turnId) this.turns.refresh(binding, packet.params.turnId, true);
+    if (packet.params.turnId) this.turns.refresh(binding, packet.params.turnId, true);
     void this.host.flush();
   }
   private publishApproval(approval: Approval): void {
     publishApprovalCard(this.store, approval, this.store.binding(approval.threadId), approval.channel);
   }
   private refreshApprovals(binding: Binding): void {
-    for (const a of this.store.pendingApprovals()) {
-      if (a.state !== 'pending' || a.epoch !== this.codex.epoch || a.threadId !== binding.threadId) continue;
-      const packet: Packet = JSON.parse(a.packet);
-      const enriched = enrichApproval(packet, this.store.item(binding.threadId, packet.params!.itemId));
+    for (const a of this.store.pendingApprovals(binding.threadId)) {
+      if (a.state !== 'pending' || a.epoch !== this.codex.epoch) continue;
+      const packet = storedApproval(a);
+      const enriched = enrichApproval(packet, this.store.item(binding.threadId, packet.params.itemId));
       if (this.store.updateApprovalPacket(a.token, enriched)) this.publishApproval(this.store.approval(a.token)!);
     }
   }
-  private finishApproval(token: string, state: Exclude<ApprovalState, 'pending'>, decision?: DiscordDecision): boolean {
-    if (!this.store.approvalState(token, state, decision)) return false;
+  private finishApproval(token: string, ...change: ApprovalChange): boolean {
+    if (!this.store.approvalState(token, ...change)) return false;
     const approval = this.store.approval(token)!;
     const binding = this.store.binding(approval.threadId);
     this.store.revise(`approval:${token}`, approvalDelivery(approval, binding));
-    const packet: Packet = JSON.parse(approval.packet);
-    if (binding && packet.params?.turnId) this.turns.refresh(binding, packet.params.turnId);
+    const packet = storedApproval(approval);
+    if (binding && packet.params.turnId) this.turns.refresh(binding, packet.params.turnId);
     return true;
   }
   private expireApprovals(): void {
     for (const a of this.store.pendingApprovals()) if (this.owns(this.store.binding(a.threadId))) this.finishApproval(a.token, 'expired');
   }
   expireStoppedWorkerApprovals(threadId: string): void {
-    for (const a of this.store.pendingApprovals()) {
-      if (a.threadId === threadId && a.state === 'pending' && this.host.workerApprovalStopped?.(threadId, JSON.parse(a.packet).params?.turnId))
+    for (const a of this.store.pendingApprovals(threadId)) {
+      if (a.state === 'pending' && this.host.workerApprovalStopped?.(threadId, storedApproval(a).params.turnId))
         this.finishApproval(a.token, 'expired');
     }
   }
   private async decide(a: Approval, response: ApprovalResponse): Promise<void> {
-    const { action, answers, receipt: decision, privateReview } = response;
+    const { action, answers, receipt: decision } = response;
     const token = a.token;
-    if (a.epoch !== this.codex.epoch || !this.codex.connected) throw new Error('This prompt is no longer active');
-    const p: Packet = JSON.parse(a.packet);
+    if (!connectedAt(this.codex, a.epoch)) throw new Error('This prompt is no longer active');
+    const p = storedApproval(a);
     if (this.plans.owns(p)) return this.plans.decide(a, p, response);
-    if (this.host.workerApprovalStopped?.(a.threadId, p.params?.turnId)) {
+    if (this.host.workerApprovalStopped?.(a.threadId, p.params.turnId)) {
       this.finishApproval(token, 'expired');
       throw new Error('This worker no longer holds an active task');
     }
-    if (privateReview === undefined) {
-      if (!approvalActions(p).some(offered => offered === action)) throw new Error('This decision is not offered for this request');
-      if (!approvalControls(a).some(offered => offered === action)) throw new Error('The full review has not been delivered here. Open the private review on the prompt card.');
-    } else if (privateReview !== a.packet) throw Error('Codex updated this request. Open a fresh review.');
-    const fallback = ['interrupt', 'unsupported'].includes(action) && privateReview !== undefined && reviewOptions(p).some(o => o.action === action);
-    const result = fallback ? undefined : await reviewedResponse(p, action, answers);
-    if (a.epoch !== this.codex.epoch || !this.codex.connected || this.store.approval(token)?.packet !== a.packet) throw Error('This prompt changed. Open a fresh review.');
+    const choice = offeredChoice(a, p, response);
+    const fallback = action === 'interrupt' || action === 'unsupported';
+    const result = fallback ? undefined : await reviewedResponse(p, choice, answers);
+    if (!connectedAt(this.codex, a.epoch) || this.store.approval(token)?.packet !== a.packet) throw Error('This prompt changed. Open a fresh review.');
     if (!this.finishApproval(token, 'submitted', decision)) throw new Error('This approval interaction was already handled');
     try {
-      if (fallback && action === 'interrupt') await this.codex.request('turn/interrupt', { threadId: a.threadId, turnId: p.params!.turnId });
-      else if (fallback) await this.codex.respond(p.id!, undefined, { code: -32601, message: 'Discord approver rejected an unsupported request.' });
-      else await this.codex.respond(p.id!, result);
+      if (fallback && action === 'interrupt') await this.codex.request('turn/interrupt', { threadId: a.threadId, turnId: p.params.turnId });
+      else if (fallback) await this.codex.respond(p.id, undefined, { code: -32601, message: 'Discord approver rejected an unsupported request.' });
+      else await this.codex.respond(p.id, result);
     }
     catch (error) {
-      this.finishApproval(token, a.epoch === this.codex.epoch && this.codex.connected ? 'uncertain' : 'expired');
+      this.finishApproval(token, connectedAt(this.codex, a.epoch) ? 'uncertain' : 'expired');
       throw error;
     }
   }
@@ -483,14 +472,9 @@ export class CodexSessions implements SessionHarness {
       this.store.revise(`uncertain:${id}`, inputNotice(id, 'Delivery of this message is confirmed. No need to resend it.'));
     })();
   }
-  private async queuedInputs(threadId: string): Promise<{ id: string; clientUserMessageId: string }[]> {
-    const queuedItems: { id: string; clientUserMessageId: string }[] = [];
-    let cursor: string | null = null;
-    do {
-      const page: { data: typeof queuedItems; nextCursor?: string | null } = await this.codex.request('thread/queue/list', { threadId, cursor, limit: 100 });
-      queuedItems.push(...page.data); cursor = page.nextCursor ?? null;
-    } while (cursor);
-    return queuedItems;
+  private queuedInputs(threadId: string) {
+    return Array.fromAsync(pagedItems(cursor => this.codex.request<Page<{ id: string; clientUserMessageId: string }>>(
+      'thread/queue/list', { threadId, cursor, limit: 100 })));
   }
   async drain(binding: Binding): Promise<void> {
     const wait = this.waits.get(binding.threadId);
@@ -498,7 +482,7 @@ export class CodexSessions implements SessionHarness {
     if (!this.codex.connected) return;
     const pending = this.store.readyInputs(binding.threadId);
     if (!pending.length) return;
-    const { thread } = await this.codex.request<{ thread: Thread }>('thread/read', { threadId: binding.threadId });
+    const thread = await readThread(this.codex, binding.threadId);
     if (thread.canAcceptDirectInput === false) return;
     const queuedItems = await this.queuedInputs(binding.threadId);
     for (const input of pending) {
@@ -522,7 +506,7 @@ export class CodexSessions implements SessionHarness {
     // queue/add can immediately wake another client. Refresh both snapshots before
     // starting a remaining entry; never start an ID from the pre-submission snapshot.
     const remaining = await this.queuedInputs(binding.threadId);
-    const { thread: current } = await this.codex.request<{ thread: Thread }>('thread/read', { threadId: binding.threadId });
+    const current = await readThread(this.codex, binding.threadId);
     if (current.status.type === 'idle') {
       const first = this.store.readyInputs(binding.threadId).find(i => i.state === 'queued' && remaining.some(q => q.id === i.queueId));
       if (first) {
@@ -548,8 +532,8 @@ export class CodexSessions implements SessionHarness {
     void this.host.flush();
   }
   cancelContinuation(binding: Binding, token: string): void {
-    const wait = this.waits.get(binding.threadId);
-    if (!wait || wait.phase !== 'waiting' || wait.token !== token || !this.owns(binding)) throw Error('This automatic continuation is no longer pending.');
+    const wait = this.waits.pending(binding.threadId, token);
+    if (!wait || !this.owns(binding)) throw Error('This automatic continuation is no longer pending.');
     this.endWait(wait, 'Automatic continuation cancelled.');
   }
   /**
@@ -567,7 +551,7 @@ export class CodexSessions implements SessionHarness {
     const epoch = this.codex.epoch;
     let resetsAt: number | undefined;
     try {
-      const { thread } = await this.codex.request<{ thread: Thread }>('thread/read', { threadId: binding.threadId });
+      const thread = await readThread(this.codex, binding.threadId);
       // The swarm decides what happens to a worker whose turn failed.
       if (isSwarmWorker(thread)) return;
       const { rateLimits } = await this.codex.request<AccountRateLimits>('account/rateLimits/read', { excludeResetCreditDetails: true });
@@ -575,7 +559,7 @@ export class CodexSessions implements SessionHarness {
       const resets = [rateLimits?.primary, rateLimits?.secondary].flatMap(w => w && w.usedPercent >= 100 && typeof w.resetsAt === 'number' ? [w.resetsAt * 1000] : []);
       if (resets.length) resetsAt = Math.max(...resets);
     } catch (error) { this.log(`Usage limit reset for ${binding.threadId}: ${error}`); }
-    if (!this.codex.connected || this.codex.epoch !== epoch) return;
+    if (!connectedAt(this.codex, epoch)) return;
     // Discord messages newer than this one supersede the continuation.
     const cursor = this.store.db.query<{ id: string }, [string]>('SELECT id FROM inputs WHERE threadId = ? ORDER BY length(id) DESC, id DESC LIMIT 1').get(binding.threadId)?.id ?? '0';
     const wait = resetsAt === undefined ? undefined : this.waits.schedule(binding, turn.id, cursor, resetsAt, attempt);
@@ -588,8 +572,7 @@ export class CodexSessions implements SessionHarness {
   private async continueAtReset(wait: UsageContinuation): Promise<void> {
     if (this.stopped) return;
     await this.host.serial(async () => {
-      const current = this.waits.get(wait.threadId);
-      if (this.stopped || current?.token !== wait.token || current.phase !== 'waiting') return;
+      if (this.stopped || !this.waits.pending(wait.threadId, wait.token)) return;
       const binding = this.store.binding(wait.threadId);
       if (!binding || !this.owns(binding) || !this.host.eligible(binding) || binding.channelId !== wait.channelId || binding.cwd !== wait.cwd) return this.waits.forget(wait);
       if (!this.continues) return this.endWait(wait, 'Automatic continuation was turned off.');
@@ -599,9 +582,9 @@ export class CodexSessions implements SessionHarness {
       let dispatched = false;
       try {
         // Continue only the turn that hit the limit, and only if nothing has run since, in any client.
-        const page = await this.codex.request<{ data: Turn[] }>('thread/turns/list', { threadId: wait.threadId, limit: 1, itemsView: 'notLoaded', sortDirection: 'desc' });
-        const { thread } = await this.codex.request<{ thread: Thread }>('thread/read', { threadId: wait.threadId });
-        if (!this.codex.connected || this.codex.epoch !== epoch) return this.endWait(wait, 'Codex reconnected at the reset time. Send a message to continue.');
+        const page = await this.latestTurns(wait.threadId);
+        const thread = await readThread(this.codex, wait.threadId);
+        if (!connectedAt(this.codex, epoch)) return this.endWait(wait, 'Codex reconnected at the reset time. Send a message to continue.');
         if (page.data[0]?.id !== wait.inputId || thread.status.type !== 'idle' || thread.canAcceptDirectInput === false || this.waits.hasNewerInput(wait))
           return this.endWait(wait, 'New work in this session superseded the automatic continuation.');
         if (!this.waits.claim(wait)) return;
@@ -631,7 +614,7 @@ export class CodexSessions implements SessionHarness {
       const prior = this.store.steerStatus(interactionId);
       if (prior) return prior;
     }
-    const page = await this.codex.request<{ data: Turn[] }>('thread/turns/list', { threadId: binding.threadId, limit: 1, itemsView: 'notLoaded', sortDirection: 'desc' });
+    const page = await this.latestTurns(binding.threadId);
     const turn = page.data.find(t => t.status === 'inProgress');
     if (!turn) throw new Error('This session has no active turn');
     if (action === 'stop') {

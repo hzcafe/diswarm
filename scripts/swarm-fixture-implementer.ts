@@ -27,7 +27,7 @@ export class FixtureImplementer extends CodexClient {
     this.fixtureThread = this.thread?.id ?? 'fixture-' + randomUUID();
   }
 
-  override async request<T = any>(method: string, params: JsonObject = {}): Promise<T> {
+  override async request<T>(method: string, params: JsonObject = {}): Promise<T> {
     if (method === 'thread/start' && !this.thread) {
       const cwd = realpathSync(params.cwd);
       assert.equal(dirname(cwd), realpathSync(this.workers));

@@ -1,8 +1,7 @@
+import { actionRow, discordButton, indexedSelect, type ControlRows } from './components.js';
 import {
-  ActionRowBuilder,
-  ButtonBuilder,
+  type ButtonBuilder,
   ButtonStyle,
-  StringSelectMenuBuilder,
   escapeMarkdown,
   type ButtonInteraction,
   type StringSelectMenuInteraction,
@@ -14,7 +13,6 @@ import {
   type ChannelPicker,
   type EnrollmentInviteControl
 } from './board-enrollment-invites.js';
-import { compact } from './render.js';
 
 export async function enrollmentChannels(
   input: ButtonInteraction | StringSelectMenuInteraction,
@@ -32,23 +30,15 @@ export async function enrollmentChannels(
   const editable = member === history.invite.owner && enrollmentInviteStatus(history.invite) === 'Awaiting owner';
   const base = { kind: 'enrollmentChannels' as const, id, version };
   const buttons: ButtonBuilder[] = [],
-    rows: (ActionRowBuilder<StringSelectMenuBuilder> | ActionRowBuilder<ButtonBuilder>)[] = [];
+    rows: ControlRows = [];
   const files: { attachment: Buffer; name: string }[] = [];
   const button = (
     label: string,
     p: EnrollmentInviteControl,
     style: ButtonStyle.Primary | ButtonStyle.Secondary = ButtonStyle.Secondary
-  ) => buttons.push(new ButtonBuilder().setLabel(label).setStyle(style).setCustomId(save(p)));
+  ) => buttons.push(discordButton(save(p), label, style));
   const menu = (label: string, names: string[], p: ChannelPicker) => {
-    if (names.length)
-      rows.push(
-        new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
-          new StringSelectMenuBuilder()
-            .setPlaceholder(label)
-            .setCustomId(save(p))
-            .addOptions(names.map((s, i) => ({ label: compact(s, 100), value: String(i) })))
-        )
-      );
+    if (names.length) rows.push(indexedSelect(save(p), label, names));
   };
   const selected = (after = 0): ChannelPicker => ({ ...base, version, view: 'selected', after });
   let view = control,
@@ -137,7 +127,7 @@ export async function enrollmentChannels(
       button('Starting channels', selected());
     } else throw Error('Starting channels are unavailable. Open the invitation again.');
   }
-  if (buttons.length) rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(buttons));
+  if (buttons.length) rows.push(actionRow(...buttons));
   return {
     content: '',
     embeds: [{ description: content }],

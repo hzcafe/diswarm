@@ -1,53 +1,34 @@
-import { buttonRow as row } from './components.js';
+import { threadIn, type PanelInput } from './discord-board-interaction.js';
+import { fileField, modalText, selectRow, discordButton, actionRow as row } from './components.js';
 import {
-  ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
   LabelBuilder,
   ModalBuilder,
-  TextInputBuilder,
   TextInputStyle,
-  FileUploadBuilder,
-  StringSelectMenuBuilder,
-  MessageFlags,
-  type ButtonInteraction,
-  type ChatInputCommandInteraction,
-  type ModalSubmitInteraction,
-  type SlashCommandSubcommandGroupBuilder,
-  type StringSelectMenuInteraction
+  MessageFlags
 } from 'discord.js';
 import { decodeNote, maxNoteBytes, NotesConflict } from './board-notes.js';
 import type { BoardService } from './board-service.js';
 import { downloadBoardAttachment } from './inbound-media.js';
 import { compact } from './render.js';
 
-export function notesCommand(group: SlashCommandSubcommandGroupBuilder) {
-  return group.addSubcommand((c) =>
-    c
-      .setName('notes')
-      .setDescription('Read or edit the shared Markdown notes for this task post')
-      .addIntegerOption((o) => o.setName('version').setDescription('Open a saved version').setMinValue(0))
-  );
-}
 
-type Input = ButtonInteraction | ChatInputCommandInteraction | ModalSubmitInteraction | StringSelectMenuInteraction;
-export async function interactNotes(input: Input, board: BoardService | undefined, forum?: string) {
+export async function interactNotes(input: PanelInput, board: BoardService | undefined, forum?: string) {
   let draft: string | undefined;
   let current: ButtonBuilder | undefined;
   try {
-    if (!board?.notes || !input.channel?.isThread() || input.channel.parentId !== forum)
+    const thread = threadIn(input.channel, forum);
+    if (!board?.notes || !thread)
       throw new Error('Open an adopted task post with notes enabled.');
     const member = input.user.id,
-      channel = input.channel.id;
+      channel = thread.id;
     const [, , action = 'read', boundary, position] = input.isChatInputCommand() ? [] : input.customId.split(':');
     const notes = board.notes,
       access = notes.member(member, channel, boundary);
     const id = (name: string, arg = '') => ['dx', 'notes', name, access.boundary, arg].join(':');
     const button = (name: string, label: string, arg = '', primary = false) =>
-      new ButtonBuilder()
-        .setCustomId(id(name, arg))
-        .setLabel(label)
-        .setStyle(primary ? ButtonStyle.Primary : ButtonStyle.Secondary);
+      discordButton(id(name, arg), label, primary ? ButtonStyle.Primary : ButtonStyle.Secondary);
     const version = input.isChatInputCommand()
       ? (input.options.getInteger('version') ?? undefined)
       : input.isStringSelectMenu()
@@ -64,22 +45,12 @@ export async function interactNotes(input: Input, board: BoardService | undefine
         const note = await notes.read(access, version);
         if (note.body.length > 4000)
           throw new Error('Use Upload Markdown to replace a document over 4,000 characters.');
-        const text = new TextInputBuilder()
-          .setCustomId('body')
-          .setStyle(TextInputStyle.Paragraph)
-          .setRequired(false)
-          .setMaxLength(4000);
+        const text = modalText('body', 4000, TextInputStyle.Paragraph, false);
         if (note.body) text.setValue(note.body);
         modal.addLabelComponents(new LabelBuilder().setLabel('Shared Markdown').setTextInputComponent(text));
-      } else
-        modal.addLabelComponents(
-          new LabelBuilder()
-            .setLabel('Complete Markdown document')
-            .setDescription('UTF-8, up to 200,000 bytes')
-            .setFileUploadComponent(
-              new FileUploadBuilder().setCustomId('file').setMinValues(1).setMaxValues(1).setRequired(true)
-            )
-        );
+      } else {
+        modal.addLabelComponents(fileField('file', 'Complete Markdown document', 'UTF-8, up to 200,000 bytes', true));
+      }
       await input.showModal(modal);
       return;
     }
@@ -112,19 +83,17 @@ export async function interactNotes(input: Input, board: BoardService | undefine
         actions.push(
           button('history', 'Older versions', board.browser.noteHistory(member, channel, access.boundary, page.older))
         );
-      const menu = new StringSelectMenuBuilder().setCustomId(id('read')).setPlaceholder('Read a version');
-      for (const saved of page.versions)
-        menu.addOptions({
-          label: 'Version ' + saved.version,
-          description: compact(saved.author + ' · ' + saved.bytes + ' bytes', 100),
-          value: String(saved.version)
-        });
+      const options = page.versions.map(saved => ({
+        label: 'Version ' + saved.version,
+        description: compact(saved.author + ' · ' + saved.bytes + ' bytes', 100),
+        value: String(saved.version)
+      }));
       await input.editReply({
         content: page.versions.length ? '**Note history**' : 'No saved versions yet.',
         allowedMentions: { parse: [] },
         attachments: [],
         components: [
-          ...(page.versions.length ? [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)] : []),
+          ...(options.length ? [selectRow(id('read'), 'Read a version', options)] : []),
           row(...actions)
         ]
       });
@@ -161,7 +130,7 @@ export async function interactNotes(input: Input, board: BoardService | undefine
     const payload = {
       content: content + (error instanceof NotesConflict && draft === '' ? ' Your draft was empty.' : ''),
       components:
-        error instanceof NotesConflict && current ? [new ActionRowBuilder<ButtonBuilder>().addComponents(current)] : [],
+        error instanceof NotesConflict && current ? [row(current)] : [],
       attachments: [],
       allowedMentions: { parse: [] },
       files: error instanceof NotesConflict && draft ? [{ name: 'your-draft.md', attachment: Buffer.from(draft) }] : []

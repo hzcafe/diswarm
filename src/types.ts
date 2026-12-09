@@ -1,16 +1,37 @@
+import type { EventEmitter } from 'node:events';
+import { z } from 'zod';
+
 // The subset of the Codex 0.169.0 app-server protocol used by Diswarm.
 // Keep wire names aligned with `codex app-server generate-ts --experimental`.
-export type RequestId = string | number;
+const rpcId = z.union([z.string(), z.number()]);
+export type RequestId = z.output<typeof rpcId>;
 // Images are snapshotted as data URLs before a Discord message enters the queue.
 export interface InputImage { type: 'image'; url: string }
 export type JsonObject = Record<string, any>;
-export interface Packet {
-  id?: RequestId;
-  method?: string;
-  params?: JsonObject;
-  result?: any;
-  error?: { code: number; message: string; data?: unknown };
-}
+const question = z.object({
+  id: z.string(), question: z.string(), header: z.string().nullish(), isSecret: z.boolean().nullish(), multiSelect: z.boolean().nullish(),
+  options: z.array(z.object({ label: z.string(), description: z.string().nullish() })).nullish(),
+});
+export type ApprovalQuestion = z.output<typeof question>;
+const params = z.object({ questions: z.array(question).nullish() }).catchall(z.any());
+const absent = z.never().optional();
+const method = z.object({ method: z.string().min(1), params: params.nullish(), result: absent, error: absent });
+const request = method.extend({ id: rpcId });
+const notification = method.extend({ id: absent, params: z.record(z.string(), z.any()).nullish() });
+const approval = request.extend({ params });
+const failure = z.object({ code: z.number(), message: z.string(), data: z.unknown().optional() });
+const reply = z.object({ id: rpcId, method: absent });
+const envelope = z.union([notification, request, reply.extend({ result: z.unknown(), error: absent }), reply.extend({ error: failure, result: absent })]);
+export type RpcFailure = z.output<typeof failure>;
+export type RpcNotification = z.output<typeof notification>;
+export type ServerRequest = z.output<typeof request>;
+export type Packet = z.output<typeof envelope>;
+export type ApprovalRequest = z.output<typeof approval>;
+// Private review snapshots include wire field order and extension fields.
+const storedRequest = z.custom<ApprovalRequest>(value => approval.safeParse(value).success);
+export const storedApproval = ({ packet }: { packet: string }) => storedRequest.parse(JSON.parse(packet));
+export const rpcPacket = z.custom<Packet>(value => envelope.safeParse(value).success);
+export type CodexEvents = { ready: []; disconnected: []; diagnostic: [string]; notification: [RpcNotification]; serverRequest: [ServerRequest] };
 export interface Thread {
   threadSource?: string | null;
   ephemeral?: boolean;
@@ -22,6 +43,7 @@ export interface Thread {
   agentNickname?: string | null;
   canAcceptDirectInput?: boolean | null;
   model?: string | null;
+  modelProvider?: string;
   reasoningEffort?: string | null;
   status: { type: string; activeFlags?: string[] };
   turns?: Turn[];
@@ -39,6 +61,10 @@ export interface Turn {
   itemsView?: 'notLoaded' | 'summary' | 'full';
   /** `codexErrorInfo` names the failure class when Codex reports one, such as `usageLimitExceeded`. */
   error?: { message: string; codexErrorInfo?: unknown } | null;
+}
+export interface Page<T> {
+  data: T[];
+  nextCursor?: string | null;
 }
 export interface TurnState {
   turn: Turn;
@@ -165,16 +191,20 @@ export interface Delivery {
     footer?: string;
   };
 }
-export interface Artifact {
+export const artifactMetadata = z.object({
   /** Original Discord attachment on a recorded Board contributor message. */
-  discordId?: string;
-  hash: string;
-  name: string;
-  kind: 'file' | 'image' | 'video';
-  size: number;
-  references?: string[];
-}
+  discordId: z.string().optional(), hash: z.string(), name: z.string(),
+  kind: z.enum(['file', 'image', 'video']), size: z.number(), references: z.array(z.string()).optional()
+});
+export type Artifact = z.output<typeof artifactMetadata>;
 export interface UploadFile extends Artifact { data: Buffer }
+type NamedFile = Pick<Artifact, 'hash' | 'name'>;
+export function sameNamedFile(a: NamedFile, b: NamedFile) {
+  return a.hash === b.hash && a.name === b.name;
+}
+export function sameArtifactFile(a: Artifact, b: Artifact) {
+  return sameNamedFile(a, b) && a.size === b.size && a.kind === b.kind;
+}
 export interface UploadedFile { hash: string; name: string; id: string }
 export interface DeliveryReceipt {
   approvalReview?: Delivery['approvalReview'];
@@ -189,11 +219,16 @@ export interface ChatPort {
   send(channelId: string, delivery: Delivery, nonce: string, revisedWithoutReceipt?: boolean, unconfirmedSend?: boolean): Promise<string | (DeliveryReceipt & { id: string; needsEdit?: true })>;
   edit(channelId: string, messageId: string, delivery: Delivery): Promise<void | DeliveryReceipt>;
 }
-export interface CodexPort {
+export interface Connection {
   readonly connected: boolean;
   readonly epoch: string;
-  request<T = any>(method: string, params?: JsonObject): Promise<T>;
-  respond(id: RequestId, result: unknown, error?: Packet['error']): Promise<void>;
-  on(event: string, listener: (...args: any[]) => void): this;
-  off(event: string, listener: (...args: any[]) => void): this;
+}
+
+export function connectedAt(connection: Connection, epoch: string): boolean {
+  return connection.connected && connection.epoch === epoch;
+}
+
+export interface CodexPort extends Connection, Pick<EventEmitter<CodexEvents>, 'on' | 'off'> {
+  request<T>(method: string, params?: JsonObject): Promise<T>;
+  respond(id: RequestId, result: unknown, error?: RpcFailure): Promise<void>;
 }

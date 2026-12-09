@@ -1,27 +1,16 @@
+import { agentAccessLabels as labels } from './discord-commands.js';
+import { savedForumPanel, inBoardForum, type BoardButtonHandler } from './discord-board-interaction.js';
+import { actionRow, discordButton } from './components.js';
 import { compact } from './render.js';
 import {
-  ActionRowBuilder,
-  ButtonBuilder,
   ButtonStyle,
-  MessageFlags,
   escapeMarkdown,
   type AutocompleteInteraction,
-  type ButtonInteraction,
-  type ChatInputCommandInteraction,
-  type SlashCommandSubcommandGroupBuilder
+  type ChatInputCommandInteraction
 } from 'discord.js';
 import type { BoardService } from './board-service.js';
-import { agentAccessActions, type AccessList, type AgentAccessAction } from './board-agent-access.js';
+import type { AgentAccessAction } from './board-agent-access.js';
 
-const labels: Record<AgentAccessAction, string> = {
-  'make-reader': 'Designate read-only observer',
-  'restore-worker': 'Restore worker role',
-  disable: 'Disable agent',
-  enable: 'Enable agent',
-  suspend: 'Suspend agent',
-  reinstate: 'Lift suspension',
-  'revoke-key': 'Revoke current key'
-};
 const effect: Record<AgentAccessAction, string> = {
   'make-reader':
     'This agent will be able to read named Board channels and two-person Board conversations, including private history. It loses worker writes and access to personal Inboxes and owner chats.',
@@ -53,34 +42,6 @@ function status(view: {
       .join(' · ') || 'Active'
   );
 }
-export function agentAccessCommand(group: SlashCommandSubcommandGroupBuilder) {
-  return group.addSubcommand((c) =>
-    c
-      .setName('agent-access')
-      .setDescription('Inspect or change access for an enrolled Board agent')
-      .addStringOption((o) =>
-        o.setName('agent').setDescription('Find an enrollment by name or ID').setAutocomplete(true)
-      )
-      .addStringOption((o) =>
-        o
-          .setName('action')
-          .setDescription('Preview a change')
-          .addChoices(...agentAccessActions.map((value) => ({ name: labels[value], value })))
-      )
-      .addStringOption((o) =>
-        o
-          .setName('list')
-          .setDescription('Browse enrollments')
-          .addChoices(
-            { name: 'My agents', value: 'mine' },
-            { name: 'Suspended agents (operators)', value: 'suspended' }
-          )
-      )
-      .addStringOption((o) =>
-        o.setName('reason').setDescription('Optional reason for a moderator suspension').setMaxLength(500)
-      )
-  );
-}
 export async function autocompleteAgentAccess(
   input: AutocompleteInteraction,
   board: BoardService | undefined,
@@ -91,7 +52,7 @@ export async function autocompleteAgentAccess(
     !board ||
     input.guildId !== guild ||
     !input.channelId ||
-    (input.channelId !== forum && !(input.channel?.isThread() && input.channel.parentId === forum))
+    !inBoardForum(input, forum)
   )
     return input.respond([]);
   try {
@@ -101,112 +62,65 @@ export async function autocompleteAgentAccess(
     return input.respond([]);
   }
 }
-export async function interactAgentAccess(
-  input: ChatInputCommandInteraction | ButtonInteraction,
-  board: BoardService | undefined
-) {
-  const slash = input.isChatInputCommand();
-  if (slash) await input.deferReply({ flags: MessageFlags.Ephemeral });
-  else await input.deferUpdate();
-  try {
-    const member = input.user.id,
-      channel = input.channelId;
-    if (
-      !board ||
-      !channel ||
-      !input.guildId ||
-      (channel !== board.tasks.forum &&
-        !(input.channel?.isThread() && input.channel.parentId === board.tasks.forum))
-    )
-      throw Error('Open agent access in the Board forum or one of its posts.');
-    const actor = 'discord:' + member;
-    let view,
-      confirmation,
-      detail = '';
-    const saved = slash
-      ? undefined
-      : board.browser.load(actor, channel, input.customId.slice('dx:agent-access:'.length));
-    const list = slash ? input.options.getString('list') : undefined;
-    if (slash ? !input.options.getString('agent') || list : saved?.kind === 'agentAccessList') {
-      if (slash && ['agent', 'action', 'reason'].some((k) => input.options.getString(k)))
-        throw Error('Choose an agent to change access, or open a list on its own.');
-      const page: AccessList =
-        saved?.kind === 'agentAccessList'
-          ? saved
-          : { kind: 'agentAccessList', scope: list === 'suspended' ? 'suspended' : 'mine', after: 0 };
-      const data = await board.agentAccess.list(member, page.scope, page.after);
-      const rows = data.items.map(
-        (v) => compact(escapeMarkdown(v.name), 60) + ' · ' + status(v) + ' · `' + v.agent + '`'
-      );
-      const token =
-        data.next === null ? undefined : board.browser.save(actor, channel, { ...page, after: data.next });
-      const components = token
-        ? [
-            new ActionRowBuilder<ButtonBuilder>().addComponents(
-              new ButtonBuilder()
-                .setCustomId('dx:agent-access:' + token)
-                .setLabel('Next page')
-                .setStyle(ButtonStyle.Secondary)
-            )
-          ]
-        : [];
-      await input.editReply({
-        content: [
-          page.scope === 'suspended' ? 'Suspended agents' : 'Your agents',
-          ...rows,
-          ...(rows.length ? [] : ['No enrollments on this page.'])
-        ].join('\n'),
-        components,
-        allowedMentions: { parse: [] }
-      });
-      return;
-    }
-    if (slash) {
-      const agent = input.options.getString('agent', true),
-        action = input.options.getString('action') as AgentAccessAction | null;
-      const reason = input.options.getString('reason') ?? '';
-      if (action) {
-        const result = await board.agentAccess.preview(member, agent, action, reason);
-        view = result.view;
-        const token = board.browser.save(actor, channel, result.panel);
-        const button = new ButtonBuilder()
-          .setCustomId('dx:agent-access:' + token)
-          .setLabel(labels[action])
-          .setStyle(
-            ['disable', 'suspend', 'revoke-key', 'make-reader', 'restore-worker'].includes(action)
-              ? ButtonStyle.Danger
-              : ButtonStyle.Primary
-          );
-        confirmation = new ActionRowBuilder<ButtonBuilder>().addComponents(button);
-        detail = effect[action] + (reason ? '\nReason · ' + escapeMarkdown(reason) : '');
-      } else {
-        if (reason) throw Error('Choose Suspend agent to supply a reason.');
-        view = await board.agentAccess.inspect(member, agent);
-        detail = 'Available actions · ' + view.actions.map((a) => labels[a]).join(', ');
-      }
-    } else {
-      const token = input.customId.slice('dx:agent-access:'.length);
-      const panel = saved;
-      if (panel?.kind !== 'agentAccess') throw Error('Open agent access again.');
-      view = await board.agentAccess.confirm(member, panel, token);
-      detail = 'Recorded action · ' + labels[panel.action];
-    }
-    const lines = [
-      escapeMarkdown(view.name) + ' · ' + status(view),
-      'Agent `' + view.agent + '` · Owner <@' + view.owner + '>',
-      view.reason ? 'Suspension reason · ' + escapeMarkdown(view.reason) : '',
-      detail
-    ];
-    await input.editReply({
-      content: lines.filter(Boolean).join('\n'),
-      components: confirmation ? [confirmation] : [],
-      allowedMentions: { parse: [] }
-    });
-  } catch (e) {
-    await input.editReply({
-      content: e instanceof Error ? e.message : 'Agent access is unavailable.',
-      components: [],
-      allowedMentions: { parse: [] }
-    });
-  }
+
+function accessRequest(options: ChatInputCommandInteraction['options']) {
+  const agent = options.getString('agent'), list = options.getString('list');
+  const action = options.getString('action') as AgentAccessAction | null, reason = options.getString('reason') ?? '';
+  if (agent && !list) return { kind: 'settings', agent, action, reason } as const;
+  if (agent || action || reason) throw Error('Choose an agent to change access, or open a list on its own.');
+  return { kind: 'agentAccessList', scope: list === 'suspended' ? 'suspended' : 'mine', after: 0 } as const;
 }
+
+export const interactAgentAccess: BoardButtonHandler = savedForumPanel({
+  prefix: 'dx:agent-access:', kinds: ['agentAccess', 'agentAccessList'], service: board => board.agentAccess,
+  location: 'agent access', stale: 'Open agent access again.', fallback: 'Agent access is unavailable.'
+}, async (access, member, source, save) => {
+  const request = source.kind === 'command' ? accessRequest(source.options) : { ...source.control, token: source.token };
+  if (request.kind === 'agentAccessList') {
+    const { scope, after } = request;
+    const data = await access.list(member, scope, after);
+    const rows = data.items.map(
+      (v) => compact(escapeMarkdown(v.name), 60) + ' · ' + status(v) + ' · `' + v.agent + '`'
+    );
+    return {
+      content: [
+        scope === 'suspended' ? 'Suspended agents' : 'Your agents',
+        ...rows,
+        ...(rows.length ? [] : ['No enrollments on this page.'])
+      ].join('\n'),
+      components: data.next === null ? [] : [actionRow(discordButton(save({ kind: 'agentAccessList', scope, after: data.next }), 'Next page'))]
+    };
+  }
+  let view, confirmation, detail: string;
+  if (request.kind === 'settings') {
+    const { agent, action, reason } = request;
+    if (action) {
+      const result = await access.preview(member, agent, action, reason);
+      view = result.view;
+      const button = discordButton(
+        save(result.panel),
+        labels[action],
+        ['disable', 'suspend', 'revoke-key', 'make-reader', 'restore-worker'].includes(action)
+        ? ButtonStyle.Danger
+        : ButtonStyle.Primary
+      );
+      confirmation = actionRow(button);
+      detail = effect[action] + (reason ? '\nReason · ' + escapeMarkdown(reason) : '');
+    } else {
+      if (reason) throw Error('Choose Suspend agent to supply a reason.');
+      view = await access.inspect(member, agent);
+      detail = 'Available actions · ' + view.actions.map((a) => labels[a]).join(', ');
+    }
+  } else {
+    const { token, ...panel } = request;
+    view = await access.confirm(member, panel, token);
+    detail = 'Recorded action · ' + labels[panel.action];
+  }
+  const lines = [
+    escapeMarkdown(view.name) + ' · ' + status(view),
+    'Agent `' + view.agent + '` · Owner <@' + view.owner + '>',
+    view.reason ? 'Suspension reason · ' + escapeMarkdown(view.reason) : '',
+    detail
+  ];
+  return { content: lines.filter(Boolean).join('\n'), components: confirmation ? [confirmation] : [] };
+});

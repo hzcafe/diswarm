@@ -3,15 +3,14 @@ import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { writeHashedStream } from './bounded-stream.js';
 import { crc32 } from 'node:zlib';
 import { openPromise } from 'yauzl';
 import { z } from 'zod';
 
 const MiB = 1024 * 1024;
 export const historyCapacity = 512 * MiB;
-const capacity = historyCapacity;
+export const historyLimits = { messages: 10000, files: 1000, attachmentBytes: 50 * MiB, manifestBytes: 32 * MiB };
 const digestPattern = /^[a-f0-9]{64}$/;
 const sha = z.string().regex(digestPattern);
 const id = z.int().positive();
@@ -28,7 +27,7 @@ const path = z
       s.split('/').length <= 24 &&
       s.split('/').every((segment) => !['.', '..'].includes(segment) && /^[^/\\\x00-\x1f]{1,128}$/u.test(segment))
   );
-const file = { sha256: sha, content_type: text(128).nullable().default(null), size: z.int().min(0).max(capacity) };
+const file = { sha256: sha, content_type: text(128).nullable().default(null), size: z.int().min(0).max(historyCapacity) };
 const manifest = z.object({
   format: z.literal('msgboard-channel'),
   version: z.literal(1),
@@ -66,7 +65,7 @@ const manifest = z.object({
         attachments: z.array(fileId).max(16)
       })
     )
-    .max(10000),
+    .max(historyLimits.messages),
   attachments: z
     .array(
       z.object({
@@ -74,17 +73,17 @@ const manifest = z.object({
         size: z
           .int()
           .min(0)
-          .max(50 * MiB),
+          .max(historyLimits.attachmentBytes),
         id: fileId,
         uploader_id: id,
         filename: text(1024).nullable().default(null),
         created_at: timestamp
       })
     )
-    .max(1000),
+    .max(historyLimits.files),
   storage_files: z
     .array(z.object({ ...file, owner_id: id, path, handles: z.array(handle).min(1), updated_at: timestamp }))
-    .max(1000)
+    .max(historyLimits.files)
     .default([]),
   reactions: z
     .array(
@@ -106,11 +105,13 @@ export type ChannelManifest = z.infer<typeof manifest>;
 function requireValid(ok: unknown, problem: string): asserts ok {
   if (!ok) throw Error('Invalid msgboard bundle. ' + problem);
 }
-function unique<T>(values: T[], label: string) {
-  const set = new Set(values);
-  requireValid(set.size === values.length, 'Duplicate ' + label + '.');
-  return set;
+function uniqueKeys<T, K>(rows: readonly T[], key: (row: T) => K, label: string) {
+  const keys = new Set<K>();
+  for (const row of rows) keys.add(key(row));
+  requireValid(keys.size === rows.length, 'Duplicate ' + label + '.');
+  return keys;
 }
+export const storageFileId = (index: number) => 's' + (index + 1);
 const storageKey = (owner: string | number, path: string) => JSON.stringify([owner, path]);
 
 // Resolve only rendered links to this source. Code spans, foreign links and plain filenames stay text.
@@ -121,7 +122,7 @@ export function linkedFiles(m: ChannelManifest) {
     for (const h of f.handles) {
       const key = storageKey(h, f.path);
       requireValid(!aliases.has(key), 'Duplicate storage alias.');
-      aliases.set(key, 's' + (i + 1));
+      aliases.set(key, storageFileId(i));
     }
   });
   const source = new URL(m.source.board_url);
@@ -182,35 +183,38 @@ export function linkedFiles(m: ChannelManifest) {
   };
 }
 
+export function archiveThreads(messages: ChannelManifest['messages']) {
+  const byId = new Map(messages.map(message => [message.id, message]));
+  requireValid(byId.size === messages.length, 'Duplicate message ID.');
+  const roots = new Map<number, number>();
+  function root(id: number) {
+    const chain = new Set<number>();
+    let current = id;
+    while (!roots.has(current)) {
+      const message = byId.get(current);
+      requireValid(message && !chain.has(current), 'Missing parent or cyclic reply chain.');
+      chain.add(current);
+      if (message.reply_to === null) break;
+      current = message.reply_to;
+    }
+    const top = roots.get(current) ?? current;
+    for (const child of chain) roots.set(child, top);
+    return top;
+  }
+  return { byId, root };
+}
+
 export function channelManifest(raw: unknown) {
   const parsed = manifest.safeParse(raw);
   requireValid(parsed.success, 'A version 1 manifest with valid fields and limits is required.');
   const m = parsed.data;
-  const people = unique(
-    m.principals.map((p) => p.id),
-    'author ID'
-  );
-  unique(
-    m.principals.map((p) => p.external_id.toLowerCase()),
-    'author handle'
-  );
-  const ids = unique(
-    m.messages.map((p) => p.id),
-    'message ID'
-  );
-  unique(
-    m.messages.map((p) => p.seq),
-    'message sequence'
-  );
-  const atts = unique(
-    m.attachments.map((p) => p.id),
-    'attachment ID'
-  );
-  requireValid(atts.size + m.storage_files.length <= 1000, 'Too many files.');
-  const occupied = unique(
-    m.storage_files.map((f) => storageKey(f.owner_id, f.path)),
-    'storage file'
-  );
+  const people = uniqueKeys(m.principals, p => p.id, 'author ID');
+  uniqueKeys(m.principals, p => p.external_id.toLowerCase(), 'author handle');
+  const threads = archiveThreads(m.messages);
+  uniqueKeys(m.messages, msg => msg.seq, 'message sequence');
+  const atts = uniqueKeys(m.attachments, f => f.id, 'attachment ID');
+  requireValid(atts.size + m.storage_files.length <= historyLimits.files, 'Too many files.');
+  const occupied = uniqueKeys(m.storage_files, f => storageKey(f.owner_id, f.path), 'storage file');
   for (const f of m.storage_files) {
     requireValid(people.has(f.owner_id), 'Unknown storage owner.');
     const parts = f.path.split('/');
@@ -218,30 +222,18 @@ export function channelManifest(raw: unknown) {
       requireValid(!occupied.has(storageKey(f.owner_id, parts.join('/'))), 'Storage file/folder collision.');
   }
   const links = linkedFiles(m);
-  const parents = new Map(m.messages.map((msg) => [msg.id, msg.reply_to]));
-  const resolved = new Set<number>();
   for (const msg of m.messages) {
     requireValid(
       people.has(msg.sender_id) && msg.attachments.every((id) => atts.has(id)),
       'Unknown author or attachment.'
     );
     links(msg.body);
-    const seen = new Set<number>();
-    let id: number | null = msg.id;
-    while (id !== null && !resolved.has(id)) {
-      requireValid(parents.has(id) && !seen.has(id), 'Missing parent or cyclic reply chain.');
-      seen.add(id);
-      id = parents.get(id)!;
-    }
-    for (const id of seen) resolved.add(id);
+    threads.root(msg.id);
   }
   for (const f of m.attachments) requireValid(people.has(f.uploader_id), 'Unknown attachment author.');
-  unique(
-    m.reactions.map((r) => JSON.stringify([r.message_id, r.principal_id, r.emoji])),
-    'reaction'
-  );
+  uniqueKeys(m.reactions, r => JSON.stringify([r.message_id, r.principal_id, r.emoji]), 'reaction');
   for (const r of m.reactions)
-    requireValid(ids.has(r.message_id) && people.has(r.principal_id), 'Unknown reaction target.');
+    requireValid(threads.byId.has(r.message_id) && people.has(r.principal_id), 'Unknown reaction target.');
   if (m.doc) {
     requireValid(people.has(m.doc.author_id), 'Unknown document author.');
     links(m.doc.body);
@@ -310,7 +302,7 @@ export async function readBundle(dir: string, forum: string, digest: string) {
 export async function prepareHistory(dir: string, forum: string, source: string) {
   const parent = intake(dir, forum);
   const file = await stat(source);
-  requireValid(file.isFile() && file.size <= capacity, 'Use a regular ZIP file of up to 512 MiB.');
+  requireValid(file.isFile() && file.size <= historyCapacity, 'Use a regular ZIP file of up to 512 MiB.');
   await mkdir(parent, { recursive: true, mode: 0o700 });
   const scratch = await mkdtemp(join(parent, '.prepare-'));
   try {
@@ -319,7 +311,7 @@ export async function prepareHistory(dir: string, forum: string, source: string)
     let total = 0,
       manifestBytes: Buffer | undefined;
     try {
-      requireValid(zip.entryCount <= 1001, 'Too many ZIP members.');
+      requireValid(zip.entryCount <= historyLimits.files + 1, 'Too many ZIP members.');
       for await (const entry of zip.eachEntry()) {
         const name = entry.fileName;
         const isManifest = name === 'manifest.json';
@@ -327,30 +319,22 @@ export async function prepareHistory(dir: string, forum: string, source: string)
         requireValid(!actual.has(name), 'Duplicate ZIP member.');
         total += entry.uncompressedSize;
         requireValid(
-          total <= capacity && (!isManifest || entry.uncompressedSize <= 32 * MiB),
+          total <= historyCapacity && (!isManifest || entry.uncompressedSize <= historyLimits.manifestBytes),
           'Expanded ZIP is too large.'
         );
         actual.set(name, entry.uncompressedSize);
         const src = await zip.openReadStreamPromise(entry);
-        const sum = createHash('sha256');
         const chunks: Buffer[] = [];
-        let size = 0,
-          crc = 0;
-        const meter = new Transform({
-          transform(chunk: Buffer, _encoding, done) {
-            size += chunk.length;
-            if (size > entry.uncompressedSize) return done(Error('ZIP member exceeds its declared size.'));
-            crc = crc32(chunk, crc);
-            sum.update(chunk);
-            if (isManifest) chunks.push(chunk);
-            done(null, chunk);
-          }
-        });
+        let crc = 0;
         const target = join(scratch, isManifest ? 'manifest.json' : name.slice(6));
-        await pipeline(src, meter, createWriteStream(target, { flags: 'wx', mode: 0o600 }));
+        const { size, sha } = await writeHashedStream(src, createWriteStream(target, { flags: 'wx', mode: 0o600 }),
+          entry.uncompressedSize, 'ZIP member exceeds its declared size.', chunk => {
+            crc = crc32(chunk, crc);
+            if (isManifest) chunks.push(chunk);
+          });
         requireValid(size === entry.uncompressedSize && crc === entry.crc32, 'ZIP member integrity check failed.');
         if (isManifest) manifestBytes = Buffer.concat(chunks, size);
-        else requireValid(sum.digest('hex') === name.slice(6), 'File checksum differs from its name.');
+        else requireValid(sha === name.slice(6), 'File checksum differs from its name.');
       }
     } finally {
       zip.close();

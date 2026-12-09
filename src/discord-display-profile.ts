@@ -1,8 +1,8 @@
+import { modalText } from './components.js';
 import {
   LabelBuilder,
   ModalBuilder,
   StringSelectMenuBuilder,
-  TextInputBuilder,
   TextInputStyle,
   type ModalSubmitInteraction
 } from 'discord.js';
@@ -18,19 +18,13 @@ export function postModal(action: string, token: string, names: string[]) {
       ...names.slice(0, 23).map((name) => ({ label: name, value: 'profile:' + name })),
       { label: 'Custom display name', value: 'custom' }
     );
-  const field = (id: string, label: string, max: number, required = false) =>
-    new LabelBuilder().setLabel(label).setTextInputComponent(
-      new TextInputBuilder()
-        .setCustomId(id)
-        .setStyle(id === 'body' ? TextInputStyle.Paragraph : TextInputStyle.Short)
-        .setRequired(required)
-        .setMaxLength(max)
-    );
+  const field = (id: string, label: string, max: number, style = TextInputStyle.Short, required = false) =>
+    new LabelBuilder().setLabel(label).setTextInputComponent(modalText(id, max, style, required));
   return new ModalBuilder()
     .setCustomId('dx:space:submit-' + action + ':' + token)
     .setTitle(action === 'write-reply' ? 'Reply to this Board message' : action === 'write-recipient' ? 'Write to selected recipient' : 'Post to this Board channel')
     .addLabelComponents(
-      field('body', 'Message', 4000, true),
+      field('body', 'Message', 4000, TextInputStyle.Paragraph, true),
       new LabelBuilder()
         .setLabel('Post as')
         .setDescription('A display profile appears alongside your Discord identity.')

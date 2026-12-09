@@ -31,9 +31,9 @@ test('board run supervises a foreground command, fences cancellation and returns
     expect(board.tasks.get(missing.id).state).toBe('ready');
 
     const renewed = Promise.withResolvers<void>();
-    const work = board.work.bind(board);
-    const shortLease = spyOn(board, 'work').mockImplementation((...args) => {
-      const task = work(...args);
+    const control = board.workerControl.bind(board);
+    const shortLease = spyOn(board, 'workerControl').mockImplementation(async (...args) => {
+      const task = await control(...args);
       if (args[2] === 'renew') renewed.resolve();
       return args[2] === 'claim' ? { ...task, until: Date.now() + 900 } : task;
     });

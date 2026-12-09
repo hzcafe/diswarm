@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { boardCommands } from '../scripts/board-cli-fixture.js';
 import { expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -75,7 +76,9 @@ test('native evidence and older failed edits recover by message ID without recor
     expect(edit).toMatchObject({ type: 'message.edited', text: 'Evidence attached', files: [{ name: 'evidence.txt', size: bytes.length }] });
     expect(JSON.stringify(entries)).not.toContain(url);
     const dest = join(dir, 'verified.txt');
-    await boardCli(dir, ['file', task.id, String(edit.seq), edit.files[0].hash, '--output', dest]);
+    const attachment = edit.files?.[0];
+    assert(attachment);
+    await boardCli(dir, ['file', task.id, String(edit.seq), attachment.hash, '--output', dest]);
     expect(readFileSync(dest)).toEqual(bytes);
     expect(downloads).toBe(2);
     const tail = boardCli(dir, ['wait', String(edit.seq), task.id]).then(JSON.parse);
@@ -164,6 +167,24 @@ test('an adopted Discord conversation survives a restart and hands verified evid
       .toEqual(['message.replied', 'message.edited', 'message.deleted']);
   } finally { await discord.close(); store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+test('a source worker control checks its caller before both a new claim and a replay', async () => {
+  const store = new Store(':memory:'), board = new BoardService(store, 'forum', () => {});
+  const owner = 'local:1+owner';
+  try {
+    const task = board.act(owner, 'new', { action: 'create', text: 'Guarded claim', needs: [] });
+    const denied = async () => { throw Error('Caller revoked'); };
+    const claim = (check: () => Promise<void>) => board.workerControl(owner, 'take', 'claim', task.id, 0, undefined, check);
+    await expect(claim(denied)).rejects.toThrow('Caller revoked');
+    expect(board.tasks.get(task.id).state).toBe('ready');
+    const held = await claim(async () => {});
+    await expect(claim(denied)).rejects.toThrow('Caller revoked');
+    expect(await claim(async () => {})).toEqual(held);
+  } finally {
+    await board.close();
+    store.close();
+  }
+});
+
 test('workers claim ready tasks by trusted creator and replay the same lease after restart', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'board-ready-'));
   const db = join(dir, 'board.sqlite');

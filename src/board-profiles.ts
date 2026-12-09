@@ -1,40 +1,54 @@
+import { z } from 'zod';
+import { BoardPictures, type PictureChange } from './board-pictures.js';
 import { sha256Hex } from './digest.js';
 import type { Store } from './store.js';
 import type { BoardService } from './board-service.js';
 
 const day = 86_400_000;
 const unavailable = () => Error('This participant profile is unavailable.');
-const textLimits = { harness: 64, model: 128, host: 128, version: 64, notes: 280 };
-type Runtime = Partial<Record<keyof typeof textLimits, string> & { models: string[]; tools: string[] }>;
+const names = z.array(z.string().max(64).trim().min(1)).max(50).transform(items => [...new Set(items)]);
+const text = (limit: number) => z.string().max(limit).trim();
+const runtimeFields = z.object({
+  harness: text(64), host: text(128), model: text(128), models: names, notes: text(280), tools: names, version: text(64)
+});
+const runtimeKey = runtimeFields.keyof();
+const storedRuntime = runtimeFields.partial();
 type RuntimeRow = { revision: number; body: string | null; at: number; reporter: string };
+type Credential = { credential: string };
+type Edit =
+  | { kind: 'runtime'; raw: string; editor: Credential | { member: string } }
+  | (PictureChange & { editor: Credential | { member: string; profile: () => Promise<{ actor: string }> } });
+type Receipt = { editor: string; digest: string; expected: number | null; revision: number };
+
 export const profileActor = (id: string) => /^discord:\d{1,20}$/.test(id) || /^agent:[a-zA-Z0-9-]{1,80}$/.test(id);
 
-function runtimeJSON(raw: string) {
+function isRuntimeObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function runtimeChange(raw: string) {
   if (Buffer.byteLength(raw) > 32768) throw Error('A runtime description can be at most 32 KiB.');
-  let data;
+  let data: unknown;
   try {
     data = JSON.parse(raw);
   } catch {
     throw Error('Supply a JSON object or null to clear the description.');
   }
-  if (data === null) return null;
-  if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('Supply a runtime object or null.');
-  const body: Runtime = {};
-  for (const key of Object.keys(data).sort()) {
-    const v = data[key];
-    if (key === 'tools' || key === 'models') {
-      if (v == null) continue;
-      if (!Array.isArray(v) || v.length > 50 || v.some((i) => typeof i !== 'string' || !i.trim() || i.length > 64))
-        throw Error('Use up to 50 names of 1–64 characters for ' + key + '.');
-      if (v.length) body[key] = [...new Set(v.map((i) => (i as string).trim()))];
-    } else if (Object.hasOwn(textLimits, key)) {
-      if (v == null) continue;
-      const field = key as keyof typeof textLimits;
-      if (typeof v !== 'string' || v.length > textLimits[field]) throw Error('Invalid runtime field ' + key + '.');
-      if (v.trim()) body[field] = v.trim();
-    } else throw Error('Unknown runtime field. Use harness, model, models, tools, host, version or notes.');
+  const obj = data ?? {};
+  if (!isRuntimeObject(obj)) throw Error('Supply a runtime object or null.');
+  const fields: Record<string, string | string[]> = {};
+  for (const key of Object.keys(obj).sort()) {
+    const field = runtimeKey.safeParse(key);
+    if (!field.success) throw Error('Unknown runtime field. Use harness, model, models, tools, host, version or notes.');
+    const value = obj[key];
+    if (value === null) continue;
+    const result = runtimeFields.shape[field.data].safeParse(value);
+    if (!result.success) throw Error(runtimeFields.shape[field.data] === names
+      ? 'Use up to 50 names of 1–64 characters for ' + key + '.' : 'Invalid runtime field ' + key + '.');
+    if (result.data.length) fields[key] = result.data;
   }
-  return Object.keys(body).length ? JSON.stringify(body) : null;
+  const body = Object.keys(fields).length ? JSON.stringify(fields) : null;
+  return { body, digest: sha256Hex(body ?? 'null') };
 }
 
 export class ProfileActivity {
@@ -78,10 +92,13 @@ export class ProfileActivity {
 }
 
 export class BoardProfiles {
+  readonly pictures: BoardPictures;
   constructor(
     private store: Store,
-    private board: BoardService
+    private board: BoardService,
+    private operators: readonly string[]
   ) {
+    this.pictures = new BoardPictures(store, board.tasks.forum);
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_agent_runtime(forum TEXT NOT NULL,agent TEXT NOT NULL,
       revision INTEGER NOT NULL, body TEXT, at INTEGER NOT NULL,reporter TEXT NOT NULL, PRIMARY KEY(forum,agent));
       CREATE TABLE IF NOT EXISTS board_agent_runtime_requests(forum TEXT NOT NULL,agent TEXT NOT NULL,
@@ -104,13 +121,17 @@ export class BoardProfiles {
       >('SELECT revision,body,at,reporter FROM board_agent_runtime WHERE forum=? AND agent=?')
       .get(this.board.tasks.forum, agent);
   }
-  visible(viewer: string, actor: string, authors: ReadonlySet<string>) {
+  private visible(viewer: string, actor: string, authors: ReadonlySet<string>) {
     if (!profileActor(actor)) throw unavailable();
     const agent = actor.startsWith('agent:') ? this.agent(actor.slice(6)) : null;
     const own = !!agent && viewer === 'discord:' + agent.owner;
     if ((actor.startsWith('agent:') && !agent) || (actor !== viewer && !own && !authors.has(actor)))
       throw unavailable();
     return { agent, own };
+  }
+  async visibleName(viewer: string, actor: string, authors: ReadonlySet<string>) {
+    this.visible(viewer, actor, authors);
+    if (actor.startsWith('discord:')) return (await this.board.directoryNames('actor', actor.slice(8)))[0];
   }
   view(
     viewer: string,
@@ -143,7 +164,7 @@ export class BoardProfiles {
     return {
       actor,
       name: agent?.name || label || actor,
-      picture: this.board.pictures.metadata(actor),
+      picture: this.pictures.metadata(actor),
       owner: ownerVisible ? owner : undefined,
       enrollment: invite?.invitation,
       approvedBy: invite?.activatedBy ? 'discord:' + invite.activatedBy : undefined,
@@ -154,70 +175,90 @@ export class BoardProfiles {
         ? {
             reportedAt: runtime.at,
             reportedBy: runtime.reporter === actor ? 'worker' : 'owner',
-            fields: JSON.parse(runtime.body) as Runtime
+            fields: storedRuntime.parse(JSON.parse(runtime.body))
           }
         : null,
       editable: agent !== null && own && this.board.decisions.ownsAgent(agent.owner, agent.agent),
       revision: runtime?.revision ?? 0
     };
   }
-  async change(
-    who: { member: string } | { credential: string },
-    target: string,
-    raw: string,
-    request: string,
-    expected?: number
-  ) {
-    const row = this.agent(target.slice(6)),
-      forum = this.board.tasks.forum;
-    if (!target.startsWith('agent:') || !row || !request || request.length > 160) throw unavailable();
+  canEditPicture(member: string, target: string) {
+    return (
+      !this.board.memberAccess.status(member).suspended &&
+      (target === 'discord:' + member ||
+        this.operators.includes(member) ||
+        (target.startsWith('agent:') && this.board.decisions.ownsAgent(member, target.slice(6))))
+    );
+  }
+  async edit(target: string, edit: Edit, request: string, expected?: number) {
+    const { editor, kind } = edit;
+    const denied = kind === 'runtime' ? unavailable : () => Error('This picture is unavailable.');
+    if (!request || request.length > 160) throw denied();
+    const agent = kind === 'runtime' && target.startsWith('agent:') ? this.agent(target.slice(6)) : null;
+    if (kind === 'runtime' && !agent) throw denied();
+
     const identify = () => {
-      if ('credential' in who) {
-        const pair = this.board.decisions.agentEnrollment(who.credential);
-        if (pair.agent !== row.agent) throw unavailable();
-        return { actor: target, version: pair.accessVersion };
+      if ('credential' in editor) {
+        const pair = this.board.decisions.agentEnrollment(editor.credential);
+        if ('agent:' + pair.agent !== target) throw denied();
+        return { actor: target, member: agent?.owner ?? pair.owner, version: pair.accessVersion };
       }
-      if (who.member !== row.owner || !this.board.decisions.ownsAgent(who.member, row.agent)) throw unavailable();
-      return { actor: 'discord:' + who.member, version: 0 };
+      const { member } = editor;
+      if (agent) {
+        if (member !== agent.owner || !this.board.decisions.ownsAgent(member, agent.agent)) throw denied();
+        return { actor: 'discord:' + member, member, version: 0 };
+      }
+      if (!this.canEditPicture(member, target)) throw denied();
+      return { actor: 'discord:' + member, member, version: this.board.memberAccess.status(member).version };
     };
     const before = identify();
-    if (!(await this.board.postAccess(row.owner, forum, 'write'))) throw unavailable();
-    const body = runtimeJSON(raw),
-      digest = sha256Hex(body ?? 'null');
-    return this.store.db
-      .transaction(() => {
-        if (identify().version !== before.version) throw unavailable();
-        const db = this.store.db;
-        const prior = db
-          .query<
-            { digest: string; actor: string; expected: number | null; revision: number },
-            string[]
-          >('SELECT digest,actor,expected,revision FROM board_agent_runtime_requests WHERE forum=? AND agent=? AND request=?')
-          .get(forum, row.agent, request);
-        if (prior) {
-          if (prior.digest !== digest || prior.expected !== (expected ?? null) || prior.actor !== before.actor)
-            throw Error('This request already described a different change.');
-          return { actor: target, appliedRevision: prior.revision };
-        }
-        const current = this.runtime(row.agent);
-        if (expected !== undefined && expected !== (current?.revision ?? 0))
-          throw Error('The description changed. Open the profile again.');
-        const revision = (current?.revision ?? 0) + 1;
-        db.query(
-          'INSERT INTO board_agent_runtime VALUES(?,?,?,?,?,?) ON CONFLICT(forum,agent) DO UPDATE SET revision=excluded.revision,body=excluded.body,at=excluded.at,reporter=excluded.reporter'
-        ).run(forum, row.agent, revision, body, Date.now(), before.actor);
-        db.query('INSERT INTO board_agent_runtime_requests VALUES(?,?,?,?,?,?,?)').run(
-          forum,
-          row.agent,
-          request,
-          before.actor,
-          digest,
-          expected ?? null,
-          revision
-        );
-        return { actor: target, appliedRevision: revision };
-      })
-      .immediate();
+    const recheck = () => {
+      if (identify().version !== before.version) throw denied();
+    };
+    const access = async () => {
+      if (!await this.board.postAccess(before.member, this.board.tasks.forum, 'write')) throw denied();
+      if ('profile' in editor && (await editor.profile()).actor !== target) throw denied();
+      if (kind !== 'runtime') recheck();
+    };
+    await access();
+    const change = edit.kind === 'runtime' ? runtimeChange(edit.raw) : await this.pictures.prepare(edit);
+    if (kind !== 'runtime') await access();
+    return this.store.db.transaction(() => {
+      recheck();
+      return this.apply(target, before.actor, change, request, expected);
+    }).immediate();
+  }
+  private apply(
+    target: string, editor: string, change: ReturnType<typeof runtimeChange> | Awaited<ReturnType<BoardPictures['prepare']>>,
+    request: string, expected?: number
+  ) {
+    const db = this.store.db, forum = this.board.tasks.forum;
+    const runtime = 'body' in change;
+    const key = [forum, runtime ? target.slice(6) : target, request] as const;
+    const prior = db.query<Receipt, [string, string, string]>(runtime
+      ? 'SELECT actor AS editor,digest,expected,revision FROM board_agent_runtime_requests WHERE forum=? AND agent=? AND request=?'
+      : 'SELECT editor,change AS digest,expected,revision FROM board_picture_changes WHERE forum=? AND target=? AND request=?'
+    ).get(...key);
+    if (prior) {
+      if (prior.editor !== editor || prior.digest !== change.digest || prior.expected !== (expected ?? null))
+        throw Error(runtime ? 'This request already described a different change.' : 'This request already changed a different picture.');
+      return { actor: target, appliedRevision: prior.revision };
+    }
+    const revision = (runtime ? this.runtime(key[1])?.revision ?? 0 : this.pictures.metadata(target).revision) + 1;
+    if (expected !== undefined && expected !== revision - 1)
+      throw Error('The ' + (runtime ? 'description' : 'picture') + ' changed. Open the profile again.');
+    const values = [...key, editor, change.digest, expected ?? null, revision] as const;
+    if (runtime) {
+      db.query(
+        `INSERT INTO board_agent_runtime VALUES(?,?,?,?,?,?) ON CONFLICT(forum,agent) DO UPDATE SET
+         revision=excluded.revision,body=excluded.body,at=excluded.at,reporter=excluded.reporter`
+      ).run(forum, key[1], revision, change.body, Date.now(), editor);
+      db.query('INSERT INTO board_agent_runtime_requests VALUES(?,?,?,?,?,?,?)').run(...values);
+    } else {
+      this.pictures.save(target, revision, change);
+      db.query('INSERT INTO board_picture_changes VALUES(?,?,?,?,?,?,?,?)').run(...values, Date.now());
+    }
+    return { actor: target, appliedRevision: revision };
   }
 }
 export type ParticipantProfile = ReturnType<BoardProfiles['view']>;

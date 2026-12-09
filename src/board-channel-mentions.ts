@@ -1,9 +1,7 @@
 import { sha256Hex } from './digest.js';
-import { Database } from 'bun:sqlite';
+import { replayChannelLog } from './board-channel-log.js';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
 import type { Store } from './store.js';
-import { taskLog } from './board-task-stage.js';
 
 type Change = { idx: number; kind: string; message: number | null; ref: string | null; text: string | null };
 type Notice = {
@@ -88,43 +86,12 @@ export class ChannelMentions {
   }
   // Commit receipts and the cursor together. Unchanged recipients keep their original arrival and read state.
   async sync(space: string, dir: string) {
-    const db = new Database(join(dir, 'local.db'), { readonly: true });
-    try {
-      const cursor = this.store.db.query<{ position: number }, [string]>(
-        'SELECT position FROM board_channel_mention_progress WHERE space=?'
-      );
-      let position = cursor.get(space)?.position ?? -1;
-      const head =
-        db
-          .query<{ idx: number | null }, [string]>('SELECT max(idx) AS idx FROM a2_events WHERE session_id=?')
-          .get(taskLog)?.idx ?? -1;
-      if (position > head)
-        throw Error('The named Board event log is older than its mention registry. Restore the matching backup.');
-      const page = db.query<Change, [string, number, number]>(`SELECT idx,event_type AS kind,
-        CASE WHEN event_type IN ('message.edited','message.deleted') THEN json_extract(payload,'$.id') END AS message,
-        CASE WHEN event_type IN ('message.posted','message.edited') THEN json_extract(payload,'$.mentionAudience') END AS ref,
-        CASE WHEN event_type='message.edited' OR (event_type='message.posted' AND json_type(payload,'$.mentionAudience')='text') THEN json_extract(payload,'$.text') END AS text
-        FROM a2_events WHERE session_id=? AND idx>? AND idx<=? ORDER BY idx LIMIT 512`);
-      while (position < head) {
-        const rows = page.all(taskLog, position, head);
-        if (!rows.length) throw Error('The named Board event log changed while reading mentions.');
-        this.store.db
-          .transaction(() => {
-            const committed = cursor.get(space)?.position ?? -1;
-            for (const row of rows) if (row.idx > committed) this.apply(space, row);
-            position = Math.max(rows.at(-1)!.idx, committed);
-            this.store.db
-              .query(
-                'INSERT INTO board_channel_mention_progress(space,position) VALUES(?,?) ON CONFLICT(space) DO UPDATE SET position=excluded.position'
-              )
-              .run(space, position);
-          })
-          .immediate();
-        if (position < head) await Bun.sleep(0);
-      }
-    } finally {
-      db.close();
-    }
+    await replayChannelLog<Change>(this.store.db, space, dir, 'mentions', `
+      event_type AS kind,
+      CASE WHEN event_type IN ('message.edited','message.deleted') THEN json_extract(payload,'$.id') END AS message,
+      CASE WHEN event_type IN ('message.posted','message.edited') THEN json_extract(payload,'$.mentionAudience') END AS ref,
+      CASE WHEN event_type='message.edited' OR (event_type='message.posted' AND json_type(payload,'$.mentionAudience')='text') THEN json_extract(payload,'$.text') END AS text`,
+      row => this.apply(space, row));
   }
   page(space: string, who: string, channel: string | undefined, before: number) {
     return this.store.db

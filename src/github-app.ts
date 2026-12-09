@@ -7,8 +7,24 @@ import type { PullRequestConfig } from './config.js';
 export type GitHubAppTarget = Omit<PullRequestConfig, 'baseBranch'>;
 export type GitHubHTTP = { request: (url: string, init: RequestInit) => Promise<Response> };
 export type RepoIdentity = { id: number; full_name: string };
-export function matchesRepository(target: Pick<GitHubAppTarget, 'repository' | 'repositoryId'>, repo: RepoIdentity | null) {
+type PullRef = { ref: string; sha: string; repo: RepoIdentity | null };
+export type GitHubPull = {
+  id: number;
+  number: number;
+  state: string;
+  body: string | null;
+  user: { id: number } | null;
+  head: PullRef;
+  base: PullRef;
+};
+export type PullIdentity = { number: number; pullId: number };
+export function matchesRepository(target: Pick<GitHubAppTarget, 'repository' | 'repositoryId'>, repo: RepoIdentity | null | undefined) {
   return repo?.id === target.repositoryId && repo.full_name.toLowerCase() === target.repository.toLowerCase();
+}
+export function matchesPublishedPull(target: GitHubAppTarget, p: GitHubPull, expected: PullIdentity) {
+  return p.id === expected.pullId && p.number === expected.number && p.user?.id === target.botUserId &&
+    matchesRepository(target, p.base.repo) &&
+    (p.state === 'closed' || (p.state === 'open' && matchesRepository(target, p.head.repo)));
 }
 export const positiveId = (id: number) => Number.isSafeInteger(id) && id > 0;
 export class PublicationDenied extends Error {}
@@ -22,13 +38,16 @@ export class GitHubRejection extends PublicationDenied {
     super('GitHub declined the request (HTTP ' + status + ').');
   }
 }
-export async function githubAPI<T>(
+function githubAPI<T>(io: GitHubHTTP, token: string, path: string, body?: unknown): Promise<T>;
+function githubAPI<T>(io: GitHubHTTP, token: string, path: string, body: undefined, mode: 'optional'): Promise<T | null>;
+function githubAPI(io: GitHubHTTP, token: string, path: string, body: unknown, mode: 'empty'): Promise<void>;
+async function githubAPI<T>(
   io: GitHubHTTP,
   token: string,
   path: string,
   body?: unknown,
   responseMode: 'json' | 'optional' | 'empty' = 'json'
-): Promise<T> {
+): Promise<T | null | void> {
   const response = await io.request('https://api.github.com' + path, {
     method: body === undefined ? 'GET' : 'POST',
     redirect: 'error',
@@ -39,9 +58,9 @@ export async function githubAPI<T>(
       'User-Agent': 'Diswarm',
       'Content-Type': 'application/json'
     },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) })
+    body: JSON.stringify(body)
   });
-  if (responseMode === 'optional' && response.status === 404) return null as T;
+  if (responseMode === 'optional' && response.status === 404) return null;
   if (!response.ok) {
     if (
       response.status === 429 ||
@@ -64,14 +83,14 @@ export async function githubAPI<T>(
   }
   if (responseMode === 'empty') {
     await response.arrayBuffer();
-    return undefined as T;
+    return;
   }
   return (await response.json()) as T;
 }
 export async function connectGitHubApp(
   c: GitHubAppTarget,
   permissions: Record<string, 'read' | 'write'>,
-  io: GitHubHTTP
+  io: GitHubHTTP = { request: (url, init) => fetch(url, init) }
 ) {
   const now = Math.floor(Date.now() / 1000),
     part = (obj: unknown) => Buffer.from(JSON.stringify(obj)).toString('base64url');
@@ -126,8 +145,7 @@ export async function connectGitHubApp(
   if (
     scope.total_count !== 1 ||
     scope.repositories.length !== 1 ||
-    scope.repositories[0]?.id !== c.repositoryId ||
-    scope.repositories[0].full_name.toLowerCase() !== c.repository.toLowerCase()
+    !matchesRepository(c, scope.repositories[0])
   )
     throw new PublicationDenied('The installation token does not match the single registered repository.');
   const login = app.slug + '[bot]';
@@ -152,5 +170,12 @@ export async function connectGitHubApp(
     if (identity !== keyIdentity)
       throw new Error('The GitHub App signing key rotated. Reauthenticating publication.');
   };
-  return { token: result.token, checkGrant };
+  const root = '/repos/' + c.repository, token = result.token;
+  return {
+    token, checkGrant,
+    api: <T>(path: string, body?: unknown) => githubAPI<T>(io, token, root + path, body),
+    optional: <T>(path: string) => githubAPI<T>(io, token, root + path, undefined, 'optional'),
+    submit: (path: string, body: unknown) => githubAPI(io, token, root + path, body, 'empty'),
+    url: (path: string) => 'https://api.github.com' + root + path
+  };
 }

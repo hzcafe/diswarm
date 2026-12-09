@@ -1,10 +1,10 @@
-import { discordButton as button, buttonRow as row } from './components.js';
+import { deferPanel, type PanelInput } from './discord-board-interaction.js';
+import { selectRow, textModal, textInput, pageButtons, discordButton as button, actionRow as row } from './components.js';
 import type { Config } from './config.js';
 import { discordNotFound } from './chat.js';
+import { discordBotId } from './discord-directory.js';
 import {
-  ActionRowBuilder, ButtonBuilder, ChannelType, ComponentType, type Client, Routes, type APIUser, PermissionFlagsBits, escapeMarkdown, MessageFlags, ModalBuilder, SlashCommandSubcommandGroupBuilder,
-  StringSelectMenuBuilder, TextInputBuilder, TextInputStyle, type ButtonInteraction, type ChatInputCommandInteraction,
-  type InteractionEditReplyOptions, type ModalSubmitInteraction, type StringSelectMenuInteraction
+  ChannelType, ComponentType, type Client, PermissionFlagsBits, escapeMarkdown, MessageFlags, TextInputStyle, type InteractionEditReplyOptions
 } from 'discord.js';
 import {
   DecisionUnavailable, StaleDecision, defaultInbox, inboxFilters, inboxSorts, type DecisionAccess,
@@ -23,7 +23,7 @@ export async function discordThreadAccess(client: Client, config: Pick<Config,'a
     const channel = await client.channels.fetch(id, { force: true });
     const parent = channel?.type === parentType && channel.id === parentId;
     if (!channel || (!parent && (channel.type !== ChannelType.PublicThread || channel.parentId !== parentId)) || channel.guildId !== config.guildId) return false;
-    const bot = client.user?.id ?? (await client.rest.get(Routes.user('@me')) as APIUser).id;
+    const bot = await discordBotId(client);
     const people = [...new Set([owner, bot])];
     const [forum, members] = await Promise.all([
       parent ? channel : client.channels.fetch(parentId, { force: true }),
@@ -49,30 +49,11 @@ export async function discordThreadAccess(client: Client, config: Pick<Config,'a
   }
 }
 
-export const decisionCommands = () => new SlashCommandSubcommandGroupBuilder().setName('board').setDescription('Board agents and decisions')
-  .addSubcommand(c => c.setName('inbox').setDescription('Open your decision Inbox')
-    .addStringOption(o => o.setName('view').setDescription('Which questions to show').addChoices(
-      { name: 'Open', value: 'open' }, { name: 'Unread', value: 'unread' }, { name: 'Archived', value: 'archived' })))
-  .addSubcommand(c => c.setName('link-agent').setDescription('Allow your agent to ask questions from this post')
-    .addStringOption(o => o.setName('agent').setDescription('Agent enrollment ID').setRequired(true)))
-  .addSubcommand(c => c.setName('presence').setDescription('Inspect an agent’s request and polling history')
-    .addStringOption(o => o.setName('agent').setDescription('Agent ID')))
-  .addSubcommand(c => c.setName('agents').setDescription('List your grants and revocation IDs')
-    .addIntegerOption(o => o.setName('after').setDescription('Next-page cursor').setMinValue(0)))
-  .addSubcommand(c => c.setName('notices').setDescription('Manage your Inbox DM digest')
-    .addIntegerOption(o => o.setName('minutes').setDescription('Batch interval in minutes (0 disables DMs)').setMinValue(0).setMaxValue(1440))
-    .addIntegerOption(o => o.setName('quiet-start').setDescription('Quiet start hour (UTC, 0–23)').setMinValue(0).setMaxValue(23))
-    .addIntegerOption(o => o.setName('quiet-end').setDescription('Quiet end hour (UTC, 0–23)').setMinValue(0).setMaxValue(23))
-    .addBooleanOption(o => o.setName('clear-quiet').setDescription('Clear quiet hours')))
-  .addSubcommand(c => c.setName('rotate').setDescription('Review a replacement agent key')
-    .addStringOption(o => o.setName('request').setDescription('Rotation request ID').setRequired(true)))
-  .addSubcommand(c => c.setName('revoke').setDescription('Revoke an agent grant')
-    .addStringOption(o => o.setName('grant').setDescription('Grant ID from your list').setRequired(true)));
+export { decisionCommands } from './discord-commands.js';
 
-type Input = ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction;
 type View = Awaited<ReturnType<BoardDecisions['open']>>;
 const menu = (id: string, label: string, options: { label: string; value: string }[], max = 1) =>
-  new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(new StringSelectMenuBuilder().setCustomId(id).setPlaceholder(label).setMaxValues(max).addOptions(options));
+  selectRow(id, label, options, max);
 
 function locationKey(location: InboxLocation) {
   return [inboxFilters.indexOf(location.filter), inboxSorts.indexOf(location.sort), location.direction === 'asc' ? 0 : 1].join('') + '.' + location.page.toString(36) + (location.afterId ? '.' + location.afterId.toString(36) : '');
@@ -190,10 +171,9 @@ async function listing(decisions: BoardDecisions, owner: string, prefix: string,
   const filters = inboxFilters.filter(f => f !== location.filter).map(filter => button(prefix + 'browse:' + locationKey({ ...location, filter, page: 0, afterId: 0 }), filter[0]!.toUpperCase() + filter.slice(1)));
   if (items.some(i => !i.seen)) filters.push(button(prefix + 'read:' + key, 'Mark page read'));
   controls.push(row(...filters));
-  const pageButtons: ButtonBuilder[] = [];
-  if (location.page) pageButtons.push(button(prefix + 'browse:' + locationKey({ ...location, page: location.page - 1 }), 'Previous'));
-  if (location.page + 1 < pages) pageButtons.push(button(prefix + 'browse:' + locationKey({ ...location, page: location.page + 1 }), 'Next'));
-  if (pageButtons.length) controls.push(row(...pageButtons));
+  const navigation = pageButtons(location.page, location.page + 1 < pages,
+    (label, page) => button(prefix + 'browse:' + locationKey({ ...location, page }), label));
+  if (navigation.length) controls.push(row(...navigation));
   return {
     content: '**My Inbox · ' + location.filter + '**\n' + (count ? count + ' question' + (count === 1 ? '' : 's') + ' · ' : '') + sortNames[location.sort][location.direction === 'asc' ? 0 : 1]
       + (pages > 1 ? ' · Page ' + (location.page + 1) + ' of ' + pages : '') + (items.length ? '' : '\nNo questions on this page.'),
@@ -213,13 +193,13 @@ async function movePicker(decisions: BoardDecisions, owner: string, prefix: stri
   const base = prefix + 'neighbors:' + key + ':';
   const buttons = [button(prefix + 'neighbors:' + position + (other === 'before' ? 'b' : 'a') + ':' + result.location.page.toString(36), 'Place ' + other),
   button(prefix + 'last:' + key, 'Move to end')];
-  if (result.location.page) buttons.push(button(base + (result.location.page - 1).toString(36), 'Previous'));
-  if (result.location.page + 1 < result.pages) buttons.push(button(base + (result.location.page + 1).toString(36), 'Next'));
+  buttons.push(...pageButtons(result.location.page, result.location.page + 1 < result.pages,
+    (label, page) => button(base + page.toString(36), label)));
   controls.push(row(...buttons), row(button(prefix + 'resume', 'Inbox')));
   const current = await decisions.inspect(owner, item.id);
   return { content: 'Move **' + escapeMarkdown(current.title) + '** in your manual order.', components: controls };
 }
-export async function interactDecisions(interaction: Input, decisions: BoardDecisions | undefined, forum?: string) {
+export async function interactDecisions(interaction: PanelInput, decisions: BoardDecisions | undefined, forum?: string) {
   const owner = interaction.user.id;
   const prefix = 'dx:inbox:' + forum + ':' + owner + ':';
   if (!forum || !decisions || (!interaction.isChatInputCommand() && !interaction.customId.startsWith(prefix))) {
@@ -233,17 +213,23 @@ export async function interactDecisions(interaction: Input, decisions: BoardDeci
       await interaction.reply({ content: 'Select distinct choices from this question.', flags: MessageFlags.Ephemeral }); return;
     }
     const choice = choices.length ? choices.map(i => String.fromCharCode(97 + i)).join('') : '-';
-    const field = new TextInputBuilder().setCustomId('note').setLabel(choice === '-' ? 'Your answer' : 'Optional note with your selection')
-      .setStyle(TextInputStyle.Paragraph).setRequired(choice === '-').setMaxLength(1200);
+    const field = textInput(
+      'note',
+      choice === '-' ? 'Your answer' : 'Optional note with your selection',
+      1200,
+      TextInputStyle.Paragraph,
+      choice === '-'
+    );
     const note = interaction.message?.embeds?.find(embed => embed.title === 'Unsent note')?.description;
     if (note) field.setValue(note);
-    await interaction.showModal(new ModalBuilder().setCustomId(prefix + ['ans', id.toString(36), version.toString(36), choice].join(':')).setTitle(action?.endsWith('Chat')?'Send answer to private agent chat':'Send answer to task post')
-      .addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(field)));
+    await interaction.showModal(textModal(
+      prefix + ['ans', id.toString(36), version.toString(36), choice].join(':'),
+      action?.endsWith('Chat')?'Send answer to private agent chat':'Send answer to task post',
+      field
+    ));
     return;
   }
-  if (interaction.isChatInputCommand() || (interaction.isModalSubmit() && !interaction.isFromMessage?.())) {
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-  } else await interaction.deferUpdate();
+  await deferPanel(interaction);
   try {
     let response: InteractionEditReplyOptions;
     if (interaction.isChatInputCommand() && action === 'link-agent') {
@@ -316,8 +302,7 @@ export async function interactDecisions(interaction: Input, decisions: BoardDeci
       const page = Number(selected), key = prefix + 'evidence:' + id + ':' + version + ':';
       if (!Number.isSafeInteger(page) || page < 0 || !pages[page]) throw new Error('This evidence page is unavailable.');
       const buttons = [button(prefix + 'question:' + id, 'Question')];
-      if (page > 0) buttons.push(button(key + (page-1), 'Previous evidence'));
-      if (page + 1 < pages.length) buttons.push(button(key + (page+1), 'Next evidence'));
+      buttons.push(...pageButtons(page, page + 1 < pages.length, (label, n) => button(key + n, label + ' evidence')));
       response = {content: '**' + escapeMarkdown(item.title) + '**', embeds: [{title: 'Evidence · ' + (page+1) + '/' + pages.length, description:pages[page]}],
         components:[row(...buttons)]};
     } else if (action === 'question' && interaction.isButton()) {

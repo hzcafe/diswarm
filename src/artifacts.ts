@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { defaultArtifacts, type ArtifactConfig } from './config.js';
 import { artifactExtensions } from './file-references.js';
 import { Store } from './store.js';
-import type { Artifact, Delivery, UploadedFile, UploadFile } from './types.js';
+import { sameNamedFile, type Artifact, type Delivery, type UploadedFile, type UploadFile } from './types.js';
 
 interface Snapshot { artifact?: Artifact; path?: string; note?: string }
 const inside = (root: string, path: string) => {
@@ -17,6 +17,15 @@ const sensitive = (path: string) => path.split('/').some(part =>
   /^(?:\.git|\.ssh|\.aws|\.gnupg|\.azure)$|^\.env(?:$|[.-])|(?:^|[._-])(?:credentials?|secrets?|tokens?|passwords?|private[-_]?keys?|id_rsa)(?:$|[._-])/i.test(part));
 export const safeName = (path: string) => basename(path).replace(/[^a-zA-Z0-9_.-]/g, '_').slice(-100).replace(/^SPOILER_/i, '') || 'file';
 export class BoardEvidenceFull extends Error {}
+
+export function retainBoardFile(
+  store: Store, id: string, delivery: string, file: Pick<UploadFile, 'name' | 'hash' | 'data'>,
+  limits: ArtifactConfig, at = Date.now()
+) {
+  const expires = at + limits.retentionDays * 86_400_000;
+  if (!store.saveArtifact(id, delivery, JSON.stringify({ name: file.name }), file.hash, file.data, limits.cacheBytes, expires))
+    throw new BoardEvidenceFull('Board evidence storage is full');
+}
 
 export function artifactKind(path: string, bytes: Buffer): Artifact['kind'] {
   const ext = extname(path).toLowerCase();
@@ -131,7 +140,7 @@ export function artifactUploads(store: Store, delivery: Delivery, retained: Uplo
   const files: UploadFile[] = [];
   const notes = [...delivery.artifactNotes ?? []];
   for (const artifact of delivery.artifacts ?? []) {
-    if (retained.some(r => r.hash === artifact.hash && r.name === artifact.name)) {
+    if (retained.some(r => sameNamedFile(r, artifact))) {
       files.push({ ...artifact, data: Buffer.alloc(0) }); continue;
     }
     const data = store.artifactBlob(artifact.hash);

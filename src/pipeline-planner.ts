@@ -1,5 +1,9 @@
+import { addColumns, hasTable } from './sqlite-columns.js';
+import { writerAvailable } from './board-writer-park.js';
+import { z } from 'zod';
+import { outputSchema, workerReport } from './worker-report.js';
 import type { Database } from 'bun:sqlite';
-import type { Task } from './board.js';
+import { taskEnded, type Task } from './board.js';
 import type { BoardService } from './board-service.js';
 import type { Run } from './swarm-runs.js';
 
@@ -16,7 +20,8 @@ export interface PipelineForum {
   check(origin: string, launcher: string): Promise<void>;
   publish: PublishPlanPost;
 }
-type Step = { title: string; brief: string };
+const step = z.strictObject({ title: z.string().trim(), brief: z.string().trim() });
+type Step = z.infer<typeof step>;
 function createChild(post: string, needs: string[], step: Step) {
   return {
     action: 'create' as const,
@@ -26,7 +31,8 @@ function createChild(post: string, needs: string[], step: Step) {
     recordAfter: post
   };
 }
-type StepRow = Step & { dependency: number | null; position: number; attempted: number; post: string | null; task: string | null };
+export type StepPost = { task: null; post: string | null } | { task: string; post: string };
+type StepRow = Step & StepPost & { dependency: number | null; position: number; attempted: number };
 type Plan = { worker: string | null; thread: string | null; turn: string | null; document: string | null };
 export class InvalidPipelinePlan extends Error {}
 export class RejectedForumPost extends InvalidPipelinePlan {}
@@ -34,42 +40,16 @@ export class UnconfirmedPlanPost extends Error {}
 export const taskLimit = (slots: number) => Math.min(20, Math.max(3, slots * 2));
 
 export function planSchema(slots: number) {
-  return {
-    type: 'object',
-    additionalProperties: false,
-    required: ['status', 'summary', 'tasks'],
-    properties: {
-      status: { type: 'string', enum: ['completed', 'blocked', 'failed'] },
-      summary: { type: 'string' },
-      tasks: {
-        type: 'array',
-        maxItems: taskLimit(slots),
-        items: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['title', 'brief'],
-          properties: { title: { type: 'string' }, brief: { type: 'string' } }
-        }
-      }
-    }
-  };
+  return outputSchema(workerReport.extend({ tasks: step.array().max(taskLimit(slots)) }));
 }
 
 function stepsFrom(input: unknown, slots: number): Step[] {
   if (!Array.isArray(input) || !input.length || input.length > taskLimit(slots))
     throw new InvalidPipelinePlan('The planner returned an empty or oversized work plan.');
   const titles = new Set<string>();
-  return input.map((item) => {
-    if (
-      !item ||
-      typeof item !== 'object' ||
-      Object.keys(item).some((k) => k !== 'title' && k !== 'brief') ||
-      typeof item.title !== 'string' ||
-      typeof item.brief !== 'string'
-    )
-      throw new InvalidPipelinePlan('The planner returned a task without a valid title and brief.');
-    const title = item.title.trim(),
-      brief = item.brief.trim();
+  const parsed = step.array().safeParse(input);
+  if (!parsed.success) throw new InvalidPipelinePlan('The planner returned a task without a valid title and brief.');
+  for (const { title, brief } of parsed.data) {
     if (
       !title ||
       title.length > 100 ||
@@ -82,8 +62,8 @@ function stepsFrom(input: unknown, slots: number): Step[] {
         'Planned work needs distinct titles and briefs of at most 2,000 combined characters.'
       );
     titles.add(title.toLowerCase());
-    return { title, brief };
-  });
+  }
+  return parsed.data;
 }
 
 export class PipelinePlanner {
@@ -98,10 +78,7 @@ export class PipelinePlanner {
         'attempted INTEGER NOT NULL DEFAULT 0,post TEXT,task TEXT,PRIMARY KEY(run,position),UNIQUE(post),UNIQUE(task));' +
         'CREATE INDEX IF NOT EXISTS board_pipeline_pending_post ON board_pipeline_steps(run,post) WHERE task IS NULL AND post IS NOT NULL;'
     );
-    db.transaction(() => {
-      if (!db.query("SELECT 1 FROM pragma_table_info('board_pipeline_steps') WHERE name='dependency'").get())
-        db.exec('ALTER TABLE board_pipeline_steps ADD COLUMN dependency INTEGER');
-    }).immediate();
+    addColumns(db, 'board_pipeline_steps', { dependency: 'INTEGER' });
   }
   // Pipeline steps wait for the planner. Review finders have no dependency and verifiers wait for their finder.
   private needs(run: string, root: string, dependency: number | null) {
@@ -135,12 +112,12 @@ export class PipelinePlanner {
     if (!this.db.query('SELECT 1 FROM board_pipeline_steps WHERE task IS NULL AND post IS NOT NULL LIMIT 1').get())
       return;
     const park = this.board.writerHandoff();
-    if (this.board.sourceFenced() && park?.state !== 'native') return;
+    if (!writerAvailable(park)) return;
     const native = park?.state === 'native';
     const receiptTable = native ? 'board_managed_requests' : 'board_requests';
     if (
       native &&
-      !this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='board_managed_requests'").get()
+      !hasTable(this.db, 'board_managed_requests')
     )
       return;
     const pending = this.db
@@ -196,17 +173,11 @@ export class PipelinePlanner {
       .query<{ post: string }, string[]>('SELECT post FROM board_pipeline_steps WHERE run=? AND task=? AND dependency IS NULL')
       .get(r.id, task.id);
     if (!step) return 'ready';
-    const root = this.board.inThread(r.channel);
-    if (
-      task.channel !== step.post ||
-      task.recordAfter !== step.post ||
-      !task.needs.includes(r.task) ||
-      root?.id !== r.task ||
-      root.recordAfter !== r.boundary
-    )
+    const root = this.board.boundTask(r.task, r.channel, r.boundary);
+    if (!root || task.channel !== step.post || task.recordAfter !== step.post || !task.needs.includes(r.task))
       return 'lost';
     if (this.completed(r, root)) return 'ready';
-    return ['completed', 'failed', 'canceled'].includes(root.state) ? 'lost' : 'waiting';
+    return taskEnded(root.state) ? 'lost' : 'waiting';
   }
   private record(r: Run, worker: string, thread: string, turn: string, tasks: unknown) {
     const steps = stepsFrom(tasks, r.slots);
@@ -250,8 +221,8 @@ export class PipelinePlanner {
     for (const s of steps) {
       const needs = this.needs(r.id,r.task,s.dependency);
       if (s.task) {
-        const child = this.board.inThread(s.post!);
-        if (child?.id !== s.task || child.recordAfter !== s.post || (s.dependency===null ? !child.needs.includes(r.task) : JSON.stringify(child.needs)!==JSON.stringify(needs)))
+        const child = this.board.boundTask(s.task, s.post, s.post);
+        if (!child || (s.dependency===null ? !child.needs.includes(r.task) : JSON.stringify(child.needs)!==JSON.stringify(needs)))
           throw new InvalidPipelinePlan('A generated task lost its original post or planning prerequisite.');
         continue;
       }

@@ -1,7 +1,8 @@
+import { addColumns } from './sqlite-columns.js';
 import { sha256Hex } from './digest.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Store } from './store.js';
-import { boundedBody } from './board-dm-upload.js';
+import { boundedBody } from './bounded-stream.js';
 import { linearEvent, type LinearEvent, readMirrorEvent } from './board-linear-events.js';
 import type { LinearRequest, LinearSource } from './board-linear.js';
 
@@ -51,8 +52,7 @@ export class LinearMirrors {
     CREATE TABLE IF NOT EXISTS board_linear_deliveries(id INTEGER PRIMARY KEY,forum TEXT NOT NULL,source TEXT NOT NULL,scope TEXT NOT NULL,space TEXT NOT NULL,grantId TEXT NOT NULL,agent TEXT NOT NULL,version INTEGER NOT NULL,audience TEXT NOT NULL,delivery TEXT NOT NULL,event TEXT NOT NULL,digest TEXT NOT NULL,state TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,due INTEGER NOT NULL DEFAULT 0,UNIQUE(forum,source,version,delivery));
     CREATE INDEX IF NOT EXISTS board_linear_delivery_id ON board_linear_deliveries(forum,source,delivery);
     CREATE INDEX IF NOT EXISTS board_linear_due ON board_linear_deliveries(forum,state,due);`);
-    if (!store.db.query("SELECT 1 FROM pragma_table_info('board_linear_mirrors') WHERE name='enabledAt'").get())
-      store.db.exec('ALTER TABLE board_linear_mirrors ADD COLUMN enabledAt INTEGER NOT NULL DEFAULT 0');
+    addColumns(store.db, 'board_linear_mirrors', { enabledAt: 'INTEGER NOT NULL DEFAULT 0' });
   }
   listen(port: number) {
     if (!this.sources.some((s) => s.webhookSecretEnv)) return;

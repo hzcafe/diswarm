@@ -1,40 +1,29 @@
-import { mkdir, mkdtemp, rename, rm, lstat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { PullRequestConfig } from './config.js';
-import { connectGitHubApp, githubAPI, PublicationDenied } from './github-app.js';
-import { publicationGit, type ForgeTransport } from './github-pipeline.js';
+import { connectGitHubApp, matchesPublishedPull, PublicationDenied, type GitHubPull, type PullIdentity } from './github-app.js';
+import { commitReviewedPatch, publicationGit, realTransport } from './github-pipeline.js';
 
 import { prepareWorkerCheckout } from './swarm-provider.js';
 
-type Ref = { repo: { id: number; full_name: string } | null; ref: string; sha: string };
-type Pull = {
-  id: number;
-  number: number;
-  state: string;
-  user: { id: number };
-  head: Ref;
-  base: Ref;
-  body: string | null;
-};
-export type RevisionOrigin = {
-  number: number;
-  pullId: number;
+export type RevisionOrigin = PullIdentity & {
   branch: string;
   base: string;
   head: string;
   marker: string;
 };
-const transport: ForgeTransport = {
-  request: (url, init) => fetch(url, init),
-  remote: (target) => 'https://github.com/' + target.repository + '.git'
-};
+export function matchesRevision(target: PullRequestConfig, p: GitHubPull, origin: RevisionOrigin, publishedHead?: string) {
+  return p.state === 'open' && matchesPublishedPull(target, p, origin) &&
+    p.base.ref === origin.base && p.head.ref === origin.branch &&
+    (p.head.sha === origin.head || p.head.sha === publishedHead) && p.body?.split('\n').includes(origin.marker) === true;
+}
 
 export async function openRevisionSource(
   target: PullRequestConfig,
   origin: RevisionOrigin,
   guard: () => Promise<void>,
-  io = transport,
+  io = realTransport,
   publishedHead?: string
 ) {
   await guard();
@@ -43,21 +32,10 @@ export async function openRevisionSource(
   const check = async () => {
     await guard();
     await session.checkGrant();
-    const p = await githubAPI<Pull>(io, session.token, '/repos/' + target.repository + '/pulls/' + origin.number);
-    const matches = (r: Ref) =>
-      r.repo?.id === target.repositoryId && r.repo.full_name.toLowerCase() === target.repository.toLowerCase();
-    if (
-      p.id !== origin.pullId ||
-      p.number !== origin.number ||
-      p.state !== 'open' ||
-      p.user.id !== target.botUserId ||
-      !matches(p.base) ||
-      p.base.ref !== origin.base ||
-      !matches(p.head) ||
-      p.head.ref !== origin.branch ||
-      (p.head.sha !== origin.head && p.head.sha !== publishedHead) ||
-      !p.body?.split('\n').includes(origin.marker)
-    )
+    const p = await session.api<GitHubPull>('/pulls/' + origin.number);
+    if (!p.user && p.id === origin.pullId && p.number === origin.number && p.state === 'open')
+      throw Error('GitHub did not return the open PR author.');
+    if (!matchesRevision(target, p, origin, publishedHead))
       throw new PublicationDenied('The open PR, branch or approved commit changed.');
     await guard();
   };
@@ -124,22 +102,7 @@ export async function revisionCommit(
     cwd = join(temp, 'repo');
   try {
     await prepareWorkerCheckout({ id: 'publisher', cwd, repository, revision: parent });
-    const file = join(cwd, '.git', 'reviewed.patch');
-    await writeFile(file, patch, { mode: 0o600, flag: 'wx' });
-    await publicationGit(cwd, ['apply', '--cached', '--binary', '--whitespace=nowarn', '--', file]);
-    const tree = await publicationGit(cwd, ['write-tree']);
-    const head = await publicationGit(cwd, [
-      '-c',
-      'user.name=Diswarm',
-      '-c',
-      'user.email=board@localhost',
-      'commit-tree',
-      tree,
-      '-p',
-      parent,
-      '-m',
-      marker
-    ]);
+    const head = await commitReviewedPatch(cwd, parent, patch, marker, 'diswarm');
     await use(cwd, head);
   } finally {
     await rm(temp, { recursive: true, force: true });

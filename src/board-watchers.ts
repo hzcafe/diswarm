@@ -1,40 +1,35 @@
+import { cursorPage } from './pagination.js';
+import { z } from 'zod';
+import { checked } from './validation.js';
+import { DueQueue } from './due-queue.js';
+import { addColumns } from './sqlite-columns.js';
 import { sha256Json } from './digest.js';
 import { randomUUID } from 'node:crypto';
 import type { MatchView, MessageView } from '@vercel/board';
-import { boardPrincipal } from './board-authority.js';
+import { boardPrincipal, canonicalBoardActor } from './board-authority.js';
 import { labelEdits } from './board-labels.js';
 import type { Store } from './store.js';
 
-export type WatchSpec = {
-  id: string;
-  event: 'message.posted' | 'message.edited' | 'labels.changed';
-  label: string;
-  reply: string;
-};
-export function watchSpec(input: unknown): WatchSpec {
-  const v = input as Partial<WatchSpec> | null;
-  if (
-    !v ||
-    typeof v !== 'object' ||
-    Object.keys(v).some((k) => !['id', 'event', 'label', 'reply'].includes(k)) ||
-    typeof v.id !== 'string' ||
-    Object.hasOwn(Object.prototype, v.id) ||
-    !/^[a-z][a-z0-9-]{0,31}$/.test(v.id)
-  )
-    throw Error('Use a watcher ID of up to 32 lowercase letters, numbers and hyphens.');
-  if (!v.event || !['message.posted', 'message.edited', 'labels.changed'].includes(v.event))
-    throw Error('Choose message.posted, message.edited or labels.changed.');
-  const label = v.label ?? '';
-  // A single literal tail argument, with the same meaning in the native event query and registration.
-  if (typeof label !== 'string' || (label && !/^[a-z0-9][a-z0-9_.-]{0,63}=[a-zA-Z0-9_.-]{1,100}$/.test(label)))
-    throw Error('Use one label such as stage=ready, or leave it empty.');
+const rawField = z.unknown().optional();
+const watcher = z.strictObject({
+  id: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).refine(id => !Object.hasOwn(Object.prototype, id)),
+  event: rawField, label: rawField, reply: rawField
+});
+const events = z.enum(['message.posted', 'message.edited', 'labels.changed']);
+const watcherLabel = z.string().regex(/^(?:[a-z0-9][a-z0-9_.-]{0,63}=[a-zA-Z0-9_.-]{1,100})?$/);
+const watcherReply = z.string().max(2000).refine(text => !!text.trim());
+
+export type WatchSpec = ReturnType<typeof watchSpec>;
+export function watchSpec(input: unknown) {
+  const raw = checked(watcher, input, 'Use a watcher ID of up to 32 lowercase letters, numbers and hyphens.');
+  const event = checked(events, raw.event, 'Choose message.posted, message.edited or labels.changed.');
+  const label = checked(watcherLabel, raw.label ?? '', 'Use one label such as stage=ready, or leave it empty.');
   if (label) {
     labelEdits([label]);
     if (label.startsWith('discordex.wake=')) throw Error('The reminder receipt label is reserved.');
   }
-  if (typeof v.reply !== 'string' || !v.reply.trim() || v.reply.length > 2000)
-    throw Error('Supply a Board-only reply of 1–2000 characters.');
-  return { id: v.id, event: v.event, label, reply: v.reply };
+  const reply = checked(watcherReply, raw.reply, 'Supply a Board-only reply of 1–2000 characters.');
+  return { id: raw.id, event, label, reply };
 }
 export type ManagedWatcher = {
   gen: string;
@@ -82,11 +77,11 @@ export class WatchRequestError extends Error {
 }
 const idle = 300_000;
 const maxDepth = 4;
+const watcherNames = z.array(z.string());
+const readChain = (json: string) => watcherNames.parse(JSON.parse(json));
 export class BoardWatchers {
-  private timer?: ReturnType<typeof setTimeout>;
-  private pending?: Promise<void>;
+  private readonly queue: DueQueue<ManagedWatcher & { due: number }>;
   private retryDelay = new Map<string, number>();
-  private closed = false;
   constructor(
     private store: Store,
     private forum: string,
@@ -106,10 +101,15 @@ export class BoardWatchers {
       CREATE INDEX IF NOT EXISTS board_space_watch_output ON board_space_watch_effects(gen,nativeId);
       CREATE TABLE IF NOT EXISTS board_space_watch_reminders(gen TEXT NOT NULL,actor TEXT NOT NULL,request TEXT NOT NULL,digest TEXT NOT NULL,
       marker TEXT NOT NULL UNIQUE,id TEXT,PRIMARY KEY(gen,actor,request));`);
-    if (!store.db.query("SELECT 1 FROM pragma_table_info('board_space_watch_effects') WHERE name='reason'").get())
-      store.db.exec('ALTER TABLE board_space_watch_effects ADD COLUMN reason TEXT');
+    addColumns(store.db, 'board_space_watch_effects', { reason: 'TEXT' });
     store.db.query("UPDATE board_space_watchers SET due=0 WHERE forum=? AND state!='stopped'").run(forum);
-    this.arm();
+    this.queue = new DueQueue(
+      () => this.store.db.query<ManagedWatcher & { due: number }, [string]>(
+        "SELECT * FROM board_space_watchers WHERE forum=? AND state!='stopped' ORDER BY due,rowid LIMIT 1"
+      ).iterate(this.forum),
+      watcher => this.tick(watcher),
+      { unref: true }
+    );
   }
   get(gen: string) {
     return this.store.db
@@ -140,7 +140,7 @@ export class BoardWatchers {
         [string, string, number]
       >('SELECT * FROM board_space_watchers WHERE space=? AND channel=? AND rowid<? ORDER BY rowid DESC LIMIT 11')
       .all(space, channel, position || Number.MAX_SAFE_INTEGER);
-    return { items: rows.slice(0, 10), next: rows.length > 10 ? rows[9]!.gen : null };
+    return cursorPage(rows, 10, watcher => watcher.gen);
   }
   effects(gen: string, before?: string) {
     const position =
@@ -152,13 +152,17 @@ export class BoardWatchers {
         >('SELECT rowid AS seq FROM board_space_watch_effects WHERE gen=? AND matchId=?')
         .get(gen, before)?.seq;
     if (before && !position) throw Error('Reopen the watcher history.');
-    const rows = this.store.db
-      .query<
-        WatchEffect,
-        [string, number]
-      >('SELECT * FROM board_space_watch_effects WHERE gen=? AND rowid<? ORDER BY rowid DESC LIMIT 21')
-      .all(gen, position || Number.MAX_SAFE_INTEGER);
-    return { items: rows.slice(0, 20), next: rows.length > 20 ? rows[19]!.matchId : null };
+    type Row = Pick<WatchEffect, 'cursor' | 'source' | 'sourceActor' | 'origin' | 'parent' | 'chain' | 'effect' | 'state' | 'reason' | 'acked'>
+      & { match: string; event: string; message: string | null };
+    const rows = this.store.db.query<Row, [string, number]>(
+      `SELECT matchId AS match,cursor,source,sourceActor,eventKind AS event,origin,parent,chain,effect,state,reason,acked,nativeId AS message
+       FROM board_space_watch_effects WHERE gen=? AND rowid<? ORDER BY rowid DESC LIMIT 21`
+    ).all(gen, position || Number.MAX_SAFE_INTEGER);
+    const { items, next } = cursorPage(rows, 20, row => row.match);
+    return {
+      next,
+      effects: items.map(row => ({ ...row, chain: readChain(row.chain), acked: row.acked === 1 }))
+    };
   }
   install(
     space: string,
@@ -195,7 +199,7 @@ export class BoardWatchers {
         return this.get(gen)!;
       })
       .immediate();
-    this.arm();
+    this.queue.schedule();
     return watcher;
   }
   stop(gen: string, reason: string, actor?: string) {
@@ -204,7 +208,7 @@ export class BoardWatchers {
         "UPDATE board_space_watchers SET state='stopping',detail=?,stopper=COALESCE(?,stopper),due=0 WHERE gen=? AND state!='stopped'"
       )
       .run(reason, actor ?? null, gen);
-    this.arm();
+    this.queue.schedule();
   }
   setGrant(gen: string, id: string) {
     this.store.db.query('UPDATE board_space_watchers SET grantId=? WHERE gen=?').run(id, gen);
@@ -213,7 +217,7 @@ export class BoardWatchers {
     this.store.db
       .query("UPDATE board_space_watchers SET state='active',detail=NULL,due=0 WHERE gen=? AND state='installing'")
       .run(gen);
-    this.arm();
+    this.queue.schedule();
   }
   stopped(gen: string) {
     this.store.db.query("UPDATE board_space_watchers SET state='stopped' WHERE gen=?").run(gen);
@@ -222,37 +226,9 @@ export class BoardWatchers {
     this.store.db
       .query("UPDATE board_space_watchers SET due=MIN(due,?) WHERE space=? AND state='active' AND detail IS NULL")
       .run(Date.now(), space);
-    this.arm();
+    this.queue.schedule();
   }
-  private arm() {
-    if (this.closed || this.pending) return;
-    clearTimeout(this.timer);
-    const due = this.store.db
-      .query<
-        { due: number },
-        [string]
-      >("SELECT due FROM board_space_watchers WHERE forum=? AND state!='stopped' ORDER BY due LIMIT 1")
-      .get(this.forum);
-    if (!due) return;
-    this.timer = setTimeout(
-      () => {
-        this.pending = this.tick().finally(() => {
-          this.pending = undefined;
-          this.arm();
-        });
-      },
-      Math.max(0, due.due - Date.now())
-    );
-    this.timer.unref?.();
-  }
-  private async tick() {
-    const w = this.store.db
-      .query<
-        ManagedWatcher,
-        [string, number]
-      >("SELECT * FROM board_space_watchers WHERE forum=? AND state!='stopped' AND due<=? ORDER BY due,rowid LIMIT 1")
-      .get(this.forum, Date.now());
-    if (!w) return;
+  private async tick(w: ManagedWatcher) {
     this.store.db.query('UPDATE board_space_watchers SET due=? WHERE gen=?').run(Date.now() + idle, w.gen);
     try {
       const delay = await this.run(w);
@@ -269,10 +245,8 @@ export class BoardWatchers {
         .run(Date.now() + delay, w.gen);
     }
   }
-  async close() {
-    this.closed = true;
-    clearTimeout(this.timer);
-    await this.pending;
+  close() {
+    return this.queue.close();
   }
   async remind(w: ManagedWatcher, actor: string, request: string, text: string, when: string, api: Api) {
     if (!text.trim() || text.length > 2000 || !/^\d+(?:\.\d+)?[smhd]$/.test(when))
@@ -336,6 +310,7 @@ export class BoardWatchers {
       const match = matches[0]!,
         m = match.event.message;
       const spec: WatchSpec = JSON.parse(w.spec);
+      let chain: string[] = [];
       let state = 'prepared',
         parent: WatchEffect | null = null;
       if (!m || m.deleted || m.channel !== w.channel || match.event.type !== spec.event || match.watcher !== w.name)
@@ -343,12 +318,14 @@ export class BoardWatchers {
       else if (match.event.type === 'message.posted' && !m.schedule) {
         const found = await resolveParent(m);
         if (found === 'unknown') state = 'unknown-origin';
-        else parent = found;
-        if (parent && (JSON.parse(parent.chain) as string[]).includes(w.name)) state = 'cycle';
-        else if (parent && (JSON.parse(parent.chain) as string[]).length >= maxDepth) state = 'depth';
+        else if (found) {
+          parent = found;
+          chain = readChain(found.chain);
+          if (chain.includes(w.name)) state = 'cycle';
+          else if (chain.length >= maxDepth) state = 'depth';
+        }
       }
       const origin = parent?.origin ?? w.space + '/' + match.event.cursor;
-      const chain: string[] = parent ? JSON.parse(parent.chain) : [];
       const key = 'dx-effect-' + sha256Json([w.gen, match.id]);
       db.transaction(() => {
         if (state === 'prepared') {
@@ -465,9 +442,5 @@ export class BoardWatchers {
   }
 }
 export function managedGeneration(base: string) {
-  const prefix = 'vercel:user:discordex-';
-  if (!base.startsWith(prefix)) return;
-  const value = Buffer.from(base.slice(prefix.length), 'base64url').toString();
-  if (!/^watcher:[0-9a-f-]{36}$/.test(value) || base !== boardPrincipal(value)) return;
-  return value.slice(8);
+  return /^watcher:([0-9a-f-]{36})$/.exec(canonicalBoardActor(base) ?? '')?.[1];
 }

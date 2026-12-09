@@ -324,13 +324,18 @@ test('offline verification scans earlier pages and checks each acknowledgement w
     f.board.unlink(channel); // Detached histories are also part of a backup.
     await f.snapshot(backup);
     expect(await verifyNotesBackup(backup)).toEqual({ scopes: 1, versions: 102, bytes });
-    const store = new Database(join(backup, 'discordex.sqlite'));
-    try {
-      store.query("UPDATE board_note_receipts SET input='broken' WHERE version=1").run();
-    } finally {
-      store.close();
-    }
+    const editBackup = (sql: string) => {
+      using db = new Database(join(backup, 'discordex.sqlite'));
+      db.exec(sql);
+    };
+    editBackup('UPDATE board_note_receipts SET version=103 WHERE version=102');
+    await expect(verifyNotesBackup(backup)).rejects.toThrow('missing an acknowledged note revision');
+    editBackup("UPDATE board_note_receipts SET scope='notes/other/task/actor' WHERE version=103");
+    await expect(verifyNotesBackup(backup)).rejects.toThrow('missing acknowledged notes');
+    editBackup("UPDATE board_note_receipts SET input='broken' WHERE version=1");
     await expect(verifyNotesBackup(backup)).rejects.toThrow('differs from its receipt');
+    editBackup('DROP TABLE board_note_receipts');
+    expect(await verifyNotesBackup(backup)).toEqual({ scopes: 1, versions: 102, bytes });
     expect(existsSync(join(backup, 'board', 'agents.sock'))).toBe(false);
   } finally {
     await f.close();

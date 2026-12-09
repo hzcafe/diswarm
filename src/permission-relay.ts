@@ -1,9 +1,9 @@
-import { approvalControls } from './approvals.js';
-import { reviewOptions } from './approval-options.js';
-import { approvalDelivery } from './render.js';
-import type { PermissionResult } from '@anthropic-ai/claude-agent-sdk';
-import type { Approval, DiscordDecision, Store } from './store.js';
-import type { Binding, Packet } from './types.js';
+import { offeredChoice } from './approvals.js';
+import { approvalDelivery, compact } from './render.js';
+import type { CanUseTool, PermissionResult, PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
+import type { ApprovalResponse } from './session-harness.js';
+import type { Approval, Store } from './store.js';
+import { storedApproval, type Binding } from './types.js';
 
 /** Show an approval's current state on its Discord card. */
 export function publishApprovalCard(store: Store, approval: Approval, binding: Binding | undefined, channelId: string): void {
@@ -13,72 +13,109 @@ export function publishApprovalCard(store: Store, approval: Approval, binding: B
   store.revise(key, delivery);
 }
 
-/** True when Discord offered this action for this exact request, on its card or in the private review. */
-export function decisionOffered(approval: Approval, response: { action: string; privateReview?: string }, packet?: Packet): boolean {
-  return response.privateReview === undefined ? approvalControls(approval).some(o => o === response.action)
-    : response.privateReview === approval.packet && reviewOptions(packet ?? JSON.parse(approval.packet)).some(o => o.action === response.action);
+function publishLinkedApproval(store: Store, token: string): void {
+  const approval = store.approval(token);
+  const binding = approval && store.binding(approval.threadId);
+  if (approval && binding) publishApprovalCard(store, approval, binding, binding.channelId);
 }
 
-/**
- * Requests that an agent process is waiting on, for one connection epoch: tool permissions and
- * input requested by an MCP server.
- *
- * Each request is one stored approval: pending while Discord shows it, then resolved by a
- * decision, or expired when the agent cancels it or `end` closes the turn or the process. A
- * request leaves this relay exactly once, so the agent's callback is never answered twice.
- * `refused` builds the answer for a request that closes without a decision.
- */
-export class PermissionRelay {
-  private open = new Map<string, { resolve: (result: any) => void; refused: (reason: string) => unknown; input: Record<string, unknown> }>();
+export function expireLinkedApproval(store: Store, token: string): void {
+  if (store.approvalState(token, 'expired')) publishLinkedApproval(store, token);
+}
 
-  /** `ordered` runs a cancellation in the caller's event order, such as the bridge's serial queue. */
+type Answer<T> = (submit: (result: T) => void, answers: ApprovalResponse['answers']) => void | Promise<void>;
+export type Review<T> = { id: string; params: Record<string, unknown> & { threadId?: never } } & (
+  | { method: 'harness/permission'; actions: Record<'accept' | 'decline', Answer<T>> & { acceptForSession?: Answer<T> } }
+  | { method: 'harness/plan'; actions: Record<'accept' | 'acceptEdits' | 'decline', Answer<T>> }
+  | { method: 'item/tool/requestUserInput'; actions: Record<'answer' | 'skip', Answer<T>> }
+  | { method: 'mcpServer/elicitation/request'; actions: Record<'accept' | 'form' | 'decline' | 'cancel', Answer<T>> }
+);
+
+export function denyPermission(message: string): PermissionResult {
+  return { behavior: 'deny', message };
+}
+
+export function toolPermissionReview(tool: string, input: Record<string, unknown>, options: Parameters<CanUseTool>[2],
+  scope: { turnId: string } | { suggestions: PermissionUpdate[]; sessionRule: string; remember(): void }): Review<PermissionResult> {
+  const toolUseID = options.toolUseID;
+  const session = 'suggestions' in scope && scope.suggestions.length ? scope : undefined;
+  const request = { tool: compact(tool, 256), description: compact(options.title ?? options.decisionReason ?? 'Use ' + tool, 16384),
+    preview: compact(JSON.stringify(input, null, 2), 65536) };
+  return {
+    id: toolUseID, method: 'harness/permission', params: { ...('turnId' in scope && { turnId: scope.turnId }), request, ...(session && { suggestions: session.suggestions, sessionRule: session.sessionRule }) },
+    actions: {
+      accept: submit => submit({ behavior: 'allow', toolUseID }),
+      decline: submit => submit({ behavior: 'deny', message: 'Declined from Discord.', toolUseID }),
+      ...(session && { acceptForSession: submit => {
+        submit({ behavior: 'allow', toolUseID, updatedPermissions: session.suggestions });
+        session.remember();
+      } }),
+    },
+  };
+}
+
+interface PendingReview {
+  answer(response: ApprovalResponse): void | Promise<void>;
+  cancel(reason: string): void;
+}
+
+export class PermissionRelay {
+  private open = new Map<string, PendingReview>();
+
   constructor(private store: Store, readonly epoch: string, private ordered: (work: () => void) => void = work => work()) {}
 
   get size(): number { return this.open.size; }
   has(token: string): boolean { return this.open.has(token); }
-  /** The tool input behind an open request. */
-  input(token: string): Record<string, unknown> | undefined { return this.open.get(token)?.input; }
-  private publish(token: string): void {
-    const approval = this.store.approval(token);
-    const binding = approval && this.store.binding(approval.threadId);
-    if (approval && binding) publishApprovalCard(this.store, approval, binding, binding.channelId);
-  }
 
-  /** Record and show a request. `settled` runs after the agent cancels it. */
-  ask<T = PermissionResult>(binding: Binding, packet: Packet, input: Record<string, unknown>, signal: AbortSignal, settled: () => void = () => {},
-    refused: (reason: string) => T = message => ({ behavior: 'deny', message }) as T): Promise<T> {
+  ask<T>(binding: Binding, review: Review<T>, signal: AbortSignal, refused: (reason: string) => T, cancelled: () => void): Promise<T> {
     return new Promise<T>(resolve => {
-      const approval = this.store.addApproval(this.epoch, packet, binding.channelId);
-      // A request ID that was already decided or expired has no card to answer, so it must not wait.
-      if (approval.state !== 'pending') return resolve(refused('This request was already closed.'));
-      this.open.set(approval.token, { resolve, refused, input });
-      this.publish(approval.token);
-      signal.addEventListener('abort', () => this.ordered(() => {
-        if (!this.open.delete(approval.token)) return;
-        if (this.store.approvalState(approval.token, 'expired')) this.publish(approval.token);
-        resolve(refused('The request was cancelled.'));
-        settled();
-      }), { once: true });
+      const { actions, id, method, params } = review;
+      const previous = this.store.resolveApproval(this.epoch, id);
+      const { state, token } = this.store.addApproval(this.epoch, { id, method, params: { threadId: binding.threadId, ...params } }, binding.channelId);
+      if (previous && previous.token !== token) {
+        this.open.get(previous.token)?.cancel('This request was replaced.');
+        publishLinkedApproval(this.store, previous.token);
+      }
+      if (state !== 'pending') return resolve(refused('This request was already closed.'));
+      if (this.open.has(token)) return resolve(refused('This request is already pending.'));
+      const abort = () => this.ordered(() => {
+        if (!this.open.has(token)) return;
+        cancel('The request was cancelled.');
+        cancelled();
+      });
+      const finish = (result: T) => {
+        this.open.delete(token);
+        signal.removeEventListener('abort', abort);
+        resolve(result);
+      };
+      const cancel = (reason: string) => {
+        finish(refused(reason));
+        expireLinkedApproval(this.store, token);
+      };
+      const handlers = new Map<string, Answer<T>>(Object.entries(actions));
+      this.open.set(token, { cancel, answer: response => {
+        const answer = handlers.get(response.action);
+        if (!answer) throw Error('This decision is not offered for this request.');
+        return answer(result => {
+          if (!this.store.approvalState(token, 'submitted', response.receipt)) throw Error('This permission was already handled.');
+          finish(result);
+          this.store.approvalState(token, 'resolved');
+          publishLinkedApproval(this.store, token);
+        }, response.answers);
+      } });
+      publishLinkedApproval(this.store, token);
+      signal.addEventListener('abort', abort, { once: true });
     });
   }
 
-  /** Deliver a reviewed Discord decision to the waiting agent. */
-  answer(approval: Approval, result: unknown, receipt?: DiscordDecision): void {
+  answer(approval: Approval, response: ApprovalResponse): void | Promise<void> {
     const entry = this.open.get(approval.token);
     if (!entry || approval.epoch !== this.epoch || approval.state !== 'pending') throw Error('This permission cannot be answered from this thread.');
-    if (!this.store.approvalState(approval.token, 'submitted', receipt)) throw Error('This permission was already handled.');
-    this.open.delete(approval.token);
-    entry.resolve(result);
-    this.store.approvalState(approval.token, 'resolved');
-    this.publish(approval.token);
+    offeredChoice(approval, storedApproval(approval), response);
+    return entry.answer(response);
   }
 
-  /** Deny every open request, for example when the turn or the process ends. */
   end(reason: string): void {
-    for (const [token, entry] of [...this.open]) {
-      this.open.delete(token);
-      entry.resolve(entry.refused(reason));
-      if (this.store.approvalState(token, 'expired')) this.publish(token);
-    }
+    for (const entry of this.open.values()) entry.cancel(reason);
   }
 }

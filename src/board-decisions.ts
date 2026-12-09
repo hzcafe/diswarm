@@ -1,4 +1,8 @@
-import { sha256Json } from './digest.js';
+import { z } from 'zod';
+import { checked, commandRoute } from './validation.js';
+import { addColumns } from './sqlite-columns.js';
+import { pageBounds, pageOf } from './pagination.js';
+import { boardFileResponse } from './board-file-transfer.js';
 import { decisionEvidence, type DecisionBlock, type DecisionReference } from './decision-evidence.js';
 import {recordNativeEnrollment} from './board-writer-park.js';
 import { randomUUID } from 'node:crypto';
@@ -14,14 +18,22 @@ interface Grant { grantId: string; owner: string; agent: string; name: string; t
 interface Answer { text: string; entry: number; destination?:'chat' }
 export const inboxFilters = ['open', 'unread', 'archived'] as const;
 export const inboxSorts = ['manual', 'latest', 'channel', 'agent'] as const;
-export interface InboxLocation {
-  filter: typeof inboxFilters[number];
-  sort: typeof inboxSorts[number];
-  direction: 'asc' | 'desc';
-  page: number;
-  afterId?: number;
-}
+const order = z.enum(inboxSorts), direction = z.enum(['asc', 'desc']), index = z.int().nonnegative();
+const inboxLocation = z.object({ filter: z.enum(inboxFilters), sort: order, direction, page: index, afterId: index.optional() });
+export type InboxLocation = z.output<typeof inboxLocation>;
 export const defaultInbox: InboxLocation = { filter: 'open', sort: 'manual', direction: 'asc', page: 0 };
+const workerFilter = inboxLocation.shape.filter.or(z.literal('all'));
+const pageOptions = [z.string().optional(), order.default('manual'), direction.default('asc')] as const;
+const inboxPages = {
+  list: z.tuple([workerFilter.default('open').transform(filter => ({ filter, query: '' })), ...pageOptions]),
+  search: z.tuple([z.string().trim().toLowerCase().min(1).max(200).transform(query => ({ filter: 'all' as const, query })), ...pageOptions])
+};
+const decimal = z.string().regex(/^\d+$/).transform(Number);
+const itemId = decimal.pipe(z.int().positive()), offset = decimal.pipe(index);
+const numberError = 'Use a valid Inbox item, page or version number.';
+const itemUsage = 'Workers can list, search, get, move, close, restore or download evidence from authorized Inbox questions. Only the owner can answer or mark them read.';
+const itemRoute = commandRoute<{ token: string; owner: string; id: number; request: string }>(itemUsage);
+const text = z.string(), triple = z.tuple([text, text, text]);
 export const inboxPageSize = 10;
 export class DecisionUnavailable extends Error { }
 export class StaleDecision extends Error { }
@@ -68,6 +80,10 @@ export class BoardDecisions {
       forum TEXT NOT NULL, requestId TEXT NOT NULL, agent TEXT NOT NULL, baseDigest TEXT NOT NULL,
       newDigest TEXT NOT NULL, expires INTEGER NOT NULL, applied INTEGER, PRIMARY KEY(forum,requestId), UNIQUE(forum,newDigest));
       CREATE TABLE IF NOT EXISTS board_retired_credentials(forum TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(forum,digest));
+      CREATE TRIGGER IF NOT EXISTS retire_pending_agent_key AFTER DELETE ON board_agent_rotations
+      WHEN OLD.applied IS NULL BEGIN
+        INSERT OR IGNORE INTO board_retired_credentials(forum,digest) VALUES(OLD.forum,OLD.newDigest);
+      END;
       CREATE TABLE IF NOT EXISTS board_agent_grants(
       grantId TEXT PRIMARY KEY, forum TEXT NOT NULL, agent TEXT NOT NULL, task TEXT NOT NULL, channel TEXT NOT NULL,
       boundary TEXT NOT NULL, granted INTEGER NOT NULL, revoked INTEGER);
@@ -89,27 +105,19 @@ export class BoardDecisions {
       CREATE TABLE IF NOT EXISTS board_inbox_views(
       forum TEXT NOT NULL, owner TEXT NOT NULL, orderVersion INTEGER NOT NULL DEFAULT 0,
       location TEXT, selected INTEGER, PRIMARY KEY(forum,owner));`);
-    store.db.transaction(() => {
-      const columns = store.db.query<{ name: string }, []>('PRAGMA table_info(board_decisions)').all();
-      if (!columns.some(c => c.name === 'description')) store.db.exec("ALTER TABLE board_decisions ADD COLUMN description TEXT NOT NULL DEFAULT ''");
-      if (!columns.some(c => c.name === 'blocks')) store.db.exec("ALTER TABLE board_decisions ADD COLUMN blocks TEXT NOT NULL DEFAULT '[]'");
-      if (!columns.some(c => c.name === 'rank')) store.db.exec('ALTER TABLE board_decisions ADD COLUMN rank INTEGER');
-      if (!columns.some(c => c.name === 'multiple')) store.db.exec('ALTER TABLE board_decisions ADD COLUMN multiple INTEGER NOT NULL DEFAULT 0');
-    }).immediate();
+    addColumns(store.db, 'board_decisions', {
+      description: "TEXT NOT NULL DEFAULT ''", blocks: "TEXT NOT NULL DEFAULT '[]'", rank: 'INTEGER', multiple: 'INTEGER NOT NULL DEFAULT 0',
+    });
   }
   private permitted(owner:string,channel:string,mode:Access,message?:string):ReturnType<DecisionAccess>{
     if(channel.startsWith('dm:'))return this.board.chats.decisionAccess(owner,channel.slice(3),mode,message);
     return this.postAccess(owner,channel,mode,message);
   }
   private get forum() { return this.board.tasks.forum; }
-  credentialDigest(token: string) {
-    if (!/^[\w-]{43}$/.test(token)) throw new Error('Supply a private agent credential.');
-    return sha256Json(['discordex-agent', this.forum, token]);
-  }
   pair(token: string, owner: string, name: string, existingOnly = false) {
     this.board.memberAccess.assertActor('discord:'+owner);
     if (!/^\d{15,20}$/.test(owner) || !validKey.test(name)) throw new Error('Supply a Discord user ID and an agent name (letters, digits, dot, underscore or hyphen).');
-    const digest = this.credentialDigest(token);
+    const digest = this.board.agentAccess.credentialDigest(token);
     return this.store.db.transaction(() => {
       if (this.retired(digest) || this.store.db.query('SELECT 1 FROM board_agent_rotations WHERE forum=? AND newDigest=? AND applied IS NULL').get(this.forum, digest))
         throw new Error('This credential cannot be used for enrollment.');
@@ -132,7 +140,7 @@ export class BoardDecisions {
     return this.store.db.query('SELECT 1 FROM board_retired_credentials WHERE forum=? AND digest=?').get(this.forum, digest);
   }
   prepareRotation(token: string, agent: string) {
-    const digest = this.credentialDigest(token);
+    const digest = this.board.agentAccess.credentialDigest(token);
     return this.store.db.transaction(() => {
       if (!this.board.agentAccess.canManageKey(agent)) throw unavailable();
       const identity = this.store.db.query<{ digest: string }, [string, string]>('SELECT digest FROM board_active_enrollments WHERE forum=? AND agent=?').get(this.forum, agent);
@@ -174,8 +182,7 @@ export class BoardDecisions {
     if (!before?.recordAfter || !await this.permitted(owner, channel, 'write')) throw unavailable();
     return this.store.db.transaction(() => {
       const task = this.board.tasks.inThread(channel);
-      const identity = this.store.db.query<{ name: string }, [string, string, string]>('SELECT name FROM board_enabled_agents WHERE forum=? AND agent=? AND owner=?').get(this.forum, agent, owner);
-      if (!identity || task?.id !== before.id || task.recordAfter !== before.recordAfter) throw unavailable();
+      if (!this.ownsAgent(owner, agent) || task?.id !== before.id || task.recordAfter !== before.recordAfter) throw unavailable();
       const input = JSON.stringify(['link', agent, channel, task.recordAfter]);
       const prior = this.receipt<{ grantId: string }>(owner, request, input);
       if (prior) {
@@ -333,19 +340,12 @@ export class BoardDecisions {
       'SELECT rowid AS cursor,agent,name FROM board_agents WHERE forum=? AND owner=? AND rowid>? ORDER BY rowid LIMIT 21').all(this.forum,owner,after);
   }
   ownsAgent(owner: string, agent: string) {
-    return Boolean(this.store.db.query('SELECT 1 FROM board_enabled_agents WHERE forum=? AND owner=? AND agent=?').get(this.forum,owner,agent));
+    return this.board.agentAccess.enabledWorker(agent)?.owner === owner;
   }
-  readerEnrollment(token: string) {
-    return this.board.agentAccess.readerForDigest(this.credentialDigest(token));
-  }
-  knownEnrollment(token: string) {
-    return this.store.db.query<{ agent: string; owner: string; accessVersion: number }, [string, string]>(
-      'SELECT agent,owner,accessVersion FROM board_enabled_agents WHERE forum=? AND digest=?').get(this.forum, this.credentialDigest(token));
-  }
-  agentEnrollment(token:string) {
-    const pair=this.knownEnrollment(token);
-    if (!pair) throw unavailable();
-    return pair;
+  agentEnrollment(token: string, role: 'worker' | 'either' = 'worker') {
+    const enrollment = this.board.agentAccess.enrollment(token, role);
+    if (!enrollment) throw unavailable();
+    return enrollment;
   }
   agentIdentity(token: string) {
     return this.agentEnrollment(token).agent;
@@ -430,9 +430,7 @@ export class BoardDecisions {
       ON CONFLICT(forum,owner) DO UPDATE SET orderVersion=orderVersion+1`).run(this.forum, owner);
   }
   async page(owner: string, location: InboxLocation, except = 0) {
-    const { filter, sort, direction, page } = location;
-    if (!inboxFilters.includes(filter) || !inboxSorts.includes(sort) || !['asc', 'desc'].includes(direction) ||
-      !Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(location.afterId ?? 0) || (location.afterId ?? 0) < 0) throw new Error('Invalid Inbox page.');
+    const { filter, sort, direction, page } = checked(inboxLocation, { ...location, afterId: location.afterId ?? undefined }, 'Invalid Inbox page.');
     const scope = `${items} WHERE g.forum=? AND a.owner=? AND g.revoked IS NULL AND d.id!=? AND d.id>?
       AND (d.state!='open')=? AND (d.seen=0 OR ?=0)`;
     const params = [this.forum, owner, except, location.afterId ?? 0, Number(filter === 'archived'), Number(filter === 'unread')] as const;
@@ -454,11 +452,10 @@ export class BoardDecisions {
     const order = keys.map(k => k + (direction === 'desc' ? ' DESC' : ' ASC')).join(',');
     return this.store.db.transaction(() => {
       const count = this.store.db.query<{ count: number }, [...typeof params, string, string]>('SELECT COUNT(*) AS count ' + visible).get(...params, acl, acl)!.count;
-      const pages = Math.max(1, Math.ceil(count / inboxPageSize));
-      const current = Math.min(page, pages - 1);
+      const { index, pages, start } = pageBounds(count, inboxPageSize, page);
       const records = this.store.db.query<{ id: number; title: string; seen: number }, (string | number)[]>(
-        'SELECT d.id,d.title,d.seen ' + visible + ' ORDER BY ' + order + ' LIMIT ? OFFSET ?').all(...params, acl, acl, ...(sort === 'channel' ? [acl] : []), inboxPageSize, current * inboxPageSize);
-      return { items: records, count, location: { ...location, page: current }, pages, orderVersion: this.orderVersion(owner) };
+        'SELECT d.id,d.title,d.seen ' + visible + ' ORDER BY ' + order + ' LIMIT ? OFFSET ?').all(...params, acl, acl, ...(sort === 'channel' ? [acl] : []), inboxPageSize, start);
+      return { items: records, count, location: { ...location, page: index }, pages, orderVersion: this.orderVersion(owner) };
     })();
   }
   // A link is scoped to one post incarnation. Sharing the owner's Discord identity grants no sibling access.
@@ -526,17 +523,13 @@ export class BoardDecisions {
 
   private async workerPage(
     token: string,
-    filter: string,
+    filter: z.infer<typeof workerFilter>,
     query: string,
     page: number,
     sort: InboxLocation['sort'],
     direction: InboxLocation['direction']
   ) {
-    const identity = this.store.db.query<{ agent: string; owner: string; accessVersion: number }, string[]>(
-      'SELECT agent,owner,accessVersion FROM board_enabled_agents WHERE forum=? AND digest=?'
-    );
-    const digest = this.credentialDigest(token),
-      reader = identity.get(this.forum, digest);
+    const reader = this.board.agentAccess.enrollment(token, 'worker');
     if (!reader || this.board.transferred()) throw unavailable();
     const { owner, agent } = reader,
       orderVersion = this.orderVersion(owner);
@@ -559,7 +552,7 @@ export class BoardDecisions {
       }
     }
     return this.store.db.transaction(() => {
-      if (identity.get(this.forum, digest)?.accessVersion !== reader.accessVersion || this.board.transferred())
+      if (this.board.agentAccess.enrollment(token, 'worker')?.accessVersion !== reader.accessVersion || this.board.transferred())
         throw unavailable();
       if (this.orderVersion(owner) !== orderVersion) throw Error('The Inbox order changed. Reload this page.');
       const matches = [];
@@ -607,87 +600,45 @@ export class BoardDecisions {
         });
       }
       if (direction === 'desc') matches.reverse();
-      const pages = Math.max(1, Math.ceil(matches.length / inboxPageSize)),
-        current = Math.min(page, pages - 1);
-      return {
-        items: matches.slice(current * inboxPageSize, (current + 1) * inboxPageSize),
-        count: matches.length,
-        sort,
-        direction,
-        page: current,
-        pages,
-        orderVersion
-      };
+      const { pages, index, items } = pageOf(matches, inboxPageSize, page);
+      return { items, count: matches.length, sort, direction, page: index, pages, orderVersion };
     })();
   }
 
-  async workerInbox(token: string, args: string[], request: string) {
-    const { owner } = this.agentEnrollment(token);
-    const [action = 'list', subject, ...params] = args;
-    const number = (value: string | undefined, min: number) => {
-      if (!value || !/^[0-9]+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < min)
-        throw Error('Use a valid Inbox item, page or version number.');
-      return Number(value);
-    };
-    if (action === 'list' || action === 'search') {
-      const filter = action === 'list' ? (subject ?? 'open') : 'all',
-        query = action === 'search' ? (subject ?? '').trim().toLowerCase() : '';
-      const sort = inboxSorts.find((s) => s === (params[1] ?? 'manual')),
-        direction = params[2] ?? 'asc';
-      if (
-        params.length > 3 ||
-        !sort ||
-        (direction !== 'asc' && direction !== 'desc') ||
-        (action === 'search' && (!query || query.length > 200)) ||
-        !['all', 'open', 'archived', 'unread'].includes(filter)
-      )
-        throw Error('Use inbox list [FILTER] or inbox search TEXT, optionally followed by PAGE, SORT and asc or desc.');
-      return this.workerPage(token, filter, query, params[0] === undefined ? 0 : number(params[0], 0), sort, direction);
-    }
-    const id = number(subject, 1);
-    if (action === 'get' && params.length === 0) return (await this.workerItem(token, id))();
-    if ((action === 'done' || action === 'dismiss' || action === 'restore') && params.length === 1)
-      return this.change(owner, id, number(params[0], 1), action === 'dismiss' ? 'dismissed' : action, request, token);
-    if (action === 'move' && params.length === 3) {
-      const [side, neighbor, version] = params;
-      if (side !== 'before' && side !== 'after') throw Error('Choose before or after for an Inbox move.');
-      const orderVersion = await this.move(
-        owner,
-        id,
-        neighbor === 'end' ? null : number(neighbor, 1),
-        side,
-        number(version, 0),
-        request,
-        token
-      );
+  private changeRoute(action: 'done' | 'dismissed' | 'restore') {
+    return itemRoute(z.tuple([text]), ({ token, owner, id, request }, [raw]) =>
+      this.change(owner, id, checked(itemId, raw, numberError), action, request, token));
+  }
+  private readonly inboxItems = new Map(Object.entries({
+    get: itemRoute(z.tuple([]), async ({ token, id }) => (await this.workerItem(token, id))()),
+    done: this.changeRoute('done'), dismiss: this.changeRoute('dismissed'), restore: this.changeRoute('restore'),
+    move: itemRoute(triple, async ({ token, owner, id, request }, [side, neighbor, version]) => {
+      const direction = checked(z.enum(['before', 'after']), side, 'Choose before or after for an Inbox move.');
+      const next = neighbor === 'end' ? null : checked(itemId, neighbor, numberError);
+      const orderVersion = await this.move(owner, id, next, direction, checked(offset, version, numberError), request, token);
       return { moved: id, orderVersion };
-    }
-    if (action === 'file' && params.length === 3) {
-      const [task, entry, hash] = params,
-        seq = number(entry, 1);
+    }),
+    file: itemRoute(triple, async ({ token, id }, [task, entry, hash]) => {
+      const seq = checked(itemId, entry, numberError);
       const item = (await this.workerItem(token, id))();
-      if (
-        !task ||
-        task === 'chat' ||
-        !hash ||
-        !item.sources.some(
-          (s) =>
-            s.task === task && s.seq === seq && 'files' in s && s.files?.some((f: { hash: string }) => f.hash === hash)
-        )
-      )
+      if (!task || task === 'chat' || !hash || !item.sources.some(source =>
+        source.task === task && source.seq === seq && 'files' in source && source.files?.some(f => f.hash === hash)))
         throw unavailable();
-      const bytes = this.board.evidence(task, seq, hash, true);
-      return new Response(new Uint8Array(bytes), {
-        headers: {
-          'x-diswarm-size': String(bytes.length),
-          'x-diswarm-sha256': hash,
-          'cache-control': 'private, no-store'
-        }
-      });
+      return boardFileResponse(this.board.evidence(task, seq, hash, true), hash);
+    })
+  }));
+  async workerInbox(token: string, [action = 'list', ...args]: string[], request: string) {
+    const { owner } = this.agentEnrollment(token);
+    if (action === 'list' || action === 'search') {
+      const [{ filter, query }, page, sort, direction] = checked(inboxPages[action], args,
+        'Use inbox list [FILTER] or inbox search TEXT, optionally followed by PAGE, SORT and asc or desc.');
+      return this.workerPage(token, filter, query, checked(offset, page ?? '0', numberError), sort, direction);
     }
-    throw Error(
-      'Workers can list, search, get, move, close, restore or download evidence from authorized Inbox questions. Only the owner can answer or mark them read.'
-    );
+    const [subject, ...params] = args;
+    const id = checked(itemId, subject, numberError);
+    const route = this.inboxItems.get(action);
+    if (!route) throw Error(itemUsage);
+    return route({ token, owner, id, request }, params);
   }
   async markRead(owner: string, ids: number[]) {
     if (!ids.length || ids.length > inboxPageSize || ids.some(id => !Number.isSafeInteger(id) || id < 1)) throw new Error('Select a page of questions to mark read.');
@@ -707,17 +658,16 @@ export class BoardDecisions {
     token?: string
   ) {
     if (id === neighbor || (neighbor === null && side !== 'after')) throw new Error('Choose another question.');
-    const worker = token && (await this.workerItem(token, id));
-    const peer = token && neighbor !== null && (await this.workerItem(token, neighbor));
-    const current = !token && (await this.allowedRow(owner, id, 'read'));
-    const adjacent = !token && neighbor !== null && (await this.allowedRow(owner, neighbor, 'read'));
+    const authorize = token
+      ? (item: number) => this.workerItem(token, item)
+      : (item: number) => this.allowedRow(owner, item, 'read').then(row => () => this.checked(row));
+    const current = await authorize(id);
+    const adjacent = neighbor === null ? undefined : await authorize(neighbor);
     return this.store.db
       .transaction(() => {
-        if (worker) worker();
-        if (peer) peer();
+        current();
+        adjacent?.();
         const actor = token ? 'agent:' + this.agentIdentity(token) : owner;
-        if (current) this.checked(current);
-        if (adjacent) this.checked(adjacent);
         const input = JSON.stringify(['move', id, neighbor, side, version]);
         const prior = this.receipt<true | { orderVersion: number }>(actor, request, input);
         if (prior) return prior === true ? this.orderVersion(owner) : prior.orderVersion;
@@ -736,12 +686,12 @@ export class BoardDecisions {
         ordered.splice(position, 0, id);
         const write = this.store.db.query('UPDATE board_decisions SET rank=? WHERE id=?');
         let changed = false;
-        rows.forEach((old, i) => {
+        for (const [i, old] of rows.entries()) {
           if (old.id !== ordered[i]) {
             write.run(old.rank, ordered[i]!);
             changed = true;
           }
-        });
+        }
         if (changed) this.bumpOrder(owner);
         const orderVersion = this.orderVersion(owner);
         this.record(actor, request, input, { orderVersion });

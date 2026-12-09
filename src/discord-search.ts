@@ -1,52 +1,16 @@
+import { forumPanelLocation, panelError } from './discord-board-interaction.js';
 import { profileButton, showProfile } from './discord-profiles.js';
 import { profileActor } from './board-profiles.js';
 import {
-  ActionRowBuilder,
   ButtonBuilder,
-  ButtonStyle,
   MessageFlags,
   type ChatInputCommandInteraction,
-  type ButtonInteraction,
-  type SlashCommandSubcommandGroupBuilder
+  type ButtonInteraction
 } from 'discord.js';
 import type { BoardService } from './board-service.js';
 import { searchQuery, type SearchQuery, type SearchHit } from './board-search.js';
-import { displayText } from './components.js';
+import { buttonRows, discordButton, displayText } from './components.js';
 
-export function boardSearchCommand(group: SlashCommandSubcommandGroupBuilder) {
-  return group
-    .addSubcommand((c) =>
-      c
-        .setName('directory')
-        .setDescription('Find readable task posts and participants by name or ID')
-        .addStringOption((o) =>
-          o.setName('query').setDescription('Part of a post title, participant name or ID').setMaxLength(100)
-        )
-        .addStringOption((o) => o.setName('profile').setDescription('Participant ID or me').setMaxLength(90))
-    )
-    .addSubcommand((c) =>
-      c
-        .setName('search')
-        .setDescription('Find messages and evidence across task posts you can read')
-        .addStringOption((o) =>
-          o
-            .setName('query')
-            .setDescription('Words, "exact phrase", from:ACTOR, in:POST, has:file, is:edited and more')
-            .setRequired(true)
-            .setMaxLength(500)
-        )
-        .addStringOption((o) =>
-          o
-            .setName('sort')
-            .setDescription('Order matching messages')
-            .addChoices(
-              { name: 'Newest', value: 'newest' },
-              { name: 'Oldest', value: 'oldest' },
-              { name: 'Relevance', value: 'relevance' }
-            )
-        )
-    );
-}
 function excerpt(hit: SearchHit) {
   let start = 0,
     out = '';
@@ -63,25 +27,16 @@ export async function interactSearch(
   board: BoardService | undefined
 ) {
   try {
-    const forum = board?.tasks.forum,
-      channel = input.channelId,
-      member = input.user.id;
-    if (
-      !board ||
-      !channel ||
-      !forum ||
-      (channel !== forum && !(input.channel?.isThread() && input.channel.parentId === forum))
-    )
-      throw new Error('Open Board search in the configured task forum.');
+    const location = forumPanelLocation(input, board?.tasks.forum);
+    if (!board || !location) throw new Error('Open Board search in the configured task forum.');
+    const { member, channel, actor } = location;
     let query: SearchQuery,
       cursor: string | undefined,
       directory = false;
     if (input.isButton()) {
       await input.deferUpdate();
       cursor = input.customId.slice('dx:search:'.length);
-      const saved = board.browser.load('discord:' + member, channel, cursor);
-      if (saved.kind !== 'search' && saved.kind !== 'directory')
-        throw new Error('Open the original search again.');
+      const saved = board.browser.load(actor, channel, cursor, 'Open the original search again.', 'search', 'directory');
       directory = saved.kind === 'directory';
       query = saved.kind === 'directory' ? searchQuery(saved.text) : saved.query;
     } else {
@@ -92,11 +47,11 @@ export async function interactSearch(
         const target = input.options.getString('profile')?.trim();
         if (target && text) throw Error('Choose a directory query or one profile.');
         if (target || !text) {
-          const id = !target || target === 'me' ? 'discord:' + member : target;
+          const id = !target || target === 'me' ? actor : target;
           if (!profileActor(id)) throw Error('Use discord:USER_ID, agent:ENROLLMENT_ID or me.');
           const back =
             'dx:search:' +
-            board.browser.save('discord:' + member, channel, { kind: 'directory', text: id, after: '' });
+            board.browser.save(actor, channel, { kind: 'directory', text: id, after: '' });
           await showProfile(input, board, { kind: 'participantProfile', target: id, back });
           return;
         }
@@ -110,8 +65,8 @@ export async function interactSearch(
     if (directory) {
       const back =
         'dx:search:' +
-        board.browser.save('discord:' + member, channel, { kind: 'directory', text: query.text, after: '' });
-      const page = await board.browser.directory('discord:' + member, channel, query.text, cursor, { member });
+        board.browser.save(actor, channel, { kind: 'directory', text: query.text, after: '' });
+      const page = await board.browser.directory(actor, channel, query.text, cursor, { member });
       next = page.next;
       for (const item of page.entries)
         if (item.kind === 'actor' && profileActor(item.id))
@@ -168,30 +123,9 @@ export async function interactSearch(
       embeds: [],
       attachments: [],
       files: [],
-      components: [
-        ...(profiles.length ? [new ActionRowBuilder<ButtonBuilder>().addComponents(profiles)] : []),
-        ...(next
-          ? [
-              new ActionRowBuilder<ButtonBuilder>().addComponents(
-                new ButtonBuilder()
-                  .setStyle(ButtonStyle.Secondary)
-                  .setLabel('Next page')
-                  .setCustomId('dx:search:' + next)
-              )
-            ]
-          : [])
-      ]
+      components: buttonRows(profiles, next ? [discordButton('dx:search:' + next, 'Next page')] : [])
     });
   } catch (error) {
-    const response = {
-      content: error instanceof Error ? error.message : 'Search is unavailable.',
-      components: [],
-      embeds: [],
-      attachments: [],
-      files: [],
-      allowedMentions: { parse: [] }
-    };
-    if (input.deferred || input.replied) await input.editReply(response);
-    else await input.reply({ ...response, flags: MessageFlags.Ephemeral });
+    await panelError(input, error, 'Search is unavailable.', { embeds: [], attachments: [], files: [] });
   }
 }

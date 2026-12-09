@@ -1,6 +1,6 @@
 import { Store } from './store.js';
 import { turnResponse } from './render.js';
-import type { Binding, Item, Packet, Turn, TurnState } from './types.js';
+import type { Binding, Item, Turn, TurnState } from './types.js';
 
 export function fullTurnItems(turn: Turn): Item[] | undefined {
   return turn.itemsView === undefined || turn.itemsView === 'full' ? turn.items : undefined;
@@ -20,10 +20,7 @@ export class TurnCards {
     // Capture once while live, including upgrades of existing active cards.
     // Never backfill historical replies from today's session settings.
     if (state.model === undefined) state.model = state.turn.status === 'inProgress' ? this.selectedModel(binding) : null;
-    const waiting = state.turn.status === 'inProgress' && this.store.pendingApprovals().some(a => {
-      const packet: Packet = JSON.parse(a.packet);
-      return a.threadId === binding.threadId && packet.params?.turnId === state.turn.id;
-    });
+    const waiting = state.turn.status === 'inProgress' && this.store.pendingApprovalTokens(binding.threadId, state.turn.id).length > 0;
     this.store.publishTurn(binding, state, turnResponse(state, waiting));
   }
   start(binding: Binding, turn: Turn): void {

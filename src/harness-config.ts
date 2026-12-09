@@ -1,6 +1,16 @@
 import { z } from 'zod';
+import { checked } from './validation.js';
 
 export const harnessId = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
+export const sessionMode = z.enum(['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions']);
+export type SessionMode = z.infer<typeof sessionMode>;
+
+export function requestedMode(name: string, harness: 'codex' | 'claudeSdk', allowBypass?: boolean): SessionMode {
+  const mode = checked(sessionMode, name, 'Choose default, acceptEdits, plan, dontAsk or bypassPermissions.');
+  if (mode === 'bypassPermissions' && !allowBypass) throw Error(`Bypass permissions is off. Set "allowBypassPermissions": true under harnesses.${harness} to allow it.`);
+  return mode;
+}
+
 const owner = z.string().regex(/^\d{17,20}$/);
 const schema = z.strictObject({
   codex: z.strictObject({ enabled: z.boolean().optional(), autoContinueAtUsageLimit: z.boolean().optional(),
@@ -8,7 +18,7 @@ const schema = z.strictObject({
   claudeSdk: z.strictObject({ ownerUserId: owner, executable: z.string().startsWith('/').optional(),
     autoContinueAtUsageLimit: z.boolean().optional(),
     autoContinueAfterRestart: z.boolean().optional(),
-    permissionMode: z.enum(['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions']).optional(),
+    permissionMode: sessionMode.optional(),
     allowBypassPermissions: z.literal(true).optional(),
     allowedTools: z.array(z.string().trim().min(1).max(256)).max(100).optional() })
     .refine(c => c.permissionMode !== 'bypassPermissions' || c.allowBypassPermissions, 'permissionMode "bypassPermissions" requires "allowBypassPermissions": true.')

@@ -17,6 +17,26 @@ const operator = '333333333333333333',
   };
 const snow = (ms: number, serial = 0) => String(((BigInt(ms) - 1420070400000n) << 22n) | BigInt(serial));
 
+test('a saved panel keeps its kind and audience across a restart', async () => {
+  const f = fixture(undefined, cfg);
+  try {
+    const actor = 'discord:' + alice;
+    const panel = { kind: 'memberAccessList', after: bob } as const;
+    const token = f.board.browser.save(actor, forum, panel);
+    await f.restart();
+    const browser = f.board.browser;
+    expect(browser.load(actor, forum, token, 'Reopen members', 'memberAccess', 'memberAccessList')).toEqual(panel);
+    expect(() => browser.load(actor, forum, token, 'Reopen editor', 'editor')).toThrow('Reopen editor');
+    for (const [member, channel] of [['discord:' + bob, forum], [actor, 'another-channel']] as const) {
+      expect(() => browser.load(member, channel, token, 'Reopen editor', 'editor')).toThrow('This view is unavailable');
+    }
+    f.store.db.query('UPDATE board_browser_controls SET expires = 0 WHERE token = ?').run(token);
+    expect(() => browser.load(actor, forum, token, 'Reopen members', 'memberAccessList')).toThrow('This view is unavailable');
+  } finally {
+    await f.close();
+  }
+});
+
 test('member suspension cascades through worker credentials and controls, preserves independent disables and persists across restart', async () => {
   const f = fixture(undefined, cfg);
   try {

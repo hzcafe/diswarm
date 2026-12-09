@@ -1,3 +1,4 @@
+import { addColumns } from './sqlite-columns.js';
 import { ownedPulls, publicationOrigins, rememberPullPublisher, type PublishedPull } from './factory-publications.js';
 import { factoryOverview, factoryStatus, factoryViews, type FactoryView } from './factory-overview.js';
 import { FactoryPosts } from './factory-posts.js';
@@ -13,7 +14,6 @@ import { feedbackPage, installFactoryFeedback, recordFeedback, type FactoryFeedb
 import type { Database } from 'bun:sqlite';
 import type { Task } from './board.js';
 import type { BoardService } from './board-service.js';
-import { sourceFenced } from './board-writer-park.js';
 import type { Config } from './config.js';
 import { factoryRegistration, factoryRepoName, type FactoryRepo } from './factory-config.js';
 
@@ -54,6 +54,8 @@ export type FactoryItem = {
 export type FactoryEvent = { action: string; sender: number; item: FactoryItem; before?: string; report?: IssueReport };
 export type GrantScope = 'installation' | 'repository';
 export class FactoryConflict extends Error {}
+type Source = Pick<FactoryChange, 'channel' | 'task' | 'boundary'>;
+const publicationRoot = (r: PublishedPull): Source => ({ task: r.runTask, channel: r.runChannel, boundary: r.runBoundary });
 type Settings = Pick<Config, 'factory' | 'allowedUserIds' | 'boardOperatorUserIds' | 'swarm' | 'artifacts'>;
 const unavailable = () => new Error('This Factory mapping is unavailable in this post.');
 export class Factory {
@@ -95,10 +97,7 @@ export class Factory {
       CREATE TABLE IF NOT EXISTS board_factory_items(mapping TEXT NOT NULL,number INTEGER NOT NULL,externalId INTEGER NOT NULL,
         kind TEXT NOT NULL,title TEXT NOT NULL,state TEXT NOT NULL,head TEXT,created INTEGER NOT NULL,updated INTEGER NOT NULL,
         author TEXT NOT NULL,authorId INTEGER NOT NULL, PRIMARY KEY(mapping,number),UNIQUE(mapping,kind,externalId));`);
-    if (!db.query("SELECT 1 FROM pragma_table_info('board_factory_changes') WHERE name='itemPosts'").get())
-      db.exec('ALTER TABLE board_factory_changes ADD COLUMN itemPosts INTEGER NOT NULL DEFAULT 0');
-    if (!db.query("SELECT 1 FROM pragma_table_info('board_factory_changes') WHERE name='triageScope'").get())
-      db.exec('ALTER TABLE board_factory_changes ADD COLUMN triageScope TEXT');
+    addColumns(db, 'board_factory_changes', { itemPosts: 'INTEGER NOT NULL DEFAULT 0', triageScope: 'TEXT' });
     this.reports = new FactoryIssueReports(db);
     installIssueWork(db);
     rememberPullPublisher(db, this.forum, settings.swarm?.pullRequests?.botUserId);
@@ -139,19 +138,17 @@ export class Factory {
     return this.member(user) && !!this.settings.boardOperatorUserIds?.includes(user);
   }
   writable() {
-    const handoff = this.board.writerHandoff();
-    return !sourceFenced(handoff) || handoff?.state === 'native';
+    return this.board.writerAvailable();
   }
   private write() {
     if (!this.writable()) throw new Error('The task writer is parked. Reopen it before changing Factory state.');
   }
-  private bound(s: Pick<FactoryChange, 'channel' | 'task' | 'boundary'>) {
-    const t = this.board.inThread(s.channel);
-    return t?.id === s.task && t.recordAfter === s.boundary;
+  private bound(s: Source) {
+    return !!this.board.boundTask(s.task, s.channel, s.boundary);
   }
   private async source(
     member: string,
-    s: Pick<FactoryChange, 'channel' | 'task' | 'boundary'>,
+    s: Source,
     mode: 'read' | 'write'
   ) {
     return (
@@ -397,6 +394,17 @@ export class Factory {
     if (!(await this.source(member, source, 'read'))) throw unavailable();
     return source;
   }
+  private sourceChecks() {
+    const checks = new Map<string, Promise<boolean>>();
+    return (member: string, row: Source, mode: 'read' | 'write') => {
+      const key = JSON.stringify([member, row.channel, row.task, row.boundary, mode]);
+      const saved = checks.get(key);
+      if (saved) return saved;
+      const proof = this.source(member, row, mode);
+      checks.set(key, proof);
+      return proof;
+    };
+  }
   private async publications(member: string, mappings: FactoryChange[], number?: number, channel?: string) {
     const candidates = () =>
       publicationOrigins(
@@ -407,24 +415,13 @@ export class Factory {
         number
       ).filter((r) => !channel || r.channel === channel);
     const permitted = new Set<string>();
-    const checks = new Map<string, Promise<boolean>>();
-    const read = (task: string, channel: string, boundary: string) => {
-      const key = JSON.stringify([task, channel, boundary]);
-      let existing = checks.get(key);
-      if (!existing) {
-        existing = this.source(member, { task, channel, boundary }, 'read');
-        checks.set(key, existing);
-      }
-      return existing;
-    };
-    const root = (r: PublishedPull) => ({ task: r.runTask, channel: r.runChannel, boundary: r.runBoundary });
+    const check = this.sourceChecks();
     for (const r of candidates()) {
-      if ((await read(r.task, r.channel, r.boundary)) && (await read(r.runTask, r.runChannel, r.runBoundary)))
-        permitted.add(JSON.stringify(r));
+      if (await check(member, r, 'read') && await check(member, publicationRoot(r), 'read')) permitted.add(JSON.stringify(r));
     }
     return () =>
       permitted.size && this.member(member)
-        ? candidates().filter((r) => permitted.has(JSON.stringify(r)) && this.bound(r) && this.bound(root(r)))
+        ? candidates().filter((r) => permitted.has(JSON.stringify(r)) && this.bound(r) && this.bound(publicationRoot(r)))
         : [];
   }
   async followAccess(member: string, channel: string, number: number) {
@@ -437,7 +434,7 @@ export class Factory {
       .find(r => r.channel === channel);
     const route = currentRoute();
     if (!route?.pullId) throw unavailable();
-    const root = {task:route.runTask,channel:route.runChannel,boundary:route.runBoundary};
+    const root = publicationRoot(route);
     const checks = [this.source(mapping.reviewer,mapping,'write'),this.source(member,mapping,'read'),
       this.source(member,route,'write'),this.source(member,route,'read')];
     if (route.channel !== root.channel) checks.push(this.source(member,root,'read'));
@@ -445,7 +442,7 @@ export class Factory {
     if (!allowed.every(Boolean) || !this.isOperator(member) || !this.live(mapping) || !this.bound(root) || !this.bound(route) ||
         !this.settings.swarm?.pullRequests || pullRequestTarget(this.settings.swarm.pullRequests) !== version ||
         JSON.stringify(currentRoute()) !== JSON.stringify(route)) throw unavailable();
-    return { route, target, scope: triageDigest(this.forum, route, version) };
+    return { route: { ...route, pullId: route.pullId }, target, scope: triageDigest(this.forum, route, version) };
   }
 
   async overview(member: string, channel: string, view: FactoryView, page: number) {
@@ -465,32 +462,17 @@ export class Factory {
       )
       .all(this.forum);
     const visible: FactoryChange[] = [];
-    const checks = new Map<string, Promise<boolean>>();
-    const check = (user: string, row: FactoryChange, mode: 'read' | 'write') => {
-      const key = JSON.stringify([user, row.channel, row.task, row.boundary, mode]);
-      let proof = checks.get(key);
-      if (!proof) {
-        proof = this.source(user, row, mode);
-        checks.set(key, proof);
-      }
-      return proof;
-    };
+    const check = this.sourceChecks();
     for (const row of candidates) {
       if (this.live(row) && (await check(member, row, 'read')) && (await check(row.reviewer!, row, 'write')))
         visible.push(row);
     }
     const publications = await this.publications(member, visible);
+    const overview = (mappings: FactoryChange[]) =>
+      factoryOverview(this.db, mappings.map(m => m.id), publications(), this.now(), view, page);
     const links: { mapping: string; number: number; post: string; task: string }[] = [];
     if (view !== 'repositories' && visible.some((row) => row.itemPosts)) {
-      const first = factoryOverview(
-        this.db,
-        visible.map((m) => m.id),
-        publications(),
-        this.now(),
-        view,
-        page
-      );
-      for (const row of first.rows) {
+      for (const row of overview(visible).rows) {
         const mapping = visible.find((m) => m.itemPosts && m.repository === row.repository);
         const dest = mapping && row.number && this.posts.destination(mapping.id, row.number);
         if (
@@ -509,15 +491,8 @@ export class Factory {
     if (!(await permitted()) || !this.member(member)) throw unavailable();
     return this.db.transaction(() => {
       const mappings = current.filter((r) => this.live(r));
-      const result = factoryOverview(
-        this.db,
-        mappings.map((r) => r.id),
-        publications(),
-        this.now(),
-        view,
-        page
-      );
-      for (const row of result.rows) {
+      const { rows, more, counts } = overview(mappings);
+      for (const row of rows) {
         const destination = links.find(
           (d) =>
             d.number === row.number &&
@@ -529,7 +504,7 @@ export class Factory {
         )
           row.channel = destination.post;
       }
-      return result;
+      return { counts: counts(), rows, more };
     })();
   }
   async proposal(member: string, channel: string, id: string) {

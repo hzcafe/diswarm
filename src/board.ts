@@ -1,3 +1,4 @@
+import { hasTable } from './sqlite-columns.js';
 import { sha256Hex, sha256Json } from './digest.js';
 import { checkReplyTip } from './board-reply-tip.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -9,8 +10,10 @@ import { BoardReactions, type ReactionChange } from './board-reactions.js';
 import { reactionName } from './board-emoji.js';
 import type { Artifact } from './types.js';
 
-export const taskStates = ['waiting', 'ready', 'claimed', 'blocked', 'completed', 'failed', 'canceled'] as const;
+const terminalStates = ['completed', 'failed', 'canceled'] as const;
+export const taskStates = ['waiting', 'ready', 'claimed', 'blocked', ...terminalStates] as const;
 export type TaskStatus = typeof taskStates[number];
+export const taskEnded = (state: TaskStatus) => terminalStates.some(terminal => terminal === state);
 export interface BoardAdmission { draining: boolean; revision: number; actor: string | null; changedAt: number | null }
 export interface TaskScope { task: string; channel: string; recordAfter: string }
 export interface Task {
@@ -54,6 +57,28 @@ export type BoardFact = (
   | { type: 'task.failed' | 'task.canceled'; reason: string }
   | { type: 'task.reopened'; state: 'ready' | 'waiting' }
   | { type: 'task.completed'; result: string; reviewedPatch?: ReviewCandidate }) & { hostOnly?:true };
+export function assignmentFact(
+  assignee: string | null, post: { id: string; channel?: string | null; recordAfter?: string }, origin?: TaskScope
+): Extract<BoardFact, { type: 'task.assigned' }> {
+  let scope: TaskScope | undefined;
+  if (assignee?.startsWith('agent:')) {
+    scope = post.channel && post.recordAfter ? { task: post.id, channel: post.channel, recordAfter: post.recordAfter } : origin;
+    if (!scope) throw new Error('Assign this agent from an adopted forum post');
+  }
+  return { type: 'task.assigned', assignee, scope };
+}
+type StoredFact = BoardFact & { nativePosition?: unknown; nativeEvent?: unknown; nativePartOf?: unknown; ordinal?: unknown; proof?: string };
+function readHistoryFact(raw: string) {
+  const { proof, nativePosition, nativeEvent, nativePartOf, ordinal, ...fact }: StoredFact = JSON.parse(raw);
+  return fact;
+}
+export function isBoardReply(fact: Pick<BoardFact, 'type'>): fact is { type: 'message.replied' | 'message.edited' } {
+  return fact.type === 'message.replied' || fact.type === 'message.edited';
+}
+export type BoardHistoryFact<F extends BoardFact = BoardFact> = F extends BoardFact
+  ? Omit<F, 'proof'> & { [K in Exclude<'text' | 'files' | 'source' | 'revises' | 'replyTo', keyof F>]?: never }
+  : never;
+export type BoardHistoryEntry = Omit<BoardEventRow, 'fact'> & BoardHistoryFact;
 export type BoardCommand =
   | { action: 'create'; text: string; needs: string[]; channel?: string; recordAfter?: string; assignee?: string; labels?: Labels }
   | { action: 'assign'; id: string; assignee: string | null; expectedRevision?: number }
@@ -65,11 +90,78 @@ export type BoardCommand =
   | { action: 'cancel'; id: string; reason?: string; expectedEpoch?: number; expectedState?: string }
   | { action: 'reopen'; id: string; expectedEpoch?: number; expectedState?: string }
   | { action: 'renew' | 'release' | 'complete' | 'fail' | 'ask'; id: string; epoch: number; token: string; result?: string; review?: ReviewCandidate };
-type Row = { seq: number; root: string; actor: string; fact: string };
-type View = Task & { proof: string | null };
-const leaseMs = 15 * 60_000;
+export type LeaseControl = Extract<BoardCommand, { token: string }>;
+export function holdsTaskLease(task: Task, actor: string, at = Date.now()) {
+  return task.state === 'claimed' && task.holder === actor && task.until !== null && task.until > at;
+}
+export function holdsLeaseAtEpoch(task: Task, actor: string, epoch: number, at = Date.now()) {
+  return task.epoch === epoch && holdsTaskLease(task, actor, at);
+}
 
-export function foldBoardTask(task: View | undefined, row: Row, fact: BoardFact): View {
+export function assignmentGrant(task: Task, actor: string, at = Date.now()) {
+  const held = holdsTaskLease(task, actor, at);
+  const scope = held ? task.leaseScope : task.assignee === actor ? task.assignmentScope : undefined;
+  return { held, scope };
+}
+
+export function checkClaim(task: Task, actor: string, expectedEpoch?: number) {
+  if (task.assignee && task.assignee !== actor) throw new Error('This task is assigned to another actor');
+  if (task.state !== 'ready') throw new Error('Task is ' + task.state);
+  if (expectedEpoch !== undefined && expectedEpoch !== task.epoch) throw new Error('This claim button is out of date');
+}
+
+export function currentQuestion(task: Task, command: Extract<BoardCommand, { action: 'unblock' }>) {
+  return task.state === 'blocked' && task.epoch === command.epoch &&
+    (command.expectedRevision === undefined || command.expectedRevision === task.holdRevision);
+}
+
+export function checkReviewCandidate(task: Task, review?: ReviewCandidate) {
+  if (task.review && !isDeepStrictEqual(task.review, review))
+    throw new Error('Complete the pending independent review with its original candidate.');
+}
+
+export function taskResult(value?: string | null) {
+  const result = value ?? '';
+  if (result.length > 2000) throw new Error('Task result exceeds 2000 characters');
+  return result;
+}
+
+export function checkCancelOrReopen(task: Task, actor: string, command: Extract<BoardCommand, { action: 'cancel' | 'reopen' }>) {
+  if (actor !== task.owner) throw new Error('Only the task creator can ' + command.action + ' it');
+  if ((command.expectedEpoch !== undefined && command.expectedEpoch !== task.epoch) ||
+      (command.expectedState !== undefined && command.expectedState !== task.state))
+    throw new Error('This task control is out of date');
+  if (command.action === 'reopen' && task.state !== 'failed') throw new Error('Only a failed task can be reopened');
+  if (task.state === 'completed' || task.state === 'canceled') throw new Error('Task is ' + task.state);
+}
+export const taskLeaseSeconds = 15 * 60;
+
+export function checkAdmission(draining: boolean) {
+  if (draining) throw new Error('Board is draining. New claims can start after an operator reopens it.');
+}
+
+export function nextAdmission(current: BoardAdmission, actor: string, draining: boolean, expected: number | undefined, now = Date.now): BoardAdmission {
+  if (expected !== undefined && expected !== current.revision) throw new Error('Board admission changed. Refresh its status.');
+  return current.draining === draining ? current : { draining, revision: current.revision + 1, actor, changedAt: now() };
+}
+
+export function taskText(text: string) {
+  const trimmed = text.trim();
+  if (!trimmed || text.length > 2000) throw new Error('Task text must be 1–2000 characters');
+  return trimmed;
+}
+
+export function prerequisitesReady(prerequisites: readonly Task[], existing: readonly string[] = []) {
+  if (prerequisites.some(task => task.state === 'canceled' && !existing.includes(task.id)))
+    throw new Error('A canceled task cannot be a new prerequisite');
+  return prerequisites.every(task => task.state === 'completed');
+}
+export type BoardEventRow = { seq: number; root: string; actor: string; at: number; fact: string };
+type Row = Omit<BoardEventRow, 'at'>;
+type View = Task & { proof: string | null };
+const leaseMs = taskLeaseSeconds * 1000;
+
+export function foldBoardTask(task: View | undefined, row: Omit<Row, 'fact'>, fact: BoardFact): View {
   if (fact.type === 'message.posted') return {
     id: row.root, cursor: row.seq, text: fact.text, owner: row.actor, needs: [],
     channel: null, state: 'waiting', holder: null, epoch: 0, proof: null, until: null, result: null
@@ -99,10 +191,18 @@ export function foldBoardTask(task: View | undefined, row: Row, fact: BoardFact)
     case 'task.ready':
     case 'task.expired':
     case 'task.released': return { ...task, state: 'ready', holder: null, until: null, proof: null, leaseScope: undefined };
-    default: throw new Error('Unknown task event');
+    default:
+      fact satisfies never;
+      throw new Error('Unknown task event');
   }
 }
 function visible({ proof, ...task }: View): Task { return task; }
+
+const recoveryRecords = {
+  task: { table: 'board_native_task_ids', key: 'native', fields: 'native,local AS task,source_epoch AS sourceEpoch,native_epoch AS nativeEpoch' },
+  message: { table: 'board_native_discussion_copies', key: 'native', fields: 'native,task,entry,revision,channel,message,boundary,direction' },
+  receipt: { table: 'board_native_task_receipts', key: 'event_id', fields: 'cursor,event_id AS event,kind,root AS task,first_seq AS firstSequence,last_seq AS lastSequence' }
+};
 
 export class TaskBoard {
   readonly reactions: BoardReactions;
@@ -162,24 +262,11 @@ export class TaskBoard {
   get(id: string): Task {
     return visible(this.view(id));
   }
-  recoveredRecord(kind: 'task' | 'receipt' | 'message', origin: string, id: string) {
+  recoveredRecord(kind: keyof typeof recoveryRecords, origin: string, id: string) {
     if (!/^[a-f0-9]{64}$/.test(origin) || !id || id.length > 512)
       throw new Error('Supply the recovered native origin and native ID.');
-    const table =
-      kind === 'task'
-        ? 'board_native_task_ids'
-        : kind === 'message'
-          ? 'board_native_discussion_copies'
-          : 'board_native_task_receipts';
-    if (!this.store.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table))
-      throw new Error('No recovered task history for this forum.');
-    const fields =
-      kind === 'task'
-        ? 'native,local AS task,source_epoch AS sourceEpoch,native_epoch AS nativeEpoch'
-        : kind === 'message'
-          ? 'native,task,entry,revision,channel,message,boundary,direction'
-          : 'cursor,event_id AS event,kind,root AS task,first_seq AS firstSequence,last_seq AS lastSequence';
-    const key = kind === 'receipt' ? 'event_id' : 'native';
+    const { table, fields, key } = recoveryRecords[kind];
+    if (!hasTable(this.store.db, table)) throw new Error('No recovered task history for this forum.');
     const row = this.store.db
       .query<
         Record<string, unknown>,
@@ -190,7 +277,7 @@ export class TaskBoard {
     if (
       kind === 'receipt' &&
       (row.kind === 'message.posted' || row.kind === 'message.edited') &&
-      this.store.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='board_native_file_links'").get()
+      hasTable(this.store.db, 'board_native_file_links')
     ) {
       const uploads = this.store.db
         .query(
@@ -239,16 +326,16 @@ export class TaskBoard {
   list(after = 0, limit = 100, filter: TaskFilter = {}, managedTicket?: string): Task[] {
     return this.page(filter, after, limit, undefined, undefined, managedTicket);
   }
-  readyPage(
-    actor: string,
-    owners: string[],
-    filter: TaskFilter = {},
-    after = 0,
-    rank = 0,
-    limit = 100,
-    managedTicket?: string
-  ): Task[] {
-    return this.page({ ...filter, state: 'ready' }, after, limit, { actor, owners, rank }, undefined, managedTicket);
+  *scan(filter: TaskFilter, after: number, queue?: { actor: string; owners: string[]; rank: number }, ticket?: string) {
+    const selection = queue ? { ...filter, state: 'ready' } : filter;
+    for (;;) {
+      const page = this.page(selection, after, 100, queue, undefined, ticket);
+      yield* page;
+      if (page.length < 100) return;
+      const last = page[page.length - 1]!;
+      after = last.cursor;
+      if (queue) queue = { ...queue, rank: last.assignee ? 0 : 1 };
+    }
   }
   private page(
     filter: TaskFilter,
@@ -398,8 +485,8 @@ export class TaskBoard {
         snapshot.through
       );
       for (const { seq, actor, fact } of rows) {
-        const event = JSON.parse(fact) as BoardFact;
-        if (event.type === 'message.replied' || event.type === 'message.edited') {
+        const event = readHistoryFact(fact);
+        if (isBoardReply(event)) {
           const files = event.files?.map(({ name, hash, size }) => ({ name, hash, size }));
           yield JSON.stringify({
             seq,
@@ -412,8 +499,7 @@ export class TaskBoard {
             notices: event.notices
           }) + '\n';
         } else {
-          const { nativePosition, nativeEvent, nativePartOf, ordinal, ...publicEvent } = JSON.parse(fact);
-          yield JSON.stringify({ seq, actor, ...publicEvent }) + '\n';
+          yield JSON.stringify({ seq, actor, ...event }) + '\n';
         }
       }
       if (rows.length < 100) return;
@@ -486,18 +572,13 @@ export class TaskBoard {
     nativePartition?: string,
     before?: number,
     managedTask?: Task
-  ) {
+  ): BoardHistoryEntry[] {
     if (!Number.isSafeInteger(after) || after < 0) throw new Error('Invalid history cursor');
     if (before !== undefined && (!Number.isSafeInteger(before) || before <= 0))
       throw new Error('Invalid history cursor');
-    const forums = nativePartition ? [this.forum, nativePartition] : [this.forum];
-    const sql =
-      'SELECT seq,root,actor,at,fact FROM board_events WHERE forum IN (' +
-      forums.map(() => '?').join(',') +
-      ') AND seq>?';
-    const page = before === undefined ? ' ORDER BY seq LIMIT 100' : ' AND seq<? ORDER BY seq DESC LIMIT 9';
-    const end = before === undefined ? [] : [before];
-    let rows: (Row & { at: number })[];
+    const forums = nativePartition && nativePartition !== this.forum ? [this.forum, nativePartition] : [this.forum];
+    let sql = `SELECT seq,root,actor,at,fact FROM board_events WHERE forum IN (${forums.map(() => '?').join(',')}) AND seq>?`;
+    const params: (string | number)[] = [...forums, after];
     if (id) {
       const task = managedTask ?? this.get(id);
       const adoption =
@@ -510,19 +591,21 @@ export class TaskBoard {
               .get(nativePartition, id, managedTask.channel!, managedTask.recordAfter)
           : undefined;
       const boundary = currentDiscussion ? (adoption?.seq ?? this.discussionBoundary(task)) : 0;
-      rows = this.store.db
-        .query<
-          Row & { at: number },
-          (string | number)[]
-        >(sql + ' AND root=? AND (seq=? OR seq>=?)' + (currentDiscussion ? " AND COALESCE(json_extract(fact,'$.hostOnly'),0)=0" : '') + page)
-        .all(...forums, after, id, task.cursor, boundary, ...end);
-    } else
-      rows = this.store.db.query<Row & { at: number }, (string | number)[]>(sql + page).all(...forums, after, ...end);
+      sql += ' AND root=? AND (seq=? OR seq>=?)';
+      params.push(id, task.cursor, boundary);
+      if (currentDiscussion) sql += " AND COALESCE(json_extract(fact,'$.hostOnly'),0)=0";
+    }
+    if (before === undefined) sql += ' ORDER BY seq LIMIT 100';
+    else {
+      sql += ' AND seq<? ORDER BY seq DESC LIMIT 9';
+      params.push(before);
+    }
+    const rows = this.store.db.query<BoardEventRow, (string | number)[]>(sql).all(...params);
     return rows.map(({ seq, root, actor, at, fact }) => {
-      const { proof, nativePosition, nativePartOf, ordinal, nativeEvent, ...event } = JSON.parse(fact);
-      if (currentDiscussion && !event.source && ['message.replied','message.edited'].includes(event.type) &&
+      const event = readHistoryFact(fact);
+      if (currentDiscussion && isBoardReply(event) && !event.source &&
           this.withdrawn(root,event.revises ?? seq,nativePartition))
-        return { seq, root, actor, at, type:'message.deleted', revises:event.revises ?? seq };
+        return { seq, root, actor, at, type: 'message.deleted' as const, revises: event.revises ?? seq };
       return { seq, root, actor, at, ...event };
     });
   }
@@ -533,14 +616,15 @@ export class TaskBoard {
     const [entry] = this.events(seq - 1, id, scoped, partition, undefined, task);
     if (
       entry?.seq !== seq ||
-      !['message.replied', 'message.edited'].includes(entry.type) ||
-      !entry.files?.some((file: { hash: string }) => file.hash === hash)
+      !isBoardReply(entry) ||
+      !entry.files?.some(file => file.hash === hash)
     )
       throw new Error('No such file on this task entry');
     if (scoped && entry.source) {
       const latest = this.source(entry.source.channel, entry.source.message, partition);
-      const original = (entry.files as Artifact[]).flatMap((file, i, files) =>
-        file.hash === hash ? [discordFileId(file, i, files, entry.source.attachmentIds)] : []
+      const { attachmentIds } = entry.source;
+      const original = entry.files.flatMap((file, i, files) =>
+        file.hash === hash ? [discordFileId(file, i, files, attachmentIds)] : []
       );
       if (
         latest?.task !== id ||
@@ -659,17 +743,13 @@ export class TaskBoard {
   setAdmission(actor: string, request: string, draining: boolean, expected?: number): BoardAdmission {
     return this.write(actor, request, { action: 'admission', draining, expected }, () => {
       const current = this.admission();
-      if (expected !== undefined && expected !== current.revision)
-        throw new Error('Board admission changed. Refresh its status.');
-      if (current.draining === draining) return current;
-      const admission = { draining, revision: current.revision + 1, actor, changedAt: this.now() };
-      this.store.setMeta('board-admission:' + this.forum, JSON.stringify(admission));
+      const admission = nextAdmission(current, actor, draining, expected, () => this.now());
+      if (admission !== current) this.store.setMeta('board-admission:' + this.forum, JSON.stringify(admission));
       return admission;
     });
   }
   checkAdmission() {
-    if (this.admission().draining)
-      throw new Error('Board is draining. New claims can start after an operator reopens it.');
+    checkAdmission(this.admission().draining);
   }
   receipt<T>(actor: string, request: string, input: unknown, legacyInput?: unknown): T | undefined {
     if (!request || request.length > 200) throw new Error('A request ID is required');
@@ -864,7 +944,7 @@ export class TaskBoard {
         if (
           task.owner !== actor &&
           target.author !== actor &&
-          !(task.state === 'claimed' && task.holder === actor && task.until! > this.now())
+          !holdsTaskLease(task, actor, this.now())
         )
           throw new Error('Only the creator, message author or current holder can change these labels');
         return this.write(actor, request, { action: 'label', id, entry: target.seq, changes, expected }, () => {
@@ -960,19 +1040,12 @@ export class TaskBoard {
   }
   checkAssignment(task: Task, actor: string, command: Extract<BoardCommand, { action: 'assign' }>) {
     if (task.owner !== actor) throw new Error('Only the task creator can assign it');
-    if (['failed', 'completed', 'canceled'].includes(task.state)) throw new Error(`Task is ${task.state}`);
+    if (taskEnded(task.state)) throw new Error(`Task is ${task.state}`);
     if (command.expectedRevision !== undefined && command.expectedRevision !== (task.assignmentRevision ?? 0))
       throw new Error('The assignment changed. Reopen the task to review it.');
   }
-  assignment(task: Task, target: string | null, origin?: TaskScope): Extract<BoardFact, { type: 'task.assigned' }> {
-    const assignee = target === null ? null : this.resolveAssignee(task.owner, target);
-    const scope = assignee?.startsWith('agent:')
-      ? task.channel && task.recordAfter
-        ? { task: task.id, channel: task.channel, recordAfter: task.recordAfter }
-        : origin
-      : undefined;
-    if (assignee?.startsWith('agent:') && !scope) throw new Error('Assign this agent from an adopted forum post');
-    return { type: 'task.assigned', assignee, scope };
+  assignment(task: Task, target: string | null, origin?: TaskScope) {
+    return assignmentFact(target === null ? null : this.resolveAssignee(task.owner, target), task, origin);
   }
   private assign(task: View, actor: string, target: string | null, origin?: TaskScope): View {
     const fact = this.assignment(task, target, origin);
@@ -985,19 +1058,12 @@ export class TaskBoard {
   }
   private change(actor: string, command: BoardCommand, origin?: TaskScope, pairedHandoff = false): View {
     if (command.action === 'create') {
-      if (!command.text.trim() || command.text.length > 2000) throw new Error('Task text must be 1–2000 characters');
+      const text = taskText(command.text);
       if (command.channel && this.inThread(command.channel)) throw new Error('This post already has a task');
       const needs = [...new Set(command.needs)];
-      const prerequisites = needs.map((id) => this.get(id));
-      if (prerequisites.some((t) => t.state === 'canceled'))
-        throw new Error('A canceled task cannot be a new prerequisite');
-      const root = this.append(randomUUID(), actor, { type: 'message.posted', text: command.text.trim() });
-      let task = this.append(
-        root.id,
-        actor,
-        { type: 'task.created', needs, channel: command.channel ?? null, recordAfter: command.recordAfter },
-        root
-      );
+      const ready = prerequisitesReady(needs.map(id => this.get(id)));
+      const root = this.append(randomUUID(), actor, { type: 'message.posted', text });
+      let task = this.append(root.id, actor, { type: 'task.created', needs, channel: command.channel ?? null, recordAfter: command.recordAfter }, root);
       if (command.labels !== undefined) {
         const changes = planLabels(command.labels);
         if (Object.keys(changes).length)
@@ -1005,21 +1071,17 @@ export class TaskBoard {
       }
       if (command.assignee !== undefined) task = this.assign(task, actor, command.assignee, origin);
       this.activity.posted(task, task.cursor, task.cursor, actor, task.text);
-      return prerequisites.every((t) => t.state === 'completed')
+      return ready
         ? this.append(task.id, 'board', { type: 'task.ready' }, task)
         : task;
     }
     const task = this.view(command.id);
+    const append = (fact: BoardFact) => this.append(task.id, actor, fact, task);
     if (command.action === 'link') {
       if (task.channel === command.channel && (task.recordAfter || !command.recordAfter)) return task;
       if (task.channel !== command.channel && (task.channel || this.inThread(command.channel)))
         throw new Error('This task or post already has a link');
-      return this.append(
-        task.id,
-        actor,
-        { type: 'thread.linked', channel: command.channel, recordAfter: command.recordAfter },
-        task
-      );
+      return append({ type: 'thread.linked', channel: command.channel, recordAfter: command.recordAfter });
     }
     if (command.action === 'assign') {
       this.checkAssignment(task, actor, command);
@@ -1033,9 +1095,7 @@ export class TaskBoard {
         throw new Error('Prerequisites changed. Reopen the task and review its current needs.');
       const needs = [...new Set(command.needs)];
       if (needs.length === task.needs.length && needs.every((id) => task.needs.includes(id))) return task;
-      const prerequisites = needs.map((id) => this.get(id));
-      if (prerequisites.some((t) => t.state === 'canceled' && !task.needs.includes(t.id)))
-        throw new Error('A canceled task cannot be a new prerequisite');
+      const ready = prerequisitesReady(needs.map(id => this.get(id)), task.needs);
       const cycle = this.store.db
         .query(
           `WITH RECURSIVE ancestors(id) AS (
@@ -1046,13 +1106,8 @@ export class TaskBoard {
       if (cycle) throw new Error('These prerequisites would create a dependency cycle');
       // A review candidate belongs to the checkout assembled from the original prerequisites.
       if (task.review) throw new Error('Resolve or cancel the pending patch review before changing its prerequisites');
-      const state =
-        task.state === 'blocked'
-          ? 'blocked'
-          : prerequisites.every((t) => t.state === 'completed')
-            ? 'ready'
-            : 'waiting';
-      return this.append(task.id, actor, { type: 'task.needs_changed', needs, state }, task);
+      const state = task.state === 'blocked' ? 'blocked' : ready ? 'ready' : 'waiting';
+      return append({ type: 'task.needs_changed', needs, state });
     }
     if (command.action === 'hold') {
       if (task.owner !== actor) throw new Error('Only the task creator can hold it');
@@ -1067,94 +1122,57 @@ export class TaskBoard {
       const question = taskReason(command.reason);
       if (command.kind !== undefined && !/^[a-zA-Z0-9._-]{1,64}$/.test(command.kind))
         throw new Error('Use a hold kind of 1–64 letters, digits, dots, underscores or hyphens');
-      return this.append(task.id, actor, { type: 'task.blocked', question, kind: command.kind, ownerHold: true }, task);
+      return append({ type: 'task.blocked', question, kind: command.kind, ownerHold: true });
     }
     if (command.action === 'unblock') {
       if (task.owner !== actor) throw new Error('Only the task creator can unblock it');
-      if (
-        task.state !== 'blocked' ||
-        task.epoch !== command.epoch ||
-        (command.expectedRevision !== undefined && command.expectedRevision !== task.holdRevision)
-      )
-        throw new Error('This question is no longer active');
-      const ready = task.needs.every((id) => this.get(id).state === 'completed');
-      return this.append(task.id, actor, { type: 'task.unblocked', state: ready ? 'ready' : 'waiting' }, task);
+      if (!currentQuestion(task, command)) throw new Error('This question is no longer active');
+      return append({ type: 'task.unblocked', state: this.dependencyState(task) });
     }
     if (command.action === 'cancel' || command.action === 'reopen') {
-      if (task.owner !== actor) throw new Error(`Only the task creator can ${command.action} it`);
-      if (
-        (command.expectedEpoch !== undefined && command.expectedEpoch !== task.epoch) ||
-        (command.expectedState !== undefined && command.expectedState !== task.state)
-      )
-        throw new Error('This task control is out of date');
-      if (command.action === 'reopen') {
-        if (task.state !== 'failed') throw new Error('Only a failed task can be reopened');
-        const ready = task.needs.every((id) => this.get(id).state === 'completed');
-        return this.append(task.id, actor, { type: 'task.reopened', state: ready ? 'ready' : 'waiting' }, task);
-      }
-      if (task.state === 'completed' || task.state === 'canceled') throw new Error(`Task is ${task.state}`);
-      return this.append(task.id, actor, { type: 'task.canceled', reason: taskReason(command.reason) }, task);
+      checkCancelOrReopen(task, actor, command);
+      if (command.action === 'reopen') return append({ type: 'task.reopened', state: this.dependencyState(task) });
+      return append({ type: 'task.canceled', reason: taskReason(command.reason) });
     }
     if (!/^[\w-]{43}$/.test(command.token)) throw new Error('Invalid claim credential');
     if (command.action === 'claim') {
       if (!pairedHandoff) this.checkAdmission();
-      if (task.assignee && task.assignee !== actor) throw new Error('This task is assigned to another actor');
-      if (task.state !== 'ready') throw new Error(`Task is ${task.state}`);
-      if (command.expectedEpoch !== undefined && command.expectedEpoch !== task.epoch)
-        throw new Error('This claim button is out of date');
-      return this.append(
-        task.id,
-        actor,
-        { type: 'task.claimed', until: this.now() + leaseMs, epoch: task.epoch + 1, proof: sha256Hex(command.token) },
-        task
-      );
+      checkClaim(task, actor, command.expectedEpoch);
+      return append({ type: 'task.claimed', until: this.now() + leaseMs, epoch: task.epoch + 1, proof: sha256Hex(command.token) });
     }
-    if (
-      task.state !== 'claimed' ||
-      task.holder !== actor ||
-      task.epoch !== command.epoch ||
-      task.proof !== sha256Hex(command.token) ||
-      task.until! <= this.now()
-    )
+    if (!holdsLeaseAtEpoch(task, actor, command.epoch, this.now()) || task.proof !== sha256Hex(command.token))
       throw new Error('This claim is no longer yours');
-    if (command.action === 'renew')
-      return this.append(task.id, actor, { type: 'task.renewed', until: this.now() + leaseMs }, task);
-    if (command.action === 'release') return this.append(task.id, actor, { type: 'task.released' }, task);
-    if (command.action === 'fail')
-      return this.append(task.id, actor, { type: 'task.failed', reason: taskReason(command.result) }, task);
-    if (command.action === 'ask') {
-      const question = command.result?.trim();
-      if (!question || question.length > 2000) throw new Error('Supply a question of 1–2000 characters');
-      return this.append(task.id, actor, { type: 'task.blocked', question, review: command.review }, task);
+    switch (command.action) {
+      case 'renew': return append({ type: 'task.renewed', until: this.now() + leaseMs });
+      case 'release': return append({ type: 'task.released' });
+      case 'fail': return append({ type: 'task.failed', reason: taskReason(command.result) });
+      case 'ask': return append({ type: 'task.blocked', question: taskReason(command.result, 'question'), review: command.review });
+      case 'complete': break;
+      default: command satisfies never; throw new Error('Unknown board action');
     }
-    if (command.action !== 'complete') throw new Error('Unknown board action');
-    if (task.review && !isDeepStrictEqual(task.review, command.review))
-      throw new Error('Complete the pending independent review with its original candidate.');
-    const result = command.result ?? '';
-    if (result.length > 2000) throw new Error('Task result exceeds 2000 characters');
-    const completed = this.append(
-      task.id,
-      actor,
-      { type: 'task.completed', result, reviewedPatch: command.review },
-      task
-    );
-    const dependents = this.store.db
-      .query<
-        { dependent: string },
-        [string, string]
-      >('SELECT dependent FROM board_needs WHERE forum=? AND prerequisite=?')
-      .all(this.forum, task.id);
-    for (const row of dependents) {
-      const dependent = this.view(row.dependent);
-      if (dependent.state === 'waiting' && dependent.needs.every((id) => this.get(id).state === 'completed'))
-        this.publish(visible(this.append(dependent.id, 'board', { type: 'task.ready' }, dependent)));
-    }
+    checkReviewCandidate(task, command.review);
+    const result = taskResult(command.result);
+    const completed = append({ type: 'task.completed', result, reviewedPatch: command.review });
+    for (const dependent of this.readyDependents(task.id, id => this.view(id)))
+      this.publish(visible(this.append(dependent.id, 'board', { type: 'task.ready' }, dependent)));
     return completed;
+  }
+  *readyDependents<T extends Task>(completed: string, read: (id: string) => T, partition = this.forum) {
+    const rows = this.store.db.query<{ dependent: string }, [string, string, string]>(
+      'SELECT dependent FROM board_needs WHERE forum IN (?,?) AND prerequisite=?'
+    ).all(this.forum, partition, completed);
+    for (const { dependent } of rows) {
+      const task = read(dependent);
+      if (task.state === 'waiting' && task.needs.every(id => id === completed || read(id).state === 'completed')) yield task;
+    }
+  }
+  private dependencyState(task: Task) {
+    return task.needs.every(id => this.get(id).state === 'completed') ? 'ready' : 'waiting';
   }
 }
 
-function taskReason(value?: string): string {
+export function taskReason(value?: string, field: 'reason' | 'question' = 'reason'): string {
   const reason = value?.trim();
-  if (!reason || reason.length > 2000) throw new Error('Supply a reason of 1–2000 characters');
+  if (!reason || reason.length > 2000) throw new Error(`Supply a ${field} of 1–2000 characters`);
   return reason;
 }

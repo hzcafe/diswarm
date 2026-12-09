@@ -1,5 +1,5 @@
 import { boardCommands, credentialCommands } from '../scripts/board-cli-fixture.js';
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -151,6 +151,86 @@ test('assigned workers recheck the original post and queued operations when memb
     await expect(a.run('show',first.id)).resolves.toMatchObject({id:first.id});
   } finally {await f.close();}
 });
+test('a reply tip loaded during reassignment stays private', async () => {
+  const f = fixture(), loaded = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+  try {
+    const worker = await f.enroll('reviewer'), task = f.adopt('2050');
+    f.board.act(task.owner, 'assign-worker', { action: 'assign', id: task.id, assignee: worker.actor });
+    const read = f.board.readReplyTip.bind(f.board);
+    spyOn(f.board, 'readReplyTip').mockImplementation(async id => {
+      const tip = await read(id);
+      loaded.resolve();
+      await resume.promise;
+      return tip;
+    });
+    const pending = worker.run('reply-tip', task.id);
+    await loaded.promise;
+    f.board.act(task.owner, 'return-to-pool', { action: 'assign', id: task.id, assignee: null });
+    resume.resolve();
+    await expect(pending).rejects.toThrow('unavailable');
+  } finally { resume.resolve(); await f.close(); }
+});
+
+test('the Board socket validates option types and command scope before a mutation', async () => {
+  const f = fixture();
+  const call = (args: string[], options: Record<string, unknown>) => fetch('http://localhost/board', {
+    unix: join(f.dir, 'board', 'agents.sock'), method: 'POST',
+    body: JSON.stringify({ args, profile: 'operator', request: 'stable', ...options })
+  });
+  try {
+    for (const [args, options, message] of [
+      [['create', 'sample'], { createClaim: false }, 'Use --claim with create'],
+      [['create', 'sample'], { pool: true }, 'Use --pool with assign'],
+      [['post', 'task', 'body'], { after: '1' }, 'Use a positive --after entry with board post.'],
+      [['claim-ready'], { waitSeconds: 2147484 }, 'Use a positive --wait-seconds'],
+      [['dm', 'list'], { waitSeconds: 1 }, 'Use a positive --wait-seconds']
+    ] satisfies [string[], Record<string, unknown>, string][]) {
+      const response = await call(args, options);
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toContain(message);
+    }
+    expect(await f.run('list')).toEqual([]);
+    const created = await call(['create', 'sample'], { createClaim: true, futureOption: 'ignored' });
+    expect(created.status).toBe(200);
+    expect(await created.json()).toMatchObject({ state: 'claimed', epoch: 1 });
+  } finally { await f.close(); }
+});
+
+test('a malformed worker credential cannot claim work from the local profile', async () => {
+  const f = fixture();
+  try {
+    const task = await f.run('create', 'Local task');
+    const response = await fetch('http://localhost/board', {
+      unix: join(f.dir, 'board', 'agents.sock'), method: 'POST', headers: { authorization: 'Bearer invalid' },
+      body: JSON.stringify({ args: ['claim-ready'], profile: 'operator', request: 'claim-once' })
+    });
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toBe('Invalid agent credential');
+    expect(f.board.tasks.get(task.id).state).toBe('ready');
+    const claim = () => f.run('claim', '--ready', '--request-id', 'claim-once');
+    const lease = await claim();
+    expect(lease).toMatchObject({ id: task.id, holder: task.owner, epoch: 1 });
+    expect(await claim()).toEqual(lease);
+  } finally { await f.close(); }
+});
+
+test('local and assigned commands reject trailing arguments before writing discussion entries', async () => {
+  const f = fixture();
+  try {
+    const worker = await f.enroll('writer'), task = f.adopt('2051');
+    f.board.act(task.owner, 'assign-worker', { action: 'assign', id: task.id, assignee: worker.actor });
+    const initial = await f.run('history', task.id);
+    for (const args of [['post', task.id, 'body', 'extra'], ['react', task.id, '👍', 'extra']]) {
+      await expect(f.run(...args)).rejects.toThrow('diswarm board');
+      await expect(worker.run(...args)).rejects.toThrow('Unknown assigned worker command');
+    }
+    expect(await f.run('history', task.id)).toEqual(initial);
+    await f.run('post', task.id, 'from host');
+    await worker.run('post', task.id, 'from worker');
+    expect(await f.run('history', task.id)).toHaveLength(initial.length + 2);
+  } finally { await f.close(); }
+});
+
 test('workers create and claim atomically, import assigned plans and stop bounded waits without taking later work',async()=>{
   const f=fixture();
   try {

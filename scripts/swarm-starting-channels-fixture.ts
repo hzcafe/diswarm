@@ -105,7 +105,7 @@ export async function verifyStartingChannels(
   await guest(proof.board, 'withdraw', proof.path);
   await assert.rejects(enroll(key, 'first'), /unavailable/i);
   assert.equal((await board.enrollmentInvites.inspect(manager, draft.id)).used, 0);
-  assert(!board.decisions.knownEnrollment((await readFile(key, 'utf8')).trim()));
+  assert(!board.agentAccess.enrollment((await readFile(key, 'utf8')).trim(), 'worker'));
   await guest(proof.board, 'invite-read', proof.path);
   const first = await enroll(key, 'first');
   assert.deepEqual((await worker(key, 'channels', proof.board)).items, [proof.path]);

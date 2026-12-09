@@ -1,21 +1,30 @@
+import { hasTable } from './sqlite-columns.js';
+import type { StageReport } from './board-task-stage.js';
 import type { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 
 export type Park = {
-  state: 'parked' | 'released' | 'native' | 'sealed';
   generation: number;
   ticket: string;
   sourceDigest: string;
   nativeDigest: string;
   sourceCursor: number;
-  directory?: string;
-  sealedHead?: { cursor: number; sha256: string };
-};
+} & (
+  | { state: 'parked' | 'released'; directory?: never; sealedHead?: never }
+  | { state: 'native'; directory: string; sealedHead?: never }
+  | { state: 'sealed'; directory: string; sealedHead: { cursor: number; sha256: string } }
+);
 export const sourceFenced = (handoff?: Park) => !!handoff && handoff.state !== 'released';
+export const transferred = (park?: Park) => park?.state === 'native' || park?.state === 'sealed';
+export const writerAvailable = (handoff?: Park) => !sourceFenced(handoff) || handoff?.state === 'native';
 const key = (forum: string) => 'board-source-handoff:' + forum;
 export function writerHandoff(db: Database, forum: string): Park | undefined {
   const value = db.query<{ value: string }, [string]>('SELECT value FROM meta WHERE key=?').get(key(forum))?.value;
   return value ? JSON.parse(value) : undefined;
+}
+
+export function matchesStage(park: Park | undefined, stage: StageReport) {
+  return park?.sourceDigest === stage.sourceDigest && park.nativeDigest === stage.nativeHistory.sha256;
 }
 
 // Scope triggers by forum. An older connected bridge or a writer resuming after an await
@@ -23,7 +32,6 @@ export function writerHandoff(db: Database, forum: string): Park | undefined {
 function guards(db: Database, forum: string, install: boolean) {
   if (!/^\d{1,20}$/.test(forum)) throw new Error('Invalid task forum.');
   const scope = "'" + forum + "'";
-  const table = (name: string) => db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
   const predicates: Record<string, (row: string) => string> = {
     board_events: (row) => row + '.forum=' + scope,
     board_requests: (row) => row + '.forum=' + scope,
@@ -31,7 +39,7 @@ function guards(db: Database, forum: string, install: boolean) {
     outbox: (row) => `json_extract(${row}.payload,'$.boardTask.forum')=${scope}`,
     meta: (row) => `${row}.key GLOB 'board-inbox:${forum}:*'`
   };
-  if (table('board_agents')) predicates.board_agents = (row) => row + '.forum=' + scope;
+  if (hasTable(db, 'board_agents')) predicates.board_agents = (row) => row + '.forum=' + scope;
   for (const [name, matches] of Object.entries(predicates)) {
     for (const operation of ['INSERT', 'UPDATE', 'DELETE']) {
       const guard = 'dx_park_' + forum + '_' + name + '_' + operation;
@@ -81,28 +89,22 @@ export function parkWriter(
   db: Database,
   forum: string,
   expectedGeneration: number,
-  sourceDigest: string,
-  nativeDigest: string,
-  sourceCursor: number
+  stage: StageReport,
+  ready: boolean
 ) {
   if (!db.inTransaction) throw new Error('Park the task writer in the checked source transaction.');
   const old = writerHandoff(db, forum);
-  if (
-    old?.state === 'parked' &&
-    old.generation === expectedGeneration + 1 &&
-    old.sourceDigest === sourceDigest &&
-    old.nativeDigest === nativeDigest
-  )
-    return old;
+  if (old?.state === 'parked' && old.generation === expectedGeneration + 1 && matchesStage(old, stage)) return old;
+  if (!ready) return;
   if (sourceFenced(old) || (old?.generation ?? 0) !== expectedGeneration)
     throw new Error('The writer generation changed. Refresh the cutover check.');
   const receipt: Park = {
     state: 'parked',
     ticket: randomUUID(),
     generation: expectedGeneration + 1,
-    sourceDigest,
-    nativeDigest,
-    sourceCursor
+    sourceDigest: stage.sourceDigest,
+    nativeDigest: stage.nativeHistory.sha256,
+    sourceCursor: stage.sourceCursor
   };
   guards(db, forum, true);
   db.query('INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)').run(key(forum), JSON.stringify(receipt));
@@ -127,10 +129,9 @@ export function transferWriter(
     throw new Error('The task writer handoff changed.');
   const next: Park = {
     ...before,
-    state: head ? 'sealed' : 'native',
     directory,
     generation: before.generation + 1,
-    ...(head ? { sealedHead: head } : {})
+    ...(head ? { state: 'sealed', sealedHead: head } : { state: 'native' })
   };
   db.query('UPDATE meta SET value=? WHERE key=?').run(JSON.stringify(next), key(forum));
   return next;

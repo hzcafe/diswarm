@@ -1,7 +1,10 @@
+import { cursorPage } from './pagination.js';
+import { chatArguments } from './board-request.js';
+import { addColumns } from './sqlite-columns.js';
 import type { Store } from './store.js';
 import type { BoardService } from './board-service.js';
 
-export const chatCommands = ['chat-read', 'chat-send', 'chat-seen', 'chat-wait'];
+export { chatCommands } from './board-request.js';
 export const maxChatLength = 1800;
 const pageSize = 3;
 const unavailable = () => new Error('This agent conversation is unavailable.');
@@ -57,13 +60,7 @@ export class BoardChats {
       author TEXT NOT NULL,request TEXT NOT NULL,body TEXT NOT NULL,seen INTEGER NOT NULL DEFAULT 0,at INTEGER NOT NULL,replyTo INTEGER,
       UNIQUE(forum,owner,agent,position),UNIQUE(forum,author,request));
     CREATE INDEX IF NOT EXISTS board_chat_unread ON board_chat_messages(forum,owner,agent,author) WHERE seen=0;`);
-    store.db
-      .transaction(() => {
-        const columns = store.db.query<{ name: string }, []>('PRAGMA table_info(board_chat_messages)').all();
-        if (!columns.some((column) => column.name === 'replyTo'))
-          store.db.exec('ALTER TABLE board_chat_messages ADD COLUMN replyTo INTEGER');
-      })
-      .immediate();
+    addColumns(store.db, 'board_chat_messages', { replyTo: 'INTEGER' });
   }
   private pair(agent: string) {
     const p = this.store.db
@@ -111,8 +108,7 @@ export class BoardChats {
       WHERE a.forum=? AND a.owner=? AND a.rowid>?) SELECT * FROM pairs WHERE (?=0 OR unread>0) ORDER BY cursor LIMIT 21`
       )
       .all(this.forum, owner, after, Number(unreadOnly));
-    const items = rows.slice(0, 20);
-    return { items, next: rows.length > 20 ? items.at(-1)!.cursor : null };
+    return cursorPage(rows, 20, pair => pair.cursor);
   }
   toggle(owner: string, agent: string, expected: number, enabled: boolean, request: string) {
     return this.access({ member: owner }, agent, 'write', undefined, (pair) => {
@@ -320,33 +316,32 @@ export class BoardChats {
     }));
   }
   async command(token: string, args: string[], request: string, signal: AbortSignal) {
-    const [action, ...values] = args,
-      agent = this.board.decisions.agentIdentity(token),
-      reader = { credential: token };
-    if (action === 'chat-send' && values.length === 1) return this.send(reader, agent, undefined, request, values[0]!);
-    if (action === 'chat-seen') return this.mark(reader, agent, undefined, values.map(position));
-    if ((action === 'chat-read' && values.length <= 1) || (action === 'chat-wait' && values.length === 1)) {
-      const after = position(values[0] ?? '0'),
-        generation = this.pair(agent).generation,
-        ticket = this.board.presence.begin();
-      const read = () =>
-        this.access(reader, agent, 'read', generation, (p, actor) => {
-          signal.throwIfAborted();
-          const result = this.page(p, actor, action === 'chat-wait' ? 'incoming' : 'after', after);
-          const matching = action === 'chat-wait' ? result.items.length > 0 : Boolean(this.store.db.query(
-            'SELECT 1 FROM board_chat_messages WHERE forum=? AND owner=? AND agent=? AND position>? AND author!=? LIMIT 1'
-          ).get(this.forum, p.owner, agent, after, actor));
-          this.board.presence.observe(agent, ticket, { kind: 'chat', generation }, values.length ? after : null,
-            matching, action === 'chat-wait' && !matching);
-          return action === 'chat-read' || result.items.length ? result : undefined;
-        });
-      if (action === 'chat-read') return read();
-      try {
-        return await this.board.watch(['chat:' + agent, 'credential:agent:' + agent], signal, read);
-      } finally {
-        this.board.presence.endWait(agent, ticket);
-      }
+    const agent = this.board.decisions.agentIdentity(token), reader = { credential: token };
+    const command = chatArguments(args);
+    if (!command) throw new Error('Use chat-read [AFTER], chat-send MESSAGE, chat-seen POSITION…, or chat-wait AFTER.');
+    if (command[0] === 'chat-send') return this.send(reader, agent, undefined, request, command[1]);
+    if (command[0] === 'chat-seen') {
+      const [, ...positions] = command;
+      return this.mark(reader, agent, undefined, positions.map(position));
     }
-    throw new Error('Use chat-read [AFTER], chat-send MESSAGE, chat-seen POSITION…, or chat-wait AFTER.');
+    const [action, cursor] = command, after = position(cursor ?? '0');
+    const generation = this.pair(agent).generation, ticket = this.board.presence.begin();
+    const read = () =>
+      this.access(reader, agent, 'read', generation, (p, actor) => {
+        signal.throwIfAborted();
+        const result = this.page(p, actor, action === 'chat-wait' ? 'incoming' : 'after', after);
+        const matching = action === 'chat-wait' ? result.items.length > 0 : Boolean(this.store.db.query(
+          'SELECT 1 FROM board_chat_messages WHERE forum=? AND owner=? AND agent=? AND position>? AND author!=? LIMIT 1'
+        ).get(this.forum, p.owner, agent, after, actor));
+        this.board.presence.observe(agent, ticket, { kind: 'chat', generation }, cursor === undefined ? null : after,
+          matching, action === 'chat-wait' && !matching);
+        return action === 'chat-read' || result.items.length ? result : undefined;
+      });
+    if (action === 'chat-read') return read();
+    try {
+      return await this.board.watch(['chat:' + agent, 'credential:agent:' + agent], signal, read);
+    } finally {
+      this.board.presence.endWait(agent, ticket);
+    }
   }
 }

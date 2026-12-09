@@ -1,5 +1,6 @@
 import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
+import { listPage } from '../src/discord-space-controls.js';
 import { join } from 'node:path';
 import { renameSync } from 'node:fs';
 import { alice, bob, fixture, forum } from './board-navigation-fixture.js';
@@ -7,6 +8,43 @@ import { alice, bob, fixture, forum } from './board-navigation-fixture.js';
 const admin = { member: alice },
   member = { member: bob };
 const setup = () => fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] });
+test('named Board paging clamps a saved page when rows disappear and binds controls to the new token', () => {
+  const page = (rows: string[], current: number, action: string) => listPage(rows, 2, current, action, 'previous-grants', 'more-grants');
+  const last = page(['a', 'b', 'c'], 0, 'more-grants');
+  expect(last.items).toEqual(['c']);
+  expect(last.buttons('new')[0]?.data).toMatchObject({ custom_id: 'dx:space:previous-grants:new' });
+  expect(last.buttons('new')).toHaveLength(1);
+  const shrunk = page(['b'], last.index, 'more-grants');
+  expect(shrunk.index).toBe(0);
+  expect(shrunk.items).toEqual(['b']);
+  expect(shrunk.buttons('new')).toEqual([]);
+  expect(page([], 0, 'previous-grants').index).toBe(0);
+});
+
+test('named Board commands reject malformed arguments before performing the operation', async () => {
+  const f = setup();
+  try {
+    const key = join(f.dir, 'space.key');
+    await f.run('pair', alice, 'operator', '--credential-file', key);
+    const cli = credentialCommands(f.run, key, 'space');
+    for (const args of [
+      ['create', 'unused', 'extra'], ['list', 'extra'], ['message', 'board', 'channel'],
+      ['archive', 'board', 'channel', '1.5'], ['channel', 'board', 'channel', 'public'],
+      ['preview-watcher', 'board', 'channel', '{', 'extra'], ['constructor']
+    ]) await expect(cli(...args)).rejects.toThrow('Use space list');
+    await expect(cli('reply', 'board', 'channel', 'parent')).rejects.toThrow('Use space post');
+    await expect(cli('schedules', 'board', 'channel', 'closed')).rejects.toThrow('Choose pending or all');
+    expect((await f.board.spaces!.list(admin)).items).toEqual([]);
+    const space = f.board.spaces!;
+    expect(await space.command(admin, ['list'], 'first-page', null)).toEqual(await space.list(admin));
+    expect(() => space.command(admin, ['list'], 'bad-cursor', {})).toThrow('cursor');
+    const created = await space.command(admin, ['create', 'unpaged'], 'ignore-unused-cursor', {});
+    expect(created).toMatchObject({ name: 'unpaged' });
+  } finally {
+    await f.close();
+  }
+});
+
 test('named upstream Boards start closed, resolve hierarchy and membership independently, and survive restart', async () => {
   const f = setup();
   try {

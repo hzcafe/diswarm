@@ -1,12 +1,10 @@
 import type { Store } from './store.js';
 
-export type MentionOption = {
-  target: string;
-  name: string;
-  kind: 'group' | 'person' | 'agent';
-  joined: boolean;
-  yours: boolean;
-};
+export type MentionOption = { target: string; name: string } & (
+  | { kind: 'group'; joined: false; yours: false }
+  | { kind: 'person'; joined: boolean; yours: false }
+  | { kind: 'agent'; joined: boolean; yours: boolean }
+);
 export type MentionPosition = [number, number, string, string];
 export type MentionPageCursor = { kind: 'mentionCandidates'; query: string; after: MentionPosition };
 export const mentionGroups = ['@myagents', '@all', '@agents', '@humans'];
@@ -14,6 +12,11 @@ const fold = (s: string) => s.normalize('NFKC').toLowerCase();
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const byPosition = (a: MentionPosition, b: MentionPosition) =>
   a[0] - b[0] || a[1] - b[1] || compare(a[2], b[2]) || compare(a[3], b[3]);
+function matchScore(terms: string[], query: string) {
+  if (!query || terms.includes(query)) return 0;
+  if (terms.some(t => t.startsWith(query))) return 1;
+  return terms.some(t => t.includes(query)) ? 2 : -1;
+}
 export function mentionLabel(row: MentionOption) {
   if (row.kind === 'group') return row.name;
   return (
@@ -34,32 +37,35 @@ export function groupChoices(actor: string, query: string): MentionOption[] {
     .map((target) => ({ target, name: target, kind: 'group', joined: false, yours: false }));
 }
 
-// Only channel participants supply agent identities. A configured person can be discovered by a matching search.
-type DirectoryRequest = {
+export interface ChannelDirectory {
   store: Store;
   forum: string;
   space: string;
   path: string;
-  actor: string;
   people: readonly string[];
-  query: string;
-  after?: MentionPosition;
-  signal?: AbortSignal;
-  visibleNames: (target: string) => Promise<string[] | undefined>;
-  canSee: (target: string) => Promise<boolean>;
-};
+  visibleNames(target: string): Promise<string[] | undefined>;
+  canSee(target: string): Promise<boolean>;
+}
+async function* directoryMatches<T, R>(items: readonly T[], size: number, lookup: (item: T) => Promise<R | undefined>, signal?: AbortSignal) {
+  for (let i = 0; i < items.length; i += size) {
+    signal?.throwIfAborted();
+    const batch = await Promise.all(items.slice(i, i + size).map(lookup));
+    for (const result of batch) if (result !== undefined) yield result;
+  }
+}
+export function namedPeople(targets: readonly string[], namesFor: ChannelDirectory['visibleNames'], signal?: AbortSignal) {
+  return directoryMatches(targets, 8, async target => {
+    const names = await namesFor(target);
+    return names && { target, names };
+  }, signal);
+}
+export function visibleRecipients<T>(items: readonly T[], canSee: (item: T) => Promise<boolean>, signal?: AbortSignal) {
+  return directoryMatches(items, 16, async item => (await canSee(item)) ? item : undefined, signal);
+}
+// Only channel participants supply agent identities. A configured person can be discovered by a matching search.
+type DirectoryRequest = ChannelDirectory & { actor: string; query: string; after?: MentionPosition; signal?: AbortSignal };
 export async function mentionCandidates({
-  store,
-  forum,
-  space,
-  path,
-  actor,
-  people,
-  query,
-  after,
-  visibleNames,
-  canSee,
-  signal
+  store, forum, space, path, actor, people, query, after, visibleNames, canSee, signal
 }: DirectoryRequest) {
   const joined = store.db
     .query<{ actor: string; name: string | null; owner: string | null }, [string, string, string]>(
@@ -73,16 +79,7 @@ export async function mentionCandidates({
   const add = (row: MentionOption, aliases: string[]) => {
     if (row.target === actor) return;
     const terms = [row.target, ...aliases].map(fold);
-    const score =
-      query === ''
-        ? 0
-        : terms.some((t) => t === query)
-          ? 0
-          : terms.some((t) => t.startsWith(query))
-            ? 1
-            : terms.some((t) => t.includes(query))
-              ? 2
-              : -1;
+    const score = matchScore(terms, query);
     if (score < 0) return;
     const position: MentionPosition = [row.yours ? 0 : row.joined ? 1 : 2, score, fold(row.name), row.target];
     if (!after || byPosition(after, position) < 0) matches.push({ row, position });
@@ -90,29 +87,18 @@ export async function mentionCandidates({
   for (const m of joined) {
     if (m.actor.startsWith('discord:')) knownPeople.set(m.actor, true);
     else if (m.name && m.owner)
-      add({ target: m.actor, name: m.name, kind: 'agent', joined: true, yours: actor === 'discord:' + m.owner }, [
-        m.name
-      ]);
+      add({ target: m.actor, name: m.name, kind: 'agent', joined: true, yours: actor === 'discord:' + m.owner }, [m.name]);
   }
-  const humans = [...knownPeople].filter(([target]) => target !== actor);
-  for (let i = 0; i < humans.length; i += 8) {
-    signal?.throwIfAborted();
-    await Promise.all(
-      humans.slice(i, i + 8).map(async ([target, joined]) => {
-        const id = target.slice(8),
-          aliases = await visibleNames(target);
-        if (!aliases) return;
-        add({ target, name: aliases[0] || id, kind: 'person', joined, yours: false }, [...aliases, id]);
-      })
-    );
+  knownPeople.delete(actor);
+  for await (const { target, names } of namedPeople([...knownPeople.keys()], visibleNames, signal)) {
+    const id = target.slice(8);
+    add({ target, name: names[0] || id, kind: 'person', joined: knownPeople.get(target)!, yours: false }, [...names, id]);
   }
   matches.sort((a, b) => byPosition(a.position, b.position));
   const eligible: typeof matches = [];
-  for (let i = 0; i < matches.length && eligible.length <= 12; i += 16) {
-    signal?.throwIfAborted();
-    const batch = matches.slice(i, i + 16),
-      visible = await Promise.all(batch.map((m) => canSee(m.row.target)));
-    eligible.push(...batch.filter((_, index) => visible[index]));
+  for await (const match of visibleRecipients(matches, m => canSee(m.row.target), signal)) {
+    eligible.push(match);
+    if (eligible.length > 12) break;
   }
   return {
     items: eligible.slice(0, 12).map((m) => m.row),

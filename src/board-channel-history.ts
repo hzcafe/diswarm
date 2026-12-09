@@ -1,8 +1,10 @@
+import { cursorPage } from './pagination.js';
+import { addColumns } from './sqlite-columns.js';
 import { sha256Hex } from './digest.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Store } from './store.js';
-import { bundleDirectory, linkedFiles, readBundleManifest, verifyHistoryFile, type ChannelManifest } from './msgboard-bundle.js';
+import { archiveThreads, bundleDirectory, linkedFiles, readBundleManifest, storageFileId, verifyHistoryFile, type ChannelManifest } from './msgboard-bundle.js';
 
 type Source = ChannelManifest['source'];
 type Person = ChannelManifest['principals'][number];
@@ -42,10 +44,7 @@ export class BoardChannelHistory {
       space TEXT NOT NULL,channel TEXT NOT NULL,pos INTEGER NOT NULL,id TEXT NOT NULL,item TEXT NOT NULL,
       PRIMARY KEY(space,channel,pos),UNIQUE(space,channel,id));
       CREATE INDEX IF NOT EXISTS board_history_thread ON board_channel_history(space,channel,json_extract(item,'$.thread'),pos);`);
-    store.db.transaction(() => {
-      const columns = store.db.query<{name:string},[]>('PRAGMA table_info(board_channel_imports)').all();
-      if (!columns.some(c => c.name === 'source')) store.db.exec('ALTER TABLE board_channel_imports ADD COLUMN source TEXT');
-    }).immediate();
+    addColumns(store.db, 'board_channel_imports', { source: 'TEXT' });
   }
 
   async related(space: string, source: Source, readable: Set<string>) {
@@ -76,23 +75,11 @@ export class BoardChannelHistory {
   apply(space: string, channel: string, digest: string, operator: string, m: ChannelManifest, keepDoc: boolean) {
     const people = new Map(m.principals.map((p) => [p.id, p]));
     const files = new Map<string, HistoryFile>();
-    for (const f of m.attachments)
-      files.set(f.id, {
-        id: f.id,
-        name: f.filename || f.id,
-        size: f.size,
-        contentType: f.content_type,
-        sha256: f.sha256
-      });
-    m.storage_files.forEach((f, i) =>
-      files.set('s' + (i + 1), {
-        id: 's' + (i + 1),
-        name: f.path,
-        size: f.size,
-        contentType: f.content_type,
-        sha256: f.sha256
-      })
-    );
+    function addFile(id: string, name: string, file: Pick<ChannelManifest['attachments'][number], 'size' | 'sha256' | 'content_type'>) {
+      files.set(id, { id, name, size: file.size, contentType: file.content_type, sha256: file.sha256 });
+    }
+    for (const f of m.attachments) addFile(f.id, f.filename || f.id, f);
+    m.storage_files.forEach((f, i) => addFile(storageFileId(i), f.path, f));
     const links = linkedFiles(m);
     const attachments = (text: string, refs?: string[]) => links(text, refs).map((id) => files.get(id)!);
     const common = { channel, history: true as const, source: m.source, schedule: null, blocks: [] as [] };
@@ -103,21 +90,7 @@ export class BoardChannelHistory {
         .get(r.message_id)!
         .push({ author: people.get(r.principal_id)!.external_id, emoji: r.emoji, createdAt: r.created_at });
     }
-    const messages = new Map(m.messages.map((x) => [x.id, x]));
-    const roots = new Map<number, number>();
-    function root(id: number) {
-      const path: number[] = [];
-      let at = id;
-      while (!roots.has(at)) {
-        path.push(at);
-        const parent = messages.get(at)!.reply_to;
-        if (parent === null) break;
-        at = parent;
-      }
-      const top = roots.get(at) ?? at;
-      for (const n of path) roots.set(n, top);
-      return top;
-    }
+    const { root } = archiveThreads(m.messages);
     const doc: Imported | null = keepDoc
       ? null
       : m.doc && {
@@ -191,7 +164,8 @@ export class BoardChannelHistory {
        WHERE space=? AND channel=? GROUP BY root HAVING max(pos) < ? ORDER BY latest DESC LIMIT 4`
       )
       .all(space, path, before);
-    const items = rows.slice(0, 3).map((r) => {
+    const { items: roots, next } = cursorPage(rows, 3, row => 'h:' + row.latest);
+    const items = roots.map((r) => {
       const root = this.message(space, path, r.root)!;
       return {
         id: root.id,
@@ -201,7 +175,7 @@ export class BoardChannelHistory {
         participants: r.participants
       };
     });
-    return { items, next: rows.length === 4 ? 'h:' + rows[2]!.latest : null };
+    return { items, next };
   }
   threadPage(space: string, path: string, selected: string, after?: string) {
     const focus = this.message(space, path, selected);

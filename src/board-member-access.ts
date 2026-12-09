@@ -1,5 +1,6 @@
 import type { BoardService } from './board-service.js';
 import type { Store } from './store.js';
+import { isDeepStrictEqual } from 'node:util';
 
 type State = { version: number; suspended: number; at: number; reason: string };
 export type MemberChange = {
@@ -129,32 +130,17 @@ export class BoardMemberAccess {
         )
           throw unavailable();
         const view = this.inspectTarget(p.target);
-        const prior = this.store.db
-          .query<
-            { member: string; moderator: string; version: number; suspended: number; reason: string },
-            [string, string]
-          >('SELECT member,moderator,version,suspended,reason FROM board_member_access_events WHERE forum=? AND request=?')
-          .get(this.forum, request);
+        const change = { member: p.target, moderator: member, version: p.version + 1, reason: p.reason };
+        const prior = this.store.db.query<typeof change & { suspended: number }, [string, string]>(
+          'SELECT member,moderator,version,suspended,reason FROM board_member_access_events WHERE forum=? AND request=?'
+        ).get(this.forum, request);
         if (prior) {
-          if (
-            prior.member !== p.target ||
-            prior.moderator !== member ||
-            prior.version !== p.version + 1 ||
-            !!prior.suspended !== p.suspend ||
-            p.reason !== prior.reason
-          )
-            throw unavailable();
+          const { suspended, ...recorded } = prior;
+          if (!!suspended !== p.suspend || !isDeepStrictEqual(recorded, change)) throw unavailable();
           return { view, agents: null };
         }
         if (view.version !== p.version || view.suspended === p.suspend)
           throw Error('Member access changed. Open the current status again.');
-        // The acting human remains an active operator. Recheck under the write lock to serialize reciprocal suspensions.
-        if (
-          p.suspend &&
-          this.operators.includes(p.target) &&
-          !this.operators.some((id) => id !== p.target && !this.status(id).suspended)
-        )
-          throw unavailable();
         const at = Math.max(Date.now(), this.status(p.target).at),
           version = view.version + 1;
         this.store.db
@@ -175,12 +161,6 @@ export class BoardMemberAccess {
           this.store.db
             .query('DELETE FROM board_browser_controls WHERE forum=? AND member IN (?,?)')
             .run(this.forum, 'discord:' + p.target, p.target);
-          this.store.db
-            .query(
-              `INSERT OR IGNORE INTO board_retired_credentials SELECT r.forum,r.newDigest FROM board_agent_rotations r
-          JOIN board_agents a USING(forum,agent) WHERE r.forum=? AND a.owner=? AND r.applied IS NULL`
-            )
-            .run(this.forum, p.target);
           this.store.db
             .query(
               `DELETE FROM board_agent_rotations WHERE forum=? AND applied IS NULL AND agent IN

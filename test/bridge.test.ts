@@ -10,13 +10,13 @@ import { ClaudeSdkSessions } from '../src/claude-sdk.js';
 import { fakeSdk } from './claude-sdk-fixture.js';
 import { prepareUploads } from '../src/uploads.js';
 import { defaultArtifacts } from '../src/config.js';
-import { reviewOptions } from '../src/approval-options.js';
+import { approvalMenu } from '../src/approvals.js';
 import { RpcError } from '../src/codex.js';
 import { artifactUploads } from '../src/artifacts.js';
 import { MissingMessageError, MissingThreadError } from '../src/chat.js';
 import { Store } from '../src/store.js';
 import type { Config } from '../src/config.js';
-import type { Binding, ChatPort, CodexPort, Delivery, Packet, Thread, ThreadDescriptor, Turn } from '../src/types.js';
+import type { Binding, ChatPort, CodexPort, Delivery, ApprovalRequest, Thread, ThreadDescriptor, Turn } from '../src/types.js';
 import { approvalDelivery, message, turnDelivery } from '../src/render.js';
 import type { AccountRateLimits } from '../src/types.js';
 
@@ -88,9 +88,23 @@ function fixture(store = new Store(':memory:'), settings = config) {
   cleanup.push(() => store.close()); cleanup.push(() => bridge.stop());
   return { bridge, codex, chat, store };
 }
-function approval(id: string | number = 9): Packet {
+function approval(id: string | number = 9): ApprovalRequest {
   return { id, method: 'item/commandExecution/requestApproval', params: { threadId: 't1', turnId: 'turn1', itemId: 'command1', command: 'git status', availableDecisions: ['accept', 'decline'] } };
 }
+
+test('discovery stops when the daemon cycles through previously visited pages', async () => {
+  const { bridge, codex } = fixture();
+  const cursors: (string | null)[] = [];
+  const request = codex.request.bind(codex);
+  codex.request = async <T>(method: string, params: Record<string, string | null> = {}) => {
+    if (method !== 'thread/loaded/list') return request<T>(method, params);
+    cursors.push(params.cursor ?? null);
+    if (cursors.length > 3) throw Error('Requested a fourth page');
+    return { data: [], nextCursor: params.cursor === 'a' ? 'b' : 'a' } as T;
+  };
+  await expect(bridge.codexSessions.sessions()).rejects.toThrow('repeated a page');
+  expect(cursors).toEqual([null, 'a', 'b']);
+});
 
 test('discovery skips ephemeral sessions before requesting history or creating a Discord thread', async () => {
   const store = new Store(':memory:');
@@ -110,7 +124,7 @@ test('discovery skips ephemeral sessions before requesting history or creating a
 
 test.each(['command', 'diff'])('late %s details repair the same pending prompt and enable it only after delivery', async kind => {
   const { bridge, codex, store } = fixture();
-  const packet: Packet = kind === 'command' ? approval() : { id: 7, method: 'item/fileChange/requestApproval',
+  const packet: ApprovalRequest = kind === 'command' ? approval() : { id: 7, method: 'item/fileChange/requestApproval',
     params: { threadId: 't1', turnId: 'turn1', itemId: 'patch' } };
   if (kind === 'command') delete packet.params!.command;
   await bridge.codexSessions.serverRequest(structuredClone(packet));
@@ -1337,7 +1351,7 @@ test('MCP form validation, URL and verification decisions, legacy approvals and 
   await bridge.decide(future.token,'interrupt','c1','alice',undefined,'future',future.packet);
   expect(codex.calls.at(-1)).toEqual({method:'turn/interrupt', params:{threadId:'t1',turnId:'other-turn'}});
   expect(codex.responses.some(r => r.id === 36)).toBe(false);
-  expect(reviewOptions({method:'item/permissions/requestApproval',params:{permissions:{network:{enabled:true}}}}).find(o=>o.action==='acceptForSession')?.result)
+  expect(approvalMenu({method:'item/permissions/requestApproval',params:{permissions:{network:{enabled:true}}}}).choices.find(o=>o.action==='acceptForSession')?.result)
     .toEqual({scope:'session',permissions:{network:{enabled:true}}});
 });
 

@@ -1,16 +1,17 @@
+import { matchesFields } from './validation.js';
+import { revisedDelivery } from './board-author-delivery.js';
+import { hasTable } from './sqlite-columns.js';
 import { sha256Hex, sha256Json } from './digest.js';
 import {
   authorBinding,
   correctionCopyDigest,
-  correctionFact,
+  verifiedCorrection,
   correctionInput,
-  observation,
+  checkCorrectionText,
   originalDelivery,
-  revisedDelivery,
   settledFiles,
   RetryCorrection,
   UnavailableReply,
-  type AuthorCorrection,
   type ReplySelection
 } from './board-author-correction.js';
 import { ReplyConflict } from './board-reply-tip.js';
@@ -24,17 +25,16 @@ import {
 import {
   recordManagedReply,
   nativeReplyTip,
-  stageReplyFile,
   replyTables,
   deliverPendingReply,
-  replyInputs,
   replyContent,
   discordObservationMatches,
   type ReplySender,
+  type ReplyDestination,
   type ManagedReply
 } from './board-managed-replies.js';
-import { recoverDiscordUpload } from './board-managed-uploads.js';
-import { verifiedNativeUpload } from './board-recovered-files.js';
+import { openManagedUploads, type ManagedUploads } from './board-managed-uploads.js';
+import { storedManagedFiles, type ManagedFile } from './board-recovered-files.js';
 import {
   checkRemoval,
   importRemoval,
@@ -42,28 +42,28 @@ import {
   removalFact,
   type DiscordRemoval
 } from './board-managed-discord-removal.js';
-import { discordEditFact, editBody, editObservation, type DiscordEdit } from './board-managed-discord-edit.js';
+import { discordEditFact } from './board-managed-discord-edit.js';
+import { editBody, revisionObservation, type AuthorCorrection, type DiscordEdit } from './board-reply-revision.js';
 import type { DiscussionCopy } from './board-task-discussion.js';
 import type { Store } from './store.js';
 import type { ArtifactConfig } from './config.js';
-import type { UploadFile } from './types.js';
+import { sameArtifactFile, type UploadFile } from './types.js';
 import { discordFileId, type BoardEntry, type TaskScope } from './board.js';
 import { planLabels, type TaskFilter } from './board-labels.js';
 import {
   recordNativeCreation,
-  type JournalChange,
   type ManagedCreation,
   type TaskCreation
 } from './board-managed-create.js';
-import { historyIndex, historyPartition, indexedThrough, indexManagedHistory } from './board-managed-history.js';
+import { appendLifecycle, backfillHistory, historyIndex, historyPartition, indexedThrough, journalChanges, journalPayload, matchesJournalAuthor, readTaskEvent, nativeFactWriter, type JournalChange, type ReplyReceipt } from './board-managed-history.js';
 import { auxiliaryVerifier, confirmedAlarm, deliverExpiry, type Expiry } from './board-lease-clock.js';
-import { Database } from 'bun:sqlite';
+import { Database, SQLiteError } from 'bun:sqlite';
 import { createHmac, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import type { MessageView } from '@vercel/board';
-import { boardPrincipal, openBoardAuthority, principalPrefix } from './board-authority.js';
+import { boardAuthor, boardPrincipal, openBoardAuthority, canonicalBoardActor, type BoardAuthority } from './board-authority.js';
 import {
-  assignmentIdentity,
+  assignmentIdentity, nativeLeaseEpoch, sourceLeaseEpoch, workerProfile,
   deterministicTask,
   nativeActor,
   nativeCheckpoint,
@@ -71,39 +71,56 @@ import {
   taskLog,
   type Mapping
 } from './board-task-stage.js';
-import { transferWriter, writerHandoff, type Park } from './board-writer-park.js';
-import type { BoardAdmission, BoardCommand, Task, TaskBoard } from './board.js';
+import { matchesStage, transferred, transferWriter, writerHandoff, type Park } from './board-writer-park.js';
+import {
+  checkAdmission, checkCancelOrReopen, checkClaim, checkReviewCandidate, currentQuestion, holdsLeaseAtEpoch,
+  nextAdmission, prerequisitesReady, taskEnded, taskLeaseSeconds, taskReason, taskResult, taskText,
+  type BoardAdmission, type BoardCommand, type BoardFact, type LeaseControl, type Task, type TaskBoard
+} from './board.js';
 import { isDeepStrictEqual } from 'node:util';
 
 export type OwnerControl = Extract<BoardCommand, { action: 'cancel' | 'reopen' | 'assign' | 'unblock' }>;
 type Assign = Extract<OwnerControl, { action: 'assign' }>;
-export type LeaseControl =
-  | Extract<BoardCommand, { action: 'claim' }>
-  | (Omit<Extract<BoardCommand, { epoch: number; token: string }>, 'action'> & {
-      action: 'renew' | 'release' | 'complete' | 'fail' | 'ask';
-    });
 type Control = OwnerControl | LeaseControl;
-const effects = {
-  claim: 'claimed',
-  renew: 'renewed',
-  release: 'released',
-  complete: 'completed',
-  fail: 'failed',
-  cancel: 'canceled',
-  reopen: 'reopened',
-  ask: 'blocked',
-  unblock: 'unblocked',
-  expire: 'expired'
-} as const;
-export const managedWorkerActions = ['claim', 'renew', 'release', 'complete', 'fail', 'ask'];
+type HeldControl = Extract<LeaseControl, { epoch: number }>;
+type RecordedControl<C = Control> = C extends LeaseControl ? Omit<C, 'token'> : C;
+export type ManagedCommand = RecordedControl | Expiry | ManagedCreation | ManagedReply | DiscordEdit | DiscordRemoval | AuthorCorrection;
+type LifecycleAction = Exclude<Control['action'], 'assign'> | 'expire';
+type LifecycleEffect<A extends LifecycleAction> = {
+  event: Extract<BoardFact['type'], `task.${string}`>;
+  states: Task['state'][];
+  author: A extends HeldControl['action'] ? 'holder' : A extends 'expire' ? 'clock' : 'actor';
+  epoch: boolean;
+};
+const effects: { [A in LifecycleAction]: LifecycleEffect<A> } = {
+  claim:   { event: 'task.claimed',   states: ['claimed'], author: 'actor', epoch: true },
+  renew:   { event: 'task.renewed',   states: ['claimed'], author: 'holder', epoch: true },
+  release: { event: 'task.released',  states: ['ready'], author: 'holder', epoch: true },
+  complete: { event: 'task.completed', states: ['completed'], author: 'holder', epoch: true },
+  fail:    { event: 'task.failed',    states: ['failed'], author: 'holder', epoch: true },
+  ask:     { event: 'task.blocked',   states: ['blocked'], author: 'holder', epoch: false },
+  cancel:  { event: 'task.canceled',  states: ['canceled'], author: 'actor', epoch: false },
+  reopen:  { event: 'task.reopened',  states: ['waiting', 'ready'], author: 'actor', epoch: false },
+  unblock: { event: 'task.unblocked', states: ['waiting', 'ready'], author: 'actor', epoch: false },
+  expire:  { event: 'task.expired',   states: ['ready'], author: 'clock', epoch: true }
+};
+const holderEvents = new Set<string>(Object.values(effects).filter(e => e.author === 'holder').map(e => e.event));
+function usesHeldLease(command: Control): command is HeldControl {
+  return command.action !== 'assign' && effects[command.action].author === 'holder';
+}
 export const claimCredential = (secret: string, actor: string, id: string) =>
   createHmac('sha256', secret)
     .update(JSON.stringify([actor, id]))
     .digest('base64url');
-type Native = Awaited<ReturnType<typeof openBoardAuthority>>;
 type Pending = { actor: string; request: string; digest: string; command: string; boundary: number };
+type ManagedResponse = Task | (ReplyReceipt & { observer?: ReturnType<typeof observerReceipt> });
+const isTaskReceipt = (receipt: ManagedResponse) => 'id' in receipt;
+const isReplyReceipt = (receipt: ManagedResponse) => 'seq' in receipt;
 type Access = {
-  native: Native;
+  uploads: ManagedUploads;
+  partition: string;
+  appendFact: ReturnType<typeof nativeFactWriter>;
+  native: BoardAuthority;
   journal: Database;
   mappings: Map<string, Mapping>;
   byNative: Map<string, Mapping>;
@@ -113,22 +130,17 @@ type Access = {
   nativeOrigin: string;
   copies: readonly DiscussionCopy[];
 };
-const isSettlement = (action: string) => ['renew', 'release', 'complete', 'fail', 'ask'].includes(action);
 
-async function verifyEvidence(ctx: Access, actor: string, files: ManagedReply['files']) {
+async function verifyEvidence(ctx: Access, actor: string, files: ManagedFile[]) {
+  const mismatch = 'The native edit references different evidence from the Discord observation.';
   for (const { native, artifact, type } of files) {
-    const file = await verifiedNativeUpload(ctx.writer, ctx.native, native, () => actor);
-    if (
-      file.digest !== artifact.hash ||
-      file.name !== artifact.name ||
-      file.type !== type ||
-      file.bytes.length !== artifact.size
-    )
-      throw new Error('The native edit references different evidence from the Discord observation.');
+    const saved = await ctx.uploads.read(actor, native, artifact, mismatch);
+    if (saved.type !== type) throw new Error(mismatch);
   }
 }
 
-function paths(db: Database, forum: string, park: Park) {
+type NativeWriter = Extract<Park, { state: 'native' }>;
+function paths(db: Database, forum: string, park: Extract<Park, { directory: string }>) {
   if (!park.directory || !/^writer-[a-zA-Z0-9]+$/.test(park.directory) || !/^\d{1,20}$/.test(forum))
     throw new Error('Invalid managed writer binding.');
   const root = join(dirname(db.filename), 'board', 'task-writers', forum, park.directory);
@@ -138,22 +150,18 @@ function paths(db: Database, forum: string, park: Park) {
 // Each native request and its receipt share one exclusive writer, across bridge and operator processes.
 // This lock is independent of the bridge database so unrelated Discord activity can commit during native I/O.
 async function exclusive<T>(file: string, work: () => Promise<T>) {
-  const lock = new Database(file, { create: true });
-  try {
-    const deadline = performance.now() + 5000;
-    for (;;) {
-      try {
-        lock.exec('BEGIN IMMEDIATE');
-        break;
-      } catch (error) {
-        if ((error as { code?: string }).code !== 'SQLITE_BUSY' || performance.now() >= deadline) throw error;
-        await Bun.sleep(15);
-      }
+  using lock = new Database(file, { create: true });
+  const deadline = performance.now() + 5000;
+  for (;;) {
+    try {
+      lock.exec('BEGIN IMMEDIATE');
+      break;
+    } catch (error) {
+      if (!(error instanceof SQLiteError) || error.code !== 'SQLITE_BUSY' || performance.now() >= deadline) throw error;
+      await Bun.sleep(15);
     }
-    return await work();
-  } finally {
-    lock.close();
   }
+  return await work();
 }
 
 export class ManagedTaskWriter {
@@ -183,9 +191,7 @@ export class ManagedTaskWriter {
     if (this.initialized) return;
     this.db
       .transaction(() => {
-        const migrate = !this.db
-          .query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='board_managed_views'")
-          .get();
+        const migrate = !hasTable(this.db, 'board_managed_views');
         this.db.exec(`CREATE TABLE IF NOT EXISTS board_managed_requests (
         forum TEXT NOT NULL,ticket TEXT NOT NULL,actor TEXT NOT NULL,request TEXT NOT NULL,digest TEXT NOT NULL,
         command TEXT NOT NULL,boundary INTEGER NOT NULL,event TEXT,response TEXT,delivered INTEGER NOT NULL DEFAULT 0,
@@ -265,7 +271,7 @@ export class ManagedTaskWriter {
       >("SELECT COUNT(*) AS n,MIN(json_extract(view,'$.until')) AS next FROM board_managed_views WHERE forum=? AND ticket=? AND json_extract(view,'$.until') IS NOT NULL")
       .get(this.forum, ticket)!;
   }
-  private async mounted<T>(park: Park, work: (ctx: Access) => Promise<T>) {
+  private async mounted<T>(park: NativeWriter, work: (ctx: Access) => Promise<T>) {
     if (this.closed) throw new Error('The managed task writer is shutting down.');
     const where = paths(this.db, this.forum, park);
     const mount = async () => {
@@ -273,7 +279,7 @@ export class ManagedTaskWriter {
       if (live?.state !== 'native' || live.ticket !== park.ticket || live.directory !== park.directory)
         throw new Error('The native writer is no longer active.');
       const { report } = await readSignedTaskStage(where.stage, this.forum, this.secret);
-      if (report.sourceDigest !== live.sourceDigest || report.nativeHistory.sha256 !== live.nativeDigest)
+      if (!matchesStage(live, report))
         throw new Error('The managed native task journal differs from its signed stage.');
       this.schema();
       const verifyClock = auxiliaryVerifier(this.db, this.forum, live.ticket);
@@ -293,47 +299,44 @@ export class ManagedTaskWriter {
         enqueueTask: (task) => task.contract === 'board-leases'
       });
       try {
-        await recoverDiscordUpload(this.store, this.forum, live.ticket, this.secret, where.writer, native);
-        const journal = new Database(join(where.writer, 'local.db'), { readonly: true, strict: true });
-        try {
-          const mappings = [...report.mappings];
-          for (const row of this.db
-            .query<
-              { id: string; upstream: string },
-              [string]
-            >("SELECT root AS id,CAST(json_extract(fact,'$.nativePosition') AS TEXT) AS upstream FROM board_events WHERE forum=? AND json_extract(fact,'$.type')='message.posted' AND json_extract(fact,'$.nativePosition') IS NOT NULL")
-            .iterate(historyPartition(this.forum, live.ticket))) {
-            mappings.push({ source: row.id, upstream: row.upstream, sourceEpoch: 0, upstreamEpoch: 0 });
-          }
-          const ctx = {
-            native,
-            journal,
-            mappings: new Map(mappings.map((m) => [m.source, m])),
-            byNative: new Map(mappings.map((m) => [m.upstream, m])),
-            ticket: live.ticket,
-            nativeOrigin: live.nativeDigest,
-            copies: report.discussion!.copies,
-            baseline: report.nativeHistory.cursor,
-            writer: where.writer
-          };
-          if (
-            head.cursor > ctx.baseline &&
-            head.cursor > (indexedThrough(this.db, historyPartition(this.forum, ctx.ticket)) ?? ctx.baseline)
-          )
-            this.db.transaction(() => this.indexHistory(ctx)).immediate();
-          const applied = await this.reconcile(ctx);
-          if (
-            !applied &&
-            journal
-              .query("SELECT 1 FROM a2_events WHERE session_id=? AND idx>? AND event_type<>'actor.seen' LIMIT 1")
-              .get(taskLog, head.cursor)
-          )
-            throw new Error('The native writer contains a task change without a managed request.');
-          await this.expireDue(ctx);
-          return await work(ctx);
-        } finally {
-          journal.close();
+        const uploads = await openManagedUploads(this.store, this.forum, live.ticket, this.secret, where.writer, native);
+        using journal = new Database(join(where.writer, 'local.db'), { readonly: true, strict: true });
+        const partition = historyPartition(this.forum, live.ticket);
+        const mappings = [...report.mappings];
+        for (const row of this.db
+          .query<
+            { id: string; upstream: string },
+            [string]
+          >("SELECT root AS id,CAST(json_extract(fact,'$.nativePosition') AS TEXT) AS upstream FROM board_events WHERE forum=? AND json_extract(fact,'$.type')='message.posted' AND json_extract(fact,'$.nativePosition') IS NOT NULL")
+          .iterate(partition)) {
+          mappings.push({ source: row.id, upstream: row.upstream, sourceEpoch: 0, upstreamEpoch: 0 });
         }
+        const ctx = {
+          uploads, partition,
+          appendFact: nativeFactWriter(this.db, partition),
+          native,
+          journal,
+          mappings: new Map(mappings.map((m) => [m.source, m])),
+          byNative: new Map(mappings.map((m) => [m.upstream, m])),
+          ticket: live.ticket,
+          nativeOrigin: live.nativeDigest,
+          copies: report.discussion.copies,
+          baseline: report.nativeHistory.cursor,
+          writer: where.writer
+        };
+        const after = indexedThrough(this.db, partition) ?? ctx.baseline;
+        if (head.cursor > after) this.db.transaction(() => backfillHistory(this.db, journal, this.forum, ctx.ticket, after,
+          (actor, task, row) => this.projectLifecycle(ctx, actor, task, row))).immediate();
+        const applied = await this.reconcile(ctx);
+        if (
+          !applied &&
+          journal
+            .query("SELECT 1 FROM a2_events WHERE session_id=? AND idx>? AND event_type<>'actor.seen' LIMIT 1")
+            .get(taskLog, head.cursor)
+        )
+          throw new Error('The native writer contains a task change without a managed request.');
+        await this.expireDue(ctx);
+        return await work(ctx);
       } finally {
         await native.close();
       }
@@ -344,16 +347,11 @@ export class ManagedTaskWriter {
     return operation;
   }
 
-  private profile(actor: string, base: Task) {
-    const agents = new Map<string, string>();
-    if (
-      actor.startsWith('agent:') &&
-      this.db
-        .query("SELECT 1 FROM board_agents WHERE forum=? AND agent=? AND 'discord:'||owner=?")
-        .get(this.forum, actor.slice(6), base.owner)
-    )
-      agents.set(actor, base.owner);
-    return assignmentIdentity(actor, base.owner, agents);
+  private profile(actor: string, task: Task) {
+    const agentOwner = actor.startsWith('agent:') ? this.db.query<{ owner: string }, [string, string]>(
+      "SELECT 'discord:'||owner AS owner FROM board_agents WHERE forum=? AND agent=?"
+    ).get(this.forum, actor.slice(6))?.owner : undefined;
+    return assignmentIdentity(actor, task.owner, agentOwner);
   }
   private caller(actor: string, base: Task) {
     return base.assignee === actor ? this.profile(actor, base) : { actor };
@@ -366,7 +364,7 @@ export class ManagedTaskWriter {
         { holder: string },
         [string, string, number, number]
       >("SELECT json_extract(payload,'$.by.actor') AS holder FROM a2_events WHERE session_id=? AND event_type='task.claimed' AND json_extract(payload,'$.id')=CAST(? AS INTEGER) AND json_extract(payload,'$.epoch')=? AND idx<? ORDER BY idx DESC LIMIT 1")
-      .get(taskLog, mapping.upstream, task.epoch - mapping.sourceEpoch + mapping.upstreamEpoch, before);
+      .get(taskLog, mapping.upstream, nativeLeaseEpoch(mapping, task.epoch), before);
     if (claim?.holder === boardPrincipal(actor)) return { actor };
     const delegated = this.profile(actor, task);
     if (claim?.holder === nativeActor(delegated)) return delegated;
@@ -375,11 +373,10 @@ export class ManagedTaskWriter {
   private decode(id: string, base: Task, ticket: string) {
     for (const actor of [base.assignee, base.holder])
       if (actor && id === nativeActor(this.profile(actor, base))) return actor;
-    const raw = Buffer.from(id.slice(principalPrefix.length), 'base64url').toString();
-    if (boardPrincipal(raw) === id && workerLauncher(this.db, this.forum, ticket, raw, base)) return raw;
-    if (boardPrincipal(raw) !== id || !/^(?:discord:\d{1,20}|local:\d+\+[\w.-]{1,80})$/.test(raw))
-      throw new Error('Unknown native worker identity.');
-    return raw;
+    const actor = canonicalBoardActor(id);
+    if (actor !== undefined && (workerLauncher(this.db, this.forum, ticket, actor, base) ||
+        /^(?:discord:\d{1,20}|local:\d+\+[\w.-]{1,80})$/.test(actor))) return actor;
+    throw new Error('Unknown native worker identity.');
   }
   private previous(ticket: string, id: string): Task {
     const row = this.db
@@ -419,7 +416,7 @@ export class ManagedTaskWriter {
     return {
       ...base,
       state: t.state,
-      epoch: mapping.sourceEpoch + t.epoch - mapping.upstreamEpoch,
+      epoch: sourceLeaseEpoch(mapping, t.epoch),
       holder,
       leaseScope: t.claim ? (base.state === 'claimed' ? base.leaseScope : base.assignmentScope) : undefined,
       until: t.claim ? Date.parse(t.claim.until) : null,
@@ -428,7 +425,7 @@ export class ManagedTaskWriter {
       question: t.blocked?.reason ?? undefined,
       holdKind: t.blocked?.kind ?? undefined,
       ownerHold: t.blocked ? base.ownerHold : undefined,
-      review: ['failed', 'completed', 'canceled'].includes(t.state) ? undefined : base.review
+      review: taskEnded(t.state) ? undefined : base.review
     };
   }
   private saveView(ctx: Access, task: Task) {
@@ -443,7 +440,7 @@ export class ManagedTaskWriter {
     ctx: Access,
     actor: string,
     request: string,
-    command: Control | Expiry | ManagedCreation | ManagedReply | DiscordEdit | DiscordRemoval | AuthorCorrection,
+    command: ManagedCommand,
     input: unknown = command
   ) {
     const boundary = ctx.journal
@@ -468,25 +465,50 @@ export class ManagedTaskWriter {
   private prior<T>(ctx: Access, actor: string, request: string, command: unknown): T | undefined {
     const source = this.tasks.receipt<T>(actor, request, command);
     if (source !== undefined) return source;
-    const row = this.db
-      .query<
-        { digest: string; response: string },
-        [string, string, string, string]
-      >('SELECT digest,response FROM board_managed_requests WHERE forum=? AND ticket=? AND actor=? AND request=?')
-      .get(this.forum, ctx.ticket, actor, request);
-    if (!row) {
-      const draft = this.db
-        .query<
-          { digest: string },
-          [string, string, string, string]
-        >('SELECT digest FROM board_managed_reply_inputs WHERE forum=? AND ticket=? AND actor=? AND request=?')
-        .get(this.forum, ctx.ticket, actor, request);
-      if (draft && draft.digest !== sha256Json(command))
-        throw new Error('Request ID already used for another action');
-      return;
-    }
-    if (row.digest !== sha256Json(command)) throw new Error('Request ID already used for another action');
-    return JSON.parse(row.response);
+    const key: [string, string, string, string] = [this.forum, ctx.ticket, actor, request];
+    const row = this.db.query<{ digest: string; response: string }, typeof key>(
+      'SELECT digest,response FROM board_managed_requests WHERE forum=? AND ticket=? AND actor=? AND request=?'
+    ).get(...key);
+    const saved = row ?? this.db.query<{ digest: string }, typeof key>(
+      'SELECT digest FROM board_managed_reply_inputs WHERE forum=? AND ticket=? AND actor=? AND request=?'
+    ).get(...key);
+    if (saved && saved.digest !== sha256Json(command)) throw new Error('Request ID already used for another action');
+    return row ? JSON.parse(row.response) : undefined;
+  }
+  private async commit<R extends ManagedResponse>(ctx: Access, who: { actor: string; profile?: string }, path: string, body: object,
+    accepts: (receipt: ManagedResponse) => receipt is R, failure: (status: number) => string) {
+    const response = await ctx.native.request(who.actor, path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(who.profile && { 'x-board-profile': who.profile }) },
+      body: JSON.stringify(body)
+    });
+    const applied = await this.reconcile(ctx);
+    if (!applied || !accepts(applied)) throw new Error(failure(response.status));
+    return applied;
+  }
+  private async eventMessage(ctx: Access, actor: string, row: JournalChange, missing: string): Promise<MessageView> {
+    const event = await readTaskEvent(ctx.native, actor, this.forum, row.idx);
+    if (!event?.message || event.type !== row.event_type) throw new Error(missing);
+    return event.message;
+  }
+  private checkpoint(ctx: Access) {
+    return nativeCheckpoint(ctx.writer, undefined, auxiliaryVerifier(this.db, this.forum, ctx.ticket));
+  }
+  private saveReceipt(ctx: Access, pending: Pending, event: string, head: ReturnType<typeof nativeCheckpoint>,
+    response: ManagedResponse) {
+    this.db.query(`UPDATE board_managed_requests SET event=?,response=?,native_cursor=?,native_digest=?
+      WHERE forum=? AND ticket=? AND actor=? AND request=?`)
+      .run(event, JSON.stringify(response), head.cursor, head.sha256, this.forum, ctx.ticket, pending.actor, pending.request);
+  }
+  private acceptEvent<R extends ManagedResponse>(ctx: Access, pending: Pending, task: Task, row: JournalChange,
+    record: () => R, head = this.checkpoint(ctx)) {
+    const receipt = this.db.transaction(() => {
+      const result = record();
+      this.saveReceipt(ctx, pending, row.event_id, head, result);
+      return result;
+    }).immediate();
+    this.committed([task]);
+    return receipt;
   }
   private async reconcile(ctx: Access) {
     const pending = this.db
@@ -496,31 +518,13 @@ export class ManagedTaskWriter {
       >('SELECT actor,request,digest,command,boundary FROM board_managed_requests WHERE forum=? AND ticket=? AND response IS NULL')
       .get(this.forum, ctx.ticket);
     if (!pending) return;
-    const command = JSON.parse(pending.command) as
-      | Control
-      | Expiry
-      | ManagedCreation
-      | ManagedReply
-      | DiscordEdit
-      | DiscordRemoval
-      | AuthorCorrection;
+    const command = JSON.parse(pending.command) as ManagedCommand;
     const key = [this.forum, ctx.ticket, pending.actor, pending.request] as const;
-    const read = () =>
-      ctx.journal
-        .query<
-          JournalChange,
-          [string, number]
-        >("SELECT idx,created_at,event_type,event_id,payload FROM a2_events WHERE session_id=? AND idx>? AND event_type<>'actor.seen' ORDER BY idx")
-        .all(taskLog, pending.boundary);
+    const read = (through?: number) => journalChanges(ctx.journal, pending.boundary, through);
     if (command.action === 'discord-remove') {
       const task = this.previous(ctx.ticket, command.id);
-      const partition = historyPartition(this.forum, ctx.ticket);
-      const copy = this.incomingCopy(ctx, task, command.source, command.author);
       if (
-        !copy ||
-        copy.original !== command.original ||
-        copy.revision !== command.revision ||
-        copy.target !== command.target ||
+        !this.matchesIncomingRevision(ctx, task, command, command.author) ||
         ctx.mappings.get(task.id)?.upstream !== command.root
       )
         throw new Error('The Discord removal lost its original delivery receipt.');
@@ -528,34 +532,16 @@ export class ManagedTaskWriter {
         command,
         pending,
         task,
-        this.tasks.source(command.source.channel, command.source.message, partition)
+        this.tasks.source(command.source.channel, command.source.message, ctx.partition)
       );
       const row = await importRemoval(ctx.native, ctx.journal, this.forum, command, pending.boundary);
-      const head = nativeCheckpoint(ctx.writer, undefined, auxiliaryVerifier(this.db, this.forum, ctx.ticket));
+      const head = this.checkpoint(ctx);
       const observer = observerReceipt(ctx.journal);
       if (!observer) throw new Error('Missing native Gateway observer registration.');
-      this.db
-        .transaction(() => {
-          const seq = Number(
-            this.db
-              .query('INSERT INTO board_events(forum,root,actor,at,fact) VALUES(?,?,?,?,?)')
-              .run(
-                partition,
-                task.id,
-                pending.actor,
-                row.created_at,
-                JSON.stringify({ ...removalFact(command), nativePosition: row.idx, nativeEvent: row.event_id })
-              ).lastInsertRowid
-          );
-          this.db
-            .query(
-              'UPDATE board_managed_requests SET event=?,response=?,native_cursor=?,native_digest=? WHERE forum=? AND ticket=? AND actor=? AND request=?'
-            )
-            .run(row.event_id, JSON.stringify({ seq, observer }), head.cursor, head.sha256, ...key);
-        })
-        .immediate();
-      this.committed([task]);
-      return task;
+      return this.acceptEvent(ctx, pending, task, row, () => {
+        const seq = ctx.appendFact(task.id, pending.actor, row, removalFact(command));
+        return { seq, observer };
+      }, head);
     }
     let events = read();
     if (!events.length && command.action === 'expire') {
@@ -563,7 +549,8 @@ export class ManagedTaskWriter {
       events = read();
       if (!events.length) throw new Error('The native lease timer has not expired its recorded claim.');
     }
-    if (!events.length) {
+    const first = events[0];
+    if (!first) {
       this.db
         .query('DELETE FROM board_managed_requests WHERE forum=? AND ticket=? AND actor=? AND request=?')
         .run(...key);
@@ -573,225 +560,88 @@ export class ManagedTaskWriter {
     if (command.action === 'correct-reply') {
       const task = this.previous(ctx.ticket, command.id),
         selection = command.selection;
-      const bound = authorBinding(
-        this.store,
-        this.forum,
-        ctx.ticket,
-        ctx.nativeOrigin,
-        ctx.copies,
-        task,
-        selection,
-        pending.actor
-      );
+      const bound = authorBinding(this.store, this.forum, ctx, task, selection, pending.actor);
       if (
         events.length !== 1 ||
         ctx.mappings.get(task.id)?.upstream !== command.root ||
-        bound.target !== command.target ||
-        !bound.delivered ||
-        bound.tip.removed ||
-        bound.message !== command.message ||
-        bound.tip.revision !== command.previous ||
-        bound.revision !== command.revision ||
-        !isDeepStrictEqual(bound.files, command.files) ||
+        !bound.delivered || bound.tip.removed || bound.tip.revision !== command.previous ||
+        !matchesFields(bound, {
+          target: command.target, message: command.message, revision: command.revision, files: command.files
+        }) ||
         pending.digest !== sha256Json(correctionInput(selection, command.previous, command.text))
       )
         throw new Error('The native correction lost the original contributor or accepted revision.');
-      const row = events[0]!;
-      const res = await ctx.native.request(
-        pending.actor,
-        '/events?' +
-          new URLSearchParams({ channel: 'tasks/' + this.forum, after: String(row.idx - 1), all: '1', limit: '1' })
-      );
-      const event = res.ok && (await res.json()).events[0];
-      if (!event || event.type !== row.event_type || Number(event.cursor) !== row.idx)
-        throw new Error('Missing native author correction event.');
+      const message = await this.eventMessage(ctx, pending.actor, first, 'Missing native author correction event.');
       await verifyEvidence(ctx,pending.actor,command.files);
-      const fact = correctionFact(command, pending.actor, row, event.message, this.forum, bound.before);
-      const head = nativeCheckpoint(ctx.writer, undefined, auxiliaryVerifier(this.db, this.forum, ctx.ticket));
-      this.db
-        .transaction(() => {
-          const seq = Number(
-            this.db
-              .query('INSERT INTO board_events(forum,root,actor,at,fact) VALUES(?,?,?,?,?)')
-              .run(
-                historyPartition(this.forum, ctx.ticket),
-                task.id,
-                pending.actor,
-                row.created_at,
-                JSON.stringify({ ...fact, nativePosition: row.idx, nativeEvent: row.event_id })
-              ).lastInsertRowid
-          );
-          const files = settledFiles(this.store, selection.channel, bound.message, bound.before);
-          const payload = revisedDelivery(
-            bound.before,
-            seq,
-            bound.message,
-            command.previous,
-            files,
-            command.text,
-            ctx.ticket
-          );
-          this.db
-            .query(
-              'INSERT INTO board_managed_replies(forum,ticket,entry,id,event,post,boundary,payload,message) VALUES(?,?,?,?,?,?,?,?,?)'
-            )
-            .run(
-              this.forum,
-              ctx.ticket,
-              seq,
-              task.id,
-              row.event_id,
-              selection.channel,
-              selection.boundary,
-              JSON.stringify(payload),
-              bound.message
-            );
-          const digest = correctionCopyDigest(this.forum, ctx.ticket, {
-            entry: seq,
-            id: task.id,
-            event: row.event_id,
-            post: selection.channel,
-            boundary: selection.boundary,
-            payload: JSON.stringify(payload),
-            message: bound.message
-          });
-          this.db
-            .query('INSERT INTO board_managed_corrections(forum,ticket,entry,digest) VALUES(?,?,?,?)')
-            .run(this.forum, ctx.ticket, seq, digest);
-          this.db
-            .query(
-              'UPDATE board_managed_requests SET event=?,response=?,native_cursor=?,native_digest=? WHERE forum=? AND ticket=? AND actor=? AND request=?'
-            )
-            .run(row.event_id, JSON.stringify({ seq }), head.cursor, head.sha256, ...key);
-        })
-        .immediate();
-      this.committed([task]);
-      return task;
+      const { fact, before } = verifiedCorrection(command, pending.actor, first, message, this.forum, bound.before);
+      return this.acceptEvent(ctx, pending, task, first, () => {
+        const seq = ctx.appendFact(task.id, pending.actor, first, fact);
+        const files = settledFiles(this.store, selection.channel, bound.message, before);
+        const payload = revisedDelivery(before, seq, bound.message, command.previous, files, command.text, ctx.ticket);
+        const copy = {
+          entry: seq, id: task.id, event: first.event_id, post: selection.channel,
+          boundary: selection.boundary, payload: JSON.stringify(payload), message: bound.message
+        };
+        this.db.query(`INSERT INTO board_managed_replies(forum,ticket,entry,id,event,post,boundary,payload,message)
+          VALUES($forum,$ticket,$entry,$id,$event,$post,$boundary,$payload,$message)`)
+          .run({ forum: this.forum, ticket: ctx.ticket, ...copy });
+        this.db.query('INSERT INTO board_managed_corrections(forum,ticket,entry,digest) VALUES(?,?,?,?)')
+          .run(this.forum, ctx.ticket, seq, correctionCopyDigest(this.forum, ctx.ticket, copy));
+        return { seq };
+      });
     }
     if (command.action === 'discord-edit') {
       if (events.length !== 1 || ctx.mappings.get(command.id)?.upstream !== command.root)
         throw new Error('Unexpected native events for the Discord edit.');
-      const row = events[0]!;
-      const page = await ctx.native.request(
-        pending.actor,
-        '/events?' +
-          new URLSearchParams({
-            channel: 'tasks/' + this.forum,
-            after: String(row.idx - 1),
-            all: '1',
-            limit: '1'
-          })
-      );
-      const event = page.ok && (await page.json()).events[0];
-      if (!event || event.type !== row.event_type || Number(event.cursor) !== row.idx)
-        throw new Error('The native edit has no matching event.');
+      const message = await this.eventMessage(ctx, pending.actor, first, 'The native edit has no matching event.');
       const task = this.previous(ctx.ticket, command.id);
-      const copy = this.incomingCopy(ctx, task, command.source, pending.actor);
       if (
-        !copy ||
-        copy.target !== command.target ||
-        copy.original !== command.original ||
-        copy.revision !== command.revision ||
+        !this.matchesIncomingRevision(ctx, task, command, pending.actor) ||
         !discordObservationMatches(pending.request, pending.digest, task.id, command.source)
       )
         throw new Error('The native edit is outside its original Discord post.');
       if (command.replacesFiles) await verifyEvidence(ctx,pending.actor,command.files);
-      const head = nativeCheckpoint(ctx.writer, undefined, auxiliaryVerifier(this.db, this.forum, ctx.ticket));
-      this.db
-        .transaction(() => {
-          const partition = historyPartition(this.forum, ctx.ticket);
-          const prior = this.tasks.source(command.source.channel, command.source.message, partition);
-          const fact = discordEditFact(command, pending.actor, task, prior, row, event.message, this.forum);
-          const seq = Number(
-            this.db
-              .query('INSERT INTO board_events(forum,root,actor,at,fact) VALUES(?,?,?,?,?)')
-              .run(
-                partition,
-                task.id,
-                pending.actor,
-                row.created_at,
-                JSON.stringify({ ...fact, nativePosition: row.idx, nativeEvent: row.event_id })
-              ).lastInsertRowid
-          );
-          this.db
-            .query(
-              'UPDATE board_managed_requests SET event=?,response=?,native_cursor=?,native_digest=? WHERE forum=? AND ticket=? AND actor=? AND request=?'
-            )
-            .run(row.event_id, JSON.stringify({ seq }), head.cursor, head.sha256, ...key);
-        })
-        .immediate();
-      this.committed([task]);
-      return task;
+      return this.acceptEvent(ctx, pending, task, first, () => {
+        const prior = this.tasks.source(command.source.channel, command.source.message, ctx.partition);
+        const fact = discordEditFact(command, pending.actor, task, prior, first, message, this.forum);
+        const seq = ctx.appendFact(task.id, pending.actor, first, fact);
+        return { seq };
+      });
     }
     if (command.action === 'post') {
       if (events.length !== 1 || ctx.mappings.get(command.id)?.upstream !== command.root)
         throw new Error('Unexpected native events or task binding for this reply.');
-      const row = events[0]!,
-        task = this.previous(ctx.ticket, command.id);
-      if (command.after && !isDeepStrictEqual(command.after, this.discussionTip(ctx, task, row.idx).condition))
+      const task = this.previous(ctx.ticket, command.id);
+      if (command.after && !isDeepStrictEqual(command.after, this.discussionTip(ctx, task, first.idx).condition))
         throw new Error('The guarded reply no longer identifies the reviewed native message.');
       const read = await ctx.native.request(pending.actor, '/posts/' + encodeURIComponent(command.key));
       if (!read.ok) throw new Error('Could not verify the native reply.');
       const { message } = (await read.json()) as { message: MessageView };
-      const head = nativeCheckpoint(ctx.writer, undefined, auxiliaryVerifier(this.db, this.forum, ctx.ticket));
-      this.db
-        .transaction(() => {
-          const receipt = recordManagedReply(
-            this.store,
-            this.forum,
-            ctx.ticket,
-            ctx.nativeOrigin,
-            pending.actor,
-            command,
-            task,
-            row,
-            message
-          );
-          acceptWorkerCandidate(
-            this.db,
-            this.forum,
-            ctx.ticket,
-            pending.actor,
-            pending.request,
-            task,
-            receipt.seq,
-            command.files
-          );
-          this.db
-            .query('DELETE FROM board_managed_reply_inputs WHERE forum=? AND ticket=? AND actor=? AND request=?')
-            .run(...key);
-          this.db
-            .query(
-              'UPDATE board_managed_requests SET event=?,response=?,native_cursor=?,native_digest=? WHERE forum=? AND ticket=? AND actor=? AND request=?'
-            )
-            .run(row.event_id, JSON.stringify(receipt), head.cursor, head.sha256, ...key);
-        })
-        .immediate();
-      this.committed([task]);
-      return task;
+      return this.acceptEvent(ctx, pending, task, first, () => {
+        const receipt = recordManagedReply(this.store, this.forum, ctx.ticket, ctx.nativeOrigin, pending.actor, command, task, first, message);
+        acceptWorkerCandidate(this.db, this.forum, ctx.ticket, pending.actor, pending.request, task, receipt.seq, command.files);
+        this.db.query('DELETE FROM board_managed_reply_inputs WHERE forum=? AND ticket=? AND actor=? AND request=?').run(...key);
+        return receipt;
+      });
     }
     if (command.action === 'assign') return this.acceptAssignment(ctx, pending, command, events);
     const action = command.action;
     const mapping = ctx.mappings.get(command.id);
     if (!mapping) throw new Error('The pending task has no native binding.');
-    const first = events[0]!,
-      fact = JSON.parse(first.payload),
-      base = this.previous(ctx.ticket, command.id);
-    const who = isSettlement(action)
-      ? this.leaseCaller(ctx, pending.actor, base, first.idx)
-      : this.caller(pending.actor, base);
+    const fact = journalPayload(first);
     const previous = this.previous(ctx.ticket, command.id);
-    const expectedEpoch = previous.epoch - mapping.sourceEpoch + mapping.upstreamEpoch + (action === 'claim' ? 1 : 0);
+    const effect = effects[action];
+    const who = effect.author === 'holder'
+      ? this.leaseCaller(ctx, pending.actor, previous, first.idx)
+      : this.caller(pending.actor, previous);
+    const expectedEpoch = nativeLeaseEpoch(mapping, previous.epoch) + (action === 'claim' ? 1 : 0);
     if (
-      first.event_type !== 'task.' + effects[action] ||
+      first.event_type !== effect.event ||
       String(fact.id) !== mapping.upstream ||
-      (action === 'expire'
+      (effect.author === 'clock'
         ? fact.by !== undefined
-        : fact.by?.actor !== nativeActor(who) ||
-          fact.by.principal !== boardPrincipal(who.actor) ||
-          fact.by.profile !== (who.profile ?? null)) ||
-      ((action === 'expire' || (managedWorkerActions.includes(action) && action !== 'ask')) &&
-        fact.epoch !== expectedEpoch) ||
+        : !matchesJournalAuthor(fact.by, boardAuthor(who.actor, who.profile))) ||
+      (effect.epoch && fact.epoch !== expectedEpoch) ||
       (action === 'claim' && fact.token !== sha256Hex(claimCredential(this.secret, pending.actor, command.id))) ||
       (command.action === 'cancel' && fact.reason !== command.reason?.trim()) ||
       ((command.action === 'fail' || command.action === 'ask') && fact.reason !== command.result?.trim()) ||
@@ -799,21 +649,9 @@ export class ManagedTaskWriter {
     )
       throw new Error('The native append cannot be attributed to its pending request.');
     const task = await this.view(ctx, command.id);
-    const outcome = {
-      claim: 'claimed',
-      renew: 'claimed',
-      release: 'ready',
-      expire: 'ready',
-      fail: 'failed',
-      complete: 'completed',
-      cancel: 'canceled',
-      ask: 'blocked',
-      unblock: task.state === 'waiting' ? 'waiting' : 'ready',
-      reopen: task.state === 'waiting' ? 'waiting' : 'ready'
-    }[action];
     if (
-      task.state !== outcome ||
-      (task.state === 'claimed' && (task.until !== Date.parse(fact.until) || task.holder !== pending.actor))
+      !effect.states.includes(task.state) ||
+      (task.state === 'claimed' && (task.until !== Date.parse(String(fact.until)) || task.holder !== pending.actor))
     )
       throw new Error('The native task does not reflect its journal receipt.');
 
@@ -827,22 +665,11 @@ export class ManagedTaskWriter {
     const ready = new Map<string, string>();
     if (action === 'unblock' && task.needs.length && task.state === 'ready') ready.set(mapping.upstream, task.id);
     if (action === 'complete')
-      for (const { dependent } of this.db
-        .query<
-          { dependent: string },
-          [string, string, string]
-        >('SELECT dependent FROM board_needs WHERE forum IN (?,?) AND prerequisite=?')
-        .all(this.forum, historyPartition(this.forum, ctx.ticket), task.id)) {
-        const candidate = this.previous(ctx.ticket, dependent);
-        if (
-          candidate.state === 'waiting' &&
-          candidate.needs.every((id) => id === task.id || this.previous(ctx.ticket, id).state === 'completed')
-        )
-          ready.set(ctx.mappings.get(dependent)!.upstream, dependent);
-      }
+      for (const dependent of this.tasks.readyDependents(task.id, id => this.previous(ctx.ticket, id), ctx.partition))
+        ready.set(ctx.mappings.get(dependent.id)!.upstream, dependent.id);
     const changed = [task];
     for (const event of events.slice(1)) {
-      const native = String(JSON.parse(event.payload).id),
+      const native = String(journalPayload(event).id),
         dependent = ready.get(native);
       if (event.event_type !== 'task.ready' || !dependent) throw new Error('Unexpected native dependent transition.');
       ready.delete(native);
@@ -851,32 +678,21 @@ export class ManagedTaskWriter {
       if (view.id !== task.id) changed.push(view);
     }
     if (ready.size) throw new Error('A dependent is missing its native ready event.');
-    const head = nativeCheckpoint(ctx.writer, undefined, auxiliaryVerifier(this.db, this.forum, ctx.ticket));
+    const head = this.checkpoint(ctx);
     this.db
       .transaction(() => {
+        // A native callback can append while the task and its dependents are being read.
+        if (!isDeepStrictEqual(events, read(head.cursor))) throw new Error('The native lifecycle events changed before their receipt.');
+        for (const row of events) {
+          const seq = this.projectLifecycle(ctx, pending.actor, task, row);
+          if (row.event_type === 'task.blocked') task.holdRevision = seq;
+        }
         for (const view of changed) this.saveView(ctx, view);
         if (command.action === 'expire')
           this.db
             .query('UPDATE board_managed_alarms SET digest=? WHERE forum=? AND ticket=? AND request=?')
             .run(confirmedAlarm(ctx.journal, command), this.forum, ctx.ticket, pending.request);
-        this.db
-          .query(
-            'UPDATE board_managed_requests SET event=?,response=?,native_cursor=?,native_digest=? WHERE forum=? AND ticket=? AND actor=? AND request=?'
-          )
-          .run(first.event_id, JSON.stringify(task), head.cursor, head.sha256, ...key);
-        this.indexHistory(ctx);
-        if (command.action === 'ask') {
-          task.holdRevision = this.db
-            .query<
-              { seq: number },
-              [string, string]
-            >("SELECT seq FROM board_events WHERE forum=? AND json_extract(fact,'$.nativeEvent')=?")
-            .get(historyPartition(this.forum, ctx.ticket), first.event_id)!.seq;
-          this.saveView(ctx, task);
-          this.db
-            .query('UPDATE board_managed_requests SET response=? WHERE forum=? AND ticket=? AND actor=? AND request=?')
-            .run(JSON.stringify(task), ...key);
-        }
+        this.saveReceipt(ctx, pending, first.event_id, head, task);
         if (
           pending.actor.startsWith('swarm:') &&
           pending.request === pending.actor.slice(6) + '-outcome' &&
@@ -904,7 +720,7 @@ export class ManagedTaskWriter {
         action: 'expire',
         id: task.id,
         native: Number(m.upstream),
-        epoch: task.epoch - m.sourceEpoch + m.upstreamEpoch,
+        epoch: nativeLeaseEpoch(m, task.epoch),
         at: task.until!
       };
       const request = JSON.stringify([task.id, command.epoch, command.at]);
@@ -946,7 +762,7 @@ export class ManagedTaskWriter {
     return [...tasks.values()];
   }
   create(
-    park: Park,
+    park: NativeWriter,
     actor: string,
     request: string,
     input: TaskCreation,
@@ -958,7 +774,7 @@ export class ManagedTaskWriter {
       const original = claim ? { ...input, claim: true } : input;
       const prior = this.prior<Task>(ctx, actor, request, original);
       if (prior) return prior;
-      if (!input.text.trim() || input.text.length > 2000) throw new Error('Task text must be 1–2000 characters');
+      const text = taskText(input.text);
       if (input.channel || input.recordAfter) {
         if (
           !authorize ||
@@ -970,28 +786,22 @@ export class ManagedTaskWriter {
           throw new Error('Invalid task post or adoption interaction.');
         if (this.linked(ctx.ticket, input.channel!)) throw new Error('This post already has a task');
       }
-      if (claim && this.admission(ctx.ticket).draining)
-        throw new Error('Board is draining. New claims can start after an operator reopens it.');
+      if (claim) checkAdmission(this.admission(ctx.ticket).draining);
       const needs = [...new Set(input.needs)];
-      const prerequisites = needs.map((id) => this.previous(ctx.ticket, id));
-      if (prerequisites.some((task) => task.state === 'canceled'))
-        throw new Error('A canceled task cannot be a new prerequisite');
-      const ready = prerequisites.every((task) => task.state === 'completed');
+      const ready = prerequisitesReady(needs.map(id => this.previous(ctx.ticket, id)));
       if (claim && !ready) throw new Error('Task is waiting');
       const assignee = input.assignee === undefined ? undefined : this.tasks.resolveAssignee(actor, input.assignee);
       if (assignee?.startsWith('agent:') && !input.channel)
         throw new Error('Assign this agent from an adopted forum post');
       if (claim && assignee && assignee !== actor) throw new Error('This task is assigned to another actor');
-      const assigned = assignee
-        ? assignmentIdentity(assignee, actor, assignee.startsWith('agent:') ? new Map([[assignee, actor]]) : new Map())
-        : undefined;
+      const assigned = assignee ? workerProfile(assignee, actor) : undefined;
       const key = randomUUID(),
         id = deterministicTask(this.forum, ctx.nativeOrigin, key);
       const command: ManagedCreation = {
         action: 'create',
         id,
         key,
-        text: input.text.trim(),
+        text,
         needs,
         nativeNeeds: needs.map((id) => ctx.mappings.get(id)!.upstream),
         ready,
@@ -1004,27 +814,16 @@ export class ManagedTaskWriter {
         recordAfter: input.recordAfter
       };
       this.intent(ctx, actor, request, command, original);
-      const response = await ctx.native.request(actor, '/tasks', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          ...(command.profile ? { 'x-board-profile': command.profile } : {})
-        },
-        body: JSON.stringify({
-          id: key,
-          channel: 'tasks/' + this.forum,
-          text: command.text,
-          needs: command.nativeNeeds,
-          labels: command.labels,
-          for: command.nativeAssignee,
-          noSync: true,
-          ...(claim ? { claim: true, lease: 900, token: claimCredential(this.secret, actor, id) } : {})
-        })
-      });
-      const applied = await this.reconcile(ctx);
-      if (!applied)
-        throw new Error('The native writer did not commit this task creation (HTTP ' + response.status + ').');
-      return applied;
+      return this.commit(ctx, { actor, profile: command.profile }, '/tasks', {
+        id: key,
+        channel: 'tasks/' + this.forum,
+        text: command.text,
+        needs: command.nativeNeeds,
+        labels: command.labels,
+        for: command.nativeAssignee,
+        noSync: true,
+        ...(claim ? { claim: true, lease: taskLeaseSeconds, token: claimCredential(this.secret, actor, id) } : {})
+      }, isTaskReceipt, status => `The native writer did not commit this task creation (HTTP ${status}).`);
     });
   }
   private async acceptCreation(ctx: Access, pending: Pending, command: ManagedCreation, events: JournalChange[]) {
@@ -1034,7 +833,7 @@ export class ManagedTaskWriter {
     const result = await ctx.native.request(pending.actor, '/messages/' + upstream + '?limit=1');
     if (!result.ok) throw new Error('The newly appended native task could not be read.');
     const { message } = (await result.json()) as { message: MessageView };
-    const head = nativeCheckpoint(ctx.writer, undefined, auxiliaryVerifier(this.db, this.forum, ctx.ticket));
+    const head = this.checkpoint(ctx);
     const task = this.db
       .transaction(() => {
         const task = recordNativeCreation(
@@ -1052,20 +851,7 @@ export class ManagedTaskWriter {
           this.db
             .query('INSERT INTO board_managed_cards(forum,ticket,id,channel,boundary) VALUES(?,?,?,?,?)')
             .run(this.forum, ctx.ticket, task.id, task.channel, task.recordAfter!);
-        this.db
-          .query(
-            'UPDATE board_managed_requests SET event=?,response=?,native_cursor=?,native_digest=? WHERE forum=? AND ticket=? AND actor=? AND request=?'
-          )
-          .run(
-            events[0]!.event_id,
-            JSON.stringify(task),
-            head.cursor,
-            head.sha256,
-            this.forum,
-            ctx.ticket,
-            pending.actor,
-            pending.request
-          );
+        this.saveReceipt(ctx, pending, events[0]!.event_id, head, task);
         return task;
       })
       .immediate();
@@ -1074,6 +860,15 @@ export class ManagedTaskWriter {
     ctx.byNative.set(upstream, mapping);
     this.committed([task]);
     return task;
+  }
+  private localReceipt(ctx: Access, actor: string, request: string, ...receipt:
+    | [command: Assign, result: Task, boundary: number, event: string | null]
+    | [command: { action: 'admission'; draining: boolean; expected?: number }, result: BoardAdmission]
+  ) {
+    const [command, result, boundary = 0, event = null] = receipt;
+    this.db.query(`INSERT INTO board_managed_requests(forum,ticket,actor,request,digest,command,boundary,event,response)
+      VALUES(?,?,?,?,?,?,?,?,?)`).run(this.forum, ctx.ticket, actor, request, sha256Json(command), JSON.stringify(command),
+        boundary, event, JSON.stringify(result));
   }
   private confirmUnchangedAssignee(
     ctx: Access,
@@ -1097,27 +892,13 @@ export class ManagedTaskWriter {
         if (changed) {
           const entry = this.db
             .query('INSERT INTO board_events(forum,root,actor,at,fact) VALUES(?,?,?,?,?)')
-            .run(historyPartition(this.forum, ctx.ticket), task.id, actor, Date.now(), JSON.stringify(fact));
+            .run(ctx.partition, task.id, actor, Date.now(), JSON.stringify(fact));
           const seq = Number(entry.lastInsertRowid);
           event = 'discord-scope:' + seq;
           result = { ...task, assignmentRevision: seq, assignmentScope: fact.scope };
           this.saveView(ctx, result);
         }
-        this.db
-          .query(
-            'INSERT INTO board_managed_requests(forum,ticket,actor,request,digest,command,boundary,event,response) VALUES(?,?,?,?,?,?,?,?,?)'
-          )
-          .run(
-            this.forum,
-            ctx.ticket,
-            actor,
-            request,
-            sha256Json(command),
-            JSON.stringify(command),
-            boundary,
-            event,
-            JSON.stringify(result)
-          );
+        this.localReceipt(ctx, actor, request, command, result, boundary, event);
         return result;
       })
       .immediate();
@@ -1138,11 +919,7 @@ export class ManagedTaskWriter {
       String(payload.id) !== mapping.upstream ||
       (command.expectedRevision !== undefined && command.expectedRevision !== (previous.assignmentRevision ?? 0)) ||
       payload.for !== (fact.assignee ? nativeActor(this.profile(fact.assignee, previous)) : null) ||
-      !isDeepStrictEqual(payload.by, {
-        actor: boardPrincipal(previous.owner),
-        principal: boardPrincipal(previous.owner),
-        profile: null
-      })
+      !isDeepStrictEqual(payload.by, boardAuthor(previous.owner))
     )
       throw new Error('The native assignment differs from the owner request.');
     const task = await this.view(ctx, command.id, {
@@ -1158,63 +935,24 @@ export class ManagedTaskWriter {
       !isDeepStrictEqual(previous.leaseScope, task.leaseScope)
     )
       throw new Error('The native assignment changed its lease.');
-    const head = nativeCheckpoint(ctx.writer, undefined, auxiliaryVerifier(this.db, this.forum, ctx.ticket));
-    this.db
-      .transaction(() => {
-        const entry = this.db
-          .query('INSERT INTO board_events(forum,root,actor,at,fact) VALUES(?,?,?,?,?)')
-          .run(
-            historyPartition(this.forum, ctx.ticket),
-            task.id,
-            previous.owner,
-            row.created_at,
-            JSON.stringify({ ...fact, nativePosition: row.idx, nativeEvent: row.event_id })
-          );
-        task.assignmentRevision = Number(entry.lastInsertRowid);
-        this.saveView(ctx, task);
-        this.db
-          .query(
-            'UPDATE board_managed_requests SET event=?,response=?,native_cursor=?,native_digest=? WHERE forum=? AND ticket=? AND actor=? AND request=?'
-          )
-          .run(
-            row.event_id,
-            JSON.stringify(task),
-            head.cursor,
-            head.sha256,
-            this.forum,
-            ctx.ticket,
-            pending.actor,
-            pending.request
-          );
-      })
-      .immediate();
-    this.committed([task]);
-    return task;
+    return this.acceptEvent(ctx, pending, task, row, () => {
+      task.assignmentRevision = ctx.appendFact(task.id, previous.owner, row, fact);
+      this.saveView(ctx, task);
+      return task;
+    });
   }
-  tick(park: Park) {
+  tick(park: NativeWriter) {
     return this.mounted(park, async () => {});
   }
-  private indexHistory(ctx: Access) {
-    indexManagedHistory(
-      this.db,
-      ctx.journal,
-      this.forum,
-      ctx.ticket,
-      ctx.baseline,
-      ctx.byNative,
-      (actor, task, type, index) =>
-        nativeActor(
-          ['task.renewed', 'task.released', 'task.completed', 'task.failed', 'task.blocked'].includes(type)
-            ? this.leaseCaller(ctx, actor, task, index)
-            : this.caller(actor, task)
-        )
-    );
+  private projectLifecycle(ctx: Access, actor: string, task: Task, row: JournalChange) {
+    return appendLifecycle(ctx, actor, task, row, () => nativeActor(holderEvents.has(row.event_type)
+      ? this.leaseCaller(ctx, actor, task, row.idx) : this.caller(actor, task)));
   }
   private discussionTip(ctx: Access, task: Task, before?: number) {
     return nativeReplyTip(this.store, this.forum, task, {
       journal: ctx.journal,
       root: ctx.mappings.get(task.id)!.upstream,
-      partition: historyPartition(this.forum, ctx.ticket),
+      partition: ctx.partition,
       before,
       entryOf: (native, event) =>
         this.db
@@ -1226,39 +964,34 @@ export class ManagedTaskWriter {
         ctx.copies.find((copy) => copy.task === task.id && copy.native === native)?.entry
     });
   }
-  replyTip(park: Park, id: string) {
+  replyTip(park: NativeWriter, id: string) {
     return this.mounted(park, async (ctx) => this.discussionTip(ctx, await this.view(ctx, id)).tip);
   }
-  history(park: Park, after: number, id?: string, currentDiscussion = false, before?: number) {
+  history(park: NativeWriter, after: number, id?: string, currentDiscussion = false, before?: number) {
     return this.mounted(park, async (ctx) =>
       this.tasks.events(
         after,
         id,
         currentDiscussion,
-        historyPartition(this.forum, ctx.ticket),
+        ctx.partition,
         before,
         id ? this.previous(ctx.ticket, id) : undefined
       )
     );
   }
-  read(park: Park, id: string) {
+  read(park: NativeWriter, id: string) {
     return this.mounted(park, (ctx) => this.view(ctx, id));
   }
-  changeAdmission(park: Park, actor: string, request: string, draining: boolean, expected?: number) {
+  changeAdmission(park: NativeWriter, actor: string, request: string, draining: boolean, expected?: number) {
     return this.mounted(park, async (ctx) => {
-      const command = { action: 'admission', draining, expected };
+      const command = { action: 'admission' as const, draining, expected };
       const prior = this.prior<BoardAdmission>(ctx, actor, request, command);
       if (prior !== undefined) return prior;
       const current = this.admission(ctx.ticket);
-      if (expected !== undefined && current.revision !== expected)
-        throw new Error('Board admission changed. Refresh its status.');
-      const next =
-        current.draining === draining
-          ? current
-          : { actor, revision: current.revision + 1, draining, changedAt: Date.now() };
+      const next = nextAdmission(current, actor, draining, expected);
       this.db
         .transaction(() => {
-          if (current.draining !== draining) {
+          if (next !== current) {
             const linked = this.db
               .query<
                 { id: string },
@@ -1272,25 +1005,13 @@ export class ManagedTaskWriter {
               )
               .run(this.forum, ctx.ticket);
           }
-          this.db
-            .query(
-              'INSERT INTO board_managed_requests(forum,ticket,actor,request,digest,command,boundary,response) VALUES(?,?,?,?,?,?,0,?)'
-            )
-            .run(
-              this.forum,
-              ctx.ticket,
-              actor,
-              request,
-              sha256Json(command),
-              JSON.stringify(command),
-              JSON.stringify(next)
-            );
+          this.localReceipt(ctx, actor, request, command, next);
         })
         .immediate();
       return next;
     });
   }
-  async offersCorrection(park: Park, selection: ReplySelection, member: string) {
+  async offersCorrection(park: NativeWriter, selection: ReplySelection, member: string) {
     this.schema();
     if (!originalDelivery(this.store, this.forum, park.ticket, selection, member)) return false;
     try {
@@ -1300,24 +1021,15 @@ export class ManagedTaskWriter {
       throw error;
     }
   }
-  readCorrection(park: Park, member: string, selection: ReplySelection, authorize?: () => Promise<void>) {
+  readCorrection(park: NativeWriter, member: string, selection: ReplySelection, authorize?: () => Promise<void>) {
     return this.mounted(park, async (ctx) => {
       await authorize?.();
       const task = this.previous(ctx.ticket, selection.task);
-      return authorBinding(
-        this.store,
-        this.forum,
-        ctx.ticket,
-        ctx.nativeOrigin,
-        ctx.copies,
-        task,
-        selection,
-        'discord:' + member
-      ).tip;
+      return authorBinding(this.store, this.forum, ctx, task, selection, 'discord:' + member).tip;
     });
   }
   correct(
-    park: Park,
+    park: NativeWriter,
     member: string,
     request: string,
     selection: ReplySelection,
@@ -1336,16 +1048,15 @@ export class ManagedTaskWriter {
         !originalDelivery(this.store, this.forum, ctx.ticket, selection, member)
       )
         throw new Error('This reply is unavailable for correction.');
-      const prior = this.prior<{ seq: number }>(ctx, actor, request, input);
+      const prior = this.prior<ReplyReceipt>(ctx, actor, request, input);
       if (prior) return prior;
-      const bound = authorBinding(this.store, this.forum, ctx.ticket, ctx.nativeOrigin, ctx.copies, task, selection, actor);
+      const bound = authorBinding(this.store, this.forum, ctx, task, selection, actor);
       if (bound.tip.removed) throw new Error('This reply was withdrawn.');
       if (previous !== bound.tip.revision)
         throw new RetryCorrection('The reply changed. Review its current version before continuing.');
       if (!bound.delivered)
         throw new RetryCorrection('Wait for Discord to confirm the previous version of this reply.');
-      if (text !== null && (text.length > 4000 || (!text.trim() && !bound.files.length)))
-        throw new Error('Supply a reply of up to 4000 characters.');
+      checkCorrectionText(text, bound.files);
       settledFiles(this.store, selection.channel, bound.message, bound.before);
       const command: AuthorCorrection = {
         action: 'correct-reply',
@@ -1362,75 +1073,69 @@ export class ManagedTaskWriter {
       await verifyEvidence(ctx, actor, command.files);
       await authorize();
       this.intent(ctx, actor, request, command, input);
-      const res = await ctx.native.request(actor, '/messages/' + bound.target + (text === null ? '/delete' : '/edit'), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          revision: bound.revision,
-          ...(text === null
-            ? {}
-            : {
-                text,
-                discordEvidence: {
-                  attachments: bound.files.map((f) => f.native),
-                  observation: observation(actor, command)
-                }
-              })
-        })
-      });
-      if (!(await this.reconcile(ctx))) throw new Error('Native author correction returned HTTP ' + res.status);
-      return this.prior<{ seq: number }>(ctx, actor, request, input)!;
+      return this.commit(ctx, { actor }, '/messages/' + bound.target + (text === null ? '/delete' : '/edit'), {
+        revision: bound.revision,
+        ...(text === null
+          ? {}
+          : {
+              text,
+              discordEvidence: {
+                attachments: bound.files.map((f) => f.native),
+                observation: revisionObservation(actor, command)
+              }
+            })
+      }, isReplyReceipt, status => 'Native author correction returned HTTP ' + status);
     });
   }
+  private deliveredCopy(ctx: Access, task: Task, post: string | null, message: string, actor?: string) {
+    const managed = this.db.query<{
+      native: string; entry: number; sourcePost: string | null; sourceMessage: string | null; filesJson: string
+    }, (string | null)[]>(`
+      SELECT CAST(r.native_cursor AS TEXT) AS native,p.entry,json_extract(r.command,'$.files') AS filesJson,
+        json_extract(r.command,'$.incoming.source.channel') AS sourcePost,json_extract(r.command,'$.incoming.source.message') AS sourceMessage
+      FROM board_managed_replies p
+      JOIN board_managed_requests r ON r.forum=p.forum AND r.ticket=p.ticket AND r.event=p.event
+      WHERE p.forum=? AND p.ticket=? AND p.id=? AND p.post=? AND p.boundary=? AND p.message=?
+      AND p.delivered=1 AND json_extract(r.command,'$.action')='post' AND (? IS NULL OR r.actor=?)`
+    ).get(this.forum, ctx.ticket, task.id, post, task.recordAfter ?? null, message, actor ?? null, actor ?? null);
+    return managed ?? ctx.copies.find(copy => copy.task === task.id && copy.post === post &&
+      copy.boundary === task.recordAfter && copy.message === message &&
+      (actor === undefined || (copy.direction === 'incoming' && copy.actor === actor)));
+  }
   private incomingCopy(ctx: Access, task: Task, source: { channel: string; message: string }, actor: string) {
-    const id = task.id;
-    const managed = this.db
-      .query<{ entry: number; native: number; command: string }, string[]>(
-        `
-        SELECT p.entry,r.native_cursor AS native,r.command FROM board_managed_replies p
-        JOIN board_managed_requests r ON r.forum=p.forum AND r.ticket=p.ticket AND r.event=p.event
-        WHERE p.forum=? AND p.ticket=? AND p.id=? AND p.post=? AND p.boundary=? AND p.message=? AND r.actor=? AND p.delivered=1 AND json_extract(r.command,'$.action')='post'
-      `
-      )
-      .get(this.forum, ctx.ticket, id, source.channel, task.recordAfter!, source.message, actor);
-    const staged = ctx.copies.find(
-      (c) =>
-        c.direction === 'incoming' &&
-        c.task === id &&
-        c.post === source.channel &&
-        c.boundary === task.recordAfter &&
-        c.message === source.message &&
-        c.actor === actor
-    );
-    if (managed) {
-      const incoming = (JSON.parse(managed.command) as ManagedReply).incoming;
-      if (!incoming || incoming.source.channel !== source.channel || incoming.source.message !== source.message) return;
+    const copy = this.deliveredCopy(ctx, task, source.channel, source.message, actor);
+    if (!copy) return;
+    const target = copy.native;
+    let files: ManagedFile[];
+    if ('filesJson' in copy) {
+      if (copy.sourcePost !== source.channel || copy.sourceMessage !== source.message) return;
+      files = storedManagedFiles.parse(JSON.parse(copy.filesJson));
+    } else {
+      files = copy.files.map(({ native, type, name, kind, hash, size, discordId }) => ({
+        native, type, artifact: { name, kind, hash, size, discordId }
+      }));
     }
-    if (!managed && !staged) return;
-    const target = managed ? String(managed.native) : staged!.native;
-    const files = managed
-      ? (JSON.parse(managed.command) as ManagedReply).files
-      : staged!.files.map((f) => ({
-          native: f.native,
-          type: f.type,
-          artifact: { name: f.name, kind: f.kind, hash: f.hash, size: f.size, discordId: f.discordId }
-        }));
     const latest = this.db
-      .query<{ native_cursor: number; command: string }, string[]>(
+      .query<{ native_cursor: number; files: string }, string[]>(
         `
-      SELECT native_cursor,command FROM board_managed_requests WHERE forum=? AND ticket=?
+      SELECT native_cursor,json_extract(command,'$.files') AS files FROM board_managed_requests WHERE forum=? AND ticket=?
       AND json_extract(command,'$.action')='discord-edit' AND json_extract(command,'$.target')=? AND response IS NOT NULL
       ORDER BY native_cursor DESC LIMIT 1`
       )
       .get(this.forum, ctx.ticket, target);
     return {
       target,
-      files: latest ? (JSON.parse(latest.command) as DiscordEdit).files : files,
+      files: latest ? storedManagedFiles.parse(JSON.parse(latest.files)) : files,
       revision: latest?.native_cursor ?? Number(target),
-      original: managed?.entry ?? staged!.entry
+      original: copy.entry
     };
   }
-  removeDiscord(park: Park, observed: Task, message: string) {
+  private matchesIncomingRevision(ctx: Access, task: Task, command: DiscordEdit | DiscordRemoval, actor: string) {
+    const copy = this.incomingCopy(ctx, task, command.source, actor);
+    const { target, original, revision } = command;
+    return !!copy && matchesFields(copy, { target, original, revision });
+  }
+  removeDiscord(park: NativeWriter, observed: Task, message: string) {
     return this.mounted(park, async (ctx) => {
       const task = this.previous(ctx.ticket, observed.id);
       if (
@@ -1443,7 +1148,7 @@ export class ManagedTaskWriter {
       )
         return;
       const source = { channel: observed.channel, message };
-      const previous = this.tasks.source(source.channel, message, historyPartition(this.forum, ctx.ticket));
+      const previous = this.tasks.source(source.channel, message, ctx.partition);
       if (
         !previous ||
         previous.task !== task.id ||
@@ -1479,7 +1184,7 @@ export class ManagedTaskWriter {
     });
   }
   editDiscord(
-    park: Park,
+    park: NativeWriter,
     actor: string,
     request: string,
     input: unknown,
@@ -1490,11 +1195,11 @@ export class ManagedTaskWriter {
   ) {
     return this.mounted(park, async (ctx) => {
       await authorize();
-      const accepted = this.prior<{ seq: number }>(ctx, actor, request, input);
+      const accepted = this.prior<ReplyReceipt>(ctx, actor, request, input);
       if (accepted) return accepted;
       const task = this.previous(ctx.ticket, id);
       const source = entry.source;
-      const previous = this.tasks.source(source.channel, source.message, historyPartition(this.forum, ctx.ticket));
+      const previous = this.tasks.source(source.channel, source.message, ctx.partition);
       if (
         !previous ||
         previous.task !== id ||
@@ -1511,31 +1216,21 @@ export class ManagedTaskWriter {
       if (
         previous.replyTo !== source.replyTo ||
         copy.files.length !== previous.files.length ||
-        copy.files.some(
-          ({ artifact }, i) =>
-            artifact.hash !== previous.files[i]?.hash ||
-            artifact.name !== previous.files[i]?.name ||
-            artifact.size !== previous.files[i]?.size ||
-            artifact.kind !== previous.files[i]?.kind ||
-            (artifact.discordId !== undefined &&
-              artifact.discordId !== discordFileId(previous.files[i]!, i, previous.files, previous.attachmentIds))
-        )
+        copy.files.some(({ artifact }, i) => {
+          const saved = previous.files[i];
+          return !saved || !sameArtifactFile(artifact, saved) || (artifact.discordId !== undefined &&
+            artifact.discordId !== discordFileId(saved, i, previous.files, previous.attachmentIds));
+        })
       )
         throw new Error('The original Discord reply or file binding changed.');
       const replacesFiles =
         !isDeepStrictEqual(previous.files, entry.files ?? []) ||
         !isDeepStrictEqual(previous.attachmentIds, source.attachmentIds) ||
         ![entry.text, ...(entry.notices ?? [])].join('').trim();
-      const files: ManagedReply['files'] = [];
+      const files: ManagedFile[] = [];
       if (replacesFiles) {
-        const frozen = await replyInputs(
-          this.store,
-          [this.forum, ctx.ticket, actor, request],
-          sha256Json(input),
-          { channel: source.channel, boundary: task.recordAfter, observation: sha256Json(entry) },
-          async () => uploads,
-          this.limits
-        );
+        const binding = { channel: source.channel, boundary: task.recordAfter, observation: sha256Json(entry) };
+        const frozen = await ctx.uploads.freeze(actor, request, sha256Json(input), binding, async () => uploads, this.limits);
         for (const file of frozen) {
           const index = file.discordId
             ? previous.files.findIndex(
@@ -1551,19 +1246,7 @@ export class ManagedTaskWriter {
           ) {
             files.push({ ...kept, artifact: { ...kept.artifact, discordId: file.discordId } });
           } else {
-            files.push(
-              await stageReplyFile(
-                this.store,
-                this.forum,
-                ctx.ticket,
-                actor,
-                file,
-                ctx.native,
-                ctx.writer,
-                this.limits,
-                { secret: this.secret, source }
-              )
-            );
+            files.push(await ctx.uploads.stage(actor, file, this.limits, source));
           }
         }
         if (
@@ -1591,28 +1274,22 @@ export class ManagedTaskWriter {
       };
       await authorize();
       this.intent(ctx, actor, request, command, input);
-      const res = await ctx.native.request(actor, '/messages/' + target + '/edit', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          text: editBody(command),
-          revision,
-          ...(replacesFiles
-            ? {
-                discordEvidence: {
-                  attachments: files.map((f) => f.native),
-                  observation: editObservation(actor, command)
-                }
+      return this.commit(ctx, { actor }, '/messages/' + target + '/edit', {
+        text: editBody(command),
+        revision,
+        ...(replacesFiles
+          ? {
+              discordEvidence: {
+                attachments: files.map((f) => f.native),
+                observation: revisionObservation(actor, command)
               }
-            : {})
-        })
-      });
-      if (!(await this.reconcile(ctx))) throw new Error('Native Discord edit returned HTTP ' + res.status);
-      return this.prior<{ seq: number }>(ctx, actor, request, input)!;
+            }
+          : {})
+      }, isReplyReceipt, status => 'Native Discord edit returned HTTP ' + status);
     });
   }
   post(
-    park: Park,
+    park: NativeWriter,
     actor: string,
     request: string,
     id: string,
@@ -1625,7 +1302,7 @@ export class ManagedTaskWriter {
   ) {
     return this.mounted(park, async (ctx) => {
       const scope = await authorize();
-      const prior = this.prior<{ seq: number }>(ctx, actor, request, input);
+      const prior = this.prior<ReplyReceipt>(ctx, actor, request, input);
       if (prior) return prior;
       const task = await this.view(ctx, id);
       const root = ctx.mappings.get(id)!.upstream;
@@ -1635,6 +1312,8 @@ export class ManagedTaskWriter {
         condition = this.discussionTip(ctx, task).condition;
         if (condition.entry !== after) throw new ReplyConflict(condition.entry);
       }
+      const binding = { channel: task.channel, boundary: task.recordAfter, scope };
+      let destination: ReplyDestination = binding;
       if (incoming) {
         if (
           incoming.source.channel !== task.channel ||
@@ -1643,9 +1322,10 @@ export class ManagedTaskWriter {
         )
           throw new Error('The recorded Discord task post has changed.');
         if (
-          this.tasks.source(incoming.source.channel, incoming.source.message, historyPartition(this.forum, ctx.ticket))
+          this.tasks.source(incoming.source.channel, incoming.source.message, ctx.partition)
         )
           throw new Error('This Discord message already has a recorded version.');
+        destination = { channel: incoming.source.channel, boundary: task.recordAfter, scope, incoming: { ...incoming } };
       }
       if (actor.startsWith('swarm:') && !workerLauncher(this.db, this.forum, ctx.ticket, actor, task))
         throw new Error('The worker is outside its registered task post.');
@@ -1661,36 +1341,13 @@ export class ManagedTaskWriter {
       )
         throw new Error('The candidate no longer belongs to the current implementer.');
       if (text.length > 4000) throw new Error('Supply a message or file (up to 4000 characters)');
-      const binding = { channel: task.channel, boundary: task.recordAfter, scope };
-      const uploads = await replyInputs(
-        this.store,
-        [this.forum, ctx.ticket, actor, request],
-        sha256Json(input),
-        binding,
-        files,
-        limits
-      );
+      const uploads = await ctx.uploads.freeze(actor, request, sha256Json(input), binding, files, limits);
       if (!text.trim() && !uploads.length && !incoming?.notices.length)
         throw new Error('Supply a message or file (up to 4000 characters)');
-      const parent = incoming?.source.replyTo;
-      const mapped =
-        parent &&
-        (this.db
-          .query<{ native: string }, string[]>(
-            `
-          SELECT CAST(r.native_cursor AS TEXT) AS native FROM board_managed_replies p
-          JOIN board_managed_requests r ON r.forum=p.forum AND r.ticket=p.ticket AND r.event=p.event
-          WHERE p.forum=? AND p.ticket=? AND p.id=? AND p.post=? AND p.boundary=? AND p.message=? AND p.delivered=1 AND json_extract(r.command,'$.action')='post'
-        `
-          )
-          .get(this.forum, ctx.ticket, id, task.channel!, task.recordAfter!, parent)?.native ??
-          ctx.copies.find(
-            (copy) =>
-              copy.task === id &&
-              copy.post === task.channel &&
-              copy.boundary === task.recordAfter &&
-              copy.message === parent
-          )?.native);
+      if (destination.incoming) {
+        const parent = destination.incoming.source.replyTo;
+        destination.incoming.parent = (parent && this.deliveredCopy(ctx, task, destination.channel, parent)?.native) || undefined;
+      }
       const command: ManagedReply = {
         action: 'post',
         ...(audit ? {audit} : {}),
@@ -1699,79 +1356,38 @@ export class ManagedTaskWriter {
         root,
         ...(condition ? { after: condition } : {}),
         text,
-        channel: task.channel,
-        boundary: task.recordAfter,
-        scope,
-        ...(incoming ? { incoming: { ...incoming, parent: mapped || undefined } } : {}),
+        ...destination,
         files: []
       };
-      for (const file of uploads)
-        command.files.push(
-          await stageReplyFile(
-            this.store,
-            this.forum,
-            ctx.ticket,
-            actor,
-            file,
-            ctx.native,
-            ctx.writer,
-            limits,
-            incoming ? { secret: this.secret, source: incoming.source } : undefined
-          )
-        );
+      for (const file of uploads) command.files.push(await ctx.uploads.stage(actor, file, limits, incoming?.source));
       if (!isDeepStrictEqual(scope, await authorize())) throw new Error('The evidence audience changed.');
       this.intent(ctx, actor, request, command, input);
-      const res = await ctx.native.request(actor, '/messages', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          id: command.key,
-          after: command.after?.native,
-          re: command.incoming?.parent ?? command.root,
-          noSync: true,
-          ...replyContent(command),
-          attachments: command.files.map((f) => f.native)
-        })
-      });
-      if (!(await this.reconcile(ctx)))
-        throw new Error('The native reply was not committed (HTTP ' + res.status + ').');
-      const accepted = this.prior<{ seq: number }>(ctx, actor, request, input);
-      if (!accepted) throw new Error('Missing accepted reply.');
-      return accepted;
+      return this.commit(ctx, { actor }, '/messages', {
+        id: command.key,
+        after: command.after?.native,
+        re: command.incoming?.parent ?? command.root,
+        noSync: true,
+        ...replyContent(command),
+        attachments: command.files.map((f) => f.native)
+      }, isReplyReceipt, status => `The native reply was not committed (HTTP ${status}).`);
     });
   }
-  file(park: Park, id: string, seq: number, hash: string, scope: boolean) {
+  file(park: NativeWriter, id: string, seq: number, hash: string, scope: boolean) {
     return this.mounted(park, async (ctx) => {
-      this.tasks.checkEvidence(
-        id,
-        seq,
-        hash,
-        scope,
-        historyPartition(this.forum, ctx.ticket),
-        this.previous(ctx.ticket, id)
-      );
-      const item = this.db
-        .query<{ command: string; actor: string }, [string, string, string, number]>(
-          `SELECT r.command,r.actor FROM board_managed_replies p
-        JOIN board_managed_requests r ON r.forum=p.forum AND r.ticket=p.ticket AND r.event=p.event WHERE p.forum=? AND p.ticket=? AND p.id=? AND p.entry=?`
-        )
-        .get(this.forum, ctx.ticket, id, seq);
-      const evidence =
-        item ??
-        this.db
-          .query<{ command: string; actor: string }, [string, string, number]>(
-            `
-        SELECT r.command,r.actor FROM board_managed_requests r JOIN board_events e ON json_extract(e.fact,'$.nativeEvent')=r.event
-        WHERE r.forum=? AND r.ticket=? AND e.seq=? AND json_extract(r.command,'$.action')='discord-edit'
-      `
-          )
-          .get(this.forum, ctx.ticket, seq);
+      this.tasks.checkEvidence(id, seq, hash, scope, ctx.partition, this.previous(ctx.ticket, id));
+      const evidence = this.db.query<{ files: string; actor: string }, [string, string, string, number]>(`
+        SELECT json_extract(r.command,'$.files') AS files,r.actor FROM board_managed_replies p
+        JOIN board_managed_requests r ON r.forum=p.forum AND r.ticket=p.ticket AND r.event=p.event
+        WHERE p.forum=? AND p.ticket=? AND p.id=? AND p.entry=?`
+      ).get(this.forum, ctx.ticket, id, seq) ?? this.db.query<{ files: string; actor: string }, [string, string, number]>(`
+        SELECT json_extract(r.command,'$.files') AS files,r.actor FROM board_managed_requests r
+        JOIN board_events e ON json_extract(e.fact,'$.nativeEvent')=r.event
+        WHERE r.forum=? AND r.ticket=? AND e.seq=? AND json_extract(r.command,'$.action')='discord-edit'`
+      ).get(this.forum, ctx.ticket, seq);
       if (evidence) {
-        const command = JSON.parse(evidence.command) as ManagedReply | DiscordEdit;
-        const file = command.files.find((f) => f.artifact.hash === hash)!;
-        const upload = await verifiedNativeUpload(ctx.writer, ctx.native, file.native, () => evidence.actor);
-        if (upload.digest !== hash || upload.name !== file.artifact.name || upload.bytes.length !== file.artifact.size)
-          throw new Error('The native evidence differs from the saved entry.');
+        const file = storedManagedFiles.parse(JSON.parse(evidence.files)).find(f => f.artifact.hash === hash);
+        if (!file) throw new Error('The native evidence differs from the saved entry.');
+        const upload = await ctx.uploads.read(evidence.actor, file.native, file.artifact, 'The native evidence differs from the saved entry.');
         return upload.bytes;
       }
       const bytes = this.store.artifactBlob(hash);
@@ -1779,7 +1395,7 @@ export class ManagedTaskWriter {
       return bytes;
     });
   }
-  async deliver(park: Park, edit: (task: Task) => Promise<void>, reply?: ReplySender) {
+  async deliver(park: NativeWriter, edit: (task: Task) => Promise<void>, reply?: ReplySender) {
     const s = this.status(park.ticket);
     if (!s.requests && !s.pendingCards && !s.pendingReplies) return;
     return this.mounted(park, async (ctx) => {
@@ -1807,13 +1423,13 @@ export class ManagedTaskWriter {
       }
     });
   }
-  reserve(park: Park, id: string, prepare: (task: Task, ticket: string, draining: boolean) => void) {
+  reserve(park: NativeWriter, id: string, prepare: (task: Task, ticket: string, draining: boolean) => void) {
     return this.mounted(park, async (ctx) => {
       const task = await this.view(ctx, id);
       this.db.transaction(() => prepare(task, ctx.ticket, this.admission(ctx.ticket).draining)).immediate();
     });
   }
-  control(park: Park, actor: string, request: string, command: Control, authorize?: () => Promise<void>) {
+  control(park: NativeWriter, actor: string, request: string, command: Control, authorize?: () => Promise<void>) {
     return this.mounted(park, (ctx) => this.execute(ctx, actor, request, command, command, authorize));
   }
   private async execute(
@@ -1829,7 +1445,8 @@ export class ManagedTaskWriter {
     if (prior !== undefined) return prior;
     const task = await this.view(ctx, command.id),
       m = ctx.mappings.get(task.id)!;
-    const epoch = task.epoch - m.sourceEpoch + m.upstreamEpoch;
+    const held = usesHeldLease(command) ? command : undefined;
+    if (held && !holdsLeaseAtEpoch(task, actor, held.epoch)) throw new Error('This claim is no longer yours');
     let body: object;
     switch (command.action) {
       case 'assign': {
@@ -1843,29 +1460,14 @@ export class ManagedTaskWriter {
         break;
       }
       case 'unblock':
-        if (
-          task.owner !== actor ||
-          task.state !== 'blocked' ||
-          task.epoch !== command.epoch ||
-          (command.expectedRevision !== undefined && command.expectedRevision !== task.holdRevision)
-        )
+        if (task.owner !== actor || !currentQuestion(task, command))
           throw new Error('Only the creator can unblock the current question.');
         body = {};
         break;
       case 'cancel':
       case 'reopen':
-        if (actor !== task.owner) throw new Error('Only the task creator can ' + command.action + ' it');
-        if (
-          (command.expectedEpoch !== undefined && command.expectedEpoch !== task.epoch) ||
-          (command.expectedState !== undefined && command.expectedState !== task.state)
-        )
-          throw new Error('This task control is out of date');
-        if (command.action === 'reopen' && task.state !== 'failed')
-          throw new Error('Only a failed task can be reopened');
-        if (['completed', 'canceled'].includes(task.state)) throw new Error('Task is ' + task.state);
-        if (command.action === 'cancel' && (!command.reason?.trim() || command.reason.trim().length > 2000))
-          throw new Error('Supply a reason of 1–2000 characters');
-        body = command.action === 'cancel' ? { reason: command.reason!.trim() } : {};
+        checkCancelOrReopen(task, actor, command);
+        body = command.action === 'cancel' ? { reason: taskReason(command.reason) } : {};
         break;
       case 'claim': {
         const reservation = reservedWorker(this.db, this.forum, ctx.ticket, task.id);
@@ -1876,71 +1478,40 @@ export class ManagedTaskWriter {
           reservation.request === request;
         if ((reservation || actor.startsWith('swarm:')) && !admitted)
           throw new Error('The task has a different worker reservation.');
-        if (!admitted && this.admission(ctx.ticket).draining)
-          throw new Error('Board is draining. New claims can start after an operator reopens it.');
-        if (task.assignee && task.assignee !== actor) throw new Error('This task is assigned to another actor');
-        if (task.state !== 'ready') throw new Error('Task is ' + task.state);
-        if (command.expectedEpoch !== undefined && command.expectedEpoch !== task.epoch)
-          throw new Error('This claim button is out of date');
-        body = { token: command.token, lease: 900 };
+        if (!admitted) checkAdmission(this.admission(ctx.ticket).draining);
+        checkClaim(task, actor, command.expectedEpoch);
+        body = { token: command.token, lease: taskLeaseSeconds };
         break;
       }
-      default:
-        if (
-          task.state !== 'claimed' ||
-          task.holder !== actor ||
-          task.epoch !== command.epoch ||
-          task.until! <= Date.now()
-        )
-          throw new Error('This claim is no longer yours');
-        if (
-          (command.action === 'fail' || command.action === 'ask') &&
-          (!command.result?.trim() || command.result.trim().length > 2000)
-        )
-          throw new Error('Supply a reason of 1–2000 characters');
-        if (command.action === 'complete' && (command.result ?? '').length > 2000)
-          throw new Error('Task result exceeds 2000 characters');
-        if (command.action === 'complete' && task.review && !isDeepStrictEqual(command.review, task.review))
-          throw new Error('Complete the pending independent review with its original candidate.');
-        if (command.review) verifiedReview(this.db, this.forum, ctx.ticket, actor, task, command.review);
-        body = {
-          epoch,
-          token: command.token,
-          ...(command.action === 'renew'
-            ? { lease: 900 }
-            : command.action === 'fail' || command.action === 'ask'
-              ? { reason: command.result!.trim() }
-              : command.action === 'complete'
-                ? { result: command.result ?? '' }
-                : {})
-        };
+      case 'renew': body = { lease: taskLeaseSeconds }; break;
+      case 'release': body = {}; break;
+      case 'fail':
+      case 'ask': body = { reason: taskReason(command.result) }; break;
+      case 'complete':
+        body = { result: taskResult(command.result) };
+        checkReviewCandidate(task, command.review);
+        break;
+    }
+    if (held) {
+      if (held.review) verifiedReview(this.db, this.forum, ctx.ticket, actor, task, held.review);
+      body = { epoch: nativeLeaseEpoch(m, task.epoch), token: held.token, ...body };
     }
     await authorize?.();
     this.intent(ctx, actor, request, command, input);
     const who =
       command.action === 'assign'
         ? { actor }
-        : isSettlement(command.action)
+        : held
           ? this.leaseCaller(ctx, actor, task)
           : this.caller(actor, task);
-    const response = await ctx.native.request(
-      who.actor,
-      '/tasks/' + m.upstream + '/' + (command.action === 'ask' ? 'block' : command.action),
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', ...(who.profile ? { 'x-board-profile': who.profile } : {}) },
-        body: JSON.stringify(body)
-      }
-    );
-    const applied = await this.reconcile(ctx);
-    if (!applied) throw new Error('The native writer did not commit this task control (HTTP ' + response.status + ').');
-    return applied;
+    const path = '/tasks/' + m.upstream + '/' + (command.action === 'ask' ? 'block' : command.action);
+    return this.commit(ctx, who, path, body, isTaskReceipt, status => `The native writer did not commit this task control (HTTP ${status}).`);
   }
-  list(park: Park, after: number, filter: TaskFilter) {
+  list(park: NativeWriter, after: number, filter: TaskFilter) {
     return this.mounted(park, async (ctx) => this.tasks.list(after, 100, filter, ctx.ticket));
   }
   ready(
-    park: Park,
+    park: NativeWriter,
     actor: string,
     request: string,
     owners: string[],
@@ -1960,45 +1531,23 @@ export class ManagedTaskWriter {
         await guard(prior.id);
         return prior;
       }
-      if (this.admission(ctx.ticket).draining)
-        throw new Error('Board is draining. New claims can start after an operator reopens it.');
-      let cursor = 0,
-        rank = 0;
-      for (;;) {
+      checkAdmission(this.admission(ctx.ticket).draining);
+      signal.throwIfAborted();
+      const selection = access ? { ...filter, assignee: actor } : filter;
+      for (const candidate of this.tasks.scan(selection, 0, { actor, owners, rank: 0 }, ctx.ticket)) {
         signal.throwIfAborted();
-        const candidates = this.tasks.readyPage(
-          actor,
-          owners,
-          access ? { ...filter, assignee: actor } : filter,
-          cursor,
-          rank,
-          100,
-          ctx.ticket
-        );
-        for (const candidate of candidates) {
-          cursor = candidate.cursor;
-          rank = candidate.assignee ? 0 : 1;
-          if (
-            reservedWorker(this.db, this.forum, ctx.ticket, candidate.id) ||
-            (access && !(await access(candidate.id)))
-          )
-            continue;
-          const command = {
-            action: 'claim' as const,
-            id: candidate.id,
-            token: claimCredential(this.secret, actor, candidate.id)
-          };
-          const task = await this.execute(ctx, actor, request, command, input, () => guard(candidate.id));
-          await guard(task.id);
-          return task;
-        }
-        if (candidates.length < 100) return;
+        if (reservedWorker(this.db, this.forum, ctx.ticket, candidate.id) || (access && !(await access(candidate.id))))
+          continue;
+        const command = { action: 'claim' as const, id: candidate.id, token: claimCredential(this.secret, actor, candidate.id) };
+        const task = await this.execute(ctx, actor, request, command, input, () => guard(candidate.id));
+        await guard(task.id);
+        return task;
       }
     });
   }
   async seal(ticket: string) {
     const park = writerHandoff(this.db, this.forum);
-    if (park?.ticket !== ticket || !['native', 'sealed'].includes(park.state))
+    if (!transferred(park) || park.ticket !== ticket)
       throw new Error('Supply the active native writer ticket.');
     const where = paths(this.db, this.forum, park);
     if (park.state === 'sealed') return { ...park, stage: where.stage, writer: where.writer };
@@ -2022,7 +1571,7 @@ export class ManagedTaskWriter {
         throw new Error('Finish the supervised workers before sealing.');
       const head = nativeCheckpoint(where.writer, undefined, auxiliaryVerifier(this.db, this.forum, park.ticket));
       return {
-        ...this.db.transaction(() => transferWriter(this.db, this.forum, ticket, park.directory!, head)).immediate(),
+        ...this.db.transaction(() => transferWriter(this.db, this.forum, ticket, park.directory, head)).immediate(),
         stage: where.stage,
         writer: where.writer
       };

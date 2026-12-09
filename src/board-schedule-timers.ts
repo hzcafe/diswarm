@@ -1,3 +1,4 @@
+import { DueQueue } from './due-queue.js';
 import type { LocalTimerTask } from '@vercel/board/backend-local';
 import type { Store } from './store.js';
 
@@ -5,9 +6,7 @@ type Alarm = { space: string; key: string; due: number; attempts: number; body: 
 
 /** Board owns the schedule journal. The bridge owns delivery of its native timer envelopes. */
 export class BoardScheduleTimers {
-  private timer?: ReturnType<typeof setTimeout>;
-  private running?: Promise<void>;
-  private stopped = false;
+  private readonly queue: DueQueue<{ due: number }>;
   constructor(
     private store: Store,
     private forum: string,
@@ -24,7 +23,13 @@ export class BoardScheduleTimers {
       SELECT forum,id,'recover',0,NULL FROM board_spaces WHERE forum=? AND ready=1`
       )
       .run(forum);
-    this.arm();
+    this.queue = new DueQueue(
+      () => this.store.db.query<{ due: number }, [string]>(
+        'SELECT due FROM board_space_timers WHERE forum=? ORDER BY due LIMIT 1'
+      ).iterate(this.forum),
+      () => this.dispatch(),
+      { unref: true }
+    );
   }
   enqueue(space: string, task: LocalTimerTask) {
     if (task.contract !== 'board-schedules') return false;
@@ -32,26 +37,8 @@ export class BoardScheduleTimers {
     this.store.db
       .query('INSERT OR IGNORE INTO board_space_timers(forum,space,key,due,body) VALUES(?,?,?,?,?)')
       .run(this.forum, space, key, task.dueAt, JSON.stringify(task));
-    this.arm();
+    this.queue.schedule();
     return true;
-  }
-  private arm() {
-    if (this.stopped || this.running) return;
-    clearTimeout(this.timer);
-    const next = this.store.db
-      .query<{ due: number }, [string]>('SELECT due FROM board_space_timers WHERE forum=? ORDER BY due LIMIT 1')
-      .get(this.forum);
-    if (!next) return;
-    this.timer = setTimeout(
-      () => {
-        this.running = this.dispatch().finally(() => {
-          this.running = undefined;
-          this.arm();
-        });
-      },
-      Math.max(0, Math.min(2 ** 31 - 1, next.due - Date.now()))
-    );
-    this.timer.unref?.();
   }
   private async dispatch() {
     const alarm = this.store.db
@@ -74,9 +61,7 @@ export class BoardScheduleTimers {
         .run(Date.now() + delay, this.forum, alarm.space, alarm.key);
     }
   }
-  async close() {
-    this.stopped = true;
-    clearTimeout(this.timer);
-    await this.running;
+  close() {
+    return this.queue.close();
   }
 }

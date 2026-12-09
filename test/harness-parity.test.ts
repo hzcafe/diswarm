@@ -1,3 +1,4 @@
+import { approvalMethods } from '../src/approvals.js';
 import { afterEach, expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -8,7 +9,7 @@ import { approvalTransitions, inputTransitions, Store, type ApprovalState, type 
 import { ClaudeSdkSessions } from '../src/claude-sdk.js';
 import { parityGaps, sessionControls, type SessionControl, type SessionHarness } from '../src/session-harness.js';
 import type { Config } from '../src/config.js';
-import type { ChatPort, CodexPort } from '../src/types.js';
+import { storedApproval, type ChatPort, type CodexPort } from '../src/types.js';
 import { ClaudeWorkers } from '../src/claude-workers.js';
 import { jobStages } from '../src/swarm.js';
 import { codexWorkers, type WorkerLauncher } from '../src/worker-launcher.js';
@@ -35,8 +36,9 @@ function harnesses(codexSettings: NonNullable<Config['harnesses']>['codex'] = {}
   const store = new Store(':memory:');
   const bridge = new Bridge(config, codex as unknown as CodexPort, store, chat, () => {});
   cleanup.push(() => bridge.stop().finally(() => store.close()));
-  const claude = new ClaudeSdkSessions(bridge, fakeSdk().port, { ownerUserId: 'owner' }, () => {});
-  return { bridge, store, calls, thread, settings, codex: bridge.runtimes.provider('codex'), claude };
+  const sdk = fakeSdk();
+  const claude = new ClaudeSdkSessions(bridge, sdk.port, { ownerUserId: 'owner' }, () => {});
+  return { bridge, store, calls, thread, settings, codex: bridge.runtimes.provider('codex'), claude, sdk };
 }
 
 test('Codex and Claude offer the same session controls except for the declared gaps', () => {
@@ -63,19 +65,30 @@ const sessionRequests: Record<string, { codex: string[]; 'claude-sdk': string[];
   plan: { codex: ['harness/plan'], 'claude-sdk': ['harness/plan'] },
 };
 
-test('both harnesses send every kind of request Discord can review, except for the declared gaps', () => {
-  const source = (name: string) => readFileSync(join(import.meta.dir, '../src', name), 'utf8');
-  // Every request the private review handles belongs to a kind above, and nothing above is unhandled.
-  const options = source('approval-options.ts');
-  const review = options.slice(options.indexOf('export function reviewOptions'), options.indexOf('export function safeElicitationUrl'));
-  const handled = [...review.matchAll(/case '([^']+)':/g)].map(m => m[1]!);
+test('both harnesses send every kind of request Discord can review, except for the declared gaps', async () => {
+  const handled = [...approvalMethods()];
   expect(handled.length).toBeGreaterThan(5);
   const listed = Object.values(sessionRequests).flatMap(kind => [...kind.codex, ...kind['claude-sdk']]);
   expect([...new Set(listed)].sort()).toEqual([...new Set(handled)].sort());
-  const claude = source('claude-sdk.ts');
+  const { bridge, claude, sdk, store } = harnesses();
+  bridge.runtimes.register(claude);
+  const binding = await bridge.bindSession(claude.id, { id: crypto.randomUUID(), name: 'Parity', cwd: '/work/app' });
+  await claude.permissionMode(binding, 'default');
+  const { canUseTool, onElicitation } = sdk.queries[0]!.options;
+  const stop = new AbortController();
+  const options = (id: string) => ({ signal: stop.signal, requestId: id, toolUseID: id });
+  const pending = [
+    canUseTool!('Write', { file_path: 'report.md' }, options('permission')),
+    canUseTool!('AskUserQuestion', { questions: [{ question: 'Which file?', options: [{ label: 'report.md' }] }] }, options('question')),
+    canUseTool!('ExitPlanMode', { plan: 'Write the report.' }, options('plan')),
+    onElicitation!({ serverName: 'report', message: 'Review the form' }, options('mcpInput')),
+  ];
+  await bridge.serial(async () => {});
+  const packets = store.pendingApprovals(binding.threadId).map(storedApproval);
+  stop.abort();
+  await Promise.all(pending);
   for (const [name, kind] of Object.entries(sessionRequests)) {
-    // The Claude harness builds its requests itself, so each must appear where it sends them.
-    for (const method of kind['claude-sdk']) expect([name, claude.includes(`method: '${method}'`)]).toEqual([name, true]);
+    expect(packets.filter(packet => packet.id === name).map(packet => packet.method)).toEqual(kind['claude-sdk']);
     const missing = !kind.codex.length || !kind['claude-sdk'].length;
     expect([name, Boolean(kind.gap)]).toEqual([name, missing]);
     if (kind.gap) expect(kind.gap.length).toBeGreaterThan(20);

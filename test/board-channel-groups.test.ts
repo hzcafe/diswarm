@@ -123,6 +123,28 @@ test('multi-page layouts preserve member order on restart and reject stale or cr
   }
 }, 60000);
 
+test('moving a visible channel preserves hidden slots in a saved group and in ungrouped ranks', async () => {
+  const { personalChannels } = await import('../src/board-channel-groups.js');
+  const f = fixture(undefined, options);
+  try {
+    const paths = new Set(['a', 'b', 'c', 'x', 'y', 'z']);
+    const saved = { groups: [{ id: 'g', name: 'Group', channels: ['a', 'b', 'c'], collapsed: false }], ranks: [] };
+    f.store.db.query('INSERT INTO board_channel_layouts(space,member,version,data,request,operation) VALUES(?,?,?,?,?,?)')
+      .run('older', bob, 1, JSON.stringify(saved), 'old', '');
+    const visible = new Set(['a', 'c', 'x', 'z', 'y']), archived = new Set(['y']);
+    const edit = (version: number, change: import('../src/board-channel-groups.js').LayoutChange) =>
+      personalChannels(f.store, 'older', bob, visible, { version, change, request: String(version) }, archived);
+    edit(1, { action: 'archive-filter', hide: true });
+    expect(edit(2, { action: 'move-channel', path: 'c', direction: -1 }).groups[0]?.channels).toEqual(['c', 'a']);
+    expect(edit(3, { action: 'move-channel', path: 'z', direction: -1 }).ungrouped).toEqual(['z', 'x']);
+    const restored = personalChannels(f.store, 'older', bob, paths);
+    expect(restored.groups[0]?.channels).toEqual(['c', 'b', 'a']);
+    expect(restored.ungrouped).toEqual(['z', 'y', 'x']);
+  } finally {
+    await f.close();
+  }
+});
+
 test('group limits reject an edit atomically and group removal frees channel capacity', async () => {
   const { personalChannels } = await import('../src/board-channel-groups.js');
   const f = fixture(undefined, options);

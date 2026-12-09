@@ -1,11 +1,14 @@
 {
   "compilerOptions": {
-    "target": "ES2023",
+    "target": "ES2024",
     "module": "Preserve",
     "moduleResolution": "Bundler",
     "types": ["bun"],
     "noEmit": true,
     "strict": true,
+    "allowUnreachableCode": false,
+    "noUnusedLocals": true,
+    "noFallthroughCasesInSwitch": true,
     "noUncheckedIndexedAccess": true,
     "esModuleInterop": true,
     "skipLibCheck": true,

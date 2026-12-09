@@ -1,9 +1,11 @@
 import { escapeMarkdown } from 'discord.js';
+import { pageOf } from './pagination.js';
+import { pageButtons } from './components.js';
 import { StaleChannelLayout, type LayoutChange } from './board-channel-groups.js';
 import type { BoardSpaces } from './board-spaces.js';
-import { button, row, select, type Rows } from './discord-space-controls.js';
+import { button, buttonsFor, row, choiceMenu, panelValue, type Rows } from './discord-space-controls.js';
 import type { SpacePanel } from './discord-spaces.js';
-import { compact } from './render.js';
+import { compact, countLabel } from './render.js';
 
 type Context = {
   spaces: BoardSpaces;
@@ -17,69 +19,50 @@ type Context = {
   name: string;
   save: (state: Partial<SpacePanel>) => string;
 };
-type Choice = { id: string; label: string; section?: string };
+type Choice = { id: string; label: string };
+type HomeChoice = Choice & { section: string; heading?: true };
 const pageSize = 10;
+const groupIdOf = ({ panel }: Context) => {
+  if (!panel.groupId) throw new StaleChannelLayout();
+  return panel.groupId;
+};
+const pathOf = ({ panel }: Context) => panelValue(panel.path, 'This Board or channel is unavailable.');
+const changes = new Map(Object.entries<(context: Context) => LayoutChange>({
+  'nav-hide-archived': () => ({ action: 'archive-filter', hide: true }),
+  'nav-show-archived': () => ({ action: 'archive-filter', hide: false }),
+  'submit-nav-create': ({ name }) => ({ action: 'create', name }),
+  'submit-nav-rename': ctx => ({ action: 'rename', group: groupIdOf(ctx), name: ctx.name }),
+  'nav-delete': ctx => ({ action: 'remove', group: groupIdOf(ctx) }),
+  'nav-expand': ctx => ({ action: 'collapse', group: groupIdOf(ctx), collapsed: false }),
+  'nav-collapse': ctx => ({ action: 'collapse', group: groupIdOf(ctx), collapsed: true }),
+  'nav-group-up': ctx => ({ action: 'move-group', group: groupIdOf(ctx), direction: -1 }),
+  'nav-group-down': ctx => ({ action: 'move-group', group: groupIdOf(ctx), direction: 1 }),
+  'nav-assign': ctx => ({ action: 'assign', path: pathOf(ctx), destination: panelValue(ctx.item, 'Reopen the destination group.') }),
+  'nav-ungroup': ctx => ({ action: 'assign', path: pathOf(ctx), destination: null }),
+  'nav-channel-up': ctx => ({ action: 'move-channel', path: pathOf(ctx), direction: -1 }),
+  'nav-channel-down': ctx => ({ action: 'move-channel', path: pathOf(ctx), direction: 1 })
+}));
 
-export async function personalChannelPanel({
-  spaces,
-  member,
-  board,
-  heading,
-  action,
-  panel,
-  item,
-  request,
-  name,
-  save
-}: Context) {
-  let groupId = panel.groupId,
-    path = panel.path;
-  if (action === 'nav-pick') groupId = item?.startsWith('g:') ? item.slice(2) : undefined;
-  let change: LayoutChange | undefined;
-  switch (action) {
-    case 'nav-hide-archived':
-    case 'nav-show-archived':
-      change = { action:'archive-filter', hide:action === 'nav-hide-archived' };
-      break;
-    case 'submit-nav-create':
-      change = { action: 'create', name };
-      break;
-    case 'submit-nav-rename':
-      change = { action: 'rename', group: groupId!, name };
-      break;
-    case 'nav-delete':
-      change = { action: 'remove', group: groupId! };
-      break;
-    case 'nav-expand':
-    case 'nav-collapse':
-      change = { action: 'collapse', group: groupId!, collapsed: action === 'nav-collapse' };
-      break;
-    case 'nav-group-up':
-    case 'nav-group-down':
-      change = { action: 'move-group', group: groupId!, direction: action === 'nav-group-up' ? -1 : 1 };
-      break;
-    case 'nav-assign':
-      change = { action: 'assign', path: path!, destination: item! };
-      break;
-    case 'nav-ungroup':
-      change = { action: 'assign', path: path!, destination: null };
-      break;
-    case 'nav-channel-up':
-    case 'nav-channel-down':
-      change = { action: 'move-channel', path: path!, direction: action === 'nav-channel-up' ? -1 : 1 };
-      break;
-  }
-  if (change && panel.layoutVersion === undefined) throw Error('Reopen My channels to change your layout.');
+function layoutEdit(context: Context) {
+  const change = changes.get(context.action);
+  if (!change) return;
+  const version = context.panel.layoutVersion;
+  if (version === undefined) throw Error('Reopen My channels to change your layout.');
+  return { change: change(context), request: context.request, version };
+}
+
+export async function personalChannelPanel(context: Context) {
+  const { spaces, member, board, heading, action, panel, item, save } = context;
   const layout = await spaces.channelLayout(
     member,
     board,
-    change && { change, request, version: panel.layoutVersion! },
+    layoutEdit(context),
     action === 'nav-home-page' ? panel.page : undefined
   );
-  if (['nav-home', 'submit-nav-create', 'nav-delete', 'nav-home-page'].includes(action)) {
-    groupId = undefined;
-    path = undefined;
-  }
+  const homeView = ['nav-home', 'submit-nav-create', 'nav-delete', 'nav-home-page'].includes(action);
+  const groupId = homeView ? undefined : action === 'nav-pick'
+    ? (item?.startsWith('g:') ? item.slice(2) : undefined) : panel.groupId;
+  const path = homeView ? undefined : panel.path;
   const group = layout.groups.find((g) => g.id === groupId);
   if (groupId && !group) throw new StaleChannelLayout();
   const archived = new Set(layout.archived);
@@ -88,30 +71,11 @@ export async function personalChannelPanel({
     token = save(state);
   const home = button('My channels', 'nav-home', token);
   const rows: Rows = [];
-  const paged = (items: Choice[], placeholder: string, pick: string, pageAction: string) => {
-    const pages = Math.max(1, Math.ceil(items.length / pageSize));
-    let preferred = action === pageAction ? (panel.page ?? 0) : 0;
-    if (pageAction === 'nav-home-page') {
-      preferred = layout.homePage;
-      if (action === 'submit-nav-create') {
-        const created = layout.groups.at(-1)!;
-        preferred = Math.floor(items.findIndex((choice) => choice.id === 'g:' + created.id) / pageSize);
-      }
-    }
-    const page = Math.max(0, Math.min(preferred, pages - 1));
-    const choices = items.slice(pageSize * page, pageSize * (page + 1));
-    if (choices.length)
-      rows.push(
-        select(
-          placeholder,
-          pick,
-          save({ ...state, choices: choices.map((c) => c.id) }),
-          choices.map((c) => c.label)
-        )
-      );
-    const buttons = [];
-    if (page) buttons.push(button('Previous', pageAction, save({ ...state, page: page - 1 })));
-    if (page + 1 < pages) buttons.push(button('Next', pageAction, save({ ...state, page: page + 1 })));
+  const paged = <T extends Choice>(items: T[], placeholder: string, pick: string, pageAction: string,
+    preferred = action === pageAction ? panel.page ?? 0 : 0) => {
+    const { index: page, pages, items: choices, more } = pageOf(items, pageSize, preferred);
+    if (choices.length) rows.push(choiceMenu(placeholder, pick, choices, state, save).menu);
+    const buttons = pageButtons(page, more, (label, target) => button(label, pageAction, save({ ...state, page: target })));
     if (buttons.length) rows.push(row(...buttons));
     return { choices, suffix: pages > 1 ? ' · Page ' + (page + 1) + '/' + pages : '' };
   };
@@ -126,26 +90,13 @@ export async function personalChannelPanel({
       'nav-assign',
       'nav-dest-page'
     );
-    const order = [];
-    if (index > 0) order.push(button('Move up', 'nav-channel-up', token));
-    if (index + 1 < siblings.length) order.push(button('Move down', 'nav-channel-down', token));
-    if (current) order.push(button('Ungroup', 'nav-ungroup', token));
+    const order = buttonsFor(token, ['Move up', 'nav-channel-up', index > 0],
+      ['Move down', 'nav-channel-down', index + 1 < siblings.length], ['Ungroup', 'nav-ungroup', !!current]);
     if (order.length) rows.push(row(...order));
     rows.push(row(home, button('Open channel', 'latest', token)));
-    return {
-      content:
-        heading +
-        ' · Organize `' +
-        compact(path, 300) +
-        '`\n' +
-        (current ? 'Group · ' + escapeMarkdown(current.name) : 'Ungrouped') +
-        ' · ' +
-        (index + 1) +
-        '/' +
-        siblings.length +
-        suffix,
-      rows
-    };
+    const groupName = current ? 'Group · ' + escapeMarkdown(current.name) : 'Ungrouped';
+    return { content: heading + ' · Organize `' + compact(path, 300) + '`\n' + groupName +
+      ' · ' + (index + 1) + '/' + siblings.length + suffix, rows };
   }
   if (group) {
     const title = heading + ' · ' + escapeMarkdown(group.name);
@@ -156,32 +107,22 @@ export async function personalChannelPanel({
     const channels = group.collapsed ? [] : group.channels.map((p) => ({ id: 'c:' + p, label: channelLabel(p) }));
     const { suffix } = paged(channels, 'Open a channel', 'nav-pick', 'nav-group-page');
     const index = layout.groups.indexOf(group);
-    const editing = [
-      button(group.collapsed ? 'Expand' : 'Collapse', group.collapsed ? 'nav-expand' : 'nav-collapse', token),
-      button('Rename', 'nav-rename', token),
-      button('Remove', 'nav-remove', token)
-    ];
-    if (index > 0) editing.push(button('Move up', 'nav-group-up', token));
-    if (index + 1 < layout.groups.length) editing.push(button('Move down', 'nav-group-down', token));
+    const editing = buttonsFor(token, [group.collapsed ? 'Expand' : 'Collapse', group.collapsed ? 'nav-expand' : 'nav-collapse'],
+      ['Rename', 'nav-rename'], ['Remove', 'nav-remove'],
+      ['Move up', 'nav-group-up', index > 0], ['Move down', 'nav-group-down', index + 1 < layout.groups.length]);
     rows.push(row(...editing), row(home));
-    return {
-      content:
-        title +
-        ' · ' +
-        group.channels.length +
-        (group.channels.length === 1 ? ' channel' : ' channels') +
-        (group.collapsed ? ' · Collapsed' : '') +
-        suffix,
-      rows
-    };
+    return { content: title + ' · ' + countLabel(group.channels.length, 'channel') +
+      (group.collapsed ? ' · Collapsed' : '') + suffix, rows };
   }
-  const choices: Choice[] = [];
+  const choices: HomeChoice[] = [];
   for (const g of layout.groups) {
-    choices.push({ id: 'g:' + g.id, label: (g.collapsed ? '▸ ' : '▾ ') + g.name + ' (' + g.channels.length + ')' });
+    choices.push({ id: 'g:' + g.id, section: g.name, heading: true, label: (g.collapsed ? '▸ ' : '▾ ') + g.name + ' (' + g.channels.length + ')' });
     if (!g.collapsed) for (const p of g.channels) choices.push({ id: 'c:' + p, label: '# ' + channelLabel(p), section: g.name });
   }
   for (const p of layout.ungrouped) choices.push({ id: 'c:' + p, label: '# ' + channelLabel(p), section: 'Ungrouped' });
-  const page = paged(choices, 'Open a group or channel', 'nav-pick', 'nav-home-page');
+  const preferred = action === 'submit-nav-create'
+    ? Math.floor(choices.findLastIndex(choice => choice.heading) / pageSize) : layout.homePage;
+  const page = paged(choices, 'Open a group or channel', 'nav-pick', 'nav-home-page', preferred);
   rows.push(
     row(
       button('New group', 'nav-create', token),
@@ -193,10 +134,10 @@ export async function personalChannelPanel({
   const lines: string[] = [];
   let section: string | undefined;
   for (const choice of page.choices) {
-    if (choice.section !== undefined && choice.section !== section)
+    if (!choice.heading && choice.section !== section)
       lines.push('**' + compact(escapeMarkdown(choice.section), 90) + '**');
     lines.push(compact(escapeMarkdown(choice.label), 130));
-    section = choice.id.startsWith('g:') ? layout.groups.find((g) => 'g:' + g.id === choice.id)?.name : choice.section;
+    section = choice.section;
   }
   return {
     content: heading + ' · My channels' + page.suffix + '\n' + (lines.join('\n') || 'No readable channels.'),

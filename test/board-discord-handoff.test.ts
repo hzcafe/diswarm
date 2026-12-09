@@ -656,6 +656,11 @@ test('native task discussion records Discord evidence and exact replies once thr
       recoverBoardTasks(state, sealed.stage, sealed.writer, join(root, 'revision-rejected'))
     ).rejects.toThrow('native edit differs');
     store.db.query('UPDATE board_managed_requests SET command=? WHERE event=?').run(proof.command, proof.event);
+    const setResponse = store.db.query('UPDATE board_managed_requests SET response=? WHERE event=?');
+    setResponse.run(JSON.stringify({ seq: String(JSON.parse(proof.response).seq) }), proof.event);
+    await expect(recoverBoardTasks(state, sealed.stage, sealed.writer, join(root, 'cursor-rejected')))
+      .rejects.toThrow('Discord edit lost its accepted history cursor');
+    setResponse.run(proof.response, proof.event);
     // A second offline recovery rejects changes even to auxiliary metadata outside the task log.
     nativeSql("UPDATE a2_events SET created_at=created_at+1 WHERE event_type='watchers.registered'");
     await expect(

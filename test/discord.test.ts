@@ -14,6 +14,33 @@ import type { Binding, CodexPort, Delivery, ThreadGoal } from '../src/types.js';
 import { defaultArtifacts } from '../src/config.js';
 import { approvalDelivery } from '../src/render.js';
 
+test('Board routes match the component type and the full action segment in custom IDs', async () => {
+  const store = new Store(':memory:');
+  const config: Config = { guildId: 'guild', channelId: 'parent', allowedUserIds: ['alice'], approverUserIds: [],
+    autoDiscover: false, projectRoots: ['/work'], socketPath: '/unused', stateDir: '/unused' };
+  const adapter = new DiscordAdapter(config, store);
+  try {
+    const unlinked = 'Use the configured Diswarm channel or a linked thread.';
+    for (const [kind, customId, expected] of [
+      ['button', 'dx:board/guest:open', unlinked], ['select', 'dx:guest:open', unlinked],
+      ['modal', 'dx:history:open', unlinked], ['button', 'dx:guest', unlinked],
+      ['select', 'dx:factory:retryci:token', unlinked], ['modal', 'dx:factory:retryci', unlinked],
+      ['button', 'dx:factory:retryci', 'Open an adopted post in the configured Factory forum.'],
+      ['modal', 'dx:factory:retryci:token', 'Workflow retries are unavailable in this post.']
+    ] as const) {
+      const replies: string[] = [];
+      const record = async ({ content }: { content: string }) => { replies.push(content); };
+      await (adapter as any).interact({
+        guildId: 'guild', channelId: 'unlinked', user: { id: 'alice' }, customId,
+        isChatInputCommand: () => false, isButton: () => kind === 'button',
+        isModalSubmit: () => kind === 'modal', isStringSelectMenu: () => kind === 'select',
+        deferUpdate: async () => {}, editReply: record, reply: record
+      });
+      expect(replies).toEqual([expected]);
+    }
+  } finally { await adapter.close(); store.close(); }
+});
+
 test('steer and stop show acceptance, rejection, and idle state on the original public card', async () => {
   const store = new Store(':memory:');
   const config: Config = { guildId: 'guild', channelId: 'parent', allowedUserIds: ['alice'], approverUserIds: [],
@@ -733,6 +760,45 @@ test('Discord attachment IDs survive adapter restart, text edits retain files, a
     expect(edits[3].attachments).toEqual([]);
     expect(JSON.stringify(edits[3].components)).toContain(delivery.content);
   } finally { await restarted?.close(); await f.adapter.close(); f.store.close(); }
+});
+
+test('a Discord receipt records the upload selected before the send resolved', async () => {
+  const { adapter, config, store, channels } = recoveryFixture();
+  const file = { name: 'reply.txt', content: 'Recorded reply' };
+  channels.set('thread', { isThread: () => true, guildId: 'guild', parentId: 'parent',
+    send: async ({ files }: { files: { name: string }[] }) => {
+      expect(files.map(f => f.name)).toEqual([file.name]);
+      config.artifacts = { ...defaultArtifacts, maxFileBytes: 1 };
+      return { id: 'receipt', attachments: new Map([['1', { id: '1', name: file.name }]]) };
+    } });
+  try {
+    expect(await adapter.send('thread', { content: 'Reply', file }, 'nonce')).toBe('receipt');
+    expect(JSON.parse(store.getMeta('attachments:thread:receipt')!)).toEqual([
+      { id: '1', name: file.name, hash: new Bun.CryptoHasher('sha256').update(file.content).digest('hex') }
+    ]);
+  } finally { await adapter.close(); store.close(); }
+});
+
+test.each(['send', 'edit'] as const)('a rejected %s upload rechecks the contributor before delivering the text', async operation => {
+  const { adapter, config, store, channels } = recoveryFixture();
+  config.boardForumId = 'forum';
+  let allowed = true, attempts = 0;
+  const rejectUpload = async () => {
+    attempts++;
+    allowed = false;
+    throw Object.assign(new Error('Too large'), { status: 413 });
+  };
+  const task = { id: 't1', recordAfter: '100' };
+  Object.assign(adapter, { board: { inThread: () => task, postAccess: async () => allowed, close: async () => {} } });
+  channels.set('thread', { isThread: () => true, guildId: config.guildId, parentId: 'forum',
+    parent: { type: ChannelType.GuildForum, guildId: config.guildId }, send: rejectUpload, messages: { edit: rejectUpload } });
+  const delivery: Delivery = { content: 'Reply', file: { name: 'evidence.txt', content: 'Evidence' },
+    boardTask: { id: task.id, forum: 'forum', state: 'open', entry: 1, contributor: { member: 'alice', recordAfter: task.recordAfter, marker: 'm' } } };
+  try {
+    const receipt = operation === 'send' ? adapter.send('thread', delivery, 'nonce') : adapter.edit('thread', '101', delivery);
+    await expect(receipt).rejects.toThrow('reply author or original task post is unavailable');
+    expect(attempts).toBe(1);
+  } finally { await adapter.close(); store.close(); }
 });
 
 test('a temporary edit failure preserves already uploaded files for the outbox retry', async () => {

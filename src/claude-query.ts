@@ -1,5 +1,6 @@
+import { withDeadline } from './deadline.js';
 import { sha256Hex } from './digest.js';
-import type { Options, PermissionResult, Query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 
 type Sdk = typeof import('@anthropic-ai/claude-agent-sdk');
 
@@ -22,7 +23,11 @@ export class Inbox implements AsyncIterable<SDKUserMessage> {
   private items: SDKUserMessage[] = [];
   private wake?: () => void;
   private closed = false;
-  push(message: SDKUserMessage): void { if (!this.closed) { this.items.push(message); this.wake?.(); } }
+  send(content: SDKUserMessage['message']['content'], options: Pick<SDKUserMessage, 'uuid' | 'priority'> = {}): void {
+    if (this.closed) return;
+    this.items.push({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content }, ...options });
+    this.wake?.();
+  }
   close(): void { this.closed = true; this.wake?.(); }
   async *[Symbol.asyncIterator]() {
     for (;;) {
@@ -37,9 +42,49 @@ export class Inbox implements AsyncIterable<SDKUserMessage> {
 /** A turn continued after a bridge restart that then worked this long was not what brought the bridge down, so the count of restarts in a row starts again. */
 export const restartSettledMs = 10 * 60_000;
 /** The SDK's live usage query. Its name says it may change, so callers treat a missing or failing one as no answer. */
-export const experimentalUsage = 'usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET';
-export function denyPermission(message: string): PermissionResult {
-  return { behavior: 'deny', message };
+export function liveUsage(query: Query) {
+  const read = query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+  if (typeof read === 'function') return withDeadline(read.call(query, { skipBehaviors: true }), 3000);
+}
+
+export function validCost(usd: unknown): usd is number {
+  return typeof usd === 'number' && Number.isFinite(usd) && usd >= 0;
+}
+export function toolCalls(message: Extract<SDKMessage, { type: 'assistant' }>) {
+  return (message.message.content ?? []).filter(block => block.type === 'tool_use').map(({ id, name, input }) => ({
+    id, name, input: input && typeof input === 'object' ? input as Record<string, unknown> : {},
+  }));
+}
+
+type UserBlock = Exclude<SDKUserMessage['message']['content'], string>[number];
+export function toolResultText(block: Extract<UserBlock, { type: 'tool_result' }>, separator: '' | '\n') {
+  if (typeof block.content === 'string') return block.content;
+  if (!Array.isArray(block.content)) return '';
+  const text = block.content.map(part => part && typeof part === 'object' && 'text' in part ? part.text : '').join(separator);
+  return separator ? text.trim() : text;
+}
+
+type ResponseUsage = Extract<SDKMessage, { type: 'assistant' }>['message']['usage'];
+const tokenFields = ['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'output_tokens'] as const;
+export function responseTokens(usage?: Pick<ResponseUsage, typeof tokenFields[number]> | null): number {
+  let total = 0;
+  for (const field of tokenFields) {
+    const value = usage?.[field];
+    if (typeof value === 'number') total += value;
+  }
+  return Number.isSafeInteger(total) && total > 0 ? total : 0;
+}
+
+// The SDK can repeat usage on several messages from one response.
+export function recordResponse(responses: Map<string, number>, response: Extract<SDKMessage, { type: 'assistant' }>['message']): boolean {
+  const tokens = responseTokens(response.usage);
+  if (!response.id || !tokens) return false;
+  responses.set(response.id, tokens);
+  return true;
+}
+
+export function totalResponseTokens(responses?: ReadonlyMap<string, number>): number {
+  return Array.from(responses?.values() ?? []).reduce((sum, tokens) => sum + tokens, 0);
 }
 
 type Uuid = `${string}-${string}-${string}-${string}-${string}`;

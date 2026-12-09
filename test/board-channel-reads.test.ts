@@ -1,16 +1,38 @@
 import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
 import { alice, bob, fixture, forum, config } from './board-navigation-fixture.js';
 import { openBoardConnection } from '../src/board-connect.js';
 import { chatDevice } from '../scripts/swarm-chat-fixture.js';
 import { interactSpaces } from '../src/discord-spaces.js';
+import { ChannelReads } from '../src/board-channel-reads.js';
+import { taskLog } from '../src/board-task-stage.js';
 
 const options = { boardSpaces: true, boardOperatorUserIds: [alice], allowedUserIds: [alice, bob] };
 const owner = { member: alice },
   peer = { member: bob },
   board = 'work',
   path = 'reviews/patch';
+
+test('a reader finishing an older snapshot cannot restore a post a newer reader saw deleted', async () => {
+  const f = fixture();
+  try {
+    using log = new Database(join(f.dir, 'local.db'), { create: true });
+    log.exec('CREATE TABLE a2_events(session_id TEXT,idx INTEGER,event_type TEXT,payload TEXT,PRIMARY KEY(session_id,idx))');
+    log.query(`WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<513)
+      INSERT INTO a2_events SELECT ?,n,'message.posted',? FROM ids`).run(taskLog, JSON.stringify({ channel: path, by: { principal: alice } }));
+    const reads = new ChannelReads(f.store);
+    const earlier = reads.sync(board, f.dir);
+    expect(f.store.db.query('SELECT head FROM board_read_projection WHERE space=?').get(board)).toEqual({ head: 512 });
+    log.query("INSERT INTO a2_events VALUES(?,514,'message.deleted',?)").run(taskLog, JSON.stringify({ id: 513 }));
+    expect(await reads.sync(board, f.dir)).toBe(514);
+    expect(await earlier).toBe(513);
+    expect(f.store.db.query('SELECT id FROM board_read_messages WHERE space=? AND id=513').get(board)).toBeNull();
+    expect(f.store.db.query('SELECT head FROM board_read_projection WHERE space=?').get(board)).toEqual({ head: 514 });
+  } finally { await f.close(); }
+});
+
 test('channel, thread and board acknowledgements advance only to the displayed head and current audience', async () => {
   const f = fixture(undefined, options),
     b = () => f.board.spaces!,

@@ -1,3 +1,4 @@
+import { addColumns } from './sqlite-columns.js';
 import type { Database } from 'bun:sqlite';
 
 export type DeploymentEvent = {
@@ -70,8 +71,7 @@ export class FactoryDeployments {
       CREATE VIEW IF NOT EXISTS board_factory_deployment_activity AS
       SELECT r.mapping,r.number,d.id,d.at FROM board_factory_deployment_routes r JOIN board_factory_deployment_events e
         ON e.policy=r.policy AND e.deployment=r.deployment JOIN board_factory_deliveries d ON d.mapping=r.mapping AND d.id=e.delivery;`);
-    if (!db.query("SELECT 1 FROM pragma_table_info('board_factory_deployment_events') WHERE name='environmentUrl'").get())
-      db.exec('ALTER TABLE board_factory_deployment_events ADD COLUMN environmentUrl TEXT');
+    addColumns(db, 'board_factory_deployment_events', { environmentUrl: 'TEXT' });
   }
   current(mapping: string) {
     return this.db

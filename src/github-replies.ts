@@ -1,4 +1,4 @@
-import { connectGitHubApp, githubAPI, type GitHubAppTarget, type GitHubHTTP } from './github-app.js';
+import { connectGitHubApp, positiveId, type GitHubAppTarget, type GitHubHTTP } from './github-app.js';
 
 export type ReplyTarget = {
   kind: 'pull' | 'issue';
@@ -17,19 +17,17 @@ type RemoteComment = {
 };
 const mismatch = () => Error('GitHub could not verify the selected reply destination.');
 
-export async function githubReplies(app: GitHubAppTarget, item: ReplyTarget, io: GitHubHTTP) {
-  const { token, checkGrant } = await connectGitHubApp(
+export async function githubReplies(app: GitHubAppTarget, item: ReplyTarget, io?: GitHubHTTP) {
+  const { api, url, checkGrant } = await connectGitHubApp(
     app,
     { [item.kind === 'issue' ? 'issues' : 'pull_requests']: 'write' },
     io
   );
-  const api = <T>(path: string, payload?: unknown) => githubAPI<T>(io, token, path, payload);
-  const repo = '/repos/' + app.repository;
-  const timeline = repo + '/issues/' + item.number;
-  const pull = repo + '/pulls/' + item.number;
+  const timeline = '/issues/' + item.number;
+  const pull = '/pulls/' + item.number;
   const base = item.kind === 'issue' ? timeline : pull;
-  const at = (url: unknown, path: string) =>
-    typeof url === 'string' && url.toLowerCase() === 'https://api.github.com' + path.toLowerCase();
+  const at = (actual: unknown, path: string) =>
+    typeof actual === 'string' && actual.toLowerCase() === url(path).toLowerCase();
   const subject = await api<{ id: number; number: number; url: string; pull_request?: unknown }>(base);
   if (
     subject.id !== item.externalId ||
@@ -41,7 +39,7 @@ export async function githubReplies(app: GitHubAppTarget, item: ReplyTarget, io:
   const inline = item.parent !== null;
   if (inline) {
     if (item.kind !== 'pull' || !item.inlineId) throw mismatch();
-    const selected = await api<RemoteComment>(repo + '/pulls/comments/' + item.inlineId);
+    const selected = await api<RemoteComment>('/pulls/comments/' + item.inlineId);
     if (
       selected.id !== item.inlineId ||
       !at(selected.pull_request_url, pull) ||
@@ -49,20 +47,19 @@ export async function githubReplies(app: GitHubAppTarget, item: ReplyTarget, io:
     )
       throw mismatch();
     if (item.inlineId !== item.parent) {
-      const root = await api<RemoteComment>(repo + '/pulls/comments/' + item.parent);
+      const root = await api<RemoteComment>('/pulls/comments/' + item.parent);
       if (root.id !== item.parent || root.in_reply_to_id != null || !at(root.pull_request_url, pull))
         throw mismatch();
     }
   }
   const matches = (c: RemoteComment, body: string) =>
-    Number.isSafeInteger(c.id) &&
-    c.id > 0 &&
+    positiveId(c.id) &&
     c.user?.id === app.botUserId &&
     c.body === body &&
     (inline ? at(c.pull_request_url, pull) && c.in_reply_to_id === item.parent : at(c.issue_url, timeline));
   const collection = (inline ? pull : timeline) + '/comments';
   async function read(id: number, body: string) {
-    const result = await api<RemoteComment>(repo + (inline ? '/pulls' : '/issues') + '/comments/' + id);
+    const result = await api<RemoteComment>((inline ? '/pulls' : '/issues') + '/comments/' + id);
     if (result.id !== id || !matches(result, body))
       throw Error('GitHub reply read-back differs from the confirmed message.');
     return result.id;

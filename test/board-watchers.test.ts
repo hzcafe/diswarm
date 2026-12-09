@@ -4,6 +4,18 @@ import { join } from 'node:path';
 import { verifyForumWatchers } from '../scripts/swarm-watcher-fixture.js';
 import { fixture, alice, bob, config } from './board-navigation-fixture.js';
 import { openBoardConnection } from '../src/board-connect.js';
+import { boardPrincipal, decodeBoardActor } from '../src/board-authority.js';
+import { managedGeneration } from '../src/board-watchers.js';
+
+test('a displayed actor can identify a managed watcher only under its canonical principal', () => {
+  const generation = '12345678-1234-1234-1234-123456789abc';
+  const actor = 'watcher:' + generation, principal = boardPrincipal(actor);
+  expect(managedGeneration(principal)).toBe(generation);
+  expect(decodeBoardActor(principal + '=')).toBe(actor);
+  expect(managedGeneration(principal + '=')).toBeUndefined();
+  expect(managedGeneration(actor)).toBeUndefined();
+});
+
 const wait = async <T>(read: () => Promise<T>, done: (v: T) => boolean, ms = 10_000) => {
   const end = Date.now() + ms;
   let last = await read();
@@ -104,7 +116,9 @@ test('two managed watchers autonomously bound each other’s replies and their o
       () => inspect(a.generation),
       (s) => s.effects.some((e: any) => e.source === sent.last && e.state === 'sent' && e.acked)
     );
-    expect(record.effects.find((e: any) => e.source === sent.last).chain).toEqual(['alpha']);
+    const effect = record.effects.find((e: any) => e.source === sent.last);
+    expect(effect.chain).toEqual(['alpha']);
+    expect(effect).not.toHaveProperty('lease');
     expect((await cli('stop-watcher', name, lane, a.generation)).state).toBe('stopped');
     expect((await cli('stop-watcher', name, lane, b.generation)).state).toBe('stopped');
   } finally {

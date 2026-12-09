@@ -1,11 +1,17 @@
 import type { Database } from 'bun:sqlite';
+import { z } from 'zod';
+import type { EventsPage, MessageView } from '@vercel/board';
+import type { BoardAuthority } from './board-authority.js';
 import { isDeepStrictEqual } from 'node:util';
-import type { BoardFact, Task } from './board.js';
-import { taskLog, type Mapping } from './board-task-stage.js';
+import type { BoardEventRow, BoardFact, Task } from './board.js';
+import { sourceLeaseEpoch, taskLog, type Mapping, type NativeRow } from './board-task-stage.js';
 
 // Discord forum IDs are decimal. This private partition uses the existing global rowid allocator,
 // including when a different forum still has an older bridge connected to the same database.
 export const historyPartition = (forum: string, ticket: string) => 'native-history:' + forum + ':' + ticket;
+const replyReceipt = z.object({ seq: z.number() });
+export type ReplyReceipt = z.output<typeof replyReceipt>;
+export const acceptedReplyEntry = (response: string) => replyReceipt.safeParse(JSON.parse(response)).data?.seq;
 const position = "json_extract(fact,'$.nativePosition')";
 export const historyIndex = `CREATE UNIQUE INDEX IF NOT EXISTS board_managed_history_position
   ON board_events(forum,${position}) WHERE ${position} IS NOT NULL;
@@ -23,85 +29,89 @@ export function indexedThrough(db: Database, partition: string) {
     .get(partition)!.last;
 }
 
-type NativeRow = { idx: number; event_id: string; created_at: number; event_type: string; payload: string };
-function lifecycleFact(row: NativeRow, task: Task, mapping: Mapping): BoardFact {
-  const p = JSON.parse(row.payload);
+export type JournalChange = Omit<NativeRow, 'cause'>;
+const journalObject = z.looseObject({});
+export const journalPayload = (row: JournalChange) => journalObject.parse(JSON.parse(row.payload));
+
+const journalAuthor = z.object({ actor: z.string(), principal: z.string(), profile: z.string().nullable() });
+export function matchesJournalAuthor(value: unknown, expected: MessageView['by']) {
+  return isDeepStrictEqual(journalAuthor.safeParse(value).data, expected);
+}
+
+export function isLocalPost(post: { noSync?: unknown; origin?: unknown; from?: unknown; schedule?: unknown }) {
+  return !!post.noSync && !post.origin && !post.from && !post.schedule;
+}
+
+// Imported claims share the lease timeline but cannot authenticate a new write.
+export const retiredClaimProof = 'retired-native-claim';
+export const claimReceipt = z.object({ epoch: z.number(), until: z.string(), token: z.unknown().optional() });
+
+export async function readTaskEvent(native: BoardAuthority, actor: string, forum: string, position: number) {
+  const query = new URLSearchParams({ channel: 'tasks/' + forum, after: String(position - 1), all: '1', limit: '1' });
+  const response = await native.request(actor, '/events?' + query);
+  if (!response.ok) return;
+  const { events } = await response.json() as EventsPage;
+  const event = events[0];
+  if (event && Number(event.cursor) === position) return event;
+}
+
+export function journalChanges(db: Database, after: number, through = Infinity) {
+  return db.query<JournalChange, [string, number, number]>(
+    "SELECT idx,created_at,event_type,event_id,payload FROM a2_events WHERE session_id=? AND idx>? AND idx<=? AND event_type<>'actor.seen' ORDER BY idx"
+  ).all(taskLog, after, through);
+}
+
+export function nativeFactWriter(db: Database, partition: string) {
+  const insert = db.query('INSERT INTO board_events(forum,root,actor,at,fact) VALUES(?,?,?,?,?)');
+  return (root: string, actor: string, row: JournalChange, fact: BoardFact, ordinal = 0) => {
+    const position = ordinal ? { nativePartOf: row.idx, ordinal } : { nativePosition: row.idx };
+    const data = JSON.stringify({ ...fact, ...position, nativeEvent: row.event_id });
+    return Number(insert.run(partition, root, actor, row.created_at, data).lastInsertRowid);
+  };
+}
+
+export function appendLifecycle(
+  ctx: { appendFact: ReturnType<typeof nativeFactWriter>; byNative: ReadonlyMap<string, Mapping> },
+  actor: string, task: Task, row: JournalChange, nativeAuthor: () => string
+) {
+  const p = JSON.parse(row.payload), mapping = ctx.byNative.get(String(p.id));
+  if (!mapping || (row.event_type !== 'task.ready' && task.id !== mapping.source))
+    throw new Error('Unbound native history event.');
+  const system = row.event_type === 'task.ready' || row.event_type === 'task.expired';
+  if (system ? p.by !== undefined : p.by?.actor !== nativeAuthor())
+    throw new Error('Native history author differs from its accepted receipt.');
+  const add = (fact: BoardFact) => ctx.appendFact(mapping.source, system ? 'board' : actor, row, fact);
   switch (row.event_type) {
-    case 'task.claimed':
-      return {
-        type: row.event_type,
-        epoch: mapping.sourceEpoch + p.epoch - mapping.upstreamEpoch,
-        until: Date.parse(p.until),
-        proof: 'retired-native-claim'
-      };
-    case 'task.renewed':
-      return { type: row.event_type, until: Date.parse(p.until) };
+    case 'task.claimed': {
+      const { epoch, until } = claimReceipt.parse(p);
+      return add({ type: row.event_type, epoch: sourceLeaseEpoch(mapping, epoch), until: Date.parse(until), proof: retiredClaimProof });
+    }
+    case 'task.renewed': return add({ type: row.event_type, until: Date.parse(p.until) });
     case 'task.released':
     case 'task.expired':
-    case 'task.ready':
-      return { type: row.event_type };
+    case 'task.ready': return add({ type: row.event_type });
     case 'task.failed':
-    case 'task.canceled':
-      return { type: row.event_type, reason: p.reason };
-    case 'task.completed':
-      return { type: row.event_type, result: p.result ?? '',reviewedPatch:task.reviewedPatch };
-    case 'task.blocked':
-      return {type:row.event_type,question:p.reason,review:task.review};
-    case 'task.unblocked':
-      return {type:row.event_type,state:task.needs.length?'waiting':'ready'};
+    case 'task.canceled': return add({ type: row.event_type, reason: p.reason });
+    case 'task.completed': return add({ type: row.event_type, result: p.result ?? '', reviewedPatch: task.reviewedPatch });
+    case 'task.blocked': return add({ type: row.event_type, question: p.reason, review: task.review });
+    case 'task.unblocked': return add({ type: row.event_type, state: task.needs.length ? 'waiting' : 'ready' });
     case 'task.reopened':
-      if (task.state === 'ready' || task.state === 'waiting') return { type: row.event_type, state: task.state };
+      if (task.state === 'ready' || task.state === 'waiting') return add({ type: row.event_type, state: task.state });
   }
   throw new Error('Unsupported native history event ' + row.event_type);
 }
 
-// Only project receipt-confirmed appends. This also fills history on first opening an existing transfer.
-export function indexManagedHistory(
-  db: Database,
-  journal: Database,
-  forum: string,
-  ticket: string,
-  baseline: number,
-  mappings: ReadonlyMap<string, Mapping>,
-  author: (actor: string, task: Task, type: string, index: number) => string
-) {
-  const partition = historyPartition(forum, ticket),
-    after = indexedThrough(db, partition) ?? baseline;
-  const requests = db
-    .query<
-      { actor: string; boundary: number; native_cursor: number; event: string; response: string },
-      [string, string, number]
-    >('SELECT actor,boundary,native_cursor,event,response FROM board_managed_requests WHERE forum=? AND ticket=? AND native_cursor>? ORDER BY native_cursor')
-    .iterate(forum, ticket, after);
-  const events = journal.query<NativeRow, [string, number, number]>(
-    "SELECT idx,event_id,created_at,event_type,payload FROM a2_events WHERE session_id=? AND idx>? AND idx<=? AND event_type<>'actor.seen' ORDER BY idx"
-  );
-  const insert = db.query('INSERT INTO board_events(forum,root,actor,at,fact) VALUES(?,?,?,?,?)');
-  for (const receipt of requests) {
+// Older transfers can have accepted receipts without a projected history.
+export function backfillHistory(db: Database, journal: Database, forum: string, ticket: string, after: number,
+  record: (actor: string, task: Task, row: JournalChange) => number) {
+  const receipts = db.query<{ actor: string; boundary: number; native_cursor: number; event: string; response: string }, [string, string, number]>(
+    'SELECT actor,boundary,native_cursor,event,response FROM board_managed_requests WHERE forum=? AND ticket=? AND native_cursor>? ORDER BY native_cursor'
+  ).iterate(forum, ticket, after);
+  for (const receipt of receipts) {
     const task: Task = JSON.parse(receipt.response);
-    const rows = events.all(taskLog, receipt.boundary, receipt.native_cursor);
-    if (!rows.length || rows[0]!.event_id !== receipt.event)
-      throw new Error('Native history differs from its accepted receipt.');
-    for (const row of rows) {
-      if (row.idx <= after) continue;
-      const payload = JSON.parse(row.payload),
-        mapping = mappings.get(String(payload.id));
-      if (!mapping || (row.event_type !== 'task.ready' && task.id !== mapping.source))
-        throw new Error('Unbound native history event.');
-      const system = row.event_type === 'task.ready' || row.event_type === 'task.expired';
-      if (
-        system ? payload.by !== undefined : payload.by?.actor !== author(receipt.actor, task, row.event_type, row.idx)
-      )
-        throw new Error('Native history author differs from its accepted receipt.');
-      const fact = lifecycleFact(row, task, mapping);
-      insert.run(
-        partition,
-        mapping.source,
-        system ? 'board' : receipt.actor,
-        row.created_at,
-        JSON.stringify({ ...fact, nativePosition: row.idx, nativeEvent: row.event_id })
-      );
-    }
+    const rows = journalChanges(journal, receipt.boundary, receipt.native_cursor);
+    if (rows[0]?.event_id !== receipt.event) throw new Error('Native history differs from its accepted receipt.');
+    for (const row of rows) if (row.idx > after) record(receipt.actor, task, row);
   }
 }
 
@@ -111,19 +121,15 @@ export function promoteHistory(
   db: Database,
   partition: string,
   forum: string,
-  native: number,
-  event: string,
+  journal: JournalChange,
   root: string,
   actor: string,
-  at: number,
   fact: BoardFact,
   ordinal = 0
 ) {
+  const { idx: native, event_id: event, created_at: at } = journal;
   const row = db
-    .query<
-      { seq: number; root: string; actor: string; at: number; fact: string },
-      (string | number)[]
-    >('SELECT seq,root,actor,at,fact FROM board_events WHERE forum=? AND ' + (ordinal ? "json_extract(fact,'$.nativePartOf')=? AND json_extract(fact,'$.ordinal')=?" : position + '=?'))
+    .query<BoardEventRow, (string | number)[]>('SELECT seq,root,actor,at,fact FROM board_events WHERE forum=? AND ' + (ordinal ? "json_extract(fact,'$.nativePartOf')=? AND json_extract(fact,'$.ordinal')=?" : position + '=?'))
     .get(partition, native, ...(ordinal ? [ordinal] : []));
   if (!row) throw new Error('Missing projected native history position during rollback.');
   const { nativePosition, nativePartOf, ordinal: part = 0, nativeEvent, ...recorded } = JSON.parse(row.fact);

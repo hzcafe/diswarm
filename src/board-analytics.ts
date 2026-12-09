@@ -4,7 +4,7 @@ import { BoardReportQueue } from './board-health.js';
 import { Worker } from 'node:worker_threads';
 import { analyticsCommandWindow, checkAnalyticsWindow } from './board-analytics-window.js';
 import type { BoardService } from './board-service.js';
-import type { AnalyticsQuery, AnalyticsRead, ReaderJob, ReaderReply } from './board-analytics-reader.js';
+import type { AnalyticsQuery, AnalyticsRead, AnalyticsScope, ReaderJob, ReaderReply } from './board-analytics-reader.js';
 import type { Store } from './store.js';
 
 export class BoardAnalytics {
@@ -31,106 +31,64 @@ export class BoardAnalytics {
     const { member, from, to } = analyticsCommandWindow(args, 7);
     return this.report(member, from, to, signal);
   }
+  private scope(tasks: Task[]): AnalyticsScope {
+    return {
+      forum: this.board.tasks.forum,
+      partition: this.board.discussionPartition(),
+      tasks: tasks.map(task => ({
+        id: task.id, channel: task.channel!, cursor: task.cursor, snapshot: this.board.snapshotDiscussion(task)
+      }))
+    };
+  }
+  private discussionChanged({ forum, partition, tasks }: AnalyticsScope): boolean {
+    const edits = this.store.db.query(`SELECT 1 FROM board_events WHERE forum IN (?,?) AND root=? AND seq>?
+      AND json_extract(fact,'$.type') IN ('message.edited','message.deleted') LIMIT 1`);
+    return tasks.some(task => edits.get(forum, partition, task.id, task.snapshot.through));
+  }
+  private memberRead<T>(member: string, signal: AbortSignal | undefined, read: (tasks: Task[], scoped: AbortSignal) => Promise<() => T>) {
+    return this.queue.run(scoped => this.board.browser.withRecordedTasks(member, tasks => read(tasks, scoped), scoped), signal);
+  }
   async report(member: string, from: number, to: number, signal?: AbortSignal) {
     if (!this.operators.includes(member)) throw Error('Board analytics require a configured operator.');
     checkAnalyticsWindow(from, to);
-    return this.queue.run(
-      (scoped) =>
-        this.board.browser.withRecordedTasks(
-          member,
-          async (tasks) => {
-            const db = this.store.db,
-              forum = this.board.tasks.forum,
-              partition = this.board.discussionPartition();
-            const query: AnalyticsQuery = {
-              forum,
-              partition,
-              member,
-              from,
-              to,
-              tasks: tasks.map((t) => ({
-                id: t.id,
-                channel: t.channel!,
-                recordAfter: t.recordAfter!,
-                cursor: t.cursor,
-                snapshot: this.board.snapshotDiscussion(t)
-              }))
-            };
-            const data = await this.readSnapshot(query, scoped);
-            if (!('report' in data)) throw Error('Unexpected analytics result.');
-            return () => {
-              const consent = db.query(
-                'SELECT 1 FROM board_chats WHERE forum=? AND owner=? AND agent=? AND generation=? AND enabled=1'
-              );
-              const edits = db.query(`SELECT 1 FROM board_events WHERE forum IN (?,?) AND root=? AND seq>?
-          AND json_extract(fact,'$.type') IN ('message.edited','message.deleted') LIMIT 1`);
-              if (
-                data.chats.some((c) => !consent.get(forum, member, c.agent, c.generation)) ||
-                query.tasks.some((t) => edits.get(forum, partition, t.id, t.snapshot.through))
-              )
-                throw Error('The recorded conversation changed during this report. Reopen analytics.');
-              return data.report;
-            };
-          },
-          scoped
-        ),
-      signal
-    );
+    return this.memberRead(member, signal, async (tasks, scoped) => {
+      const scope = this.scope(tasks);
+      const data = await this.readSnapshot({ ...scope, kind: 'report', member, from, to }, scoped);
+      if (!('report' in data)) throw Error('Unexpected analytics result.');
+      return () => {
+        const consent = this.store.db.query(
+          'SELECT 1 FROM board_chats WHERE forum=? AND owner=? AND agent=? AND generation=? AND enabled=1'
+        );
+        if (data.chats.some(c => !consent.get(scope.forum, member, c.agent, c.generation)) || this.discussionChanged(scope))
+          throw Error('The recorded conversation changed during this report. Reopen analytics.');
+        return data.report;
+      };
+    });
   }
   private async participantRead(tasks: Task[], viewer: string, target: string, signal: AbortSignal) {
     if (!profileActor(target)) throw Error('This participant profile is unavailable.');
-    const forum = this.board.tasks.forum,
-      partition = this.board.discussionPartition();
-    const query: AnalyticsQuery = {
-      forum,
-      partition,
-      member: viewer,
-      from: 0,
-      to: Date.now(),
-      participant: target,
-      tasks: tasks.map((t) => ({
-        id: t.id,
-        channel: t.channel!,
-        recordAfter: t.recordAfter!,
-        cursor: t.cursor,
-        snapshot: this.board.snapshotDiscussion(t)
-      }))
-    };
-    const data = await this.readSnapshot(query, signal);
+    const scope = this.scope(tasks);
+    const data = await this.readSnapshot({ ...scope, kind: 'profile', target }, signal);
     if (!('target' in data) || data.target !== target) throw Error('Unexpected profile result.');
     const authors = new Set(data.authors);
-    this.board.profiles.visible(viewer, target, authors);
-    const labels = target.startsWith('discord:') ? await this.board.directoryNames('actor', target.slice(8)) : [];
+    const label = await this.board.profiles.visibleName(viewer, target, authors);
     return () => {
-      const edits = this.store.db.query(`SELECT 1 FROM board_events WHERE forum IN (?,?) AND root=? AND seq>?
-        AND json_extract(fact,'$.type') IN ('message.edited','message.deleted') LIMIT 1`);
-      if (
-        this.board.discussionPartition() !== partition ||
-        this.board.writerHandoff()?.state === 'sealed' ||
-        query.tasks.some((t) => edits.get(forum, partition, t.id, t.snapshot.through))
-      )
+      if (this.board.discussionPartition() !== scope.partition || this.board.writerHandoff()?.state === 'sealed' || this.discussionChanged(scope))
         throw Error('The recorded conversation changed. Reopen the profile.');
       signal.throwIfAborted();
-      return this.board.profiles.view(viewer, target, authors, data.activity, labels[0]);
+      return this.board.profiles.view(viewer, target, authors, data.activity, label);
     };
   }
   profile(member: string, context: string, target: string, signal?: AbortSignal) {
-    return this.queue.run(
-      (scoped) =>
-        this.board.browser.withRecordedTasks(
-          member,
-          async (tasks) => {
-            if (!(await this.board.postAccess(member, context, 'read')))
-              throw Error('This participant profile is unavailable here.');
-            const result = await this.participantRead(tasks, 'discord:' + member, target, scoped);
-            if (!(await this.board.postAccess(member, context, 'read')))
-              throw Error('This participant profile is unavailable here.');
-            return result;
-          },
-          scoped
-        ),
-      signal
-    );
+    return this.memberRead(member, signal, async (tasks, scoped) => {
+      const checkAccess = async () => {
+        if (!(await this.board.postAccess(member, context, 'read'))) throw Error('This participant profile is unavailable here.');
+      };
+      await checkAccess();
+      const result = await this.participantRead(tasks, 'discord:' + member, target, scoped);
+      await checkAccess();
+      return result;
+    });
   }
   assignedProfile(credential: string, id: string, target: string, signal?: AbortSignal) {
     return this.queue.run(async (scoped) => {
@@ -183,8 +141,7 @@ export class BoardAnalytics {
     // Each job uses a fresh read-only snapshot. Only one response is pending per reader.
     const job: ReaderJob = {
       query,
-      filename: db.filename,
-      bytes: !db.filename || db.filename === ':memory:' ? db.serialize() : undefined
+      ...(!db.filename || db.filename === ':memory:' ? { bytes: db.serialize() } : { filename: db.filename })
     };
     let stopping: Promise<number> | undefined;
     const interrupt = () => {

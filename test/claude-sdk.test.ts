@@ -12,7 +12,7 @@ import { agentReport, ClaudeSdkSessions, messageUuid, type ClaudeSdkConfig } fro
 import { fakeSdk, until, type FakeQuery } from './claude-sdk-fixture.js';
 import { UsageContinuations, type UsageContinuation } from '../src/usage-continuations.js';
 import { readHarnessConfig } from '../src/harness-config.js';
-import { reviewOptions } from '../src/approval-options.js';
+import { approvalMenu } from '../src/approvals.js';
 import type { Config } from '../src/config.js';
 import type { ChatPort, CodexPort, Delivery } from '../src/types.js';
 
@@ -349,7 +349,7 @@ test('Discord input resumes the session, and each SDK result completes exactly t
   q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'Three files.', user_message_uuids: [messageUuid('501')],
     usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 50, cache_creation_input_tokens: 0 },
     modelUsage: { 'claude-opus-5-5': { contextWindow: 1_000_000 } }, total_cost_usd: 0.02 } as never);
-  q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'Sorted: a, b, c.', user_message_uuids: [messageUuid('502'), messageUuid('503')],
+  q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'Sorted: a, b, c.', user_message_uuids: [messageUuid('502'), messageUuid('502'), messageUuid('503')],
     usage: { input_tokens: 10, output_tokens: 5 }, modelUsage: {}, total_cost_usd: 0.03 } as never);
   await until(() => h.payload('harness-reply:503')?.content === 'Sorted: a, b, c.');
   expect(h.payload('harness-reply:501')).toMatchObject({ content: 'Three files.', card: { footer: 'Claude Code SDK · claude-opus-5-5 · Complete' } });
@@ -441,6 +441,28 @@ test('tool permissions become one-time Discord decisions and resolve the SDK cal
   expect(h.payload('approval:' + h.store.pendingApprovals()[0]!.token)!.content).toContain('"input": {\n    "url": "https://example.com",\n    "prompt": "Summarise \\"it\\""\n  }');
   await h.bridge.decide(h.store.pendingApprovals()[0]!.token, 'decline', b.channelId, 'owner', undefined, 'i7');
   await fetch;
+});
+
+test('a replayed permission ID keeps one live review and a replacement closes the old callback', async () => {
+  const h = await host();
+  const binding = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  await h.harness.permissionMode(binding, 'default');
+  const ask = h.sdk.queries[0]!.options.canUseTool!;
+  const first = new AbortController();
+  const options = (signal: AbortSignal) => ({ signal, toolUseID: 'write', requestId: 'write' });
+  const original = ask('Write', { file_path: 'one.md' }, options(first.signal));
+  await until(() => h.store.pendingApprovals().length === 1);
+  const old = h.store.pendingApprovals()[0]!;
+  const replay = await ask('Write', { file_path: 'one.md' }, options(new AbortController().signal));
+  expect(replay?.behavior).toBe('deny');
+  expect(h.store.pendingApprovals().map(a => a.token)).toEqual([old.token]);
+  const replacement = ask('Write', { file_path: 'two.md' }, options(new AbortController().signal));
+  expect((await original)?.behavior).toBe('deny');
+  first.abort();
+  expect(h.store.approval(old.token)?.state).toBe('expired');
+  await expect(h.bridge.decide(old.token, 'accept', binding.channelId, 'owner')).rejects.toThrow();
+  await h.bridge.decide(h.store.pendingApprovals()[0]!.token, 'accept', binding.channelId, 'owner');
+  expect(await replacement).toEqual({ behavior: 'allow', toolUseID: 'write' });
 });
 
 test('Claude questions use the answer form, plans get a plan review, and suggested rules stay in the session', async () => {
@@ -536,7 +558,7 @@ test('an MCP server’s request for input in a Claude session gets the same priv
   expect(JSON.parse(asked.packet)).toMatchObject({ method: 'mcpServer/elicitation/request', params: { threadId: b.threadId, serverName: 'Rooms', mode: 'form', message: 'How many seats?', requestedSchema } });
   expect(h.payload('approval:' + asked.token)?.content).toContain('Input requested by `Rooms`. Open the private review for details.');
   expect(h.payload('harness-reply:661')?.content).toBe('Waiting for your response…');
-  expect(reviewOptions(JSON.parse(asked.packet)).map(o => o.action)).toEqual(['form', 'decline', 'cancel']);
+  expect(approvalMenu(JSON.parse(asked.packet)).choices.map(o => o.action)).toEqual(['form', 'decline', 'cancel']);
   await expect(h.bridge.decide(asked.token, 'form', b.channelId, 'owner', { form: '{"count":"three"}' }, 'i1', asked.packet)).rejects.toThrow('match the requested');
   expect(h.store.approval(asked.token)?.state).toBe('pending');
   await expect(h.bridge.decide(asked.token, 'form', b.channelId, 'other', { form: '{"count":3}' }, 'i2', asked.packet)).rejects.toThrow();
@@ -548,12 +570,12 @@ test('an MCP server’s request for input in a Claude session gets the same priv
   // A step in the browser is confirmed or declined, and only an https link is offered.
   const url = elicit({ serverName: 'Rooms', message: 'Sign in', mode: 'url', url: 'https://example.com/login' }, { signal: new AbortController().signal, requestId: 'e2' });
   const link = await pending();
-  expect(reviewOptions(JSON.parse(link.packet)).map(o => o.action)).toEqual(['accept', 'decline', 'cancel']);
+  expect(approvalMenu(JSON.parse(link.packet)).choices.map(o => o.action)).toEqual(['accept', 'decline', 'cancel']);
   await h.bridge.decide(link.token, 'accept', b.channelId, 'owner', undefined, 'i4', link.packet);
   expect(await url).toEqual({ action: 'accept' });
   const unsafe = elicit({ serverName: 'Rooms', message: 'Sign in', mode: 'url', url: 'http://example.com/login' }, { signal: new AbortController().signal, requestId: 'e3' });
   const plain = await pending();
-  expect(reviewOptions(JSON.parse(plain.packet)).map(o => o.action)).toEqual(['decline', 'cancel']);
+  expect(approvalMenu(JSON.parse(plain.packet)).choices.map(o => o.action)).toEqual(['decline', 'cancel']);
   await h.bridge.decide(plain.token, 'decline', b.channelId, 'owner', undefined, 'i5', plain.packet);
   expect(await unsafe).toEqual({ action: 'decline' });
 

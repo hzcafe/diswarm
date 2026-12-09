@@ -1,5 +1,5 @@
 import type { GrantView } from '@vercel/board';
-import { boardPrincipal, principalPrefix } from './board-authority.js';
+import { canonicalBoardActor } from './board-authority.js';
 import type { Store } from './store.js';
 
 export type Installation = { key: string; platform: string; channel: string; agent: string; destination: string };
@@ -22,12 +22,11 @@ export function checkInstallation(input: Installation) {
 }
 export function serviceGrant(grant: GrantView) {
   const p = grant.principals[0];
-  if (grant.principals.length !== 1 || p?.kind !== 'user' || !('vercel:user:' + p.userId).startsWith(principalPrefix))
-    return;
-  const actor = Buffer.from(('vercel:user:' + p.userId).slice(principalPrefix.length), 'base64url').toString();
+  if (grant.principals.length !== 1 || p?.kind !== 'user') return;
+  const actor = canonicalBoardActor('vercel:user:' + p.userId);
+  if (actor === undefined) return;
   const match = /^integration:([a-z][a-z0-9-]{0,31}):[a-f0-9]{32}$/.exec(actor);
-  if (!match || boardPrincipal(actor) !== 'vercel:user:' + p.userId) return;
-  return { actor, key: match[1]! };
+  if (match) return { actor, key: match[1]! };
 }
 export class BoardInstallations {
   constructor(private store: Store) {

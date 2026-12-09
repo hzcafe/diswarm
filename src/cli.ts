@@ -2,6 +2,8 @@
 import { existsSync } from 'node:fs';
 import { configPath, discordToken, registryPath } from './install.js';
 import { readConfig, defaultSocket } from './config.js';
+import type { Page } from './types.js';
+import { withDeadline } from './deadline.js';
 import { CodexClient } from './codex.js';
 import { Store } from './store.js';
 import { Bridge } from './bridge.js';
@@ -19,13 +21,11 @@ async function doctor(): Promise<void> {
     console.log(JSON.stringify({ codex: 'disabled', claude, discordTokenConfigured: Boolean(discordToken()) }, null, 2)); return;
   }
   const codex = new CodexClient(config?.socketPath ?? defaultSocket(), 5000);
-  const ready = new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Could not connect to Codex. Run: codex app-server daemon start')), 7000);
-    codex.once('ready', () => { clearTimeout(timer); resolve(); });
-  });
+  const ready = new Promise<void>(resolve => codex.once('ready', resolve));
   try {
-    codex.start(); await ready;
-    const result = await codex.request('thread/loaded/list', {});
+    codex.start();
+    await withDeadline(ready, 7000, 'Could not connect to Codex. Run: codex app-server daemon start');
+    const result = await codex.request<Page<string>>('thread/loaded/list', {});
     console.log(JSON.stringify({ bun: Bun.version, socket: codex.socketPath, codex: 'connected',
       claude, loadedSessions: result.data.length, moreSessions: Boolean(result.nextCursor), config: Boolean(config), discordTokenConfigured: Boolean(discordToken()) }, null, 2));
   } catch (error) {

@@ -1,30 +1,13 @@
+import { forumPanelLocation, panelError } from './discord-board-interaction.js';
 import {
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
   MessageFlags,
   type ButtonInteraction,
-  type ChatInputCommandInteraction,
-  type SlashCommandSubcommandGroupBuilder
+  type ChatInputCommandInteraction
 } from 'discord.js';
-import { activityViews, type ActivityItem } from './board-activity.js';
+import { type ActivityItem } from './board-activity.js';
 import type { BoardService } from './board-service.js';
-import { displayText } from './components.js';
+import { actionRow, discordButton, displayText } from './components.js';
 
-export function activityCommand(group: SlashCommandSubcommandGroupBuilder) {
-  return group.addSubcommand((c) =>
-    c
-      .setName('activity')
-      .setDescription('Read your mentions, followed replies and reactions in private')
-      .addStringOption((o) =>
-        o
-          .setName('view')
-          .setDescription('Which activity to show')
-          .addChoices(...activityViews.map((value) => ({ name: value[0]!.toUpperCase() + value.slice(1), value })))
-      )
-      .addBooleanOption((o) => o.setName('here').setDescription('Only show this task post'))
-  );
-}
 
 function entryLine(item: ActivityItem, guild: string) {
   const url = item.channel
@@ -47,17 +30,9 @@ export async function interactActivity(
   board: BoardService | undefined
 ) {
   try {
-    const channel = input.channelId,
-      member = input.user.id,
-      forum = board?.tasks.forum;
-    if (
-      !board ||
-      !forum ||
-      !channel ||
-      !input.guildId ||
-      (channel !== forum && !(input.channel?.isThread() && input.channel.parentId === forum))
-    )
-      throw new Error('Open Activity in the configured task forum.');
+    const location = forumPanelLocation(input, board?.tasks.forum);
+    if (!board || !location || !input.guildId) throw new Error('Open Activity in the configured task forum.');
+    const { member, channel, actor } = location;
     const reader = { member, context: channel };
     let target = 'all',
       view = 'unread',
@@ -65,8 +40,7 @@ export async function interactActivity(
     if (input.isButton()) {
       await input.deferUpdate();
       const [, , action, token] = input.customId.split(':');
-      const saved = board.browser.load('discord:' + member, channel, token ?? '');
-      if (saved.kind !== 'activity') throw new Error('Open Activity again.');
+      const saved = board.browser.load(actor, channel, token ?? '', 'Open Activity again.', 'activity');
       target = saved.task;
       view = saved.view;
       if (action === 'next') cursor = token;
@@ -87,30 +61,29 @@ export async function interactActivity(
     const page = await board.activity.command(reader, ['activity', target, view], input.id, cursor);
     if (!page || !('items' in page) || !page.panel) throw new Error('Activity is unavailable.');
     const button = (label: string, action: string) =>
-      new ButtonBuilder()
-        .setStyle(ButtonStyle.Secondary)
-        .setLabel(label)
-        .setCustomId('dx:act:' + action + ':' + page.panel);
-    const nav = new ActionRowBuilder<ButtonBuilder>().addComponents(button('Refresh', 'refresh'));
+      discordButton('dx:act:' + action + ':' + page.panel, label);
+    const nav = actionRow(button('Refresh', 'refresh'));
     if (page.next) nav.addComponents(button('Next page', 'next'));
     if (page.items.some((i) => !i.seen)) nav.addComponents(button('Mark page read', 'page'));
     if (page.unread) nav.addComponents(button('Mark all read', 'all'));
     const components = [nav],
       sub = page.subscription;
     if (sub) {
-      const mode = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      const mode = actionRow(
         sub.following ? button('Mute post', 'mute') : button('Follow post', 'follow')
       );
       if (sub.mode !== 'auto') mode.addComponents(button('Use automatic', 'auto'));
       components.push(mode);
     }
-    if(page.chatUnread!==undefined)components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setStyle(ButtonStyle.Secondary)
-      .setLabel(page.chatUnread?'Agent chats · '+page.chatUnread+' unread':'Agent chats').setCustomId('dx:chat:activity:'+(page.chatUnread?'unread':'all'))));
+    if(page.chatUnread!==undefined)components.push(actionRow(discordButton(
+      'dx:chat:activity:'+(page.chatUnread?'unread':'all'),
+      page.chatUnread?'Agent chats · '+page.chatUnread+' unread':'Agent chats'
+    )));
     if(page.dmUnread!==undefined) {
       const panel=board.browser.save('discord:'+member,channel,{kind:'dm'});
-      const dm=new ButtonBuilder().setStyle(ButtonStyle.Secondary).setLabel(page.dmUnread?'Board DMs · '+page.dmUnread+' unread':'Board DMs').setCustomId('dx:dm:list:'+panel);
+      const dm=discordButton('dx:dm:list:'+panel, page.dmUnread?'Board DMs · '+page.dmUnread+' unread':'Board DMs');
       if(page.chatUnread!==undefined) components.at(-1)!.addComponents(dm);
-      else components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(dm));
+      else components.push(actionRow(dm));
     }
     const title = '**Board Activity** · ' + page.unread + ' unread' + (target === 'all' ? '' : ' in this post');
     const lines = page.items.map((i) => entryLine(i, input.guildId!));
@@ -132,12 +105,6 @@ export async function interactActivity(
       flags: MessageFlags.SuppressEmbeds
     });
   } catch (error) {
-    const response = {
-      content: error instanceof Error ? error.message : 'Activity is unavailable.',
-      components: [],
-      allowedMentions: { parse: [] }
-    };
-    if (input.deferred || input.replied) await input.editReply(response);
-    else await input.reply({ ...response, flags: MessageFlags.Ephemeral });
+    await panelError(input, error, 'Activity is unavailable.');
   }
 }

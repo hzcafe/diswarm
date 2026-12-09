@@ -69,6 +69,9 @@ test('guest invitations limit channel history, worker writes, lookup, existing S
       expect(applied.embeds[0]?.description).toContain('Confirmed');
       return button;
     };
+    const other = 'discord:' + bob;
+    await spaces().grant(founder, name, 'alpha', other, 'reader', 'other-reader');
+    await spaces().memberChange(guest, name, 'alpha', other, true, { expected: 0, request: 'invite-other' });
     await change(operator, owner, 'restrict', 'Designate guest');
     expect((await spaces().list(guest)).items).toEqual([]);
     expect((await cli('list')).items).toEqual([]);
@@ -83,6 +86,10 @@ test('guest invitations limit channel history, worker writes, lookup, existing S
     await expect(spaces().searchHistory(guest, name, 'alpha/child', 'report')).rejects.toThrow();
     await expect(spaces().searchHistory(guest, name, 'outside', 'outside message')).rejects.toThrow();
     await cli('post', name, 'alpha', 'worker evidence');
+    const members = (await spaces().members(guest, name, 'alpha')).items;
+    expect(members.find(m => m.actor === other)?.canRemove).toBe(false);
+    expect(members.find(m => m.actor === id)?.canRemove).toBe(true);
+    await expect(spaces().memberChange(guest, name, 'alpha', other, false)).rejects.toThrow('unavailable');
     await expect(cli('post', name, 'design/private', 'write')).rejects.toThrow();
     await expect(cli('message', name, 'outside', content.id)).rejects.toThrow();
     await expect(spaces().guestAccess(alice, name, id, 'invite-write', 'design/private')).rejects.toThrow();

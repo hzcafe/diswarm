@@ -1,3 +1,4 @@
+import { readBoundedStream } from './bounded-stream.js';
 import sharp from 'sharp';
 import type { Attachment } from 'discord.js';
 import { defaultInbound } from './config.js';
@@ -65,21 +66,12 @@ async function download(url: string, maxBytes: number, fetcher: MediaFetch, spen
   const limit = `exceeds the remaining byte limit (${maxBytes} bytes)`;
   if (Number(response.headers.get('content-length')) > maxBytes) return reject(new MediaRejected(limit));
   if (!response.body) throw new MediaRejected('download was empty');
-  const reader = response.body.getReader(); const chunks: Uint8Array[] = []; let bytes = 0;
   try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      spent(value.byteLength);
-      bytes += value.byteLength;
-      if (bytes > maxBytes) throw new MediaRejected(limit);
-      chunks.push(value);
-    }
-    return Buffer.concat(chunks, bytes);
+    return await readBoundedStream(response.body, maxBytes, () => new MediaRejected(limit), spent);
   } catch (error) {
     if (error instanceof MediaRejected) throw error;
     throw new MediaRetryError();
-  } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+  }
 }
 
 export async function downloadBoardAttachment(file: InputAttachment, maxBytes: number): Promise<Buffer> {

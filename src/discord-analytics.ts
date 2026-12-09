@@ -1,4 +1,5 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, escapeMarkdown } from 'discord.js';
+import { actionRow, discordButton } from './components.js';
+import { ButtonBuilder, ButtonStyle, escapeMarkdown } from 'discord.js';
 import type { BoardService } from './board-service.js';
 
 const analyticsSections = {
@@ -123,8 +124,8 @@ export function analyticsControls(
     button('analytics-' + d + '-' + section, d + (d === 1 ? ' day' : ' days'), d === days)
   );
   return [
-    new ActionRowBuilder<ButtonBuilder>().addComponents(sections.slice(0, 5)),
-    new ActionRowBuilder<ButtonBuilder>().addComponents(...sections.slice(5), ...windows, back)
+    actionRow(...sections.slice(0, 5)),
+    actionRow(...sections.slice(5), ...windows, back)
   ];
 }
 
@@ -133,10 +134,11 @@ export async function messageAnalyticsPanel(board: BoardService, action: string,
   const report = await board.analytics.report(member, view.from, view.to);
   const content = analyticsContent(report, view, 'Readable recorded task posts and your enabled agent chats.');
   const button = (id: string, label: string, selected = false) =>
-    new ButtonBuilder()
-      .setCustomId(['dx', 'ops', id, forum, 0, member].join(':'))
-      .setLabel(label)
-      .setStyle(selected ? ButtonStyle.Primary : ButtonStyle.Secondary);
+    discordButton(
+      ['dx', 'ops', id, forum, 0, member].join(':'),
+      label,
+      selected ? ButtonStyle.Primary : ButtonStyle.Secondary
+    );
   return {
     content,
     allowedMentions: { parse: [] },

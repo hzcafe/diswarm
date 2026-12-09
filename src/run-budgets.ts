@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite';
-import { RpcError } from './codex.js';
-import type { CodexPort, Turn } from './types.js';
+import { readTurns, unmaterializedThread } from './codex.js';
+import type { CodexPort, Page, Turn } from './types.js';
 
 /** A worker session's cumulative usage. Dollar amounts are micro-dollars. `native` is billed usage, `estimated` a list-price estimate. */
 export type SessionUsage = {
@@ -17,7 +17,7 @@ export interface WorkerMeter {
   readonly connected: boolean;
   readonly epoch: string;
   /** The session's first two turns, oldest first, with their items. A session with no input yet has none. */
-  turns(thread: string): Promise<{ data: Turn[]; nextCursor?: string | null }>;
+  turns(thread: string): Promise<Page<Turn>>;
   usage(thread: string): Promise<SessionUsage | undefined>;
 }
 
@@ -28,11 +28,9 @@ export function codexMeter(codex: Pick<CodexPort, 'connected' | 'epoch' | 'reque
     get epoch() { return codex.epoch; },
     async turns(thread) {
       try {
-        return await codex.request<{ data: Turn[]; nextCursor?: string | null }>('thread/turns/list', {
-          threadId: thread, limit: 2, itemsView: 'full', sortDirection: 'asc' });
+        return await readTurns(codex, thread, { limit: 2, itemsView: 'full', sortDirection: 'asc' });
       } catch (e) {
-        if (e instanceof RpcError && e.code === -32600 &&
-            e.message === `thread ${thread} is not materialized yet; thread/turns/list is unavailable before first user message`) return { data: [] };
+        if (unmaterializedThread(e, thread)) return { data: [] };
         throw e;
       }
     },
@@ -97,8 +95,8 @@ export class RunBudgets {
       CREATE TABLE IF NOT EXISTS board_run_meter_readings(worker TEXT NOT NULL,turn TEXT NOT NULL,tokens INTEGER,usdMicros INTEGER,
         epoch TEXT NOT NULL,settled INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(worker,turn));`);
   }
-  private current(thread: string, epoch: string) {
-    return this.meterOf(thread).connected && this.epochOf(thread) === epoch;
+  private checkConnection(thread: string, epoch: string) {
+    if (!this.meterOf(thread).connected || this.epochOf(thread) !== epoch) throw new Error('Worker metering connection changed.');
   }
   register(run: string, limits: RunLimits) {
     if ((!limits.tokens && !limits.usdMicros) || Object.values(limits).some((v) => !count(v) || v === 0))
@@ -127,61 +125,57 @@ export class RunBudgets {
       .get(worker, turn);
   }
   // A thread total is attributable only inside a fresh worker session containing exactly its one accepted input.
-  private async history(thread: string) {
+  private async readMeter<T>(thread: string, unavailable: string, read: (meter: WorkerMeter) => Promise<T>): Promise<T> {
     const epoch = this.epochOf(thread);
-    try {
-      const history = await this.meterOf(thread).turns(thread);
-      if (!this.current(thread, epoch)) throw new Error('Worker metering connection changed.');
+    let value: T;
+    try { value = await read(this.meterOf(thread)); }
+    catch (error) {
+      this.checkConnection(thread, epoch);
+      if (error instanceof UnmeteredRun) throw error;
+      throw new UnmeteredRun(unavailable);
+    }
+    this.checkConnection(thread, epoch);
+    return value;
+  }
+  private history(thread: string) {
+    return this.readMeter(thread, 'The provider could not verify this worker’s turn history for metering.', async meter => {
+      const history = await meter.turns(thread);
       if (!Array.isArray(history?.data)) throw new UnmeteredRun('Missing worker turn history.');
       return history;
-    } catch (e) {
-      if (!this.current(thread, epoch)) throw new Error('Worker metering connection changed.');
-      if (e instanceof UnmeteredRun) throw e;
-      throw new UnmeteredRun('The provider could not verify this worker’s turn history for metering.');
-    }
+    });
   }
-  private async price(thread: string) {
-    const epoch = this.epochOf(thread);
-    try {
-      const usage = await this.meterOf(thread).usage(thread);
-      if (!this.current(thread, epoch)) throw new Error('Worker metering connection changed.');
-      if (usage && usage.threadId !== thread)
-        throw new UnmeteredRun('The provider returned a usage reading for another worker session.');
+  private price(thread: string) {
+    return this.readMeter(thread, 'This provider connection cannot supply the requested worker usage meter.', async meter => {
+      const usage = await meter.usage(thread);
+      if (usage && usage.threadId !== thread) throw new UnmeteredRun('The provider returned a usage reading for another worker session.');
       return usage;
-    } catch (e) {
-      if (!this.current(thread, epoch)) throw new Error('Worker metering connection changed.');
-      if (e instanceof UnmeteredRun) throw e;
-      throw new UnmeteredRun('This provider connection cannot supply the requested worker usage meter.');
-    }
+    });
+  }
+  private async requireEmptySession(thread: string) {
+    const history = await this.history(thread);
+    if (history.data.length || history.nextCursor) throw new UnmeteredRun('The worker session already has activity outside this run.');
   }
   async prepare(worker: string, thread: string) {
     const limits = this.limitFor(worker);
     if (!limits) return;
     const epoch = this.epochOf(thread);
-    const history = await this.history(thread);
-    if (history.data.length || history.nextCursor)
-      throw new UnmeteredRun('The worker session already has activity outside this run.');
+    await this.requireEmptySession(thread);
     const saved = this.prepared(worker);
     if (saved && saved.thread !== thread) throw new UnmeteredRun('The worker meter lost its original session.');
     let basis: Basis | null = null,
       baseline = 0;
     if (limits.usdMicros !== null) {
       const price = await this.price(thread);
-      basis = count(price?.nativeUsageUsdMicros)
-        ? 'native'
-        : count(price?.estimatedUsageUsdMicros)
-          ? 'estimated'
-          : null;
-      if (!basis)
-        throw new UnmeteredRun(
-          'The provider did not report a dollar meter for the new worker. No input was sent to this worker.'
-        );
-      baseline = (basis === 'native' ? price!.nativeUsageUsdMicros : price!.estimatedUsageUsdMicros) as number;
-      const afterPrice = await this.history(thread);
-      if (afterPrice.data.length || afterPrice.nextCursor)
-        throw new UnmeteredRun('The worker session already has activity outside this run.');
+      if (count(price?.nativeUsageUsdMicros)) {
+        basis = 'native';
+        baseline = price.nativeUsageUsdMicros;
+      } else if (count(price?.estimatedUsageUsdMicros)) {
+        basis = 'estimated';
+        baseline = price.estimatedUsageUsdMicros;
+      } else throw new UnmeteredRun('The provider did not report a dollar meter for the new worker. No input was sent to this worker.');
+      await this.requireEmptySession(thread);
     }
-    if (!this.current(thread, epoch)) throw new Error('Worker metering connection changed.');
+    this.checkConnection(thread, epoch);
     this.db
       .query(
         `INSERT INTO board_run_meter_workers VALUES(?,?,?,?,?,?,?) ON CONFLICT(worker)
@@ -208,30 +202,23 @@ export class RunBudgets {
       .run(worker.worker, turn, value, this.epochOf(thread));
     return worker.run;
   }
-  reached(run: string) {
-    const b = this.limits(run);
-    if (!b) return;
-    const usage = this.db
-      .query<{ tokens: number; usdMicros: number }, string[]>(
-        `SELECT TOTAL(e.tokens) tokens,TOTAL(e.usdMicros) usdMicros
-      FROM board_run_meter_workers m JOIN board_workers w ON w.id=m.worker AND w.thread=m.thread JOIN board_run_meter_readings e ON e.worker=w.id AND e.turn=w.turn
-      WHERE m.run=?`
-      )
-      .get(run)!;
-    if (b.tokens !== null && usage.tokens >= b.tokens) return 'Run reached its observed token budget.';
-    if (b.usdMicros !== null && usage.usdMicros >= b.usdMicros) return 'Run reached its observed USD budget.';
+  private spent(run: string) {
+    return this.db.query<{ tokens: number; usdMicros: number }, [string]>(`
+      SELECT TOTAL(e.tokens) tokens, TOTAL(e.usdMicros) usdMicros FROM board_run_meter_workers m
+      JOIN board_workers w ON w.id=m.worker AND w.thread=m.thread
+      JOIN board_run_meter_readings e ON e.worker=w.id AND e.turn=w.turn WHERE m.run=?
+    `).get(run)!;
   }
-  /** What is left of the run's USD budget in micro-dollars, or undefined when it has none. */
+  reached(run: string) {
+    const limits = this.limits(run);
+    if (!limits) return;
+    const spent = this.spent(run);
+    if (limits.tokens !== null && spent.tokens >= limits.tokens) return 'Run reached its observed token budget.';
+    if (limits.usdMicros !== null && spent.usdMicros >= limits.usdMicros) return 'Run reached its observed USD budget.';
+  }
   usdLeft(run: string): number | undefined {
-    const b = this.limits(run);
-    if (!b || b.usdMicros === null) return;
-    const used = this.db
-      .query<{ usdMicros: number }, string[]>(
-        `SELECT TOTAL(e.usdMicros) usdMicros FROM board_run_meter_workers m JOIN board_workers w ON w.id=m.worker AND w.thread=m.thread
-      JOIN board_run_meter_readings e ON e.worker=w.id AND e.turn=w.turn WHERE m.run=?`
-      )
-      .get(run)!.usdMicros;
-    return Math.max(0, b.usdMicros - used);
+    const budget = this.limits(run)?.usdMicros;
+    if (budget != null) return Math.max(0, budget - this.spent(run).usdMicros);
   }
   needsRecovery(run: string) {
     return this.db
@@ -289,7 +276,7 @@ export class RunBudgets {
         if (count(sum)) tokens = sum;
       }
     } else if (final || recover) await check(false);
-    if (!this.current(m.thread, epoch)) throw new Error('Worker metering connection changed.');
+    this.checkConnection(m.thread, epoch);
     const latest = this.reading(j.id, j.turn);
     if (latest?.settled) return;
     if (

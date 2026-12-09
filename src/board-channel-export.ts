@@ -1,19 +1,20 @@
 import { sha256Hex, sha256Json } from './digest.js';
 import type { BoardEventView, MessageView } from '@vercel/board';
-import { createHash } from 'node:crypto';
+import { writeHashedStream } from './bounded-stream.js';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdtemp, open, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Readable, Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { Readable } from 'node:stream';
 import { ZipFile } from 'yazl';
 import { reactionDisplay, reactionName } from './board-emoji.js';
 import {
   bundleCounts,
   channelManifest,
   historyCapacity,
+  historyLimits,
   linkedFiles,
+  storageFileId,
   type ChannelManifest
 } from './msgboard-bundle.js';
 
@@ -29,7 +30,6 @@ type Scope = {
   file: (message: string, id: string) => Promise<Response>;
 };
 const seconds = (iso: string) => Date.parse(iso) / 1000;
-type BlobData = { path: string; size: number };
 
 export function visibleArchive(source: Source, archive?: Pick<Archive,'manifest'|'keepDoc'>): ChannelManifest {
   if (!archive)
@@ -60,7 +60,7 @@ export function visibleArchive(source: Source, archive?: Pick<Archive,'manifest'
   const messages = m.messages.map((msg) => ({ ...msg, body: body(msg.body, msg.attachments) }));
   const doc = !archive.keepDoc && m.doc ? { ...m.doc, body: body(m.doc.body) } : null;
   const attachments = m.attachments.filter((f) => used.has(f.id));
-  const storage_files = m.storage_files.filter((_, i) => used.has('s' + (i + 1)));
+  const storage_files = m.storage_files.filter((_, i) => used.has(storageFileId(i)));
   const people = new Set([
     ...messages.map((msg) => msg.sender_id),
     ...attachments.map((f) => f.uploader_id),
@@ -95,28 +95,33 @@ export async function exportMessages(api:API,path:string) {
   const messages:MessageView[]=[];
   for await(const page of channelMessagePages(api,path)){
     messages.push(...page);
-    if(messages.length>10000) throw Error('msgboard supports up to 10,000 messages in a channel transfer.');
+    if(messages.length > historyLimits.messages) throw Error('msgboard supports up to 10,000 messages in a channel transfer.');
   }
   return messages;
 }
 
-export async function exportReactionTimes(api: API, path: string, live: MessageView[]) {
-  const ids = new Set(live.filter((v) => Object.keys(v.reactions).length).map((v) => v.id));
-  const result = new Map<string, number>();
-  if (!ids.size) return result;
-  const query = new URLSearchParams({ channel: path, all: '1', after: '0', wait: '0' });
+export async function visitChannelEvents(api: API, channel: string, visit: (event: BoardEventView) => void, mentions?: string) {
+  const query = new URLSearchParams({ channel, all: '1', after: '0', wait: '0' });
+  if (mentions !== undefined) query.set('mentions', mentions);
   for (;;) {
     const page = await api<{ events: BoardEventView[]; cursor: string }>('/events?' + query);
-    for (const ev of page.events) {
-      if (ev.type !== 'reaction.added' && ev.type !== 'reaction.removed') continue;
-      if (!ids.has(ev.payload.id)) continue;
-      const key = JSON.stringify([ev.payload.id, ev.payload.by.actor, reactionName(ev.payload.emoji)]);
-      if (ev.type === 'reaction.removed') result.delete(key);
-      else if (!result.has(key)) result.set(key, seconds(ev.createdAt));
-    }
-    if (query.get('after') === page.cursor) return result;
+    for (const event of page.events) visit(event);
+    if (page.cursor === query.get('after')) return;
     query.set('after', page.cursor);
   }
+}
+
+export async function exportReactionTimes(api: API, path: string, live: MessageView[]) {
+  const ids = new Set(live.filter(message => Object.keys(message.reactions).length).map(message => message.id));
+  const result = new Map<string, number>();
+  if (ids.size) await visitChannelEvents(api, path, event => {
+    if ((event.type !== 'reaction.added' && event.type !== 'reaction.removed') || !ids.has(event.payload.id)) return;
+    const { id, by, emoji } = event.payload;
+    const key = JSON.stringify([id, by.actor, reactionName(emoji)]);
+    if (event.type === 'reaction.removed') result.delete(key);
+    else if (!result.has(key)) result.set(key, seconds(event.createdAt));
+  });
+  return result;
 }
 
 // Imported IDs and sequence numbers can already reach Number.MAX_SAFE_INTEGER.
@@ -135,7 +140,7 @@ function availableRange(existing: number[], length: number) {
 async function snapshot(scope: Scope, archive: Archive | undefined, scratch: string) {
   const m = visibleArchive(scope.source, archive);
   const { live, times } = scope;
-  if (m.messages.length + live.length > 10000)
+  if (m.messages.length + live.length > historyLimits.messages)
     throw Error('msgboard supports up to 10,000 messages in a channel transfer.');
   const handles = new Set(m.principals.map((p) => p.external_id.toLowerCase()));
   const actors = new Map<string, number>();
@@ -168,32 +173,18 @@ async function snapshot(scope: Scope, archive: Archive | undefined, scratch: str
     Math.max(0, ...live.map((m) => Number(m.id)))
   );
   const ids = new Map(live.map((v) => [v.id, Number(v.id) + offset]));
-  const blobs = new Map<string, BlobData>();
+  const blobs = new Set<string>();
   let total = 0;
   async function stage(input: Readable, size: number, expected?: string) {
-    const sum = createHash('sha256');
     const dest = join(scratch, 'incoming');
-    let length = 0;
-    await pipeline(
-      input,
-      new Transform({
-        transform(chunk: Buffer, _encoding, cb) {
-          length += chunk.length;
-          if (length > size || length > historyCapacity) return cb(Error('Channel files exceed transfer limits.'));
-          sum.update(chunk);
-          cb(null, chunk);
-        }
-      }),
-      createWriteStream(dest, { flags: 'wx', mode: 0o600 })
-    );
-    const sha = sum.digest('hex');
+    const { size: length, sha } = await writeHashedStream(input, createWriteStream(dest, { flags: 'wx', mode: 0o600 }),
+      Math.min(size, historyCapacity), 'Channel files exceed transfer limits.');
     if (size !== length || (expected && sha !== expected)) throw Error('A channel file changed during export.');
     if (blobs.has(sha)) await rm(dest);
     else {
       if (total + size > historyCapacity) throw Error('Channel files exceed transfer limits.');
-      const path = join(scratch, sha);
-      await rename(dest, path);
-      blobs.set(sha, { path, size });
+      await rename(dest, join(scratch, sha));
+      blobs.add(sha);
       total += size;
     }
     return sha;
@@ -205,9 +196,10 @@ async function snapshot(scope: Scope, archive: Archive | undefined, scratch: str
   const used = new Set(m.attachments.map((f) => f.id));
   let unavailableUploadDates = 0;
   for (const msg of live) {
-    const id = ids.get(msg.id)!;
+    const id = Number(msg.id) + offset;
     const parent = msg.replyTo ?? msg.re;
-    if (parent && !ids.has(parent))
+    const replyTo = parent ? ids.get(parent) : null;
+    if (replyTo === undefined)
       throw Error('A visible reply has an unavailable parent. msgboard requires its reply chain.');
     const created_at = seconds(msg.createdAt);
     const sender_id = person(scope.actorName(msg.by.actor));
@@ -215,7 +207,7 @@ async function snapshot(scope: Scope, archive: Archive | undefined, scratch: str
     for (const f of msg.attachments) {
       let ref = nativeFiles.get(f.id);
       if (!ref) {
-        if (used.size + m.storage_files.length >= 1000 || f.size > 50 * 1024 ** 2)
+        if (used.size + m.storage_files.length >= historyLimits.files || f.size > historyLimits.attachmentBytes)
           throw Error('Channel files exceed msgboard limits.');
         const base = 'att_diswarm_' + f.id;
         ref = base;
@@ -247,8 +239,8 @@ async function snapshot(scope: Scope, archive: Archive | undefined, scratch: str
       attachments,
       created_at,
       edited_at: msg.editedAt ? seconds(msg.editedAt) : null,
-      reply_to: parent ? ids.get(parent)! : null,
-      thread_id: msg.re ? ids.get(msg.re)! : null
+      reply_to: replyTo,
+      thread_id: msg.re ? ids.get(msg.re) : null
     });
     for (const [name, people] of Object.entries(msg.reactions)) {
       const emoji = reactionDisplay(reactionName(name));
@@ -262,7 +254,7 @@ async function snapshot(scope: Scope, archive: Archive | undefined, scratch: str
   }
   const manifest = channelManifest(m);
   const bytes = Buffer.from(JSON.stringify(manifest));
-  if (bytes.length > 32 * 1024 ** 2 || bytes.length + total > historyCapacity)
+  if (bytes.length > historyLimits.manifestBytes || bytes.length + total > historyCapacity)
     throw Error('Channel history exceeds msgboard limits.');
   return { bytes, blobs, digest: sha256Hex(bytes), counts: bundleCounts(manifest), unavailableUploadDates };
 }
@@ -278,28 +270,15 @@ export async function exportChannel(scope: Scope, archive: Archive | undefined, 
     const zip = new ZipFile();
     const options = { mtime: new Date(2000, 0, 1), forceDosTimestamp: true, mode: 0o100600 };
     zip.addBuffer(bytes, 'manifest.json', options);
-    for (const [sha, blob] of blobs) zip.addFile(blob.path, 'blobs/' + sha, options);
+    for (const sha of blobs) zip.addFile(join(dir, sha), 'blobs/' + sha, options);
     const path = join(dir, 'channel.zip');
     const output = createWriteStream(path, { mode: 0o600 });
     zip.on('error', (e) => output.destroy(e));
-    const sha = createHash('sha256');
-    let size = 0;
-    const writing = pipeline(
-      zip.outputStream,
-      new Transform({
-        transform(chunk: Buffer, _enc, cb) {
-          size += chunk.length;
-          if (size > historyCapacity) return cb(Error('The compressed archive exceeds 512 MiB.'));
-          sha.update(chunk);
-          cb(null, chunk);
-        }
-      }),
-      output
-    );
+    const writing = writeHashedStream(zip.outputStream, output, historyCapacity, 'The compressed archive exceeds 512 MiB.');
     zip.end();
-    await writing;
+    const receipt = await writing;
     // The caller owns this descriptor until it hands the stream to the response or closes it on access loss.
-    return { report, file: { handle: await open(path, 'r'), size, sha: sha.digest('hex') } };
+    return { report, file: { handle: await open(path, 'r'), ...receipt } };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw Error('A file in this channel is unavailable.');
     throw error;

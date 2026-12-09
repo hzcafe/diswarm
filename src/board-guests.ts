@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { Store } from './store.js';
 
 export const guestActions = ['restrict', 'restore', 'invite-read', 'invite-write', 'withdraw'] as const;
@@ -51,16 +52,15 @@ export class BoardGuests {
         .get(space)?.revision ?? 0
     );
   }
+  private channels(space: string, actor: string) {
+    return this.store.db.query<{ path: string; writing: number }, [string, string]>(
+      'SELECT path,writing FROM board_guest_channels WHERE space=? AND actor=? ORDER BY path'
+    ).all(space, actor);
+  }
   view(space: string, target: string) {
-    const channels = this.store.db
-      .query<
-        { path: string; writing: number },
-        string[]
-      >('SELECT path,writing FROM board_guest_channels WHERE space=? AND actor=? ORDER BY path')
-      .all(space, target);
     return {
       guest: this.isGuest(space, target),
-      channels: channels.map((c) => ({ path: c.path, rights: c.writing ? 'write' : 'read' })),
+      channels: this.channels(space, target).map(c => ({ path: c.path, rights: c.writing ? 'write' : 'read' })),
       revision: this.revision(space)
     };
   }
@@ -74,14 +74,8 @@ export class BoardGuests {
       if (caps.has(actor)) return caps.get(actor)!;
       let cap: GuestCan | null = null;
       if (this.isGuest(space, actor)) {
-        const channels = this.store.db
-          .query<
-            { path: string; writing: number },
-            string[]
-          >('SELECT path,writing FROM board_guest_channels WHERE space=? AND actor=?')
-          .all(space, actor);
         cap = Object.fromEntries(
-          channels.map((c) => [c.path, c.writing ? ['read', 'post', 'react', 'label'] : ['read']])
+          this.channels(space, actor).map(c => [c.path, c.writing ? ['read', 'post', 'react', 'label'] : ['read']])
         );
       }
       caps.set(actor, cap);
@@ -95,22 +89,13 @@ export class BoardGuests {
     if (channelAction !== !!path) throw Error('Inviting or withdrawing a guest requires one exact channel.');
     const individual = this.marked(space, target);
     const inherited = target.startsWith('agent:') && this.marked(space, 'discord:' + owner);
-    if (!manager) {
-      if (actor !== 'discord:' + owner || !inherited || !channelAction) throw unavailable();
-      const permission = this.store.db
-        .query<
-          { writing: number },
-          string[]
-        >('SELECT writing FROM board_guest_channels WHERE space=? AND actor=? AND path=?')
-        .get(space, actor, path);
-      if (!permission || (action === 'invite-write' && !permission.writing)) throw unavailable();
-    }
+    if (!manager && (actor !== 'discord:' + owner || !inherited || !channelAction)) throw unavailable();
     if (action === 'restrict' && (individual || inherited))
       throw Error('This identity is already a guest on this Board.');
     if (action === 'restore' && (!individual || inherited))
       throw Error('Restore the guest owner before restoring an agent individually.');
     if (channelAction && !individual && !inherited) throw Error('Designate this identity as a guest first.');
-    if (inherited && action !== 'withdraw') {
+    if (inherited && (!manager || action !== 'withdraw')) {
       const cap = this.store.db
         .query<
           { writing: number },
@@ -160,21 +145,12 @@ export class BoardGuests {
     const { space, target, action, path, revision } = panel;
     return this.store.db
       .transaction(() => {
-        const prior = this.store.db
-          .query<
-            { actor: string; target: string; action: string; path: string; revision: number },
-            string[]
-          >('SELECT actor,target,action,path,revision FROM board_guest_changes WHERE space=? AND request=?')
-          .get(space, request);
+        const change = { actor, target, action, path, revision: revision + 1 };
+        const prior = this.store.db.query<typeof change, [string, string]>(
+          'SELECT actor,target,action,path,revision FROM board_guest_changes WHERE space=? AND request=?'
+        ).get(space, request);
         if (prior) {
-          if (
-            prior.actor !== actor ||
-            prior.target !== target ||
-            prior.action !== action ||
-            prior.path !== path ||
-            prior.revision !== revision + 1
-          )
-            throw unavailable();
+          if (!isDeepStrictEqual(prior, change)) throw unavailable();
           return;
         }
         if (this.validate(space, actor, target, action, path, manager) !== revision)

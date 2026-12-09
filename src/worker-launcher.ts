@@ -1,16 +1,22 @@
 import type { Bridge } from './bridge.js';
-import { RpcError } from './codex.js';
+import { readThread, readTurns, RpcError } from './codex.js';
 import { availableModels, type WorkerModel } from './models.js';
 import { codexMeter, type WorkerMeter } from './run-budgets.js';
 import { findWorker, openWorkerSession, workerProfile, type WorkerSpec } from './swarm-provider.js';
 import type { SteerStatus } from './store.js';
-import type { Binding, Packet, Thread, Turn } from './types.js';
+import type { Binding, Connection, CodexEvents, Page, Thread, Turn } from './types.js';
 
 /** A worker turn request in provider-neutral form. */
 export interface WorkerTurnRequest {
-  clientId: string; spec: WorkerSpec; selection?: WorkerModel; outputSchema: object; text: string;
+  clientId: string; spec: WorkerSpec; selection?: WorkerModel; outputSchema: Record<string, unknown>; text: string;
   /** What is left of the run's USD budget, in micro-dollars. A provider without a live cost meter stops the turn itself at this spend. */
   usdLeftMicros?: number;
+}
+
+export type WorkerEvents = Pick<CodexEvents, 'ready' | 'notification'>;
+interface WorkerListener {
+  (event: 'notification', listener: (...args: WorkerEvents['notification']) => void): void;
+  (event: 'ready', listener: () => void): void;
 }
 
 /**
@@ -24,21 +30,17 @@ export interface WorkerTurnRequest {
  * - `rejected(error)` is true when the provider definitively refused a request, as opposed to an
  *   error that leaves the outcome uncertain.
  */
-export interface WorkerLauncher {
+export interface WorkerLauncher extends Connection {
+  on: WorkerListener;
+  off: WorkerListener;
   /** Provider name for worker notes, such as "Codex". */
   readonly name: string;
   readonly kind: 'codex' | 'claude';
-  readonly connected: boolean;
-  readonly epoch: string;
-  on(event: 'ready', listener: () => void): unknown;
-  on(event: 'notification', listener: (packet: Packet) => void): unknown;
-  off(event: 'ready', listener: () => void): unknown;
-  off(event: 'notification', listener: (packet: Packet) => void): unknown;
   open(spec: WorkerSpec, threadId?: string, selection?: WorkerModel): Promise<Thread>;
   find(spec: WorkerSpec): Promise<Thread | undefined>;
   read(spec: WorkerSpec, threadId: string): Promise<Thread>;
   /** Newest turns first, with full items. */
-  turns(threadId: string, cursor: string | null): Promise<{ data: Turn[]; nextCursor?: string | null }>;
+  turns(threadId: string, cursor: string | null): Promise<Page<Turn>>;
   start(thread: Thread, request: WorkerTurnRequest): Promise<Turn>;
   interrupt(threadId: string, turnId: string): Promise<void>;
   bindSession(thread: Thread, epoch: string): Promise<Binding>;
@@ -64,12 +66,12 @@ export function codexWorkers(bridge: Pick<Bridge, 'codex' | 'codexSessions'>): W
     kind: 'codex',
     get connected() { return codex.connected; },
     get epoch() { return codex.epoch; },
-    on: (event: string, listener: (...args: any[]) => void) => codex.on(event, listener),
-    off: (event: string, listener: (...args: any[]) => void) => codex.off(event, listener),
+    on: codex.on.bind(codex),
+    off: codex.off.bind(codex),
     open: (spec, threadId, selection) => openWorkerSession(codex, spec, threadId, selection),
     find: spec => findWorker(codex, spec),
-    read: async (_spec, threadId) => (await codex.request<{ thread: Thread }>('thread/read', { threadId })).thread,
-    turns: (threadId, cursor) => codex.request('thread/turns/list', { threadId, cursor, limit: 50, itemsView: 'full', sortDirection: 'desc' }),
+    read: (_spec, threadId) => readThread(codex, threadId),
+    turns: (threadId, cursor) => readTurns(codex, threadId, { cursor, limit: 50, itemsView: 'full', sortDirection: 'desc' }),
     start: async (thread, r) => (await codex.request<{ turn: Turn }>('turn/start', {
       threadId: thread.id,
       clientUserMessageId: r.clientId,
@@ -91,5 +93,5 @@ export function codexWorkers(bridge: Pick<Bridge, 'codex' | 'codexSessions'>): W
     models: async () => (await availableModels(codex)).map(m => ({ model: m.model, name: m.displayName || m.model,
       efforts: m.supportedReasoningEfforts.map(e => e.reasoningEffort) })),
     meter: codexMeter(codex),
-  } as WorkerLauncher;
+  };
 }

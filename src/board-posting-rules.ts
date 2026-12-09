@@ -1,46 +1,44 @@
+import { z } from 'zod';
+import { checked } from './validation.js';
 import type { Middleware } from '@vercel/board';
 import { managedGeneration } from './board-watchers.js';
 import { labelEdits } from './board-labels.js';
 import type { Store } from './store.js';
 
-const sources = ['api', 'sync', 'schedule', 'watcher', 'client'] as const;
-export type RuleSource = (typeof sources)[number];
-export type PostingRule = {
-  id: string;
-  source: RuleSource | 'all';
-  prefix: string;
-  action: 'reject' | 'strip' | 'label';
-  value: string;
-};
+const sources = z.enum(['api', 'sync', 'schedule', 'watcher', 'client']);
+const ruleId = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
+const printable = z.string().regex(/^[^\p{Cc}\p{Cs}]*$/u);
+const literalPrefix = printable.max(100).refine(text => !!text.trim()), ruleValue = printable.max(256).default('');
+const fields = z.custom<Record<string, unknown>>(input => input !== null && typeof input === 'object' && !Array.isArray(input));
+export type RuleSource = z.output<typeof sources>;
+export type PostingRule = { id: string; source: RuleSource | 'all'; prefix: string } & (
+  | { action: 'reject' | 'label'; value: string }
+  | { action: 'strip'; value: '' }
+);
 export type RuleChange = PostingRule | { id: string; action: 'remove' };
 type Policy = { version: number; rules: PostingRule[] };
 type Stored = { version: number; rules: string };
-export function ruleSource(s: unknown): RuleSource {
-  if (!sources.includes(s as RuleSource)) throw Error('Choose api, sync, schedule, watcher or client.');
-  return s as RuleSource;
+export function ruleSource(input: unknown) {
+  return checked(sources, input, 'Choose api, sync, schedule, watcher or client.');
 }
 export function postingRule(input: unknown): RuleChange {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Supply a posting rule.');
-  const { id, action, source, prefix, value = '' } = input as Record<string, unknown>;
-  if (typeof id !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(id))
-    throw Error('Use a rule ID of up to 32 lowercase letters, numbers and hyphens.');
+  const raw = checked(fields, input, 'Supply a posting rule.');
+  const id = checked(ruleId, raw.id, 'Use a rule ID of up to 32 lowercase letters, numbers and hyphens.');
+  const { action } = raw, keys = Object.keys(raw);
   if (action === 'remove') {
-    if (Object.keys(input).some((k) => k !== 'id' && k !== 'action')) throw Error('A removal takes only the rule ID.');
+    if (keys.some(key => key !== 'id' && key !== 'action')) throw Error('A removal takes only the rule ID.');
     return { id, action };
   }
-  if (Object.keys(input).some((k) => !['id', 'source', 'prefix', 'action', 'value'].includes(k)))
-    throw Error('Unknown posting rule field.');
-  if (source !== 'all') ruleSource(source);
-  if (typeof prefix !== 'string' || !prefix.trim() || prefix.length > 100 || /[\p{Cc}\p{Cs}]/u.test(prefix))
-    throw Error('Enter a literal prefix of 1–100 printable characters.');
-  if (typeof value !== 'string' || value.length > 256 || /[\p{Cc}\p{Cs}]/u.test(value))
-    throw Error('Use up to 256 printable characters for the rule value.');
+  if (keys.some(key => !['id', 'source', 'prefix', 'action', 'value'].includes(key))) throw Error('Unknown posting rule field.');
+  const source = raw.source === 'all' ? 'all' : ruleSource(raw.source);
+  const prefix = checked(literalPrefix, raw.prefix, 'Enter a literal prefix of 1–100 printable characters.');
+  const value = checked(ruleValue, raw.value, 'Use up to 256 printable characters for the rule value.');
   if (action === 'label') labelEdits([value]);
   else if (action === 'reject') {
     if (!value.trim()) throw Error('Enter the explanation the author will receive.');
-  } else if (action !== 'strip' || value)
-    throw Error('Choose reject with an explanation, label with key=value, or strip with an empty value.');
-  return { id, action, source: source as PostingRule['source'], prefix, value };
+  } else if (action === 'strip' && value === '') return { id, action, source, prefix, value };
+  else throw Error('Choose reject with an explanation, label with key=value, or strip with an empty value.');
+  return { id, action, source, prefix, value };
 }
 function proposed(rules: PostingRule[], change: RuleChange) {
   const index = rules.findIndex((r) => r.id === change.id);

@@ -1,10 +1,13 @@
+import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import type { Store } from './store.js';
 
-type Group = { id: string; name: string; collapsed: boolean; channels: string[] };
-type Preferences = { groups: Group[]; ranks: [string, string][]; hideArchived?: boolean };
+const group = z.looseObject({ id: z.string(), name: z.string(), collapsed: z.boolean(), channels: z.array(z.string()) });
+const preferences = z.looseObject({
+  groups: z.array(group), ranks: z.array(z.tuple([z.string(), z.string()])), hideArchived: z.boolean().optional()
+});
+type Preferences = z.infer<typeof preferences>;
 type Snapshot = { version: number; data: string; request: string; operation: string };
-type ChannelLayout = { version: number; groups: Group[]; ungrouped: string[]; hideArchived: boolean; archived: string[] };
 export type LayoutChange =
   | { action: 'archive-filter'; hide: boolean }
   | { action: 'create'; name: string }
@@ -29,23 +32,17 @@ function groupName(value: string) {
   return name;
 }
 
-function visibleLayout(prefs: Preferences, readable: Set<string>, version: number, archived: Set<string>): ChannelLayout {
-  const visible = (path: string) => readable.has(path) && !(prefs.hideArchived && archived.has(path));
-  const grouped = new Set(prefs.groups.flatMap((group) => group.channels));
+function visiblePaths(prefs: Preferences, readable: Set<string>, archived: Set<string>) {
+  return prefs.hideArchived ? new Set([...readable].filter(path => !archived.has(path))) : readable;
+}
+
+function ungrouped(prefs: Preferences, visible: Set<string>) {
+  const grouped = new Set(prefs.groups.flatMap(group => group.channels));
   const ranks = new Map(prefs.ranks);
-  const rank = (path: string) => ranks.get(path) ?? path;
-  const ungrouped = [...readable].filter((path) => visible(path) && !grouped.has(path));
-  ungrouped.sort((a, b) => {
-    const first = rank(a),
-      second = rank(b);
-    if (first === second) return 0;
-    return first < second ? -1 : 1;
+  return [...visible].filter(path => !grouped.has(path)).sort((a, b) => {
+    const first = ranks.get(a) ?? a, second = ranks.get(b) ?? b;
+    return first === second ? 0 : first < second ? -1 : 1;
   });
-  return {
-    version, hideArchived: !!prefs.hideArchived, archived: [...archived].filter(visible),
-    groups: prefs.groups.map((group) => ({ ...group, channels: group.channels.filter(visible) })),
-    ungrouped
-  };
 }
 
 function swap<T>(values: T[], first: T, second: T) {
@@ -55,7 +52,7 @@ function swap<T>(values: T[], first: T, second: T) {
   values[b] = first;
 }
 
-function apply(prefs: Preferences, readable: Set<string>, change: LayoutChange, archived: Set<string>) {
+function apply(prefs: Preferences, visible: Set<string>, change: LayoutChange) {
   if (change.action === 'archive-filter') { prefs.hideArchived=change.hide; return; }
   if (change.action === 'create') {
     if (prefs.groups.length >= 50) throw Error('A personal layout can have up to 50 groups.');
@@ -85,7 +82,7 @@ function apply(prefs: Preferences, readable: Set<string>, change: LayoutChange, 
     return;
   }
   const path = change.path;
-  if (!readable.has(path) || (prefs.hideArchived && archived.has(path))) throw Error('This Board or channel is unavailable.');
+  if (!visible.has(path)) throw Error('This Board or channel is unavailable.');
   const current = prefs.groups.find((group) => group.channels.includes(path));
   if (change.action === 'assign') {
     const target = prefs.groups.find((group) => group.id === change.destination);
@@ -97,8 +94,8 @@ function apply(prefs: Preferences, readable: Set<string>, change: LayoutChange, 
     target?.channels.push(path);
     return;
   }
-  const visible = current?.channels.filter((p) => readable.has(p) && !(prefs.hideArchived && archived.has(p))) ?? visibleLayout(prefs, readable, 0, archived).ungrouped;
-  const neighbor = visible[visible.indexOf(path) + change.direction];
+  const siblings = current?.channels.filter(p => visible.has(p)) ?? ungrouped(prefs, visible);
+  const neighbor = siblings[siblings.indexOf(path) + change.direction];
   if (!neighbor) return;
   if (current) {
     swap(current.channels, path, neighbor);
@@ -124,32 +121,32 @@ export function personalChannels(
   edit?: LayoutEdit,
   archived = new Set<string>()
 ) {
-  const snapshot = store.db.query<Snapshot, [string, string]>(
-    'SELECT version,data,request,operation FROM board_channel_layouts WHERE space=? AND member=?'
-  );
-  const load = () => snapshot.get(space, member);
-  const unpack = (saved: Snapshot | null): Preferences => (saved ? JSON.parse(saved.data) : { groups: [], ranks: [] });
-  if (!edit) {
-    const saved = load();
-    return visibleLayout(unpack(saved), readable, saved?.version ?? 0, archived);
-  }
-  return store.db
-    .transaction(() => {
-      const saved = load(),
-        version = saved?.version ?? 0,
-        prefs = unpack(saved);
+  function layout(edit?: LayoutEdit) {
+    const saved = store.db.query<Snapshot, [string, string]>(
+      'SELECT version,data,request,operation FROM board_channel_layouts WHERE space=? AND member=?'
+    ).get(space, member);
+    const prefs: Preferences = saved ? preferences.parse(JSON.parse(saved.data)) : { groups: [], ranks: [] };
+    let version = saved?.version ?? 0;
+    if (edit) {
       const operation = JSON.stringify([edit.version, edit.change]);
-      if (saved?.request === edit.request && saved.operation === operation)
-        return visibleLayout(prefs, readable, version, archived);
-      if (edit.version !== version || saved?.request === edit.request) throw new StaleChannelLayout();
-      apply(prefs, readable, edit.change, archived);
-      store.db
-        .query(
+      if (saved?.request === edit.request) {
+        if (saved.operation !== operation) throw new StaleChannelLayout();
+      } else {
+        if (edit.version !== version) throw new StaleChannelLayout();
+        apply(prefs, visiblePaths(prefs, readable, archived), edit.change);
+        version++;
+        store.db.query(
           `INSERT INTO board_channel_layouts(space,member,version,data,request,operation) VALUES(?,?,?,?,?,?)
-      ON CONFLICT(space,member) DO UPDATE SET version=excluded.version,data=excluded.data,request=excluded.request,operation=excluded.operation`
-        )
-        .run(space, member, version + 1, JSON.stringify(prefs), edit.request, operation);
-      return visibleLayout(prefs, readable, version + 1, archived);
-    })
-    .immediate();
+           ON CONFLICT(space,member) DO UPDATE SET version=excluded.version,data=excluded.data,request=excluded.request,operation=excluded.operation`
+        ).run(space, member, version, JSON.stringify(prefs), edit.request, operation);
+      }
+    }
+    const visible = visiblePaths(prefs, readable, archived);
+    return {
+      version, hideArchived: !!prefs.hideArchived, archived: [...archived].filter(path => visible.has(path)),
+      groups: prefs.groups.map(group => ({ ...group, channels: group.channels.filter(path => visible.has(path)) })),
+      ungrouped: ungrouped(prefs, visible)
+    };
+  }
+  return edit ? store.db.transaction(layout).immediate(edit) : layout();
 }

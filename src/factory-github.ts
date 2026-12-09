@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { sha256Hex } from './digest.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -12,12 +13,32 @@ import type { IssueReport } from './factory-triage.js';
 type Fields = Record<string, unknown>;
 const object = (v: unknown): Fields =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Fields) : {};
-const positive = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
-function timestamp(v: unknown) {
-  if (typeof v !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(v)) return;
-  const ms = Date.parse(v);
-  if (Number.isFinite(ms) && ms > 0) return ms;
+class InvalidPayload extends Error {}
+function read<T>(schema: z.ZodType<T>, value: unknown): T {
+  const result = schema.safeParse(value);
+  if (!result.success) throw new InvalidPayload();
+  return result.data;
 }
+const githubId = z.int().positive();
+const text = z.string(), nullableText = text.nullable();
+const nonempty = (max: number) => text.min(1).max(max);
+const gitHash = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const commit = text.regex(gitHash), nullableCommit = commit.nullable();
+const optionalHeadRef = nonempty(1024).optional(), environmentName = nonempty(255);
+const date = z.string().regex(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/).transform(Date.parse).pipe(githubId);
+const author = z.object({ id: githubId, login: nonempty(128) });
+const optionalAuthor = author.nullish();
+const reference = z.object({ id: githubId, number: githubId });
+const subjectFields = reference.extend({ title: nonempty(2048), user: author, created_at: date, updated_at: date });
+const inlineLocation = z.object({ path: nonempty(4096), line: githubId.nullable(), side: z.enum(['LEFT', 'RIGHT']).nullable(), parent: githubId.nullable() });
+const associations = z.custom<unknown[]>(Array.isArray);
+const workflowFields = z.object({
+  id: githubId, run_number: githubId, workflow_id: githubId, run_attempt: githubId, head_sha: commit, path: nonempty(1024),
+  status: z.literal('completed'), created_at: date, updated_at: date, pull_requests: associations
+});
+const deploymentFields = z.object({ id: githubId, sha: commit, ref: nonempty(1024), created_at: date });
+const deploymentRun = z.object({ id: githubId, head_sha: commit, pull_requests: associations });
+
 function matches(v: unknown, repo: FactoryRepo) {
   const r = object(v);
   return (
@@ -55,7 +76,6 @@ const actions = {
   issues: ['opened', 'edited', 'closed', 'reopened'],
   pull_request: ['opened', 'edited', 'closed', 'reopened', 'synchronize']
 };
-class InvalidPayload extends Error {}
 function feedback(
   name: 'issue_comment' | 'pull_request_review' | 'pull_request_review_comment',
   p: Fields,
@@ -74,13 +94,9 @@ function feedback(
   if (fromPull && (!matches(object(subject.base).repo, repo) || !matches(object(subject.head).repo, repo)))
     return;
   const record = object(review ? p.review : p.comment);
-  const number = subject.number,
-    opened = timestamp(subject.created_at),
-    objectId = record.id;
-  const sender = object(p.sender).id,
-    author = object(record.user);
-  if (!positive(number) || !positive(subject.id) || !positive(objectId) || !positive(sender) || !opened)
-    throw new InvalidPayload();
+  const { number, id: subjectId } = read(reference, subject);
+  const opened = read(date, subject.created_at), objectId = read(githubId, record.id);
+  const sender = read(githubId, object(p.sender).id), user = read(optionalAuthor, record.user);
   if (
     !fromPull &&
     String(object(subject.pull_request).url).toLowerCase() !==
@@ -88,106 +104,59 @@ function feedback(
   )
     throw new InvalidPayload();
   if (p.number !== undefined && p.number !== number) throw new InvalidPayload();
-  const created = timestamp(review ? record.submitted_at : record.created_at);
-  const changed = record.updated_at == null ? created : timestamp(record.updated_at);
-  if (!created || !changed || created < opened || changed < created) throw new InvalidPayload();
-  if (
-    record.user != null &&
-    (!positive(author.id) || typeof author.login !== 'string' || !author.login || author.login.length > 128)
-  )
-    throw new InvalidPayload();
-  let location: FactoryFeedback['location'];
-  let commit = record.commit_id;
-  if (name === 'pull_request_review_comment') {
-    const line = record.line ?? record.original_line ?? null,
-      parent = record.in_reply_to_id ?? null;
-    const side = record.side ?? null;
-    if (
-      typeof record.path !== 'string' ||
-      !record.path ||
-      record.path.length > 4096 ||
-      (line !== null && !positive(line)) ||
-      (parent !== null && !positive(parent)) ||
-      (side !== null && side !== 'LEFT' && side !== 'RIGHT')
-    )
-      throw new InvalidPayload();
-    location = { path: record.path, line, side, parent };
-    if (record.line == null && line !== null) commit = record.original_commit_id;
-  }
-  const head = fromPull ? (commit ?? null) : null;
-  if (head !== null && (typeof head !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)))
-    throw new InvalidPayload();
-  const state = review ? String(record.state).toLowerCase() : 'comment';
-  if (
-    review &&
-    (action === 'dismissed'
-      ? state !== 'dismissed'
-      : !['approved', 'changes_requested', 'commented'].includes(state) &&
-        !(action === 'edited' && state === 'dismissed'))
-  )
-    throw new InvalidPayload();
-  const body = record.body ?? '',
-    previous = object(object(p.changes).body).from ?? null;
-  if (typeof body !== 'string' || (previous !== null && typeof previous !== 'string'))
-    throw new InvalidPayload();
-  return {
-    ...(review && subject.user && typeof subject.title==='string' && subject.updated_at && subject.state && object(subject.head).sha
-      ? {subject: parseSubject(p,repo,true)} : {}),
-    kind: review ? 'review' : fromPull ? 'inline' : 'comment',
-    objectId,
-    number,
-    prId: fromPull ? subject.id : null,
-    opened,
-    changed,
-    action,
-    state,
-    authorId: positive(author.id) ? author.id : null,
-    author: typeof author.login === 'string' ? author.login : null,
-    sender,
-    head,
-    body,
-    previous,
-    location
+  const created = read(date, review ? record.submitted_at : record.created_at);
+  const changed = record.updated_at == null ? created : read(date, record.updated_at);
+  if (created < opened || changed < created) throw new InvalidPayload();
+  const common = {
+    objectId, number, opened, changed, action, sender,
+    authorId: user?.id ?? null, author: user?.login ?? null,
+    body: read(text, record.body ?? ''),
+    previous: read(nullableText, object(object(p.changes).body).from ?? null)
   };
+  if (name === 'issue_comment')
+    return { ...common, kind: 'comment', prId: null, head: null, location: undefined, state: 'comment' };
+  if (name === 'pull_request_review_comment') {
+    const location = read(inlineLocation, {
+      path: record.path, line: record.line ?? record.original_line ?? null,
+      side: record.side ?? null, parent: record.in_reply_to_id ?? null
+    });
+    const revision = record.line == null && location.line !== null ? record.original_commit_id : record.commit_id;
+    return { ...common, kind: 'inline', prId: subjectId, head: read(nullableCommit, revision ?? null), location, state: 'comment' };
+  }
+  const state = String(record.state).toLowerCase();
+  const allowedStates = action === 'dismissed' ? ['dismissed'] : ['approved', 'changes_requested', 'commented'];
+  if (action === 'edited') allowedStates.push('dismissed');
+  if (!allowedStates.includes(state)) throw new InvalidPayload();
+  return {
+    ...common, kind: 'review', prId: subjectId, head: read(nullableCommit, record.commit_id ?? null),
+    location: undefined, state,
+    ...(subject.user && typeof subject.title === 'string' && subject.updated_at && subject.state && object(subject.head).sha
+      ? { subject: parseSubject(p, repo, true) } : {})
+  };
+}
+
+// A completed workflow must match the reported PR head. Deployments can refer to an earlier commit.
+function pullAssociations(values: unknown[], repo: FactoryRepo, workflowHead?: string) {
+  const pulls = [];
+  for (const value of values) {
+    const pr = object(value), head = object(pr.head);
+    if (object(head.repo).id !== repo.repositoryId || object(object(pr.base).repo).id !== repo.repositoryId) continue;
+    if (workflowHead !== undefined && head.sha !== workflowHead) continue;
+    read(commit, head.sha);
+    const { number, id: externalId } = read(reference, pr);
+    pulls.push({ number, externalId });
+  }
+  return pulls;
 }
 
 function workflow(p: Fields, repo: FactoryRepo): FactoryWorkflow | undefined {
   if (p.action !== 'completed') return;
-  const run = object(p.workflow_run);
-  if (!['success', 'failure', 'timed_out', 'startup_failure'].includes(String(run.conclusion))) return;
-  if (object(run.head_repository).id !== repo.repositoryId) return;
-  const created = timestamp(run.created_at),
-    completed = timestamp(run.updated_at);
-  if (
-    run.status !== 'completed' ||
-    !positive(run.id) ||
-    !positive(run.run_number) ||
-    !positive(run.workflow_id) ||
-    !positive(run.run_attempt) ||
-    !created ||
-    !completed ||
-    completed < created ||
-    typeof run.head_sha !== 'string' ||
-    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(run.head_sha) ||
-    typeof run.path !== 'string' ||
-    !run.path.length ||
-    run.path.length > 1024 ||
-    !Array.isArray(run.pull_requests)
-  )
-    throw new InvalidPayload();
-  const pulls = [];
-  for (const association of run.pull_requests) {
-    const pr = object(association),
-      head = object(pr.head);
-    if (
-      head.sha !== run.head_sha ||
-      object(head.repo).id !== repo.repositoryId ||
-      object(object(pr.base).repo).id !== repo.repositoryId
-    )
-      continue;
-    if (!positive(pr.number) || !positive(pr.id)) throw new InvalidPayload();
-    pulls.push({ number: pr.number, externalId: pr.id });
-  }
+  const raw = object(p.workflow_run), conclusion = String(raw.conclusion);
+  if (!['success', 'failure', 'timed_out', 'startup_failure'].includes(conclusion) ||
+      object(raw.head_repository).id !== repo.repositoryId) return;
+  const run = read(workflowFields, raw);
+  if (run.updated_at < run.created_at) throw new InvalidPayload();
+  const pulls = pullAssociations(run.pull_requests, repo, run.head_sha);
   if (!pulls.length) return;
   return {
     pulls,
@@ -197,9 +166,9 @@ function workflow(p: Fields, repo: FactoryRepo): FactoryWorkflow | undefined {
     runNumber: run.run_number,
     attempt: run.run_attempt,
     head: run.head_sha,
-    conclusion: String(run.conclusion),
-    created,
-    completed
+    conclusion,
+    created: run.created_at,
+    completed: run.updated_at
   };
 }
 
@@ -208,88 +177,44 @@ function deployment(status: boolean, p: Fields, repo: FactoryRepo): DeploymentEv
   const d = object(p.deployment),
     s = object(p.deployment_status),
     report = status ? s : d;
-  const base = 'https://api.github.com/repos/' + repo.repository,
-    url = base + '/deployments/' + d.id;
-  const same = (value: unknown, expected: string) =>
-    typeof value === 'string' && value.toLowerCase() === expected;
-  const commit = (value: unknown): value is string =>
-    typeof value === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
-  const created = timestamp(d.created_at),
-    reported = timestamp(report.created_at);
-  const actor = report.creator == null ? object(p.sender).id : object(report.creator).id;
-  const env = report.environment || d.environment,
-    ref = d.ref;
-  if (
-    !positive(d.id) ||
-    !commit(d.sha) ||
-    typeof ref !== 'string' ||
-    !ref ||
-    ref.length > 1024 ||
-    !same(d.repository_url, base) ||
-    !same(d.url, url) ||
-    !positive(object(p.sender).id) ||
-    !positive(actor) ||
-    !created ||
-    !reported ||
-    reported < created ||
-    typeof env !== 'string' ||
-    !env ||
-    env.length > 255
-  )
+  const data = read(deploymentFields, d);
+  const base = 'https://api.github.com/repos/' + repo.repository, url = base + '/deployments/' + data.id;
+  const same = (value: unknown, expected: string) => typeof value === 'string' && value.toLowerCase() === expected;
+  const sender = read(githubId, object(p.sender).id);
+  const actor = report.creator == null ? sender : read(githubId, object(report.creator).id);
+  const environment = read(environmentName, report.environment || d.environment);
+  const reported = read(date, report.created_at), created = data.created_at;
+  if (!same(d.repository_url, base) || !same(d.url, url) || reported < created) throw new InvalidPayload();
+  const statusId = status ? read(githubId, s.id) : 0, state = status ? String(s.state) : 'requested';
+  if (status && (!same(s.deployment_url, url) || !same(s.repository_url, base) ||
+      !same(s.url, url + '/statuses/' + statusId) ||
+      !['pending', 'waiting', 'queued', 'in_progress', 'success', 'failure', 'error', 'inactive'].includes(state)))
     throw new InvalidPayload();
-  if (
-    status &&
-    (!positive(s.id) ||
-      !same(s.deployment_url, url) ||
-      !same(s.repository_url, base) ||
-      !same(s.url, url + '/statuses/' + s.id) ||
-      !['pending', 'waiting', 'queued', 'in_progress', 'success', 'failure', 'error', 'inactive'].includes(
-        String(s.state)
-      ))
-  )
-    throw new InvalidPayload();
-  const run = object(p.workflow_run);
-  let runId: number | null = null,
-    explicit = false,
-    branch = ref.startsWith('refs/heads/') ? ref.slice(11) : null;
-  const pulls: DeploymentEvent['pulls'] = [];
+  const { ref, sha } = data;
+  let runId: number | null = null, explicit = false;
+  let branch = ref.startsWith('refs/heads/') ? ref.slice(11) : null;
+  let pulls: DeploymentEvent['pulls'] = [];
   if (p.workflow_run != null) {
-    if (
-      !positive(run.id) ||
-      !same(run.url, base + '/actions/runs/' + run.id) ||
-      !commit(run.head_sha) ||
-      !Array.isArray(run.pull_requests)
-    )
-      throw new InvalidPayload();
-    explicit = run.pull_requests.length > 0;
-    if (run.head_repository != null && object(run.head_repository).id !== repo.repositoryId) {
-      explicit = true;
-    } else if (run.head_sha === d.sha) {
+    const raw = object(p.workflow_run), run = read(deploymentRun, raw);
+    if (!same(raw.url, base + '/actions/runs/' + run.id)) throw new InvalidPayload();
+    const foreign = raw.head_repository != null && object(raw.head_repository).id !== repo.repositoryId;
+    explicit = foreign || run.pull_requests.length > 0;
+    if (!foreign && run.head_sha === sha) {
       runId = run.id;
-      if (!ref.startsWith('refs/') && run.head_branch === ref && !commit(ref)) branch = ref;
-      for (const value of run.pull_requests) {
-        const pr = object(value),
-          head = object(pr.head);
-        if (
-          object(head.repo).id !== repo.repositoryId ||
-          object(object(pr.base).repo).id !== repo.repositoryId
-        )
-          continue;
-        if (!positive(pr.id) || !positive(pr.number) || !commit(head.sha)) throw new InvalidPayload();
-        pulls.push({ number: pr.number, externalId: pr.id });
-      }
+      if (!ref.startsWith('refs/') && raw.head_branch === ref && !gitHash.test(ref)) branch = ref;
+      pulls = pullAssociations(run.pull_requests, repo);
     }
   }
   const link = typeof s.environment_url==='string' ? URL.parse(s.environment_url) : null;
   return {
-    deploymentId: d.id,
+    deploymentId: data.id,
     environmentUrl: link?.protocol==='https:' && !link.username && !link.password && link.href.length<=512 ? link.href : null,
-    statusId: status ? Number(s.id) : 0,
-    sha: d.sha,
+    statusId,
+    sha,
     ref,
     branch,
-    environment: env,
-    state: status ? String(s.state) : 'requested',
+    environment,
+    state,
     created,
     reported,
     actor,
@@ -305,8 +230,7 @@ function workItem(name: keyof typeof actions, p: Fields, repo: FactoryRepo): Fac
     item = object(p[pull ? 'pull_request' : 'issue']);
   if (!pull && (item.pull_request || p.comment)) return;
   if (pull && (p.review || p.comment || p.review_thread)) return;
-  const sender = object(p.sender).id;
-  if (!positive(sender)) throw new InvalidPayload();
+  const sender = read(githubId, object(p.sender).id);
   const snapshot = parseSubject(p, repo, pull);
   if (!snapshot) return;
   let report: IssueReport | undefined;
@@ -332,54 +256,35 @@ function workItem(name: keyof typeof actions, p: Fields, repo: FactoryRepo): Fac
 }
 function parseSubject(p: Fields, repo: FactoryRepo, pull: boolean): FactoryItem | undefined {
   const item = object(p[pull ? 'pull_request' : 'issue']);
-  const author = object(item.user),
-    created = timestamp(item.created_at),
-    updated = timestamp(item.updated_at);
-  if (
-    !positive(item.number) ||
-    !positive(item.id) ||
-    !positive(author.id) ||
-    typeof author.login !== 'string' ||
-    !author.login.length ||
-    author.login.length > 128 ||
-    typeof item.title !== 'string' ||
-    !item.title.length ||
-    item.title.length > 2048 ||
-    !created ||
-    !updated ||
-    updated < created ||
-    !['open', 'closed'].includes(String(item.state)) ||
-    (p.number !== undefined && p.number !== item.number)
-  )
-    throw new InvalidPayload();
+  const data = read(subjectFields, item);
+  if (data.updated_at < data.created_at || !['open', 'closed'].includes(String(item.state)) ||
+      (p.number !== undefined && p.number !== data.number)) throw new InvalidPayload();
   let head: string | null = null;
   let headRef:string|undefined;
   if (pull) {
     if (!matches(object(item.base).repo, repo)) throw new InvalidPayload();
     const h = object(item.head);
     if (!matches(h.repo, repo)) return;
-    if (typeof h.sha !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(h.sha))
-      throw new InvalidPayload();
-    head = h.sha;
-    if (typeof h.ref==='string' && h.ref.length>0 && h.ref.length<=1024) headRef=h.ref;
+    head = read(commit, h.sha);
+    headRef = optionalHeadRef.safeParse(h.ref).data;
   }
   return {
     kind: pull ? 'pull' : 'issue',
-    externalId: item.id,
-    number: item.number,
-    title: item.title,
+    externalId: data.id,
+    number: data.number,
+    title: data.title,
     state:
       item.state === 'open'
         ? 'open'
-        : pull && (item.merged === true || timestamp(item.merged_at))
+        : pull && (item.merged === true || date.safeParse(item.merged_at).success)
           ? 'merged'
           : 'closed',
     head,
     ...(headRef && {headRef}),
-    created,
-    updated,
-    author: author.login,
-    authorId: author.id
+    created: data.created_at,
+    updated: data.updated_at,
+    author: data.user.login,
+    authorId: data.user.id
   };
 }
 
@@ -403,7 +308,7 @@ export function serveFactory(factory: Factory, config: FactoryConfig) {
         return result(400);
       }
       const installation = object(p.installation);
-      if (!positive(installation.id)) return result(403);
+      if (!githubId.safeParse(installation.id).success) return result(403);
       const grant = name === 'installation' || name === 'installation_repositories';
       const candidates = config.repositories.filter(
         (r) => r.installationId === installation.id && (grant || matches(p.repository, r))
@@ -430,9 +335,9 @@ export function serveFactory(factory: Factory, config: FactoryConfig) {
           !(all ? ['created', 'deleted', 'suspend', 'unsuspend'] : ['added', 'removed']).includes(p.action)
         )
           return result(204);
-        if (!positive(installation.app_id)) throw new InvalidPayload();
+        read(githubId, installation.app_id);
         const available = ['created', 'unsuspend', 'added'].includes(p.action);
-        const changed = timestamp(installation.updated_at) ?? (!available ? Date.now() : undefined);
+        const changed = date.safeParse(installation.updated_at).data ?? (!available ? Date.now() : undefined);
         if (changed === undefined) return result(422);
         const listed = available ? p.repositories_added : p.repositories_removed;
         if (

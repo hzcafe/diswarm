@@ -1,4 +1,5 @@
 import { sha256Hex } from './digest.js';
+import { KeyedQueue, shareInFlight } from './keyed-queue.js';
 import { MessageType, type Message, type PartialMessage, type ThreadChannel } from 'discord.js';
 import type { DiscordBoardReactions, ReactionAction, ReactionNotice } from './discord-reactions.js';
 import { BoardEvidenceFull, BoardService } from './board-service.js';
@@ -12,7 +13,7 @@ import { retryDelay, type Store } from './store.js';
 import type { UploadFile } from './types.js';
 
 export class BoardInbox {
-  private lanes = new Map<string, Promise<void>>();
+  private lanes = new KeyedQueue();
   private repairs = new Map<string, { again: boolean; work: Promise<void> }>();
   private scans = new Map<string, Promise<void>>();
   private retries = new Map<string, { attempts: number; timer?: ReturnType<typeof setTimeout> }>();
@@ -33,16 +34,9 @@ export class BoardInbox {
   }
 
   private queue(channel: string, work: () => Promise<void>): Promise<void> {
-    const pending = (this.lanes.get(channel) ?? Promise.resolve())
-      .catch(() => {})
-      .then(async () => {
-        if (!this.stopped) await work();
-      })
-      .finally(() => {
-        if (this.lanes.get(channel) === pending) this.lanes.delete(channel);
-      });
-    this.lanes.set(channel, pending);
-    return pending;
+    return this.lanes.run(channel, async () => {
+      if (!this.stopped) await work();
+    });
   }
   private writer() {
     const handoff = this.board.writerHandoff();
@@ -217,9 +211,7 @@ export class BoardInbox {
     if (!channel || !boundary || this.stopped || !writer) return Promise.resolve();
     const sourceKey = `board-inbox:${this.board.tasks.forum}:${channel}:${boundary}`;
     const key = writer === 'source' ? sourceKey : `native-${writer}:${sourceKey}`;
-    const running = this.scans.get(key);
-    if (running) return running;
-    const scan = this.queue(channel, async () => {
+    return shareInFlight(this.scans, key, () => this.queue(channel, async () => {
       try {
         const thread = await this.channel(channel);
         const pending = this.store.db
@@ -262,9 +254,7 @@ export class BoardInbox {
           throw error;
         }
       }
-    }).finally(() => this.scans.delete(key));
-    this.scans.set(key, scan);
-    return scan;
+    }));
   }
   private async record(task: Task, msg: Message): Promise<'deferred' | void> {
     if (
@@ -387,6 +377,6 @@ export class BoardInbox {
     this.stopped = true;
     this.reactions?.close();
     for (const retry of this.retries.values()) clearTimeout(retry.timer);
-    await Promise.allSettled([...this.lanes.values(), ...Array.from(this.repairs.values(), (scan) => scan.work)]);
+    await Promise.allSettled([this.lanes.settled(), ...Array.from(this.repairs.values(), (scan) => scan.work)]);
   }
 }

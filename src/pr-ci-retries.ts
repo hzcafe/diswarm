@@ -1,5 +1,7 @@
+import { shareInFlight } from './keyed-queue.js';
 import type { Database } from 'bun:sqlite';
 import type { BoardService } from './board-service.js';
+import { checkInAccess } from './factory-publications.js';
 import { triageDigest } from './factory-triage.js';
 import { GitHubRejection, PublicationDenied, PublicationThrottled, type GitHubHTTP } from './github-app.js';
 import { failedWorkflow, workflowAttempt } from './github-workflow-retry.js';
@@ -21,7 +23,7 @@ export type CIRetry = {
   workflow: number;
   path: string;
   reason: string;
-  state: string;
+  state: 'draft' | 'armed' | 'submitted' | 'notifying' | 'finished' | 'withdrawn' | 'stopped';
   spent: number;
   detail: string;
   after: number;
@@ -64,11 +66,11 @@ export class PRWorkflowRetries {
       p.last?.state !== 'open'
     )
       throw new PublicationDenied('Start check-ins in the publishing task to manage a workflow retry.');
-    return p;
+    return { ...p, last: p.last };
   }
   private async current(r: CIRetry) {
     const p = await this.access(r.member, r.channel, r.number);
-    if (p.generation !== r.generation || p.source.scope !== r.scope || p.last?.head !== r.head)
+    if (p.generation !== r.generation || p.source.scope !== r.scope || p.last.head !== r.head)
       throw new PublicationDenied('The PR commit, check-in permission or publishing task changed.');
     return p.source;
   }
@@ -97,7 +99,7 @@ export class PRWorkflowRetries {
       throw Error('Provide an Actions run ID and the reason this failure is flaky or unrelated.');
     const p = await this.access(member, channel, number);
     const { target, route, scope } = p.source;
-    const head = p.last!.head;
+    const head = p.last.head;
     if (selection !== undefined && selection !== workflowSelection(p.token, head, runId))
       throw new PublicationDenied('The displayed CI result changed. Open CI for the current head.');
     const existing = this.db
@@ -118,12 +120,12 @@ export class PRWorkflowRetries {
     }
     const guard = async () => {
       const next = await this.access(member, channel, number);
-      if (next.token !== p.token || next.last?.head !== head)
+      if (next.token !== p.token || next.last.head !== head)
         throw new PublicationDenied('The PR check-in changed.');
     };
     const { run } = await workflowAttempt(
       target,
-      { number, pullId: route.pullId!, head },
+      { number, pullId: route.pullId, head },
       runId,
       false,
       guard,
@@ -210,25 +212,19 @@ export class PRWorkflowRetries {
       .run(this.board.tasks.forum, task, generation);
   }
   private tick(id: string) {
-    const prior = this.running.get(id);
-    if (prior) return prior;
-    const work = this.advance(id)
-      .catch((error) => {
-        if (this.closed) return;
-        const r = this.get(id);
-        if (!r || !['armed', 'submitted', 'notifying'].includes(r.state)) return;
-        const detail = error instanceof Error ? error.message : 'Unable to check the workflow run.';
-        if (error instanceof PublicationDenied) {
-          this.db.query("UPDATE board_pr_ci_retries SET state='stopped',detail=? WHERE id=?").run(detail, id);
-        } else if (r.state !== 'notifying') {
-          this.db
-            .query('UPDATE board_pr_ci_retries SET detail=?,after=? WHERE id=?')
-            .run(detail, error instanceof PublicationThrottled ? error.retryAt : 0, id);
-        }
-      })
-      .finally(() => this.running.delete(id));
-    this.running.set(id, work);
-    return work;
+    return shareInFlight(this.running, id, () => this.advance(id).catch(error => {
+      if (this.closed) return;
+      const r = this.get(id);
+      if (!r || !['armed', 'submitted', 'notifying'].includes(r.state)) return;
+      const detail = error instanceof Error ? error.message : 'Unable to check the workflow run.';
+      if (error instanceof PublicationDenied) {
+        this.db.query("UPDATE board_pr_ci_retries SET state='stopped',detail=? WHERE id=?").run(detail, id);
+      } else if (r.state !== 'notifying') {
+        this.db
+          .query('UPDATE board_pr_ci_retries SET detail=?,after=? WHERE id=?')
+          .run(detail, error instanceof PublicationThrottled ? error.retryAt : 0, id);
+      }
+    }));
   }
   private async advance(id: string) {
     const r = this.get(id);
@@ -243,7 +239,7 @@ export class PRWorkflowRetries {
     if (r.state !== 'notifying') {
       const { run, retry } = await workflowAttempt(
         source.target,
-        { number: r.number, pullId: source.route.pullId!, head: r.head },
+        { number: r.number, pullId: source.route.pullId, head: r.head },
         r.runId,
         r.state === 'armed',
         guard,
@@ -303,18 +299,11 @@ export class PRWorkflowRetries {
       'Reason · ' + r.reason,
       'Commit ' + r.head.slice(0, 12) + ' · https://github.com/' + r.repository + '/actions/runs/' + r.runId
     ].join('\n');
-    await this.board.postLocal('discord:' + r.member, 'ci-retry-' + r.id, r.task, text, {
-      audit: {
-        member: r.member,
-        recordAfter: source.route.boundary,
-        checkIn: { scope: r.scope, generation: r.generation, number: r.number }
-      },
-      withAccess: async (work) => {
+    await this.board.postLocal('discord:' + r.member, 'ci-retry-' + r.id, r.task, text,
+      checkInAccess(r, source.route.boundary, async () => {
         await this.current(r);
         if (this.get(id)?.state !== 'notifying') throw Error('The workflow receipt was withdrawn.');
-        return work();
-      }
-    });
+      }));
     this.db.query("UPDATE board_pr_ci_retries SET state='finished' WHERE id=? AND state='notifying'").run(id);
   }
   async close() {

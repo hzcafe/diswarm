@@ -1,3 +1,4 @@
+import { hasTable } from './sqlite-columns.js';
 import { sha256Json } from './digest.js';
 import type { Database } from 'bun:sqlite';
 import type { FactoryItem } from './factory.js';
@@ -59,9 +60,7 @@ export class FactoryIssueReports {
 }
 
 export function installIssueWork(db: Database) {
-  const exists = (name: string) =>
-    !!db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
-  const needsHistory = !exists('board_factory_triaged_issues') && exists('board_workers');
+  const needsHistory = !hasTable(db, 'board_factory_triaged_issues') && hasTable(db, 'board_workers');
   db.transaction(() => {
     db.exec(`CREATE TABLE IF NOT EXISTS board_factory_triaged_issues(
         mapping TEXT NOT NULL, number INTEGER NOT NULL, report TEXT NOT NULL, updated INTEGER NOT NULL,
@@ -75,7 +74,7 @@ export function installIssueWork(db: Database) {
     // Earlier releases already stored the supervisor's accepted outcome, including its cited revision.
     // A final assistant message by itself does not establish that the worker passed triage.
     for (const table of ['board_requests', 'board_managed_requests']) {
-      if (!exists(table)) continue;
+      if (!hasTable(db, table)) continue;
       db.exec(`WITH held AS (
         SELECT w.task,w.id worker,w.turn,json_extract(w.spec,'$.triage.mapping') mapping,
           json_extract(w.spec,'$.triage.number') number,json_extract(w.spec,'$.triage.report') report,

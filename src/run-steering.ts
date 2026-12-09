@@ -140,15 +140,11 @@ export class RunSteerHistory {
           !(await this.board.postAccess(row.actor, row.post, 'write'))
         )
           throw new Error('The steering receipt audience is unavailable.');
-        const origin = this.board.inThread(row.origin),
-          task = this.board.inThread(row.post);
         if (
           closed() ||
           !allowed(row.actor) ||
-          origin?.id !== row.originTask ||
-          origin.recordAfter !== row.originBoundary ||
-          task?.id !== row.task ||
-          task.recordAfter !== row.boundary
+          !this.board.boundTask(row.originTask, row.origin, row.originBoundary) ||
+          !this.board.boundTask(row.task, row.post, row.boundary)
         )
           throw new Error('The steering receipt post changed.');
         return work();

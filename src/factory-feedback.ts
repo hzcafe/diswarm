@@ -2,12 +2,10 @@ import { sha256Hex } from './digest.js';
 import type { Database } from 'bun:sqlite';
 import type { FactoryItem } from './factory.js';
 
+type InlineLocation = { path: string; line: number | null; side: 'LEFT' | 'RIGHT' | null; parent: number | null };
 export type FactoryFeedback = {
-  subject?: FactoryItem;
-  kind: 'review' | 'comment' | 'inline';
   objectId: number;
   number: number;
-  prId: number | null;
   opened: number;
   changed: number;
   action: string;
@@ -15,11 +13,13 @@ export type FactoryFeedback = {
   authorId: number | null;
   author: string | null;
   sender: number;
-  head: string | null;
   body: string;
   previous: string | null;
-  location?: { path: string; line: number | null; side: string | null; parent: number | null };
-};
+} & (
+  | { kind: 'comment'; prId: null; head: null; location?: never }
+  | { kind: 'inline'; prId: number; head: string | null; location: InlineLocation }
+  | { kind: 'review'; prId: number; head: string | null; location?: never; subject?: FactoryItem }
+);
 export type FeedbackRow = Pick<
   FactoryFeedback,
   'kind' | 'objectId' | 'action' | 'state' | 'author' | 'authorId' | 'sender' | 'head'

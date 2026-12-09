@@ -1,3 +1,4 @@
+import { hasTable } from './sqlite-columns.js';
 import { sha256Json } from './digest.js';
 import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
@@ -50,8 +51,7 @@ export async function deliverExpiry(clock: Expiry, deliver: (t: LocalTimerTask) 
 
 export const auxiliaryVerifier = (registry: Database, forum: string, ticket: string) => (journal: Database) => {
   const expected = new Map<string, { payload: unknown; digest: string | null }>();
-  const exists = registry.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='board_managed_alarms'").get();
-  if (exists)
+  if (hasTable(registry, 'board_managed_alarms'))
     for (const row of registry
       .query<
         { command: string; digest: string | null },

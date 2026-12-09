@@ -2,6 +2,42 @@ import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { fixture, alice, bob } from './board-navigation-fixture.js';
 import { openBoardConnection } from '../src/board-connect.js';
+import { BoardScheduleTimers } from '../src/board-schedule-timers.js';
+import { Store } from '../src/store.js';
+
+test('recovered timers with the same deadline deliver serially in insertion order', async () => {
+  const store = new Store(':memory:');
+  store.db.exec('CREATE TABLE board_spaces(forum TEXT,id TEXT,ready INTEGER)');
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const finished = Promise.withResolvers<void>(), seen: string[] = [];
+  const start = () => new BoardScheduleTimers(store, 'forum', async space => {
+    seen.push(space);
+    if (space === 'z') {
+      started.resolve();
+      await release.promise;
+    }
+    if (space === 'c') finished.resolve();
+  });
+  let timers = start();
+  try {
+    await timers.close();
+    for (const space of ['z', 'a', 'c'])
+      store.db.query("INSERT INTO board_space_timers(forum,space,key,due) VALUES('forum',?,'recover',0)").run(space);
+    timers = start();
+    await started.promise;
+    await Bun.sleep(10);
+    expect(seen).toEqual(['z']);
+    release.resolve();
+    await finished.promise;
+    await timers.close();
+    expect(seen).toEqual(['z', 'a', 'c']);
+    expect(store.db.query('SELECT 1 FROM board_space_timers').get()).toBeNull();
+  } finally {
+    release.resolve();
+    await timers.close();
+    store.close();
+  }
+});
 
 async function setup() {
   const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] });

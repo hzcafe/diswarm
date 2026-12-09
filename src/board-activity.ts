@@ -5,7 +5,8 @@ import type { ReactionChange } from './board-reactions.js';
 
 export const activityViews = ['unread', 'all', 'mentions', 'replies', 'reactions'] as const;
 export type ActivityView = (typeof activityViews)[number];
-export type FollowMode = 'auto' | 'follow' | 'mute';
+export const followModes = ['auto', 'follow', 'mute'] as const;
+export type FollowMode = (typeof followModes)[number];
 export interface ActivityScope {
   id: string;
   boundary: number;

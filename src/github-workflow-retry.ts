@@ -1,17 +1,17 @@
 import type { PullRequestConfig } from './config.js';
 import {
   connectGitHubApp,
-  githubAPI,
+  matchesPublishedPull,
   matchesRepository,
   positiveId,
   PublicationDenied,
   type GitHubHTTP,
+  type GitHubPull,
+  type PullIdentity,
   type RepoIdentity
 } from './github-app.js';
 
-export type WorkflowSubject = { number: number; pullId: number; head: string };
-type Branch = { ref: string; sha: string; repo: RepoIdentity | null };
-type Pull = { id: number; number: number; state: string; user: { id: number }; head: Branch; base: Branch };
+export type WorkflowSubject = PullIdentity & { head: string };
 type Run = {
   id: number;
   workflow_id: number;
@@ -36,7 +36,7 @@ export async function workflowAttempt(
   id: number,
   write: boolean,
   authorize: () => Promise<void>,
-  io: GitHubHTTP = { request: (url, init) => fetch(url, init) }
+  io?: GitHubHTTP
 ) {
   await authorize();
   const app = await connectGitHubApp(
@@ -44,22 +44,13 @@ export async function workflowAttempt(
     { pull_requests: 'read', actions: write ? 'write' : 'read' },
     io
   );
-  const root = '/repos/' + target.repository;
   const get = async <T>(path: string) => {
     await app.checkGrant();
-    return githubAPI<T>(io, app.token, root + path);
+    return app.api<T>(path);
   };
   const pull = async () => {
-    const p = await get<Pull>('/pulls/' + subject.number);
-    if (
-      p.id !== subject.pullId ||
-      p.number !== subject.number ||
-      p.state !== 'open' ||
-      p.user?.id !== target.botUserId ||
-      !matchesRepository(target, p.base.repo) ||
-      !matchesRepository(target, p.head.repo) ||
-      p.head.sha !== subject.head
-    )
+    const p = await get<GitHubPull>('/pulls/' + subject.number);
+    if (p.state !== 'open' || !matchesPublishedPull(target, p, subject) || p.head.sha !== subject.head)
       throw new PublicationDenied('The original PR closed or its commit or repository changed.');
     return p;
   };
@@ -140,7 +131,7 @@ export async function workflowAttempt(
     await pull();
     await app.checkGrant();
     await authorize();
-    if (claim()) await githubAPI(io, app.token, root + path + '/rerun-failed-jobs', {}, 'empty');
+    if (claim()) await app.submit(path + '/rerun-failed-jobs', {});
   };
   return { run, retry };
 }

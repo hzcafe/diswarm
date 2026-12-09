@@ -1,14 +1,29 @@
+import { addColumns } from './sqlite-columns.js';
 import { sha256Json } from './digest.js';
 import { Database } from 'bun:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { Binding, Delivery, GoalCardState, InputImage, Item, Packet, SessionResponse, TokenUsageSnapshot, TurnState } from './types.js';
+import { storedApproval, type Binding, type Delivery, type GoalCardState, type InputImage, type Item, type ApprovalRequest, type SessionResponse, type TokenUsageSnapshot, type TurnState } from './types.js';
 import { inputNotice, responseDelivery } from './render.js';
 
 export interface Outgoing { key: string; channel: string; payload: string; message: string | null; attempts: number; revision: number; generation: number; partial: number; firstSendRevision: number | null }
+
+export interface OutboxRow extends Outgoing {
+  nextAttempt: number;
+  pending: number;
+  blocked: number;
+  failure: string | null;
+}
+export function outboxDelivery(db: Database, key: string, channel: string) {
+  return db.query<OutboxRow & { delivered: number }, [string, string]>(`
+    SELECT *, (pending=0 AND partial=0 AND blocked=0 AND failure IS NULL) AS delivered
+    FROM outbox WHERE key=? AND channel=?`).get(key, channel);
+}
 export const retryDelay = (attempts: number) => Math.min(300_000, 1000 * 2 ** Math.min(attempts, 8));
 export type ApprovalState = 'pending' | 'submitted' | 'uncertain' | 'resolved' | 'expired';
+const openApprovalStates = "state IN ('pending', 'submitted', 'uncertain')";
 export interface DiscordDecision { interaction: string; actor: string; action: string }
+export type ApprovalChange = [state: Exclude<ApprovalState, 'pending'>] | [state: 'submitted', decision: DiscordDecision | undefined];
 export type InputState = 'preparing' | 'new' | 'submitting' | 'unknown' | 'queued' | 'delivered';
 /**
  * Where an approval may go from each state. `resolved` and `expired` are final. An uncertain
@@ -93,6 +108,7 @@ export class Store {
         channel TEXT NOT NULL, packet TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
         UNIQUE(epoch, rpcId)
       );
+      CREATE INDEX IF NOT EXISTS approvals_open_by_thread ON approvals(threadId) WHERE ${openApprovalStates};
       CREATE TABLE IF NOT EXISTS discord_approval_decisions (
         interaction TEXT PRIMARY KEY, token TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, at INTEGER NOT NULL
       );
@@ -127,27 +143,20 @@ export class Store {
       CREATE INDEX IF NOT EXISTS inbound_media_retention ON inbound_media(retainedAt);
       CREATE INDEX IF NOT EXISTS inbound_media_refs_hash ON inbound_media_refs(hash);
     `);
-    const additions = [
-      ['artifact_blobs', 'retainUntil', 'INTEGER NOT NULL DEFAULT 0'],
-      ['outbox', 'generation', 'INTEGER NOT NULL DEFAULT 0'], ['outbox', 'blocked', 'INTEGER NOT NULL DEFAULT 0'],
-      ['outbox', 'failure', 'TEXT'], ['approvals', 'reviewDelivery', "TEXT NOT NULL DEFAULT 'pending'"],
-      ['outbox', 'partial', 'INTEGER NOT NULL DEFAULT 0'], ['outbox', 'firstSendRevision', 'INTEGER'],
-      ['inputs', 'images', "TEXT NOT NULL DEFAULT '[]'"],
-      ['inputs', 'source', 'TEXT'], ['inputs', 'retryUntil', 'INTEGER'],
-    ];
-    for (const [table, column, definition] of additions) {
-      if (!this.db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().some(c => c.name === column)) {
-        this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-        if (table === 'inputs' && column === 'source') this.db.exec(`UPDATE outbox
-          SET payload = '{"content":"The message is saved for Codex.","card":{"title":"Message received"}}', pending = 1,
-            revision = revision + 1, attempts = 0, nextAttempt = 0, blocked = 0, partial = 0, failure = NULL
-          WHERE key LIKE 'input-media-retry:%' AND json_extract(payload, '$.card.title') = 'Media delayed'
-            AND EXISTS (SELECT 1 FROM inputs WHERE inputs.id = substr(outbox.key, length('input-media-retry:') + 1))`);
-        // Older databases did not record send attempts. Their nonce could have
-        // been used as early as revision 1, including before a lost response.
-        if (column === 'firstSendRevision') this.db.exec('UPDATE outbox SET firstSendRevision = 1 WHERE message IS NULL');
-      }
-    }
+    addColumns(this.db, 'artifact_blobs', { retainUntil: 'INTEGER NOT NULL DEFAULT 0' });
+    const outbox = addColumns(this.db, 'outbox', {
+      generation: 'INTEGER NOT NULL DEFAULT 0', blocked: 'INTEGER NOT NULL DEFAULT 0', failure: 'TEXT',
+      partial: 'INTEGER NOT NULL DEFAULT 0', firstSendRevision: 'INTEGER',
+    });
+    // A legacy row without a delivery receipt could have used its nonce as early as revision 1.
+    if (outbox.includes('firstSendRevision')) this.db.exec('UPDATE outbox SET firstSendRevision = 1 WHERE message IS NULL');
+    addColumns(this.db, 'approvals', { reviewDelivery: "TEXT NOT NULL DEFAULT 'pending'" });
+    const inputs = addColumns(this.db, 'inputs', { images: "TEXT NOT NULL DEFAULT '[]'", source: 'TEXT', retryUntil: 'INTEGER' });
+    if (inputs.includes('source')) this.db.exec(`UPDATE outbox
+      SET payload = '{"content":"The message is saved for Codex.","card":{"title":"Message received"}}', pending = 1,
+        revision = revision + 1, attempts = 0, nextAttempt = 0, blocked = 0, partial = 0, failure = NULL
+      WHERE key LIKE 'input-media-retry:%' AND json_extract(payload, '$.card.title') = 'Media delayed'
+        AND EXISTS (SELECT 1 FROM inputs WHERE inputs.id = substr(outbox.key, length('input-media-retry:') + 1))`);
     for (const row of this.db.query<{ key: string; moveKey: string }, []>(`SELECT key, json_extract(value, '$.move.key') AS moveKey
       FROM meta WHERE key GLOB 'goal-card:*' AND json_extract(value, '$.move.key') IS NOT NULL`).all()) {
       this.db.query('DELETE FROM outbox WHERE key = ? AND message IS NULL').run(row.moveKey);
@@ -396,29 +405,35 @@ export class Store {
     })();
   }
   approval(token: string): Approval | undefined { return this.db.query<Approval, [string]>('SELECT * FROM approvals WHERE token = ?').get(token) ?? undefined; }
-  pendingApprovals(): Approval[] { return this.db.query<Approval, []>("SELECT * FROM approvals WHERE state IN ('pending', 'submitted', 'uncertain')").all(); }
-  addApproval(epoch: string, packet: Packet, channel: string): Approval {
+  pendingApprovals(...thread: [] | [threadId: string]): Approval[] {
+    const scope = thread.length ? ' AND threadId = ?' : '';
+    return this.db.query<Approval, typeof thread>(`SELECT * FROM approvals WHERE ${openApprovalStates}${scope} ORDER BY rowid`).all(...thread);
+  }
+  pendingApprovalTokens(threadId: string, turnId: string): string[] {
+    return this.db.query<Pick<Approval, 'token'>, [string, string]>(`SELECT token FROM approvals WHERE ${openApprovalStates} AND threadId = ?
+      AND json_type(packet, '$.params.turnId') = 'text' AND json_extract(packet, '$.params.turnId') = ? ORDER BY rowid`).all(threadId, turnId).map(a => a.token);
+  }
+  addApproval(epoch: string, packet: ApprovalRequest, channel: string): Approval {
     return this.db.transaction(() => this.recordApproval(epoch, packet, channel))();
   }
-  private recordApproval(epoch: string, packet: Packet, channel: string): Approval {
-    const rpcId = JSON.stringify(packet.id);
-    const existing = this.db.query<Approval, [string, string]>('SELECT * FROM approvals WHERE epoch = ? AND rpcId = ?').get(epoch, rpcId);
+  private recordApproval(epoch: string, packet: ApprovalRequest, channel: string): Approval {
+    const existing = this.resolveApproval(epoch, packet.id);
     if (existing) {
       // A fresh daemon replay is evidence the uncertain request is still pending.
       // Submitted and terminal requests must never be reopened by ordinary item updates.
       if (existing.state === 'uncertain') this.db.query("UPDATE approvals SET state = 'pending', reviewDelivery = 'pending' WHERE token = ?").run(existing.token);
-      const old: Packet = JSON.parse(existing.packet);
       if (existing.state !== 'pending' && existing.state !== 'uncertain') return existing;
+      const old = storedApproval(existing);
       // Replays can fill omitted review details. A different callback, scope, or set
       // of choices must invalidate even a quick button already visible in Discord.
-      const fields = Object.entries(packet.params ?? {}).filter(([, value]) => value != null);
+      const fields = Object.entries(packet.params).filter(([, value]) => value != null);
       const enrichable = ['command', 'cwd', 'discordexDiff', 'permissions'];
       const changed = old.method !== packet.method || existing.channel !== channel || fields.some(([key, value]) =>
-        (old.params![key] != null || !enrichable.includes(key))
-        && JSON.stringify(old.params![key]) !== JSON.stringify(value))
-        || Object.keys(old.params!).some(key => !enrichable.includes(key) && old.params![key] != null && packet.params?.[key] == null);
+        (old.params[key] != null || !enrichable.includes(key))
+        && JSON.stringify(old.params[key]) !== JSON.stringify(value))
+        || Object.keys(old.params).some(key => !enrichable.includes(key) && old.params[key] != null && packet.params[key] == null);
       if (!changed) {
-        for (const [key, value] of fields) old.params![key] ??= value;
+        for (const [key, value] of fields) old.params[key] ??= value;
         this.updateApprovalPacket(existing.token, old);
         return this.approval(existing.token)!;
       }
@@ -426,22 +441,22 @@ export class Store {
     }
     const token = crypto.randomUUID();
     this.db.query('INSERT INTO approvals (token, epoch, rpcId, threadId, channel, packet) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(token, epoch, rpcId, packet.params!.threadId, channel, JSON.stringify(packet));
+      .run(token, epoch, JSON.stringify(packet.id), packet.params.threadId, channel, JSON.stringify(packet));
     return this.approval(token)!;
   }
-  updateApprovalPacket(token: string, packet: Packet): boolean {
+  updateApprovalPacket(token: string, packet: ApprovalRequest): boolean {
     const json = JSON.stringify(packet);
     return this.db.query("UPDATE approvals SET packet = ?, reviewDelivery = 'pending' WHERE token = ? AND state = 'pending' AND packet != ?").run(json, token, json).changes > 0;
   }
-  approvalState(token: string, state: Exclude<ApprovalState, 'pending'>, decision?: DiscordDecision): boolean {
-    const current = this.approval(token);
-    if (!current || !sources<ApprovalState>(approvalTransitions, state).includes(current.state)) return false;
-    const update = this.db.query('UPDATE approvals SET state = ? WHERE token = ? AND state = ?');
-    if (!decision) return update.run(state, token, current.state).changes > 0;
-    if (state !== 'submitted') throw new Error('A Discord decision must submit a pending approval');
+  approvalState(token: string, ...[state, decision]: ApprovalChange): boolean {
+    const from = sources<ApprovalState>(approvalTransitions, state);
+    const move = () => this.db.query(`UPDATE approvals SET state=? WHERE token=? AND state IN (${from.map(() => '?').join(',')})
+      AND NOT EXISTS (SELECT 1 FROM discord_approval_decisions WHERE interaction=?)`)
+      .run(state, token, ...from, decision?.interaction ?? null).changes > 0;
+    if (!decision) return move();
     return this.db.transaction(() => {
-      if (this.db.query('SELECT 1 FROM discord_approval_decisions WHERE interaction=?').get(decision.interaction)) return false;
-      if (!update.run(state, token, current.state).changes) return false;
+      if (!move()) return false;
+      if (state !== 'submitted') throw Error('A Discord decision must submit a pending approval');
       this.db.query('INSERT INTO discord_approval_decisions(interaction,token,actor,action,at) VALUES (?,?,?,?,?)')
         .run(decision.interaction, token, decision.actor, decision.action, Date.now());
       return true;

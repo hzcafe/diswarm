@@ -2,9 +2,9 @@ import { registryPath } from '../src/install.js';
 import { historyPartition } from '../src/board-managed-history.js';
 import { writerHandoff } from '../src/board-writer-park.js';
 import { Database } from 'bun:sqlite';
-import { approvalActions } from '../src/approvals.js';
+import { approvalMenu } from '../src/approvals.js';
+import { storedApproval } from '../src/types.js';
 import { readConfig } from '../src/config.js';
-import type { Packet } from '../src/types.js';
 
 type ReviewedPatch = {
   task: string;
@@ -91,9 +91,9 @@ export function reviewedCommandReceipts(db: Database, forum: string) {
   return db.transaction(() =>
     patches.all(...inputs).flatMap(({ publishedAt, ...patch }) =>
       decisions.all(patch.workerThread, patch.workerTurn, publishedAt).flatMap(({ packet, ...decision }) => {
-        const request: Packet = JSON.parse(packet);
-        if (!approvalActions(request).includes('accept')) return [];
-        const { itemId, command } = request.params!;
+        const request = storedApproval({ packet });
+        if (!approvalMenu(request).card.some(option => option.action === 'accept')) return [];
+        const { itemId, command } = request.params;
         const commandSha256 = new Bun.CryptoHasher('sha256').update(command).digest('hex');
         return [{ ...patch, ...decision, itemId: String(itemId), commandSha256 }];
       })

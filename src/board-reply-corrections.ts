@@ -1,8 +1,9 @@
+import { authorDelivery, revisedDelivery } from './board-author-delivery.js';
+import { hasTable } from './sqlite-columns.js';
 import type { BoardService } from './board-service.js';
 import {
-  authorDelivery,
   correctionInput,
-  revisedDelivery,
+  checkCorrectionText,
   RetryCorrection,
   type ReplySelection
 } from './board-author-correction.js';
@@ -10,17 +11,9 @@ import type { ManagedTaskWriter } from './board-managed-writer.js';
 export { RetryCorrection, type ReplySelection } from './board-author-correction.js';
 import { replyTip } from './board-reply-tip.js';
 import { refreshRecoveredCopy } from './board-recovered-files.js';
-import type { Store } from './store.js';
+import { outboxDelivery, type Store } from './store.js';
 import type { Delivery, UploadedFile } from './types.js';
 
-type Copy = {
-  payload: string;
-  message: string | null;
-  pending: number;
-  partial: number;
-  blocked: number;
-  failure: string | null;
-};
 const unavailable = () => new Error('This reply is unavailable for correction.');
 
 export class BoardReplyCorrections {
@@ -34,15 +27,11 @@ export class BoardReplyCorrections {
     const { task, channel, boundary, entry } = selection;
     const forum = this.board.tasks.forum;
     const key = 'board-entry:' + forum + ':' + entry;
-    const row = this.store.db
-      .query<
-        Copy,
-        [string, string]
-      >('SELECT payload,message,pending,partial,blocked,failure FROM outbox WHERE key=? AND channel=?')
-      .get(key, channel);
-    const delivery: Delivery | undefined = row && JSON.parse(row.payload);
-    const ref = delivery?.boardTask;
-    if (!row || !ref?.contributor || !delivery?.card || !authorDelivery(delivery, forum, selection, member)) return;
+    const row = outboxDelivery(this.store.db, key, channel);
+    if (!row) return;
+    const delivery: Delivery = JSON.parse(row.payload);
+    if (!authorDelivery(delivery, forum, selection, member)) return;
+    const ref = delivery.boardTask;
     // Detached recovery preserves the original managed delivery. Only its recovered
     // mapping authorizes the source writer to take over that specific Discord message.
     if (ref.managedReply) {
@@ -50,9 +39,7 @@ export class BoardReplyCorrections {
       if (
         managed.marker !== ref.contributor.marker ||
         managed.recordAfter !== boundary ||
-        !this.store.db
-          .query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='board_native_discussion_copies'")
-          .get() ||
+        !hasTable(this.store.db, 'board_native_discussion_copies') ||
         !this.store.db
           .query(
             `SELECT 1 FROM board_native_discussion_copies WHERE forum=? AND authority=? AND native=?
@@ -123,8 +110,7 @@ export class BoardReplyCorrections {
           throw new Error('Discord could not verify the previous delivery of this reply.');
         if (!row.message || row.pending || row.partial)
           throw new RetryCorrection('Wait for Discord to confirm the previous version of this reply.');
-        if (text !== null && (text.length > 4000 || (!text.trim() && !delivery.artifacts?.length)))
-          throw new Error('Supply a reply of up to 4000 characters.');
+        checkCorrectionText(text, delivery.artifacts);
         const entry =
           text === null
             ? this.board.tasks.withdrawPublishedEntry(task, actor, tip.entry)
@@ -136,7 +122,7 @@ export class BoardReplyCorrections {
                 {
                   text,
                   files: delivery.artifacts,
-                  replyTo: delivery.boardTask!.replyTo
+                  replyTo: delivery.boardTask.replyTo
                 },
                 true
               );

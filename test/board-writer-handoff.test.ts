@@ -108,6 +108,9 @@ test('a live checkpoint parks only its source, survives restart, and catches up 
       ingress: 1,
       blockers: ['pending-ingress']
     });
+    expect(await checkTaskCutover(state, '7', stage.directory, 0)).toMatchObject({
+      ready: false, parked: true, handoff: { ticket, generation: 1 }, blockers: ['pending-ingress']
+    });
     await inbox.close();
     await board.close();
     store.close();
@@ -657,6 +660,19 @@ test('native workers retain their epochs and receipts across restart, expiry, de
     expect(board.tasks.get(dependency.id).state).toBe('waiting');
     const lease = await run('claim', unrelated.id);
     expect((await run('release', unrelated.id, String(lease.epoch))).state).toBe('ready');
+    const history = await run('history', unrelated.id);
+    const release = history.at(-1);
+    expect(release).toMatchObject({ type: 'task.released', actor: lease.holder });
+    await close();
+    // Older transfers have accepted lifecycle receipts without a corresponding history entry.
+    const legacy = new Database(path);
+    try {
+      expect(legacy.query('DELETE FROM board_events WHERE seq=? AND root=?').run(release.seq, unrelated.id).changes).toBe(1);
+    } finally {
+      legacy.close();
+    }
+    await restart();
+    expect(await run('history', unrelated.id)).toEqual([...history.slice(0, -1), { ...release, seq: expect.any(Number) }]);
     const beforeRollback = await run('history', t.id);
     const dependentHistory = await run('history', dependency.id);
     expect(dependentHistory.filter((e: any) => e.type === 'task.ready')).toMatchObject([{ actor: 'board' }]);

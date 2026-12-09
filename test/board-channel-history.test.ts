@@ -4,7 +4,9 @@ import { createHash } from 'node:crypto';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { prepareHistory, readBundle, channelManifest, bundleDirectory, linkedFiles } from '../src/msgboard-bundle.js';
+import { Readable, Writable } from 'node:stream';
+import { writeHashedStream } from '../src/bounded-stream.js';
+import { prepareHistory, readBundle, channelManifest, bundleDirectory, linkedFiles, archiveThreads } from '../src/msgboard-bundle.js';
 import { DiscordAdapter } from '../src/discord.js';
 import { defaultArtifacts } from '../src/config.js';
 import { openBoardConnection } from '../src/board-connect.js';
@@ -13,6 +15,30 @@ import { alice, bob, config, fixture, forum } from './board-navigation-fixture.j
 
 const zip = join(import.meta.dir, 'fixtures', 'msgboard-public-channel.zip');
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+test('the transfer limit counts bytes across chunks and rejects the first chunk beyond the limit', async () => {
+  const chunks = [Buffer.from('a'), Buffer.from('é')];
+  const written: Buffer[] = [];
+  const output = () => new Writable({ write(chunk: Buffer, _encoding, done) { written.push(chunk); done(); } });
+  expect(await writeHashedStream(Readable.from(chunks), output(), 3, 'too big')).toEqual({
+    size: 3, sha: sha(Buffer.from('aé'))
+  });
+  expect(Buffer.concat(written).toString()).toBe('aé');
+  written.length = 0;
+  await expect(writeHashedStream(Readable.from(chunks), output(), 2, 'too big')).rejects.toThrow('too big');
+  expect(Buffer.concat(written).toString()).toBe('a');
+});
+
+test('archived threads use reply ancestry across out-of-order messages and reject a broken chain', () => {
+  const message = (id: number, reply_to: number | null) => ({
+    id, reply_to, seq: id, thread_id: 999, sender_id: 1, body: '', created_at: 1, edited_at: null, attachments: []
+  });
+  const messages = [message(7, 3), message(9, 3), message(3, 1), message(1, null), message(2, null)];
+  const { root } = archiveThreads(messages);
+  expect(messages.map(m => root(m.id))).toEqual([1, 1, 1, 1, 2]);
+  expect(() => archiveThreads([message(3, 4)]).root(3)).toThrow('Missing parent');
+  expect(() => archiveThreads([message(3, 4), message(4, 3)]).root(3)).toThrow('cyclic');
+});
+
 test('a real msgboard ZIP validates reply graphs, link scope and bytes before it becomes available', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'diswarm-zip-'));
   try {

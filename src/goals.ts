@@ -1,17 +1,19 @@
 import { escapeMarkdown } from 'discord.js';
 import { card, compact } from './render.js';
 import { Store } from './store.js';
-import type { Binding, Button, CodexPort, Delivery, GoalCardState, GoalStatus, ThreadGoal } from './types.js';
+import { connectedAt, type Binding, type Button, type CodexPort, type Connection, type Delivery, type GoalCardState, type GoalStatus, type ThreadGoal } from './types.js';
 
-export type GoalAction = 'create' | 'pause' | 'resume' | 'budget' | 'clear' | 'refresh';
+const actions = ['create', 'pause', 'resume', 'budget', 'clear', 'refresh'] as const;
+export type GoalAction = typeof actions[number];
 export interface GoalReply { id: string; edit(delivery: Delivery): Promise<string> }
 export interface GoalInput { objective?: string; budget?: string; interactionId?: string }
-export interface GoalChange { objective?: string; status?: 'active' | 'paused'; tokenBudget?: number | null }
+export type GoalChange =
+  | { objective: string; status: 'active'; tokenBudget: number | null }
+  | { status: 'active' | 'paused'; objective?: never; tokenBudget?: never }
+  | { tokenBudget: number | null; objective?: never; status?: never };
 /** The agent that owns the goal. */
-export interface GoalBackend {
+export interface GoalBackend extends Connection {
   readonly name: string;
-  readonly epoch: string;
-  readonly connected: boolean;
   /** The agent checks the goal itself after each turn, so completion means it let the session stop. */
   readonly selfChecked?: true;
   get(binding: Binding): Promise<ThreadGoal | null>;
@@ -25,17 +27,17 @@ export function codexGoals(codex: CodexPort): GoalBackend {
     get epoch() { return codex.epoch; },
     get connected() { return codex.connected; },
     async get(binding) {
-      const response = await codex.request<{ goal: ThreadGoal | null }>('thread/goal/get', { threadId: binding.threadId });
-      if (response.goal === undefined || (response.goal && response.goal.threadId !== binding.threadId)) throw new Error('Invalid goal response');
+      const response = await codex.request<{ goal?: ThreadGoal | null }>('thread/goal/get', { threadId: binding.threadId });
+      if (response.goal !== null && response.goal?.threadId !== binding.threadId) throw new Error('Invalid goal response');
       return response.goal;
     },
     async set(binding, change) {
-      const response = await codex.request<{ goal: ThreadGoal }>('thread/goal/set', { threadId: binding.threadId, origin: 'user', ...change });
-      if (!response.goal || response.goal.threadId !== binding.threadId) throw new Error('Invalid goal response');
+      const response = await codex.request<{ goal?: ThreadGoal | null }>('thread/goal/set', { threadId: binding.threadId, origin: 'user', ...change });
+      if (response.goal?.threadId !== binding.threadId) throw new Error('Invalid goal response');
       return response.goal;
     },
     async clear(binding) {
-      const response = await codex.request<{ cleared: boolean }>('thread/goal/clear', { threadId: binding.threadId, origin: 'user' });
+      const response = await codex.request<{ cleared?: unknown }>('thread/goal/clear', { threadId: binding.threadId, origin: 'user' });
       if (typeof response.cleared !== 'boolean') throw new Error('Invalid goal clear response');
       return response.cleared;
     },
@@ -44,15 +46,14 @@ export function codexGoals(codex: CodexPort): GoalBackend {
 const statuses: Record<GoalStatus, string> = { active: 'Active', paused: 'Paused', blocked: 'Blocked',
   usageLimited: 'Usage limited', budgetLimited: 'Budget reached', complete: 'Complete' };
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
-const actions: GoalAction[] = ['create', 'pause', 'resume', 'budget', 'clear', 'refresh'];
 
 export function parseGoalControl(id: string): { threadId: string; version: string; action: GoalAction } {
-  const parts = id.split(':');
-  const [, , threadId, version, action] = parts;
-  if (parts.length !== 5 || parts[0] !== 'dx' || parts[1] !== 'goal' || !threadId || !version || !actions.includes(action as GoalAction)) {
+  const [prefix, kind, threadId, version, value, extra] = id.split(':');
+  const action = actions.find(action => action === value);
+  if (prefix !== 'dx' || kind !== 'goal' || !threadId || !version || !action || extra !== undefined) {
     throw new Error('Unknown goal control. Run `/diswarm goal` again.');
   }
-  return { threadId, version, action: action as GoalAction };
+  return { threadId, version, action };
 }
 
 export function parseGoalBudget(input: string | undefined): number | null {
@@ -68,6 +69,20 @@ function offered(goal: ThreadGoal | null): GoalAction[] {
   if (!goal) return ['create', 'refresh'];
   if (goal.status === 'complete') return ['create', 'clear', 'refresh'];
   return [goal.status === 'active' ? 'pause' : 'resume', 'budget', 'clear', 'refresh'];
+}
+
+function goalChange(action: Exclude<GoalAction, 'refresh'>, input: GoalInput): GoalChange | null {
+  switch (action) {
+    case 'clear': return null;
+    case 'pause': return { status: 'paused' };
+    case 'resume': return { status: 'active' };
+    case 'budget': return { tokenBudget: parseGoalBudget(input.budget) };
+    case 'create': {
+      const objective = input.objective?.trim();
+      if (!objective || objective.length > 4000) throw new Error('Goal objective must contain 1–4,000 characters.');
+      return { objective, status: 'active', tokenBudget: parseGoalBudget(input.budget) };
+    }
+  }
 }
 
 function controls(state: GoalCardState): string {
@@ -187,7 +202,7 @@ export class Goals {
     const epoch = this.backend.epoch;
     if (!this.backend.connected) throw new Error(this.backend.name + ' is reconnecting');
     const goal = await this.backend.get(binding);
-    if (epoch !== this.backend.epoch || !this.backend.connected) throw new Error(this.backend.name + ' reconnected during the goal read');
+    if (!connectedAt(this.backend, epoch)) throw new Error(this.backend.name + ' reconnected during the goal read');
     return goal;
   }
   async read(binding: Binding, force = false): Promise<GoalCardState | null> {
@@ -199,7 +214,7 @@ export class Goals {
   }
   form(binding: Binding, version: string, action: 'create' | 'budget'): GoalCardState {
     const state = this.store.goalCard(binding.threadId);
-    if (!this.backend.connected || !state || state.unavailable || state.epoch !== this.backend.epoch || state.version !== version || !offered(state.goal).includes(action)) {
+    if (!state || state.unavailable || !connectedAt(this.backend, state.epoch) || state.version !== version || !offered(state.goal).includes(action)) {
       throw new Error('This goal control is out of date. Run `/diswarm goal` to see the current goal.');
     }
     return state;
@@ -208,30 +223,24 @@ export class Goals {
     const previous = this.store.goalCard(binding.threadId);
     const state = await this.read(binding, true);
     if (action === 'refresh' && previous?.version === version) return 'Goal card refreshed.';
-    if (!state || state.version !== version || !offered(state.goal).includes(action)) {
+    if (!state || state.version !== version || action === 'refresh' || !offered(state.goal).includes(action)) {
       throw new Error('The goal changed since this control was opened. Run `/diswarm goal` to see the current goal.');
     }
     if (action === 'resume' && state.goal?.tokenBudget != null && state.goal.tokensUsed >= state.goal.tokenBudget) {
       throw new Error('This goal has used its token budget. Increase or remove the budget before resuming.');
     }
-    const params: GoalChange = {};
-    if (action === 'create') {
-      const objective = input.objective?.trim();
-      if (!objective || objective.length > 4000) throw new Error('Goal objective must contain 1–4,000 characters.');
-      Object.assign(params, { objective, status: 'active', tokenBudget: parseGoalBudget(input.budget) });
-    } else if (action === 'budget') params.tokenBudget = parseGoalBudget(input.budget);
-    else if (action === 'pause' || action === 'resume') params.status = action === 'pause' ? 'paused' : 'active';
+    const change = goalChange(action, input);
+    const interactionId = input.interactionId ?? reply?.id;
     const epoch = this.backend.epoch;
     let goal: ThreadGoal;
     try {
-      if (action === 'clear') {
-        const cleared = await this.backend.clear(binding, input.interactionId ?? reply?.id);
-        if (epoch !== this.backend.epoch || !this.backend.connected) throw new Error(this.backend.name + ' disconnected during the goal action');
+      const result = change ? await this.backend.set(binding, change, interactionId) : await this.backend.clear(binding, interactionId);
+      if (!connectedAt(this.backend, epoch)) throw new Error(this.backend.name + ' disconnected during the goal action');
+      if (typeof result === 'boolean') {
         this.publish(binding, null, { force: true });
-        return cleared ? 'Goal cleared. ' + this.stopHint() : 'There was no goal to clear.';
+        return result ? 'Goal cleared. ' + this.stopHint() : 'There was no goal to clear.';
       }
-      goal = await this.backend.set(binding, params, input.interactionId ?? reply?.id);
-      if (epoch !== this.backend.epoch || !this.backend.connected) throw new Error(this.backend.name + ' disconnected during the goal action');
+      goal = result;
     } catch (error) {
       // Never replay a mutation after an uncertain reply. Read the daemon again.
       this.unavailable(binding, 'Goal action could not be confirmed. Refresh before trying again.');

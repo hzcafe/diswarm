@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { PilotForge } from '../scripts/swarm-forge-fixture.js';
 import { PipelineGitHub } from '../src/github-pipeline.js';
+import { PublicationDenied, type GitHubPull } from '../src/github-app.js';
+import { inspectPull } from '../src/github-pr-check.js';
 import { openRevisionSource, revisionCommit } from '../src/pr-revision-git.js';
 
 test('a revision reads only its original PR and an intervening push wins the Git reference race', async () => {
@@ -28,6 +30,20 @@ test('a revision reads only its original PR and an intervening push wins the Git
     const pr = await github.open('Fixture', marker, branch, base);
     const origin = { number: pr.number, pullId: pr.id, head, branch, base, marker };
     const guard = async () => {};
+    const response = (pull: GitHubPull) => ({
+      remote: forge.remote,
+      request: (url: string, init: RequestInit) => url.endsWith('/pulls/' + pr.number)
+        ? Promise.resolve(Response.json({ ...pull, draft: true, merged: false }))
+        : forge.request(url, init)
+    });
+    const deletedHead = { ...pr, head: { ...pr.head, repo: null } };
+    const observe = (pull: GitHubPull) => inspectPull(forge.config, pr.number, pr.id, guard, response(pull));
+    await expect(observe(deletedHead)).rejects.toThrow(PublicationDenied);
+    expect((await observe({ ...deletedHead, state: 'closed' })).state).toBe('closed');
+    await expect(observe({ ...deletedHead, state: 'unknown' })).rejects.toThrow(PublicationDenied);
+    const missingAuthor = openRevisionSource(forge.config, origin, guard, response({ ...pr, user: null }));
+    await expect(missingAuthor).rejects.toThrow('author');
+    await expect(missingAuthor).rejects.not.toBeInstanceOf(PublicationDenied);
     for (const change of [
       { pullId: pr.id + 1 },
       { branch: 'lookalike' },

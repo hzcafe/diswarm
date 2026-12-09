@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import type { REST } from 'discord.js';
 import { alice, bob, config, fixture } from './board-navigation-fixture.js';
 import { verifyForumChannelMentions } from '../scripts/swarm-channel-mentions-fixture.js';
+import { chatDevice } from '../scripts/swarm-chat-fixture.js';
+import { interactSpaces } from '../src/discord-spaces.js';
 const options = { boardSpaces: true, boardOperatorUserIds: [alice] },
   owner = { member: alice },
   writer = { member: bob };
@@ -28,6 +30,11 @@ test('a Discord group notice opens the reviewed file, and SDK retries, edits and
       Buffer.from('patch')
     );
     await f.restart();
+    const phone = chatDevice(i => interactSpaces(i, f.board, config), config.guildId, config.boardForumId!, '81', alice);
+    const token = f.board.browser.save('discord:' + alice, '81', {
+      kind: 'space', board: name, choices: [JSON.stringify([g.lane, g.message, String(g.version)])]
+    });
+    expect((await phone({ select: 'dx:space:pick-mention:' + token, values: ['0'] })).content).toBe('Reopen My mentions.');
     expect((await f.board.spaces!.mentions(owner, name)).items).toMatchObject([
       { message: g.message, reason: 'direct', seen: false, version: g.version }
     ]);

@@ -1,19 +1,30 @@
+import { hasTable } from './sqlite-columns.js';
+import type { DiscussionCopy } from './board-task-discussion.js';
+import type { ReplyReplay } from './board-task-recovery.js';
 import { sha256Hex } from './digest.js';
 import { discordFileId, type BoardEntry } from './board.js';
-import type { Artifact } from './types.js';
+import { artifactMetadata, type Artifact } from './types.js';
+import { z } from 'zod';
 import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Attachment } from '@vercel/board';
-import { boardPrincipal, type openBoardAuthority } from './board-authority.js';
+import { boardPrincipal, type BoardAuthority } from './board-authority.js';
 
 const fileId = /^[A-Za-z0-9_][A-Za-z0-9_-]{21}$/;
 const unavailable = () => new Error('Recovered file unavailable.');
 const invalid = (why: string) =>
   new Error('Cannot recover native files: ' + why + '. Keep the stopped native snapshot.');
-type Authority = Awaited<ReturnType<typeof openBoardAuthority>>;
 type FileRow = Attachment & { owner: string; sha256: string; bytes: Uint8Array };
+
+const managedFile = z.object({ native: z.string(), artifact: artifactMetadata, type: z.string() });
+export type ManagedFile = z.output<typeof managedFile>;
+// Signed revisions hash the original JSON field order, including fields from older writers.
+export const storedManagedFiles = z.array(z.custom<ManagedFile>(value => managedFile.safeParse(value).success));
+export function nativeAttachment({ native, artifact, type }: ManagedFile): Attachment {
+  return { id: native, name: artifact.name, type, size: artifact.size };
+}
 
 export function createRecoveryFileTables(db: Database) {
   db.exec(`CREATE TABLE IF NOT EXISTS board_native_files (
@@ -94,11 +105,11 @@ export function nativeFileName(name: unknown): name is string {
   );
 }
 
-export async function verifiedNativeUpload(dir: string, native: Authority, id: string, actor: (id: string) => string) {
+export async function verifiedNativeUpload(dir: string, native: BoardAuthority, id: string, actor: (id: string) => string) {
   if (!fileId.test(id)) throw invalid('invalid native upload ID');
   const path = join(dir, 'local', 'board', 'attachments', id);
   const bytes = await bounded(path, 4 * 1024 * 1024);
-  const meta = JSON.parse((await bounded(path + '.json', 8192)).toString());
+  const meta: Record<string, unknown> | null = JSON.parse((await bounded(path + '.json', 8192)).toString());
   if (
     meta?.id !== id ||
     meta.size !== bytes.length ||
@@ -122,11 +133,15 @@ export async function verifiedNativeUpload(dir: string, native: Authority, id: s
     sha256Hex(new Uint8Array(await response.arrayBuffer())) !== digest
   )
     throw invalid('uploader read-back differs from the local blob');
-  return { owner, name: meta.name as string, type: meta.type as string, bytes, digest };
+  return { owner, name: meta.name, type: meta.type, bytes, digest };
 }
+export function matchesNativeUpload(file: Awaited<ReturnType<typeof verifiedNativeUpload>>, expected: Pick<Artifact, 'name' | 'hash' | 'size'>) {
+  return file.name === expected.name && file.digest === expected.hash && file.bytes.length === expected.size;
+}
+
 export async function recoverUploads(
   dir: string,
-  native: Authority,
+  native: BoardAuthority,
   db: Database,
   forum: string,
   origin: string,
@@ -145,6 +160,42 @@ export async function recoverUploads(
     total += bytes.length;
   }
   return { uploads: ids.length, uploadBytes: total, inventorySha256: sum.digest('hex') };
+}
+
+type CopyBinding = Pick<DiscussionCopy, 'native' | 'task' | 'entry' | 'revision' | 'post' | 'message' | 'boundary' | 'direction'>;
+
+export function restoreReplyUpload({ store, board, origin, actor, row }: ReplyReplay, attachment: Attachment) {
+  const file = store.db.query<Pick<FileRow, 'name' | 'type' | 'size' | 'sha256' | 'bytes'>, string[]>(
+    'SELECT name,type,size,sha256,bytes FROM board_native_files WHERE forum=? AND authority=? AND id=? AND owner=?'
+  ).get(board.forum, origin, attachment.id, actor);
+  if (!file || file.name !== attachment.name || file.type !== attachment.type || file.size !== attachment.size) return;
+  store.db.query('INSERT OR IGNORE INTO artifact_blobs(hash,content,touchedAt) VALUES(?,?,?)')
+    .run(file.sha256, file.bytes, row.created_at);
+  return file;
+}
+
+export function matchesRecoveredIncoming(db: Database, forum: string, origin: string, task: string, native: string,
+  edit: { source: { channel: string; message: string }; boundary: string; original: number; previous: number }) {
+  const copy = db.query<{ entry: number; revision: number }, string[]>(
+    `SELECT entry,revision FROM board_native_discussion_copies WHERE forum=? AND authority=? AND task=? AND channel=?
+     AND boundary=? AND message=? AND native=? AND direction='incoming'`
+  ).get(forum, origin, task, edit.source.channel, edit.boundary, edit.source.message, native);
+  return copy !== null && copy.entry === edit.original && copy.revision === edit.previous;
+}
+
+export function recordRecoveredCopy(db: Database, forum: string, origin: string, copy: CopyBinding) {
+  db.query(`INSERT INTO board_native_discussion_copies(forum,authority,native,task,entry,revision,channel,message,boundary,direction)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`).run(forum, origin, copy.native, copy.task, copy.entry, copy.revision,
+      copy.post, copy.message, copy.boundary, copy.direction);
+}
+
+export function reviseRecoveredCopy(db: Database, forum: string, origin: string, native: string, revision: number) {
+  db.query('UPDATE board_native_discussion_copies SET revision=? WHERE forum=? AND authority=? AND native=?')
+    .run(revision, forum, origin, native);
+}
+
+export function unlinkRecoveredFiles(db: Database, forum: string, origin: string, native: string) {
+  db.query('UPDATE board_native_file_links SET live=0 WHERE forum=? AND authority=? AND message=?').run(forum, origin, native);
 }
 
 export function linkRecoveredFiles(
@@ -196,7 +247,7 @@ export function refreshRecoveredCopy(
   remaining: Artifact[],
   sourceIds?: string[]
 ) {
-  if (!db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='board_native_discussion_copies'").get())
+  if (!hasTable(db, 'board_native_discussion_copies'))
     return;
   ensureDiscordFileIds(db);
   const files = remaining.map((f, i) => ({
@@ -215,7 +266,7 @@ export function refreshRecoveredCopy(
 
 export function hasRecoveredMemberFiles(db: Database, forum: string) {
   return Boolean(
-    db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='board_native_files'").get() &&
+    hasTable(db, 'board_native_files') &&
       db.query("SELECT 1 FROM board_native_files WHERE forum=? AND owner LIKE 'discord:%' LIMIT 1").get(forum)
   );
 }
@@ -233,7 +284,7 @@ export function readRecoveredFile(
   if (
     !/^[0-9a-f]{64}$/.test(origin) ||
     !fileId.test(id) ||
-    !db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='board_native_files'").get()
+    !hasTable(db, 'board_native_files')
   )
     throw unavailable();
   const file = db

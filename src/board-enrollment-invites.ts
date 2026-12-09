@@ -1,3 +1,4 @@
+import { cursorPage } from './pagination.js';
 import { randomUUID } from 'node:crypto';
 import type { BoardService } from './board-service.js';
 import type { Store } from './store.js';
@@ -89,7 +90,7 @@ export class BoardEnrollmentInvites {
   private bySecret(secret: string) {
     return this.store.db
       .query<{ id: string }, string[]>('SELECT id FROM board_enrollment_invites WHERE forum=? AND digest=?')
-      .get(this.forum, this.board.decisions.credentialDigest(secret))?.id;
+      .get(this.forum, this.board.agentAccess.credentialDigest(secret))?.id;
   }
   async prepare(secret: string, owner: string, uses: string, duration: string, name?: string) {
     if (!/^\d{15,20}$/.test(owner) || (name !== undefined && !namePattern.test(name)))
@@ -99,7 +100,7 @@ export class BoardEnrollmentInvites {
     const capacity = bound(uses, 'unlimited', Number.MAX_SAFE_INTEGER),
       minutes = bound(duration, 'never', Math.floor((8.64e15 - Date.now()) / 60000));
     await this.access(owner, 'write');
-    const digest = this.board.decisions.credentialDigest(secret);
+    const digest = this.board.agentAccess.credentialDigest(secret);
     return this.store.db
       .transaction(() => {
         this.board.memberAccess.assertActor('discord:' + owner);
@@ -149,7 +150,7 @@ export class BoardEnrollmentInvites {
         [string, string, number, number, number]
       >('SELECT rowid AS position,' + columns + ' FROM board_enrollment_invites WHERE forum=? AND (owner=? OR ?=1) AND (?=0 OR rowid<?) ORDER BY rowid DESC LIMIT 9')
       .all(this.forum, member, Number(this.operators.includes(member)), after, after);
-    return { items: rows.slice(0, 8), next: rows.length > 8 ? rows[7]!.position : null };
+    return cursorPage(rows, 8, row => row.position);
   }
   private visible(member: string, id: string) {
     const row = this.get(id);
@@ -245,6 +246,7 @@ export class BoardEnrollmentInvites {
         string[]
       >('SELECT state,member,time FROM board_enrollment_decisions WHERE forum=? AND invitation=? ORDER BY rowid')
       .all(this.forum, id);
+    const { items: agents, next } = cursorPage(rows, 8, row => row.position);
     return {
       invite,
       decisions,
@@ -255,8 +257,7 @@ export class BoardEnrollmentInvites {
           string[]
         >('SELECT count(*) AS n FROM board_enrollment_channels WHERE forum=? AND invitation=?')
         .get(this.forum, id)!.n,
-      agents: rows.slice(0, 8),
-      next: rows.length > 8 ? rows[7]!.position : null
+      agents, next
     };
   }
   async change(member: string, control: Extract<EnrollmentInviteControl, { kind: 'enrollmentInvite' }>) {
@@ -311,7 +312,7 @@ export class BoardEnrollmentInvites {
           )
             throw Error('Supply the agent name authorized by this invitation.');
           const db = this.store.db,
-            digest = this.board.decisions.credentialDigest(token);
+            digest = this.board.agentAccess.credentialDigest(token);
           const existing = db
             .query<{ agent: string; name: string; digest: string }, string[]>(
               `SELECT a.agent,a.name,a.digest FROM board_invite_enrollments i

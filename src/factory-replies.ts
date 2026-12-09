@@ -68,7 +68,7 @@ export class FactoryReplies {
     private scope: ScopeCheck,
     private operator: (id: string) => boolean,
     private writable: () => boolean,
-    private io: GitHubHTTP = { request: (url, init) => fetch(url, init) }
+    private io?: GitHubHTTP
   ) {
     db.exec(`CREATE TABLE IF NOT EXISTS board_factory_reply_grants(
       id TEXT PRIMARY KEY,request TEXT UNIQUE NOT NULL,scope TEXT NOT NULL,mapping TEXT NOT NULL,channel TEXT NOT NULL,repository TEXT NOT NULL,
@@ -358,7 +358,7 @@ export class FactoryReplies {
       message(r) === f.body &&
       (r.parent === null
         ? f.kind === 'comment'
-        : f.kind === 'inline' && f.prId === r.externalId && f.location?.parent === r.parent)
+        : f.kind === 'inline' && f.prId === r.externalId && f.location.parent === r.parent)
     );
   }
 }

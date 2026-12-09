@@ -1,137 +1,29 @@
+import { taskEnded } from './board.js';
+import { threadIn, autocompleteWithin } from './discord-board-interaction.js';
+import { selectRow, textModal, actionRow, discordButton, pageButtons, textInput, type ControlRows } from './components.js';
+import { pageOf } from './pagination.js';
 import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
   MessageFlags,
-  ModalBuilder,
-  StringSelectMenuBuilder,
-  TextInputBuilder,
   TextInputStyle,
   type AutocompleteInteraction,
+  type InteractionEditReplyOptions,
   type ModalSubmitInteraction,
   type StringSelectMenuInteraction,
   escapeMarkdown,
   type ButtonInteraction,
-  type ChatInputCommandInteraction,
-  type SlashCommandSubcommandBuilder,
-  type SlashCommandSubcommandGroupBuilder
+  type ChatInputCommandInteraction
 } from 'discord.js';
 import { runLimits, usd } from './run-budgets.js';
 import { ReplyConflict } from './board-reply-tip.js';
-import { compact } from './render.js';
-import { pullRequestTarget, type Config, type PullRequestConfig } from './config.js';
-import type { SwarmRuns } from './swarm-runs.js';
+import { compact, countLabel } from './render.js';
+import { type Config } from './config.js';
+import type { RunStart, SwarmRuns } from './swarm-runs.js';
+import { workerModelChoice } from './models.js';
 
-export function runCommands(g: SlashCommandSubcommandGroupBuilder, target?: PullRequestConfig) {
-  const launchOptions = (sub: SlashCommandSubcommandBuilder) =>
-    sub
-      .addStringOption(o => o.setName('model').setDescription('Model for all workers').setMaxLength(100).setAutocomplete(true))
-      .addStringOption(o => o.setName('effort').setDescription('Worker reasoning effort').setMaxLength(100).setAutocomplete(true))
-      .addIntegerOption((o) =>
-        o
-          .setName('budget-tokens')
-          .setDescription('Reported token limit')
-          .setMinValue(1)
-      )
-      .addStringOption((o) =>
-        o
-          .setName('budget-usd')
-          .setDescription('Observed USD limit on priced routes')
-          .setMaxLength(18)
-      );
-  const publication = (sub: SlashCommandSubcommandBuilder) =>
-    target
-      ? sub.addStringOption((o) =>
-          o
-            .setName('publish')
-            .setDescription('Publish branches, draft PRs and reviews to GitHub')
-            .addChoices({
-              name: compact(target.repository + ' → ' + target.baseBranch, 100),
-              value: pullRequestTarget(target)
-            })
-        )
-      : sub;
-  return g
-    .setName('run')
-    .setDescription('Run agents in this task post')
-    .addSubcommand((c) =>
-      launchOptions(c.setName('review').setDescription('Review pinned code with independent verification')
-        .addIntegerOption((o) => o.setName('workers').setDescription('Max concurrent workers').setMinValue(1))
-        .addIntegerOption((o) => o.setName('minutes').setDescription('Time limit in minutes').setMinValue(1)))
-    )
-    .addSubcommand((c) =>
-      c.setName('area').setDescription('Add a path to this Review')
-        .addStringOption((o) => o.setName('id').setDescription('Run ID').setRequired(true))
-        .addStringOption((o) => o.setName('path').setDescription('Tracked path at the pinned commit').setRequired(true))
-        .addStringOption((o) => o.setName('focus').setDescription('Review question').setRequired(true).setMaxLength(500))
-    )
-    .addSubcommand((c) =>
-      c.setName('report').setDescription('Read verified Review findings')
-        .addStringOption((o) => o.setName('id').setDescription('Run ID').setRequired(true))
-    )
-    .addSubcommand((c) =>
-      launchOptions(publication(
-        c
-          .setName('plan')
-          .setDescription('Plan, publish and review tasks for a goal')
-          .addIntegerOption((o) => o.setName('workers').setDescription('Max concurrent workers').setMinValue(1))
-          .addIntegerOption((o) =>
-            o.setName('minutes').setDescription('Pipeline time limit in minutes').setMinValue(1)
-          )
-      ))
-    )
-    .addSubcommand((c) =>
-      launchOptions(publication(
-        c
-          .setName('start')
-          .setDescription('Run tasks with independent reviews')
-          .addStringOption((o) =>
-            o
-              .setName('tasks')
-              .setDescription('Space-separated task IDs (default: this task)')
-              .setMaxLength(1900)
-          )
-          .addStringOption((o) =>
-            o.setName('agent').setDescription('Agent to invite to the first checkout')
-          )
-          .addIntegerOption((o) =>
-            o.setName('workers').setDescription('Max concurrent workers').setMinValue(1)
-          )
-          .addIntegerOption((o) =>
-            o.setName('minutes').setDescription('Time limit in minutes').setMinValue(1)
-          )
-      ))
-    )
-    .addSubcommand((c) =>
-      c
-        .setName('add')
-        .setDescription('Add tasks to your Pipeline')
-        .addStringOption((o) => o.setName('id').setDescription('Run ID from its card').setRequired(true))
-        .addStringOption((o) =>
-          o.setName('tasks').setDescription('Space-separated task IDs').setMaxLength(1900).setRequired(true)
-        )
-    )
-    .addSubcommand((c) =>
-      c
-        .setName('invite')
-        .setDescription('Invite a worker to a planned task')
-        .addStringOption((o) => o.setName('id').setDescription('Run ID').setRequired(true))
-        .addStringOption((o) => o.setName('task').setDescription('Planned task ID').setRequired(true))
-        .addStringOption((o) => o.setName('agent').setDescription('Worker enrollment ID').setRequired(true))
-    )
-    .addSubcommand((c) =>
-      c
-        .setName('join')
-        .setDescription('Manage run invitations')
-        .addStringOption((o) => o.setName('id').setDescription('Run ID').setRequired(true))
-    )
-    .addSubcommand((c) =>
-      c
-        .setName('status')
-        .setDescription('Open this post’s latest run or a run by ID')
-        .addStringOption((o) => o.setName('id').setDescription('Run ID from its card'))
-    );
-}
+export { runCommands } from './discord-commands.js';
 function reportFiles(id: string, report: string) {
   const limit = 6 * 1024 * 1024;
   const bytes = Buffer.from(report);
@@ -148,53 +40,20 @@ function reportFiles(id: string, report: string) {
   }));
 }
 function guidanceModal(run: string, position: number, after: number, title: string, text?: string) {
-  const field = new TextInputBuilder()
-    .setCustomId('note')
-    .setLabel('Publish guidance in the selected task post')
-    .setStyle(TextInputStyle.Paragraph)
-    .setMaxLength(1500)
-    .setRequired(true);
+  const field = textInput('note', 'Publish guidance in the selected task post', 1500, TextInputStyle.Paragraph);
   if (text) field.setValue(text);
-  return new ModalBuilder()
-    .setCustomId(['dx', 'run', 'note', run, position, after].join(':'))
-    .setTitle('Guide · ' + compact(title, 37))
-    .addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(field));
+  return textModal(['dx', 'run', 'note', run, position, after].join(':'), 'Guide · ' + compact(title, 37), field);
 }
 
 export async function autocompleteRun(input: AutocompleteInteraction, runs: SwarmRuns | undefined, config: Config) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let choices: { name: string; value: string }[] = [];
-  try {
-    if (
-      runs &&
-      ['diswarm', 'codex'].includes(input.commandName) &&
-      input.guildId === config.guildId &&
-      config.boardForumId &&
-      input.channel?.isThread() &&
-      input.channel.parentId === config.boardForumId &&
-      input.options.getSubcommandGroup(false) === 'run' &&
-      ['plan', 'start', 'review'].includes(input.options.getSubcommand())
-    ) {
-      const focused = input.options.getFocused(true);
-      choices = await Promise.race([
-        runs.modelChoices(
-          input.user.id,
-          input.channelId!,
-          focused.name,
-          String(focused.value),
-          input.options.getString('model')
-        ),
-        new Promise<[]>((resolve) => {
-          timer = setTimeout(() => resolve([]), 1800);
-        })
-      ]);
-    }
-  } catch {
-    // A disconnected daemon can supply suggestions again on the next keystroke.
-  } finally {
-    clearTimeout(timer);
-  }
-  await input.respond(choices);
+  return autocompleteWithin(input, 1800, async () => {
+    if (!runs || !['diswarm', 'codex'].includes(input.commandName) || input.guildId !== config.guildId ||
+      !config.boardForumId || !threadIn(input.channel, config.boardForumId) ||
+      input.options.getSubcommandGroup(false) !== 'run' || !['plan', 'start', 'review'].includes(input.options.getSubcommand()))
+      return [];
+    const focused = input.options.getFocused(true);
+    return runs.modelChoices(input.user.id, input.channelId!, focused.name, String(focused.value), input.options.getString('model'));
+  });
 }
 
 export async function interactRun(
@@ -206,50 +65,48 @@ export async function interactRun(
   const member = input.user.id,
     channel = input.channelId!;
   const hidden = { flags: MessageFlags.Ephemeral as const, allowedMentions: { parse: [] as never[] } };
+  const reply = (content: string, extra: Pick<InteractionEditReplyOptions, 'components' | 'files'> = {}) =>
+    input.editReply({ content, allowedMentions: { parse: [] }, ...extra });
   try {
     if (
       !runs ||
       !config.boardForumId ||
       input.guildId !== config.guildId ||
       !config.allowedUserIds.includes(member) ||
-      !input.channel?.isThread() ||
-      input.channel.parentId !== config.boardForumId
+      !threadIn(input.channel, config.boardForumId)
     )
       throw new Error('Open run controls in the original adopted forum post.');
-    if (!input.isChatInputCommand() && input.isStringSelectMenu()) {
-      const [, , action, run] = input.customId.split(':');
-      if (action === 'steer' && run && input.values.length === 1) {
+    const slash = input.isChatInputCommand();
+    const [, , control, run, offset, tip] = slash ? [] : input.customId.split(':');
+    if (!slash && input.isStringSelectMenu()) {
+      if (control === 'steer' && run && input.values.length === 1) {
         const form = runs.openSteer(member, channel, run, input.values[0]!);
-        const field = new TextInputBuilder()
-          .setCustomId('instruction')
-          .setLabel('Instruction for this active worker session')
-          .setStyle(TextInputStyle.Paragraph)
-          .setRequired(true)
-          .setMaxLength(2000);
+        const field = textInput(
+          'instruction',
+          'Instruction for this active worker session',
+          2000,
+          TextInputStyle.Paragraph
+        );
         await input.showModal(
-          new ModalBuilder()
-            .setTitle('Steer selected turn')
-            .setCustomId('dx:run:send-steer:' + form)
-            .addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(field))
+          textModal('dx:run:send-steer:' + form, 'Steer selected turn', field)
         );
         return;
       }
       const position = input.values[0];
-      if (action !== 'guide' || !run || !position || !/^\d{1,2}$/.test(position))
+      if (control !== 'guide' || !run || !position || !/^\d{1,2}$/.test(position))
         throw new Error('Choose a task from the run panel.');
       const target = await runs.openGuidance(member, channel, run, Number(position));
       await input.showModal(guidanceModal(run, Number(position), target.after, target.title));
       return;
     }
-    if (!input.isChatInputCommand() && input.isButton() && input.customId.startsWith('dx:run:draft:')) {
+    if (!slash && input.isButton() && input.customId.startsWith('dx:run:draft:')) {
       const draft = await runs.guidanceDraft(member, channel, input.customId.slice('dx:run:draft:'.length));
       await input.showModal(guidanceModal(draft.run, draft.position, draft.after, draft.title, draft.text));
       return;
     }
-    if (!input.isChatInputCommand() && input.isModalSubmit()) {
+    if (!slash && input.isModalSubmit()) {
       await input.deferReply(hidden);
-      const [, , action, run, position, tip] = input.customId.split(':');
-      if (action === 'send-steer' && run) {
+      if (control === 'send-steer' && run) {
         const outcome = await runs.steer(
           member,
           input.user.username ?? member,
@@ -265,152 +122,97 @@ export async function interactRun(
             : outcome === 'Rejected'
               ? 'Codex rejected the instruction for the selected worker turn.'
               : 'Delivery is unconfirmed. Diswarm will check for acknowledgement in the original turn.';
-        await input.editReply({ content, allowedMentions: { parse: [] } });
+        await reply(content);
         return;
       }
-      if (action !== 'note' || !run || !position || !/^\d{1,2}$/.test(position) || !tip || !/^\d+$/.test(tip))
+      if (control !== 'note' || !run || !offset || !/^\d{1,2}$/.test(offset) || !tip || !/^\d+$/.test(tip))
         throw new Error('Open Add guidance again.');
       const text = input.fields.getTextInputValue('note');
       try {
-        const receipt = await runs.guide(member, channel, run, Number(position), Number(tip), input.id, text);
-        await input.editReply({
-          content:
-            'Guidance recorded at task entry ' +
-            receipt.seq +
-            '. Each worker reads the guidance present when it takes the task.',
-          allowedMentions: { parse: [] }
-        });
+        const receipt = await runs.guide(member, channel, run, Number(offset), Number(tip), input.id, text);
+        await reply(`Guidance recorded at task entry ${receipt.seq}. Each worker reads the guidance present when it takes the task.`);
       } catch (error) {
         if (!(error instanceof ReplyConflict)) throw error;
-        const saved = await runs.preserveGuidance(member, channel, run, Number(position), text);
-        const retry = new ButtonBuilder()
-          .setCustomId('dx:run:draft:' + saved.token)
-          .setLabel('Review saved guidance')
-          .setStyle(ButtonStyle.Primary);
+        const saved = await runs.preserveGuidance(member, channel, run, Number(offset), text);
+        const retry = discordButton('dx:run:draft:' + saved.token, 'Review saved guidance', ButtonStyle.Primary);
         const current = saved.latest ? compact(escapeMarkdown(saved.latest), 600) : 'Open the task post for details.';
-        await input.editReply({
-          content: 'The task discussion changed at entry ' + saved.after + '. Your draft is saved.\n' + current,
-          components: [new ActionRowBuilder<ButtonBuilder>().addComponents(retry)],
-          allowedMentions: { parse: [] }
-        });
+        await reply('The task discussion changed at entry ' + saved.after + '. Your draft is saved.\n' + current,
+          { components: [actionRow(retry)] });
       }
       return;
     }
     // A public card opens a personal view. Later button clicks edit that private panel.
     if (input.isButton() && input.message.flags?.has(MessageFlags.Ephemeral)) await input.deferUpdate();
     else await input.deferReply(hidden);
-    const command = input.isChatInputCommand() ? input.options.getSubcommand() : undefined;
-    const parts = input.isButton() ? input.customId.split(':') : [];
-    if (command === 'report' || parts[2] === 'report') {
-      const id = input.isChatInputCommand() ? input.options.getString('id', true) : parts[3]!;
+    const action = slash ? input.options.getSubcommand() : control;
+    if (action === 'report') {
+      const id = slash ? input.options.getString('id', true) : run!;
       const report = await runs.readReview(member, channel, id);
-      await input.editReply({content: 'Review report', components: [], allowedMentions: {parse: []},
-        files: reportFiles(id,report)});
+      await reply('Review report', { components: [], files: reportFiles(id, report) });
       return;
     }
-    if (input.isChatInputCommand() && command === 'invite') {
-      const [run, task, agent] = ['id', 'task', 'agent'].map((key) => input.options.getString(key, true));
-      const invitation = await runs.invite(member, channel, run!, task!, agent!, input.id);
-      await input.editReply({
-        content: 'Invitation ' + invitation + ' is available in **Join run** for this task.',
-        allowedMentions: { parse: [] }
-      });
+    if (slash && action === 'invite') {
+      const required = (name: string) => input.options.getString(name, true);
+      const invitation = await runs.invite(member, channel, required('id'), required('task'), required('agent'), input.id);
+      await reply('Invitation ' + invitation + ' is available in **Join run** for this task.');
       return;
     }
-    if (parts[2] === 'accept' || parts[2] === 'withdraw') {
-      await runs.participation.manage(member, channel, parts[3]!, parts[2] === 'accept' ? 'accept' : 'revoke');
-      await input.editReply({
-        content:
-          parts[2] === 'accept'
-            ? 'Invitation accepted. Your enrolled worker can now list this task.'
-            : 'Invitation withdrawn.',
-        components: [],
-        allowedMentions: { parse: [] }
-      });
+    if (control === 'accept' || control === 'withdraw') {
+      await runs.participation.manage(member, channel, run!, control === 'accept' ? 'accept' : 'revoke');
+      await reply(control === 'accept' ? 'Invitation accepted. Your enrolled worker can now list this task.' : 'Invitation withdrawn.',
+        { components: [] });
       return;
     }
-    if (command === 'join' || parts[2] === 'join') {
-      const run = input.isChatInputCommand() ? input.options.getString('id', true) : parts[3]!;
-      const invites = await runs.participation.invitations(member, channel, run);
-      const page = Math.max(0, Math.min(Math.floor((invites.length - 1) / 4), Number(parts[4]) || 0));
+    if (action === 'join') {
+      const id = slash ? input.options.getString('id', true) : run!;
+      const invites = await runs.participation.invitations(member, channel, id);
+      const page = pageOf(invites, 4, Number(offset) || 0);
       const rows: ActionRowBuilder<ButtonBuilder>[] = [];
       const lines = ['**Join run**'];
       if (!invites.length) lines.push('You have no available invitations in this post.');
       else
         lines.push(
           'Accept to share the registered repository, task discussion and reviewed prerequisites with this enrollment. It can submit a patch for independent review.',
-          'List accepted tasks on the host with `diswarm board run-work list ' + run + ' --credential-file PATH`.'
+          'List accepted tasks on the host with `diswarm board run-work list ' + id + ' --credential-file PATH`.'
         );
-      for (const i of invites.slice(page * 4, page * 4 + 4)) {
-        lines.push(
-          compact(escapeMarkdown(i.title), 75) +
-            ' · ' +
-            i.author +
-            ' · launcher <@' +
-            i.launcher +
-            '>\nTask `' +
-            i.task +
-            '` · agent `' +
-            i.agent +
-            '` · ' +
-            (i.accepted ? 'Accepted' : 'Awaiting owner')
-        );
+      for (const i of page.items) {
+        const decision = i.accepted ? 'Accepted' : 'Awaiting owner';
+        lines.push(`${compact(escapeMarkdown(i.title), 75)} · ${i.author} · launcher <@${i.launcher}>`,
+          'Task `' + i.task + '` · agent `' + i.agent + '` · ' + decision);
         const row = new ActionRowBuilder<ButtonBuilder>();
+        const shortId = i.task.slice(0, 8);
         if (!i.accepted && i.owner === member)
-          row.addComponents(
-            new ButtonBuilder()
-              .setCustomId('dx:run:accept:' + i.id)
-              .setLabel('Accept · ' + i.task.slice(0, 8))
-              .setStyle(ButtonStyle.Primary)
-          );
-        row.addComponents(
-          new ButtonBuilder()
-            .setCustomId('dx:run:withdraw:' + i.id)
-            .setLabel('Withdraw · ' + i.task.slice(0, 8))
-            .setStyle(ButtonStyle.Secondary)
-        );
+          row.addComponents(discordButton('dx:run:accept:' + i.id, 'Accept · ' + shortId, ButtonStyle.Primary));
+        row.addComponents(discordButton('dx:run:withdraw:' + i.id, 'Withdraw · ' + shortId));
         rows.push(row);
       }
-      const navigation = new ActionRowBuilder<ButtonBuilder>();
-      for (const [label, n] of [
-        ['Previous', page - 1],
-        ['Next', page + 1]
-      ] as const) {
-        if (n >= 0 && n * 4 < invites.length)
-          navigation.addComponents(
-            new ButtonBuilder()
-              .setLabel(label)
-              .setStyle(ButtonStyle.Secondary)
-              .setCustomId('dx:run:join:' + run + ':' + n)
-          );
-      }
-      if (navigation.components.length) rows.push(navigation);
-      await input.editReply({ content: lines.join('\n'), components: rows, allowedMentions: { parse: [] } });
+      const navigation = pageButtons(page.index, page.more, (label, n) => discordButton('dx:run:join:' + id + ':' + n, label));
+      if (navigation.length) rows.push(actionRow(...navigation));
+      await reply(lines.join('\n'), { components: rows });
       return;
     }
     let id: string | undefined,
       page = 0,
       confirm = false;
-    if (input.isChatInputCommand()) {
-      const action = input.options.getSubcommand();
+    if (slash) {
       const tasks = () =>
         (input.options.getString('tasks') ?? '')
           .trim()
           .split(/[\s,]+/)
           .filter(Boolean);
-      if (['plan', 'start', 'review'].includes(action)) {
+      if (action === 'start' || action === 'plan' || action === 'review') {
         const model = input.options.getString('model'),
           effort = input.options.getString('effort');
         if (effort && !model) throw new Error('Choose a model before selecting its reasoning effort.');
-        id = await runs.start(member, input.id, channel, action === 'start' ? tasks() : [], {
+        const publish = () => input.options.getString('publish') ?? undefined;
+        const start: RunStart = action === 'review' ? { mode: action } : action === 'plan'
+          ? { mode: action, publish: publish() }
+          : { mode: action, tasks: tasks(), agent: input.options.getString('agent') ?? undefined, publish: publish() };
+        id = await runs.start(member, input.id, channel, start, {
           slots: input.options.getInteger('workers') ?? undefined,
           minutes: input.options.getInteger('minutes') ?? undefined,
-          agent: action === 'start' ? (input.options.getString('agent') ?? undefined) : undefined,
-          automatic: action === 'plan',
-          publish: action === 'review' ? undefined : (input.options.getString('publish') ?? undefined),
-          scenario: action === 'review' ? 'review' : 'pipeline',
           limits: runLimits(input.options.getInteger('budget-tokens'), input.options.getString('budget-usd')),
-          workerModel: model ? { model, ...(effort ? { effort } : {}) } : undefined
+          workerModel: model ? workerModelChoice(model, effort ?? undefined) : undefined
         });
       } else if (action === 'area') {
         id = input.options.getString('id', true);
@@ -428,84 +230,44 @@ export async function interactRun(
       } else if (action === 'status') id = input.options.getString('id') ?? undefined;
       else throw new Error('Unknown run command.');
     } else {
-      const [, , action, run, offset = '0'] = input.customId.split(':');
-      if (!run || !/^\d{1,3}$/.test(offset) || !['view', 'ask', 'stop'].includes(action!))
+      const selected = offset ?? '0';
+      if (!run || !/^\d{1,3}$/.test(selected) || !['view', 'ask', 'stop'].includes(control ?? ''))
         throw new Error('Open the run card again.');
       id = run;
-      page = Number(offset);
+      page = Number(selected);
       confirm = action === 'ask';
       if (action === 'stop') await runs.stop(member, channel, id);
     }
     const view = await runs.view(member, channel, id, page, sessionAccess);
     const button = (action: string, title: string, offset = view.page, style = ButtonStyle.Secondary) =>
-      new ButtonBuilder().setLabel(title).setStyle(style).setCustomId(['dx', 'run', action, view.id, offset].join(':'));
+      discordButton(['dx', 'run', action, view.id, offset].join(':'), title, style);
     const buttons = new ActionRowBuilder<ButtonBuilder>();
     const lines = [
       '**' + view.scenario + ' run** · ' + view.status,
       compact(escapeMarkdown(view.objective), 360),
-      escapeMarkdown(view.repository) +
-        ' @ `' +
-        view.revision.slice(0, 12) +
-        '` · ' +
-        view.slots +
-        ' worker slot' +
-        (view.slots === 1 ? '' : 's') +
-        ' · <t:' +
-        Math.floor(view.deadline / 1000) +
-        ':R>'
+      escapeMarkdown(view.repository) + ' @ `' + view.revision.slice(0, 12) + '` · ' +
+        countLabel(view.slots, 'worker slot') + ' · <t:' + Math.floor(view.deadline / 1000) + ':R>'
     ];
     if (view.workerModel) lines.push('Requested model · '+escapeMarkdown(view.workerModel.model)+(view.workerModel.effort ? ' · '+escapeMarkdown(view.workerModel.effort) : ''));
     if (view.budget) {
       const b = view.budget;
       lines.push('Run budget · measurements from visible worker turns');
-      if (b.limits.tokens !== null)
-        lines.push(
-          'Tokens · ' +
-            (b.tokenWorkers ? b.tokens.toLocaleString('en-US') : 'unreported') +
-            ' / ' +
-            b.limits.tokens.toLocaleString('en-US') +
-            ' · ' +
-            b.tokenWorkers +
-            '/' +
-            b.workers +
-            ' measured' +
-            (b.tokens > b.limits.tokens ? ' · ' + (b.tokens - b.limits.tokens).toLocaleString('en-US') + ' over' : '')
-        );
-      if (b.limits.usdMicros !== null)
-        lines.push(
-          'USD · ' +
-            (b.dollarWorkers ? usd(b.usdMicros) : 'unreported') +
-            ' / ' +
-            usd(b.limits.usdMicros) +
-            ' · ' +
-            b.dollarWorkers +
-            '/' +
-            b.workers +
-            ' measured' +
-            (b.estimated ? ' · includes estimated charges' : '') +
-            (b.usdMicros > b.limits.usdMicros ? ' · ' + usd(b.usdMicros - b.limits.usdMicros) + ' over' : '')
-        );
+      const metric = (label: string, limit: number | null, used: number, measured: number,
+        format: (amount: number) => string, note = '') => {
+        if (limit === null) return;
+        const amount = measured ? format(used) : 'unreported';
+        const over = used > limit ? ' · ' + format(used - limit) + ' over' : '';
+        lines.push(`${label} · ${amount} / ${format(limit)} · ${measured}/${b.workers} measured${note}${over}`);
+      };
+      metric('Tokens', b.limits.tokens, b.tokens, b.tokenWorkers, n => n.toLocaleString('en-US'));
+      metric('USD', b.limits.usdMicros, b.usdMicros, b.dollarWorkers, usd, b.estimated ? ' · includes estimated charges' : '');
       if (b.workers) lines.push(b.settled + '/' + b.workers + ' final readings');
     } else {
-      lines.push(
-        'Session usage · ' +
-          (view.measured
-            ? view.tokens.toLocaleString('en-US') +
-              ' tokens from ' +
-              view.measured +
-              '/' +
-              view.workers +
-              ' workers on visible tasks'
-            : 'unreported') +
-          ' · cost unreported'
-      );
-    }
-    if (view.lastReport && !view.budget) {
-      lines.push(
-        view.firstReport === view.lastReport
-          ? 'Last usage report <t:' + view.lastReport + ':R>'
-          : 'Oldest usage report <t:' + view.firstReport + ':R> · latest <t:' + view.lastReport + ':R>'
-      );
+      const usage = view.measured ? `${view.tokens.toLocaleString('en-US')} tokens from ${view.measured}/${view.workers} workers on visible tasks` : 'unreported';
+      lines.push('Session usage · ' + usage + ' · cost unreported');
+      if (view.lastReport) lines.push(view.firstReport === view.lastReport
+        ? `Last usage report <t:${view.lastReport}:R>`
+        : `Oldest usage report <t:${view.firstReport}:R> · latest <t:${view.lastReport}:R>`);
     }
     if (view.publication) lines.push('GitHub · '+view.publication.repository+' → '+view.publication.base);
     if (view.reason) lines.push(view.reason);
@@ -522,49 +284,31 @@ export async function interactRun(
         button('view', 'Keep running')
       );
     } else {
-      if (view.page) buttons.addComponents(button('view', 'Previous', view.page - 1));
-      if (view.more) buttons.addComponents(button('view', 'Next', view.page + 1));
+      buttons.addComponents(pageButtons(view.page, view.more, (label, n) => button('view', label, n)));
       buttons.addComponents(button('view', 'Refresh'));
       if (view.scenario === 'Pipeline' && !view.budget && !view.workerModel) buttons.addComponents(button('join', 'Join run'));
       if (view.scenario === 'Review' && view.status === 'Completed') buttons.addComponents(button('report', 'Read report'));
       if (view.canStop) buttons.addComponents(button('ask', 'Stop run', view.page, ButtonStyle.Danger));
     }
-    const components: (ActionRowBuilder<ButtonBuilder> | ActionRowBuilder<StringSelectMenuBuilder>)[] = [buttons];
-    const selectable = view.tasks.filter((t) => !['completed', 'failed', 'canceled'].includes(t.state));
-    if (view.canStop && !confirm && selectable.length) {
-      const menu = new StringSelectMenuBuilder()
-        .setCustomId('dx:run:guide:' + view.id)
-        .setPlaceholder('Add guidance to a task')
-        .addOptions(
-          selectable.map((t) => ({
-            label: compact(t.title || 'Task', 90),
-            description: 'Task ' + t.task,
-            value: String(t.position)
-          }))
-        );
-      components.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu));
+    const components: ControlRows = [buttons];
+    if (view.canStop && !confirm) {
+      const menu = (action: string, title: string, options: { label: string; description: string; value: string }[]) => {
+        if (options.length) components.push(selectRow('dx:run:' + action + ':' + view.id, title, options));
+      };
+      menu('guide', 'Add guidance to a task', view.tasks.filter(task => !taskEnded(task.state)).map(task => ({
+        label: compact(task.title || 'Task', 90), description: 'Task ' + task.task, value: String(task.position)
+      })));
+      menu('steer', 'Steer an active turn', view.tasks.flatMap(task => task.sessions.flatMap(session =>
+        session.steer ? [{
+          label: compact(session.role + ' · ' + (task.title || task.task), 95),
+          description: 'Send to this active turn · ' + task.task, value: session.steer
+        }] : [])));
     }
-    const steerable = view.tasks.flatMap((task) =>
-      task.sessions
-        .filter((s) => s.steer)
-        .map((s) => ({
-          label: compact(s.role + ' · ' + (task.title || task.task), 95),
-          description: 'Send to this active turn · ' + task.task,
-          value: s.steer!
-        }))
-    );
-    if (view.canStop && !confirm && steerable.length) {
-      const menu = new StringSelectMenuBuilder()
-        .setCustomId('dx:run:steer:' + view.id)
-        .setPlaceholder('Steer an active turn')
-        .addOptions(steerable);
-      components.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu));
-    }
-    await input.editReply({ content: lines.join('\n'), components, allowedMentions: { parse: [] } });
+    await reply(lines.join('\n'), { components });
   } catch (error) {
     const content = (error as Error).message;
     if (input.deferred || input.replied)
-      await input.editReply({ content, components: [], allowedMentions: { parse: [] } });
+      await reply(content, { components: [] });
     else await input.reply({ ...hidden, content });
   }
 }

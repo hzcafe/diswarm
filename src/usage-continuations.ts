@@ -1,3 +1,4 @@
+import { addColumns } from './sqlite-columns.js';
 import type { Store } from './store.js';
 import type { Binding } from './types.js';
 
@@ -22,12 +23,16 @@ export interface UsageContinuation {
 export class UsageContinuations {
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   constructor(private store: Store, private due: (wait: UsageContinuation) => void) {
-    if (!store.db.query("SELECT 1 FROM pragma_table_info('usage_continuations') WHERE name='reason'").get())
-      store.db.exec("ALTER TABLE usage_continuations ADD COLUMN reason TEXT NOT NULL DEFAULT 'usage'");
+    addColumns(store.db, 'usage_continuations', { reason: "TEXT NOT NULL DEFAULT 'usage'" });
   }
 
   get(threadId: string): UsageContinuation | null {
     return this.store.db.query<UsageContinuation, [string]>('SELECT * FROM usage_continuations WHERE threadId = ?').get(threadId);
+  }
+
+  pending(threadId: string, token: string): UsageContinuation | undefined {
+    const wait = this.get(threadId);
+    if (wait?.phase === 'waiting' && wait.token === token) return wait;
   }
 
   schedule(binding: Binding, inputId: string, cursor: string, resetsAt: number, attempt: number, reason: UsageContinuation['reason'] = 'usage'): UsageContinuation | undefined {

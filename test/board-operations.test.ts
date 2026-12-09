@@ -80,6 +80,7 @@ test('the private operations panel checks the operator, destination, audience an
         user: { id: member },
         guildId: '6',
         channelId,
+        isChatInputCommand: () => false,
         isButton: () => true,
         customId,
         reply,

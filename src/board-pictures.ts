@@ -1,18 +1,18 @@
+import { z } from 'zod';
 import { sha256Hex } from './digest.js';
 import { createHash } from 'node:crypto';
 import { crc32, deflateSync } from 'node:zlib';
 import sharp from 'sharp';
 import { detectMediaFormat, inboundLimits } from './inbound-media.js';
 import type { Store } from './store.js';
-import type { BoardService } from './board-service.js';
 import type { ParticipantProfile } from './board-profiles.js';
 
 export const maxPictureBytes = 256 * 1024;
 const unsupported = 'Choose a PNG, JPEG, GIF or WebP picture up to 256 KiB.';
 const unavailable = () => Error('This picture is unavailable.');
-type Change = { bytes: Buffer } | { seed: number } | { remove: true };
-type Editor = { credential: string } | { member: string; profile: () => Promise<ParticipantProfile> };
-type Format = 'png' | 'jpeg' | 'gif' | 'webp';
+export type PictureChange = { kind: 'upload'; bytes: Buffer } | { kind: 'pattern'; seed: number } | { kind: 'remove' };
+const pictureFormat = z.enum(['png', 'jpeg', 'gif', 'webp']);
+type Format = z.infer<typeof pictureFormat>;
 type StoredPicture = { revision: number; seed: number; format: Format | null; sha256: string | null };
 
 // A small, symmetric raster generated from the actor's seed. The PNG has one RGB scanline filter per row.
@@ -59,17 +59,12 @@ async function uploadedFormat(bytes: Buffer): Promise<Format> {
     if (!mime || !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(mime))
       throw Error(unsupported);
     const img = sharp(bytes, { animated: true, limitInputPixels: limit, failOn: 'warning' });
-    const info = await img.metadata();
-    if (
-      !['png', 'jpeg', 'gif', 'webp'].includes(info.format ?? '') ||
-      !info.width ||
-      !info.height ||
-      info.width * info.height > limit
-    )
-      throw Error(unsupported);
+    const { width, height, format } = await img.metadata();
+    const decoded = pictureFormat.parse(format);
+    if (!width || !height || width * height > limit) throw Error(unsupported);
     // Decode every frame before retaining an original that Discord will display.
     await img.stats();
-    return info.format as Format;
+    return decoded;
   } catch {
     throw Error(unsupported);
   }
@@ -78,8 +73,7 @@ async function uploadedFormat(bytes: Buffer): Promise<Format> {
 export class BoardPictures {
   constructor(
     private store: Store,
-    private board: BoardService,
-    private operators: readonly string[]
+    private forum: string
   ) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_profile_pictures (
       forum TEXT NOT NULL, actor TEXT NOT NULL, revision INTEGER NOT NULL, seed INTEGER NOT NULL,
@@ -87,9 +81,6 @@ export class BoardPictures {
       CREATE TABLE IF NOT EXISTS board_picture_changes (
       forum TEXT NOT NULL, target TEXT NOT NULL, request TEXT NOT NULL, editor TEXT NOT NULL, change TEXT NOT NULL,
       expected INTEGER, revision INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(forum,target,request));`);
-  }
-  private get forum() {
-    return this.board.tasks.forum;
   }
   private row(actor: string) {
     return this.store.db
@@ -114,14 +105,6 @@ export class BoardPictures {
       source: r?.sha256 ? ('upload' as const) : ('pattern' as const),
       sha256: r?.sha256 ?? null
     };
-  }
-  canEdit(member: string, target: string) {
-    return (
-      !this.board.memberAccess.status(member).suspended &&
-      (target === 'discord:' + member ||
-        this.operators.includes(member) ||
-        (target.startsWith('agent:') && this.board.decisions.ownsAgent(member, target.slice(6))))
-    );
   }
   // Callers resolve the profile or message author within the current task or named Board audience.
   file(profile: Pick<ParticipantProfile, 'actor' | 'picture'>) {
@@ -157,80 +140,25 @@ export class BoardPictures {
       }
     });
   }
-  async change(who: Editor, target: string, change: Change, request: string, expected?: number) {
-    if (!request || request.length > 160) throw unavailable();
-    const identify = () => {
-      if ('credential' in who) {
-        const id = this.board.decisions.agentEnrollment(who.credential);
-        if ('agent:' + id.agent !== target) throw unavailable();
-        return { actor: target, member: id.owner, version: id.accessVersion };
+  async prepare(change: PictureChange) {
+    switch (change.kind) {
+      case 'upload': {
+        const format = await uploadedFormat(change.bytes);
+        const digest = sha256Hex(change.bytes);
+        return { digest, format, bytes: change.bytes, sha256: digest, seed: null };
       }
-      if (!this.canEdit(who.member, target)) throw unavailable();
-      return {
-        actor: 'discord:' + who.member,
-        member: who.member,
-        version: this.board.memberAccess.status(who.member).version
-      };
-    };
-    const before = identify();
-    const check = async () => {
-      if (!(await this.board.postAccess(before.member, this.forum, 'write'))) throw unavailable();
-      if ('profile' in who && (await who.profile()).actor !== target) throw unavailable();
-      if (identify().version !== before.version) throw unavailable();
-    };
-    await check();
-    const format = 'bytes' in change ? await uploadedFormat(change.bytes) : null;
-    if ('seed' in change && (!Number.isInteger(change.seed) || change.seed < 0 || change.seed > 0xffffffff))
-      throw Error('Use a pattern number from 0 to 4294967295.');
-    const sha = 'bytes' in change ? sha256Hex(change.bytes) : null;
-    const operation = sha ?? ('seed' in change ? 'pattern:' + change.seed : 'remove');
-    await check();
-    const db = this.store.db;
-    return db
-      .transaction(() => {
-        if (identify().version !== before.version) throw unavailable();
-        const receipt = db
-          .query<
-            { editor: string; change: string; expected: number | null; revision: number },
-            string[]
-          >('SELECT editor,change,expected,revision FROM board_picture_changes WHERE forum=? AND target=? AND request=?')
-          .get(this.forum, target, request);
-        if (receipt) {
-          if (
-            receipt.editor !== before.actor ||
-            receipt.change !== operation ||
-            receipt.expected !== (expected ?? null)
-          )
-            throw Error('This request already changed a different picture.');
-          return { actor: target, appliedRevision: receipt.revision };
-        }
-        const old = this.metadata(target);
-        if (expected !== undefined && expected !== old.revision)
-          throw Error('The picture changed. Open the profile again.');
-        const revision = old.revision + 1;
-        db.query(
-          'INSERT INTO board_profile_pictures VALUES(?,?,?,?,?,?,?) ON CONFLICT(forum,actor) DO UPDATE SET revision=excluded.revision,seed=excluded.seed,format=excluded.format,sha256=excluded.sha256,bytes=excluded.bytes'
-        ).run(
-          this.forum,
-          target,
-          revision,
-          'seed' in change ? change.seed : old.seed,
-          format,
-          sha,
-          'bytes' in change ? change.bytes : null
-        );
-        db.query('INSERT INTO board_picture_changes VALUES(?,?,?,?,?,?,?,?)').run(
-          this.forum,
-          target,
-          request,
-          before.actor,
-          operation,
-          expected ?? null,
-          revision,
-          Date.now()
-        );
-        return { actor: target, appliedRevision: revision };
-      })
-      .immediate();
+      case 'pattern':
+        if (!Number.isInteger(change.seed) || change.seed < 0 || change.seed > 0xffffffff)
+          throw Error('Use a pattern number from 0 to 4294967295.');
+        return { digest: 'pattern:' + change.seed, format: null, bytes: null, sha256: null, seed: change.seed };
+      case 'remove':
+        return { digest: 'remove', format: null, bytes: null, sha256: null, seed: null };
+    }
+  }
+  save(actor: string, revision: number, picture: Awaited<ReturnType<BoardPictures['prepare']>>) {
+    this.store.db.query(
+      `INSERT INTO board_profile_pictures VALUES(?,?,?,?,?,?,?) ON CONFLICT(forum,actor) DO UPDATE SET
+       revision=excluded.revision,seed=coalesce(?,seed),format=excluded.format,sha256=excluded.sha256,bytes=excluded.bytes`
+    ).run(this.forum, actor, revision, picture.seed ?? this.defaultSeed(actor), picture.format, picture.sha256, picture.bytes, picture.seed);
   }
 }

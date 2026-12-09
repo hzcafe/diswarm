@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Mentioned, MentionedActor } from '@vercel/board';
 import { boardProse } from './board-markdown.js';
 import { boardPrincipal } from './board-authority.js';
-import type { Store } from './store.js';
+import { namedPeople, visibleRecipients, type ChannelDirectory } from './board-mention-picker.js';
 
 type Settled = { text: string; mentions: Mentioned[] };
 type Occurrence = { start: number; end: number };
@@ -40,21 +40,10 @@ export function unresolvedTypedNames(text: string, mentions: Mentioned[] | undef
   return unknown.filter((m) => terms.has(fold(m.written.slice(1)))).map((m) => m.written);
 }
 
-type ChannelDirectory = {
-  store: Store;
-  forum: string;
-  space: string;
-  path: string;
-  people: readonly string[];
-  syncMembers: () => Promise<void>;
-  visibleNames: (id: string) => Promise<string[]>;
-  visible: (actor: string) => Promise<boolean>;
-};
-
 export async function settleTypedMentions(
   text: string,
   native: (text: string) => Promise<Settled>,
-  { store, forum, space, path, people, syncMembers, visibleNames, visible }: ChannelDirectory
+  { store, forum, space, path, people, syncMembers, visibleNames, canSee }: ChannelDirectory & { syncMembers: () => Promise<void> }
 ): Promise<Settled> {
   const terms = termsIn(text);
   if (!terms.size) return native(text);
@@ -89,25 +78,13 @@ export async function settleTypedMentions(
       [string, string]
     >("SELECT actor FROM board_channel_members WHERE space=? AND path=? AND joined=1 AND actor LIKE 'discord:%'")
     .all(space, path);
-  const humans = [...new Set([...people, ...members.map((m) => m.actor.slice(8))])];
-  for (let i = 0; i < humans.length; i += 8) {
-    await Promise.all(
-      humans.slice(i, i + 8).map(async (id) => {
-        const target = 'discord:' + id;
-        const names = await visibleNames(id);
-        const hits = spans(names, names[1] ?? '');
-        if (hits.length) candidates.push({ target, name: names[0]!, hits });
-      })
-    );
+  const humans = new Set([...people.map(id => 'discord:' + id), ...members.map(m => m.actor)]);
+  for await (const { target, names } of namedPeople([...humans], visibleNames)) {
+    const hits = spans(names, names[1] ?? '');
+    if (hits.length) candidates.push({ target, name: names[0]!, hits });
   }
   // Name lookup can cross a guild permission change. Only current readers compete for a span.
-  for (let i = 0; i < candidates.length; i += 16) {
-    await Promise.all(
-      candidates.slice(i, i + 16).map(async ({ target, name, hits }) => {
-        if (await visible(target)) add(target, name, hits);
-      })
-    );
-  }
+  for await (const { target, name, hits } of visibleRecipients(candidates, c => canSee(c.target))) add(target, name, hits);
   if (!matches.size) return native(text);
   // Let Board settle its own handles in the same message. Shield an ambiguous display name
   // as a whole, so its first word cannot accidentally resolve as a native handle.

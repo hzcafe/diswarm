@@ -3,6 +3,7 @@ import { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { storedApproval } from '../src/types.js';
 import { Store } from '../src/store.js';
 import { approvalDelivery } from '../src/render.js';
 
@@ -103,6 +104,57 @@ test('pending steering records from private commands complete their promised pub
     store.confirmSteer('legacy', binding, 'turn');
     expect(store.outgoing().map(row => [row.key, row.message, JSON.parse(row.payload)])).toEqual([['steer:legacy', null, legacy]]);
     expect(store.steerStatus('legacy')).toBe('Accepted');
+  } finally { store.close(); }
+});
+
+test('open approvals are scoped by session and by turn within that session', () => {
+  const store = new Store(':memory:');
+  try {
+    const ask = (id: number, threadId: string, turnId?: string) =>
+      store.addApproval('epoch', { id, method: 'harness/permission', params: { threadId, turnId } }, 'shared-channel').token;
+    const first = ask(1, 'a', 'same');
+    const foreign = ask(2, 'b', 'same');
+    const otherTurn = ask(3, 'a', 'other');
+    const sessionOnly = ask(4, 'a');
+    store.approvalState(first, 'submitted');
+    store.approvalState(foreign, 'submitted');
+    store.approvalState(foreign, 'uncertain');
+    store.approvalState(ask(5, 'a', 'same'), 'resolved');
+    expect(store.pendingApprovalTokens('a', 'same')).toEqual([first]);
+    expect(store.pendingApprovalTokens('b', 'same')).toEqual([foreign]);
+    expect(store.pendingApprovals('a').map(a => a.token)).toEqual([first, otherTurn, sessionOnly]);
+    expect(store.pendingApprovals().map(a => a.token)).toEqual([first, foreign, otherTurn, sessionOnly]);
+  } finally { store.close(); }
+});
+
+test('one Discord interaction can submit only one approval, and a failed audit write rolls the transition back', () => {
+  const store = new Store(':memory:');
+  const add = (id: number) => store.addApproval('epoch', { id, method: 'approval', params: { threadId: 'thread' } }, 'channel').token;
+  const click = { interaction: 'first-click', actor: 'user', action: 'decline' };
+  try {
+    const first = add(1), second = add(2);
+    expect(store.approvalState(first, 'submitted', click)).toBe(true);
+    expect(store.approvalState(second, 'submitted', click)).toBe(false);
+    store.db.exec("CREATE TRIGGER fail_audit BEFORE INSERT ON discord_approval_decisions BEGIN SELECT RAISE(ABORT, 'audit failed'); END;");
+    expect(() => store.approvalState(second, 'submitted', { ...click, interaction: 'new-click' })).toThrow('audit failed');
+    expect(store.approval(second)?.state).toBe('pending');
+    expect(store.db.query('SELECT token FROM discord_approval_decisions').all()).toEqual([{ token: first }]);
+  } finally { store.close(); }
+});
+
+test('replaying a delivered approval preserves wire extensions and its exact private review snapshot', () => {
+  const store = new Store(':memory:');
+  try {
+    const packet = { params: { threadId: 't', command: 'ls', extension: [0] }, extension: true,
+      method: 'item/commandExecution/requestApproval', id: 0 };
+    const a = store.addApproval('epoch', packet, 'channel');
+    store.enqueue('approval:' + a.token, 'channel', approvalDelivery(a));
+    store.delivered(store.outgoing()[0]!, 'message', { token: a.token, state: 'ready' });
+    expect(store.updateApprovalPacket(a.token, storedApproval(a))).toBe(false);
+    expect(store.addApproval('epoch', packet, 'channel')).toMatchObject({
+      token: a.token, packet: JSON.stringify(packet), reviewDelivery: 'ready',
+    });
+    expect(store.addApproval('epoch', { ...packet, id: '0' }, 'channel').token).not.toBe(a.token);
   } finally { store.close(); }
 });
 

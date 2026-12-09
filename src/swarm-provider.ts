@@ -9,7 +9,8 @@ import type { SwarmConfig } from './config.js';
 import { readSharedFile } from './artifacts.js';
 import { reviewInputFile } from './review-evidence.js';
 import type { WorkerModel } from './models.js';
-import type { CodexPort, Thread } from './types.js';
+import { loadedThreadIds, pagedItems, readThread } from './codex.js';
+import type { CodexPort, Page, Thread } from './types.js';
 
 const exec = promisify(execFile);
 export interface WorkerSpec {
@@ -134,9 +135,8 @@ export async function prepareWorkerCheckout(spec: WorkerSpec, candidate?: { hash
 const workerSource = 'discordex-swarm/';
 export const isSwarmWorker = (thread: Thread) => thread.threadSource?.startsWith(workerSource) === true;
 export const workerMarker = (spec: WorkerSpec) => workerSource + spec.id;
-const marker = workerMarker;
 export function ownsWorker(spec: WorkerSpec, thread: Thread): boolean {
-  return thread.threadSource === marker(spec) && thread.cwd === spec.cwd && !thread.ephemeral && !thread.parentThreadId;
+  return thread.threadSource === workerMarker(spec) && thread.cwd === spec.cwd && !thread.ephemeral && !thread.parentThreadId;
 }
 export class WorkerSettingsMismatch extends Error {}
 export function workerProfile(spec: WorkerSpec): string {
@@ -155,7 +155,7 @@ export async function openWorkerSession(codex: CodexPort, spec: WorkerSpec, thre
     config: selection?.effort ? {...config, model_reasoning_effort:selection.effort} : config, approvalPolicy: spec.readOnly ? 'never' : 'on-request', approvalsReviewer: 'user' };
   const result = threadId
     ? await codex.request<WorkerSettings>('thread/resume', { ...settings, threadId, excludeTurns: true })
-    : await codex.request<WorkerSettings>('thread/start', { ...settings, ...(selection ? {allowProviderModelFallback:false} : {}), ephemeral: false, threadSource: marker(spec) });
+    : await codex.request<WorkerSettings>('thread/start', { ...settings, ...(selection ? {allowProviderModelFallback:false} : {}), ephemeral: false, threadSource: workerMarker(spec) });
   if ((threadId && result.thread.id !== threadId) || !ownsWorker(spec, result.thread) || result.cwd !== spec.cwd || result.runtimeWorkspaceRoots?.length !== 1 ||
       result.runtimeWorkspaceRoots[0] !== spec.cwd || result.activePermissionProfile?.id !== permissions ||
       result.approvalPolicy !== settings.approvalPolicy || result.approvalsReviewer !== 'user') throw new WorkerSettingsMismatch('Codex did not confirm the requested worker identity and permissions');
@@ -167,22 +167,15 @@ export async function openWorkerSession(codex: CodexPort, spec: WorkerSpec, thre
 
 export async function findWorker(codex: CodexPort, spec: WorkerSpec): Promise<Thread | undefined> {
   const matches = new Map<string, Thread>();
-  let cursor: string | null = null;
-  do {
-    const page: { data: Thread[]; nextCursor?: string | null } = await codex.request('thread/list', { cwd: spec.cwd, cursor, limit: 100,
-      sourceKinds: ['appServer', 'exec', 'cli', 'unknown'] });
-    for (const thread of page.data) if (ownsWorker(spec, thread)) matches.set(thread.id, thread);
-    cursor = page.nextCursor ?? null;
-  } while (cursor);
-  do {
-    const page: { data: string[]; nextCursor?: string | null } = await codex.request('thread/loaded/list', { cursor, limit: 100 });
-    for (const threadId of page.data) {
-      if (matches.has(threadId)) continue;
-      const { thread } = await codex.request<{ thread: Thread }>('thread/read', { threadId });
-      if (ownsWorker(spec, thread)) matches.set(thread.id, thread);
-    }
-    cursor = page.nextCursor ?? null;
-  } while (cursor);
+  const saved = pagedItems(cursor => codex.request<Page<Thread>>('thread/list', {
+    cwd: spec.cwd, cursor, limit: 100, sourceKinds: ['appServer', 'exec', 'cli', 'unknown']
+  }));
+  for await (const thread of saved) if (ownsWorker(spec, thread)) matches.set(thread.id, thread);
+  for await (const threadId of loadedThreadIds(codex)) {
+    if (matches.has(threadId)) continue;
+    const thread = await readThread(codex, threadId);
+    if (ownsWorker(spec, thread)) matches.set(thread.id, thread);
+  }
   if (matches.size > 1) throw new Error('Multiple Codex sessions match this worker launch');
   return matches.values().next().value;
 }

@@ -23,8 +23,8 @@ import {
 import type { BoardService } from './board-service.js';
 import type { ArtifactConfig } from './config.js';
 import { artifactExtensions } from './file-references.js';
-import type { Store } from './store.js';
-import type { Artifact, Delivery, UploadedFile, UploadFile } from './types.js';
+import { outboxDelivery, type Store } from './store.js';
+import { sameNamedFile, type Artifact, type Delivery, type UploadedFile, type UploadFile } from './types.js';
 
 type Binding = PublicationBindings[number];
 type Receipt = {
@@ -70,7 +70,7 @@ export function confirmedFiles(
   const files: UploadedFile[] = JSON.parse(raw ?? '[]');
   if (
     files.length === expected.length &&
-    expected.every((e) => files.some((f) => f.name === e.name && f.hash === e.hash && /^[1-9]\d{0,19}$/.test(f.id)))
+    expected.every((e) => files.some((f) => sameNamedFile(f, e) && /^[1-9]\d{0,19}$/.test(f.id)))
   )
     return files;
 }
@@ -82,12 +82,7 @@ export function publicationReceipt(store: Store, forum: string, origin: string, 
     >('SELECT origin,native,task,actor,digest,entry,post,boundary,adoption FROM board_native_publications WHERE forum=? AND origin=? AND native=?')
     .get(forum, origin, native);
   if (!receipt) return;
-  const outbox = store.db
-    .query<
-      { message: string | null; pending: number; partial: number; blocked: number; payload: string },
-      [string, string]
-    >('SELECT message,pending,partial,blocked,payload FROM outbox WHERE key=? AND channel=?')
-    .get('board-entry:' + forum + ':' + receipt.entry, receipt.post);
+  const outbox = outboxDelivery(store.db, 'board-entry:' + forum + ':' + receipt.entry, receipt.post);
   if (!outbox) throw unavailable();
   let state: 'blocked' | 'partial' | 'pending' | 'detached' | 'delivered' | 'incomplete';
   if (outbox.blocked) state = 'blocked';

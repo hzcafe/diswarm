@@ -1,21 +1,9 @@
+import { z } from 'zod';
+import { outputSchema, workerReport } from './worker-report.js';
 import type { WorkerSpec } from './swarm-provider.js';
 
 export type ReviewRole = 'find' | 'verify' | 'report';
 export type TreeEntry = { id: number; path: string; oid: string; mode: string; rawPath?: string };
-export type Finding = {
-  file: number;
-  line: number;
-  severity: 'high' | 'medium' | 'low';
-  observation: string;
-  evidence: string;
-};
-export type Verdict = {
-  finding: number;
-  disposition: 'confirmed' | 'rejected' | 'duplicate';
-  reason: string;
-  severity?: Finding['severity'] | null;
-};
-export type ReviewReport = { summary: string; issues: { findings: string[]; fix: string }[] };
 export class InvalidReview extends Error {}
 export const reviewInputFile = '.git/discordex-review.json';
 
@@ -68,40 +56,32 @@ export async function reviewAreas(repository: string, revision: string, limit: n
     files.slice(Math.floor((i * files.length) / count), Math.floor(((i + 1) * files.length) / count))
   );
 }
-const textField = { type: 'string' } as const;
-const integerField = { type: 'integer', minimum: 1 } as const;
-const object = (properties: Record<string, unknown>) => ({
-  type: 'object',
-  additionalProperties: false,
-  required: Object.keys(properties),
-  properties
-});
-const finding = object({
-  file: integerField,
-  line: integerField,
-  severity: { type: 'string', enum: ['high', 'medium', 'low'] },
-  observation: textField,
-  evidence: textField
-});
-const verdict = object({
-  finding: integerField,
-  disposition: { type: 'string', enum: ['confirmed', 'rejected', 'duplicate'] },
-  reason: textField
-});
-const reviewedVerdict = object({
-  ...verdict.properties,
-  severity: { type: ['string', 'null'], enum: ['high', 'medium', 'low', null] }
-});
-const issue = object({ findings: { type: 'array', items: textField }, fix: textField });
-export function reviewSchema(role: ReviewRole, format?: 2) {
-  const key = role === 'find' ? 'findings' : role === 'verify' ? 'verdicts' : format ? 'issues' : 'priority';
-  const items =
-    role === 'find' ? finding : role === 'verify' ? (format ? reviewedVerdict : verdict) : format ? issue : textField;
-  return object({
-    status: { type: 'string', enum: ['completed', 'blocked', 'failed'] },
-    summary: textField,
-    [key]: { type: 'array', items }
-  });
+const index = z.int().min(1);
+const severity = z.enum(['high', 'medium', 'low']);
+const detail = z.string().refine(text => text.length <= 1200 && !!text.trim()).trim();
+const finding = z.object({ file: index, line: index, severity, observation: detail, evidence: detail });
+const verdict = z.object({ finding: index, disposition: z.enum(['confirmed', 'rejected', 'duplicate']), reason: detail });
+const reviewedVerdict = z.union([
+  verdict.extend({ disposition: z.enum(['confirmed']), severity }),
+  verdict.extend({ disposition: z.enum(['rejected', 'duplicate']), severity: z.null() }),
+]);
+const issue = z.object({ findings: z.array(z.string()).nonempty(), fix: detail });
+export type Finding = z.infer<typeof finding>;
+export type Verdict = z.infer<typeof reviewedVerdict> | (z.infer<typeof verdict> & { severity?: never });
+const report = z.object({ summary: workerReport.shape.summary, issues: issue.array() });
+export type ReviewReport = z.infer<typeof report>;
+export const acceptedFindings = finding.array();
+export const acceptedVerdicts = z.union([reviewedVerdict, verdict.extend({ severity: z.undefined().optional() })]).array();
+export const acceptedReport = z.union([report, z.string().array()]);
+
+export function reviewSchema(role: ReviewRole, format?: 2): Record<string, unknown> {
+  switch (role) {
+    case 'find': return outputSchema(workerReport.extend({ findings: acceptedFindings }));
+    case 'verify': return outputSchema(workerReport.extend({ verdicts: (format ? reviewedVerdict : verdict).array() }));
+    case 'report': return outputSchema(format
+      ? workerReport.extend({ issues: issue.array() })
+      : workerReport.extend({ priority: z.array(z.string()) }));
+  }
 }
 export const roleName: Record<ReviewRole, string> = { find: 'Finder', verify: 'Verifier', report: 'Reporter' };
 const instructions: Record<ReviewRole, string> = {
@@ -134,9 +114,6 @@ export function reviewInstructions(role: ReviewRole, format?: 2) {
     );
   return instructions[role];
 }
-function detail(value: unknown): value is string {
-  return typeof value === 'string' && !!value.trim() && value.length <= 1200;
-}
 export async function gitLineCount(repository: string, entry: TreeEntry) {
   if (entry.mode === '160000') return 1;
   let count = 0, last = -1;
@@ -150,60 +127,30 @@ export async function checkedFindings(input: unknown, files: TreeEntry[], spec: 
   if (!Array.isArray(input) || input.length > 50) throw new InvalidReview('Each area accepts up to 50 cited findings.');
   const entries = new Map(files.map((f) => [f.id, f])),
     lines = new Map<string, number>();
-  const found: Finding[] = [];
-  for (const f of input) {
-    const entry = entries.get(f?.file);
-    if (
-      !entry ||
-      !Number.isSafeInteger(f.line) ||
-      f.line < 1 ||
-      !['high', 'medium', 'low'].includes(f.severity) ||
-      !detail(f.observation) ||
-      !detail(f.evidence)
-    )
-      throw new InvalidReview('A finding has an invalid citation, severity or evidence.');
-    if (!lines.has(entry.oid)) {
-      lines.set(entry.oid, await gitLineCount(spec.cwd, entry));
-    }
-    if (f.line > lines.get(entry.oid)!)
-      throw new InvalidReview('A finding cites a line outside its pinned Git object.');
-    found.push({
-      file: f.file,
-      line: f.line,
-      severity: f.severity,
-      observation: f.observation.trim(),
-      evidence: f.evidence.trim()
-    });
+  const parsed = acceptedFindings.safeParse(input);
+  if (!parsed.success) throw new InvalidReview('A finding has an invalid citation, severity or evidence.');
+  for (const f of parsed.data) {
+    const entry = entries.get(f.file);
+    if (!entry) throw new InvalidReview('A finding has an invalid citation, severity or evidence.');
+    const count = lines.get(entry.oid) ?? await gitLineCount(spec.cwd, entry);
+    lines.set(entry.oid, count);
+    if (f.line > count) throw new InvalidReview('A finding cites a line outside its pinned Git object.');
   }
-  return found;
+  return parsed.data;
 }
 export function checkedVerdicts(input: unknown, count: number, format?: 2): Verdict[] {
   if (!Array.isArray(input) || input.length !== count)
     throw new InvalidReview('The verifier must account for every finding.');
-  const rows = [...input].sort((a, b) => a?.finding - b?.finding);
-  return rows.map((v, i) => {
-    if (v?.finding !== i + 1 || !['confirmed', 'rejected', 'duplicate'].includes(v.disposition) || !detail(v.reason))
-      throw new InvalidReview('The verifier returned a missing, duplicate or invalid disposition.');
-    if (
-      format &&
-      (v.disposition === 'confirmed' ? !['high', 'medium', 'low'].includes(v.severity) : v.severity !== null)
-    )
-      throw new InvalidReview('Each confirmed finding needs an independently verified severity.');
-    return {
-      finding: v.finding,
-      disposition: v.disposition,
-      reason: v.reason.trim(),
-      ...(format ? { severity: v.severity } : {})
-    };
-  });
+  const rows = (format ? reviewedVerdict : verdict).array().safeParse(input);
+  if (!rows.success) throw new InvalidReview('The verifier returned an invalid disposition, reason or severity.');
+  const sorted = rows.data.sort((a, b) => a.finding - b.finding);
+  if (sorted.some((v, i) => v.finding !== i + 1))
+    throw new InvalidReview('The verifier returned a missing or duplicate finding.');
+  return sorted;
 }
 export function checkedPriority(input: unknown, expected: string[]): string[] {
-  if (
-    !Array.isArray(input) ||
-    input.length !== expected.length ||
-    new Set(input).size !== expected.length ||
-    input.some((id) => !expected.includes(id))
-  )
+  const remaining = new Set(expected);
+  if (!Array.isArray(input) || input.length !== expected.length || !input.every(id => remaining.delete(id)))
     throw new InvalidReview('The report must account for exactly the confirmed findings.');
   return input;
 }
@@ -212,32 +159,18 @@ export function checkedReport(
   summary: unknown,
   confirmed: { id: string; severity: Finding['severity'] }[]
 ): ReviewReport {
-  if (
-    !Array.isArray(input) ||
-    input.length > confirmed.length ||
-    typeof summary !== 'string' ||
-    !summary.trim() ||
-    summary.length > 2000
-  )
+  const title = workerReport.shape.summary.safeParse(summary);
+  if (!Array.isArray(input) || input.length > confirmed.length || !title.success)
     throw new InvalidReview('The report needs a summary and an issue for each distinct confirmed defect.');
+  const groups = issue.array().safeParse(input);
+  if (!groups.success) throw new InvalidReview('Each issue needs its confirmed source IDs and a proposed fix.');
+  const issues = groups.data;
   const rank = { high: 0, medium: 1, low: 2 };
-  const levels = new Map(confirmed.map((e) => [e.id, rank[e.severity]]));
-  const issues = input.map((group) => {
-    if (
-      !group ||
-      !Array.isArray(group.findings) ||
-      !group.findings.length ||
-      group.findings.length > confirmed.length ||
-      group.findings.some((id: unknown) => typeof id !== 'string' || !levels.has(id)) ||
-      !detail(group.fix)
-    )
-      throw new InvalidReview('Each issue needs its confirmed source IDs and a proposed fix.');
-    return { findings: group.findings as string[], fix: group.fix.trim() as string };
-  });
+  const levels = new Map(confirmed.map(e => [e.id, rank[e.severity]]));
   checkedPriority(
     issues.flatMap((g) => g.findings),
     confirmed.map((e) => e.id)
   );
   const severity = (g: (typeof issues)[number]) => Math.min(...g.findings.map((id) => levels.get(id)!));
-  return { summary: summary.trim(), issues: issues.sort((a, b) => severity(a) - severity(b)) };
+  return { summary: title.data, issues: issues.sort((a, b) => severity(a) - severity(b)) };
 }

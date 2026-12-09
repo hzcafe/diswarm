@@ -1,7 +1,13 @@
+import { cursorPage } from './pagination.js';
 import { sha256Json } from './digest.js';
+import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import type { Store } from './store.js';
 import type { BoardService } from './board-service.js';
+
+export function boardBearer(authorization: string | null) {
+  return authorization?.match(/^Bearer ([\w-]{43})$/)?.[1];
+}
 
 export const agentAccessActions = [
   'disable',
@@ -35,6 +41,8 @@ type Status = {
   suspended: number;
   reason: string;
 };
+export type EnrollmentRole = 'worker' | 'reader';
+type Enrollment = { agent: string; owner: string; accessVersion: number; role: EnrollmentRole };
 const enrollmentRows = `SELECT a.rowid AS position,a.agent,a.name,a.owner,a.digest,
       (r.agent IS NOT NULL) reader,coalesce(s.version,0) version,coalesce(s.disabled,0) disabled,coalesce(s.suspended,0) suspended,coalesce(s.reason,'') reason,coalesce(m.version,0) ownerVersion,coalesce(m.suspended,0) ownerSuspended
       FROM board_agents a LEFT JOIN board_reader_agents r ON r.forum=a.forum AND r.agent=a.agent LEFT JOIN board_agent_access s ON s.forum=a.forum AND s.agent=a.agent LEFT JOIN board_member_access m ON m.forum=a.forum AND m.member=a.owner`;
@@ -106,23 +114,29 @@ export class BoardAgentAccess {
       .all(this.forum)
       .filter((row) => this.operator(row.owner));
   }
-  readerForDigest(digest: string) {
-    const row = this.store.db
-      .query<{ agent: string; owner: string; accessVersion: number }, [string, string]>(
-        `SELECT a.agent,a.owner,a.accessVersion FROM board_active_enrollments a JOIN board_reader_agents r USING(forum,agent)
-       WHERE a.forum=? AND a.digest=?`
-      )
-      .get(this.forum, digest);
-    return row && this.operator(row.owner) ? row : null;
+  credentialDigest(token: string) {
+    if (!/^[\w-]{43}$/.test(token)) throw new Error('Supply a private agent credential.');
+    return sha256Json(['discordex-agent', this.forum, token]);
+  }
+  private activeEnrollment(column: 'digest' | 'agent', value: string) {
+    const row = this.store.db.query<Enrollment, [string, string]>(
+      `SELECT a.agent,a.owner,a.accessVersion,CASE WHEN r.agent IS NULL THEN 'worker' ELSE 'reader' END AS role
+       FROM board_active_enrollments a LEFT JOIN board_reader_agents r USING(forum,agent)
+       WHERE a.forum=? AND a.${column}=?`
+    ).get(this.forum, value);
+    return row?.role === 'reader' && !this.operator(row.owner) ? null : row;
+  }
+  enrollment(token: string, role: EnrollmentRole | 'either' = 'either') {
+    const row = this.activeEnrollment('digest', this.credentialDigest(token));
+    return role === 'either' || row?.role === role ? row : null;
+  }
+  enabledWorker(agent: string) {
+    return this.store.db.query<{ owner: string; accessVersion: number }, [string, string]>(
+      'SELECT owner,accessVersion FROM board_enabled_agents WHERE forum=? AND agent=?'
+    ).get(this.forum, agent);
   }
   canManageKey(agent: string) {
-    const row = this.store.db
-      .query<{ owner: string; reader: number }, [string, string]>(
-        `SELECT a.owner,(r.agent IS NOT NULL) reader FROM board_active_enrollments a LEFT JOIN board_reader_agents r USING(forum,agent)
-       WHERE a.forum=? AND a.agent=?`
-      )
-      .get(this.forum, agent);
-    return !!row && (!row.reader || this.operator(row.owner));
+    return !!this.activeEnrollment('agent', agent);
   }
   isDisabled(agent: string) {
     return !!this.store.db
@@ -185,10 +199,8 @@ export class BoardAgentAccess {
       enrollmentRows + ' WHERE a.forum=? AND a.rowid>? AND ' + predicate + ' ORDER BY a.rowid LIMIT 11'
     );
     const rows = scope === 'mine' ? stmt.all(this.forum, after, member) : stmt.all(this.forum, after);
-    return {
-      items: rows.slice(0, 10).map((r) => this.view(member, r)),
-      next: rows.length > 10 ? rows[9]!.position : null
-    };
+    const { items, next } = cursorPage(rows, 10, row => row.position);
+    return { items: items.map(row => this.view(member, row)), next };
   }
   async candidates(member: string, text: string) {
     await this.access(member, 'read');
@@ -229,21 +241,12 @@ export class BoardAgentAccess {
       .transaction(() => {
         const row = this.row(panel.agent),
           view = this.view(member, row);
-        const prior = this.store.db
-          .query<
-            { agent: string; actor: string; action: string; version: number; reason: string },
-            [string, string]
-          >('SELECT agent,actor,action,version,reason FROM board_agent_access_changes WHERE forum=? AND request=?')
-          .get(this.forum, request);
+        const change = { agent: panel.agent, actor: member, action: panel.action, version: panel.version + 1, reason: panel.reason };
+        const prior = this.store.db.query<typeof change, [string, string]>(
+          'SELECT agent,actor,action,version,reason FROM board_agent_access_changes WHERE forum=? AND request=?'
+        ).get(this.forum, request);
         if (prior) {
-          if (
-            prior.agent !== panel.agent ||
-            prior.actor !== member ||
-            prior.action !== panel.action ||
-            prior.version !== panel.version + 1 ||
-            prior.reason !== panel.reason
-          )
-            throw stale();
+          if (!isDeepStrictEqual(prior, change)) throw stale();
           return { changed: false, view };
         }
         if (
@@ -271,12 +274,6 @@ export class BoardAgentAccess {
             .run(this.forum, row.agent);
         }
         if (['disable', 'suspend', 'revoke-key', 'make-reader', 'restore-worker'].includes(panel.action)) {
-          this.store.db
-            .query(
-              `INSERT OR IGNORE INTO board_retired_credentials(forum,digest)
-          SELECT forum,newDigest FROM board_agent_rotations WHERE forum=? AND agent=? AND applied IS NULL`
-            )
-            .run(this.forum, row.agent);
           this.store.db
             .query('DELETE FROM board_agent_rotations WHERE forum=? AND agent=? AND applied IS NULL')
             .run(this.forum, row.agent);

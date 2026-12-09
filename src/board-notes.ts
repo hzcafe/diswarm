@@ -1,5 +1,9 @@
+import { checked } from './validation.js';
+import { z } from 'zod';
+import { boardBearer } from './board-agent-access.js';
 import { sha256Hex, sha256Json } from './digest.js';
-import { openBoardAuthority,principalPrefix } from './board-authority.js';
+import { KeyedQueue } from './keyed-queue.js';
+import { openBoardAuthority, decodeBoardActor } from './board-authority.js';
 import { join } from 'node:path';
 import type { MessageView } from '@vercel/board';
 import type { BoardService } from './board-service.js';
@@ -31,54 +35,50 @@ export function decodeNote(bytes: Uint8Array) {
   }
 }
 
-export function noteMetadata(message: MessageView): NoteVersion {
-  const { version, bytes, digest } = JSON.parse(message.text);
-  const author = message.by.actor;
-  if (
-    message.deleted ||
-    message.re !== null ||
-    message.labels.version !== String(version) ||
-    !/^[0-9a-f]{64}$/.test(message.labels.request ?? '') ||
-    !author.startsWith(principalPrefix) ||
-    !Number.isSafeInteger(version) ||
-    version < 1 ||
-    !Number.isSafeInteger(bytes) ||
-    bytes < 0 ||
-    bytes > maxNoteBytes ||
-    !/^[0-9a-f]{64}$/.test(digest)
-  )
-    throw new Error('Invalid stored note revision.');
+export const noteMessage = z.object({
+  channel: z.string(), text: z.string(), createdAt: z.string(), deleted: z.boolean(), re: z.string().nullable(),
+  by: z.object({ actor: z.string() }), labels: z.record(z.string(), z.string()), attachments: z.array(z.object({ id: z.string() }))
+});
+type NoteMessage = z.infer<typeof noteMessage>;
+
+const revisionPayload = z.object({
+  version: z.int().positive(), bytes: z.int().min(0).max(maxNoteBytes), digest: z.string().regex(/^[0-9a-f]{64}$/),
+  inline: z.unknown().optional()
+});
+type Download = (id: string) => Promise<Response>;
+
+export function noteRevision(message: NoteMessage) {
+  const invalid = 'Invalid stored note revision.';
+  const { version, bytes, digest, inline } = checked(revisionPayload, JSON.parse(message.text), invalid);
+  const author = decodeBoardActor(message.by.actor);
+  if (message.deleted || message.re !== null || author === undefined ||
+      message.labels.version !== String(version) || !/^[0-9a-f]{64}$/.test(message.labels.request ?? ''))
+    throw Error(invalid);
   return {
-    version,
-    author: Buffer.from(author.slice(principalPrefix.length), 'base64url').toString('utf8'),
-    date: message.createdAt,
-    bytes,
-    digest
+    metadata: { version, author, date: message.createdAt, bytes, digest },
+    async body(download: Download) {
+      let data: Buffer;
+      if (typeof inline === 'string') {
+        if (message.attachments.length) throw new Error('The saved note has unexpected attachments.');
+        data = Buffer.from(inline, 'base64');
+      } else {
+        const id = message.attachments[0]?.id;
+        if (!id || message.attachments.length !== 1) throw new Error('The note attachment is missing or ambiguous.');
+        const response = await download(id);
+        if (!response.ok) throw new Error('The note attachment is unavailable.');
+        data = Buffer.from(await response.arrayBuffer());
+      }
+      if (data.length !== bytes || sha256Hex(data) !== digest) throw new Error('The saved note failed verification.');
+      return decodeNote(data);
+    }
   };
 }
-
-export async function readNoteBody(message: MessageView, download: (id: string) => Promise<Response>) {
-  const info = noteMetadata(message),
-    inline = JSON.parse(message.text).inline;
-  let data: Buffer;
-  if (typeof inline === 'string') {
-    if (message.attachments.length) throw new Error('The saved note has unexpected attachments.');
-    data = Buffer.from(inline, 'base64');
-  } else {
-    const id = message.attachments[0]?.id;
-    if (!id || message.attachments.length !== 1) throw new Error('The note attachment is missing or ambiguous.');
-    const response = await download(id);
-    if (!response.ok) throw new Error('The note attachment is unavailable.');
-    data = Buffer.from(await response.arrayBuffer());
-  }
-  if (data.length !== info.bytes || sha256Hex(data) !== info.digest) throw new Error('The saved note failed verification.');
-  return decodeNote(data);
-}
-
+export const noteMetadata = (message: NoteMessage): NoteVersion => noteRevision(message).metadata;
+export const readNoteBody = async (message: NoteMessage, download: Download) => noteRevision(message).body(download);
 
 export class BoardNotes {
   private authority?: ReturnType<typeof openBoardAuthority>;
-  private lanes = new Map<string, Promise<unknown>>();
+  private lanes = new KeyedQueue();
   private requests = new Set<Promise<Response>>();
   private checkedScopes = new Set<string>();
   constructor(
@@ -126,7 +126,7 @@ export class BoardNotes {
   async command(localActor: string, authorization: string | null, args: string[], request: string, body: unknown) {
     const [action, id, position, base] = args;
     if (!id) throw new Error('Supply a task ID.');
-    const token = authorization?.match(/^Bearer ([\w-]{43})$/)?.[1];
+    const token = boardBearer(authorization);
     if (authorization !== null && !token) throw new Error('Invalid agent credential.');
     const actor = token ? 'agent:' + this.service.decisions.agentIdentity(token) : localActor;
     const task = token ? undefined : this.service.tasks.get(id);
@@ -210,16 +210,13 @@ export class BoardNotes {
     await access.check(false);
     await this.checkBackup(access);
     const message = await this.find(access, version);
-    const summary = message ? noteMetadata(message) : blank;
-    let body = '';
-    if (message) {
-      body = await readNoteBody(message, async (id) => {
-        await access.check(false);
-        return this.request(access.actor, '/attachments/' + encodeURIComponent(id));
-      });
-    }
+    const revision = message && noteRevision(message);
+    const body = revision ? await revision.body(async id => {
+      await access.check(false);
+      return this.request(access.actor, '/attachments/' + encodeURIComponent(id));
+    }) : '';
     await access.check(false);
-    return { ...summary, body };
+    return { ...(revision?.metadata ?? blank), body };
   }
   async save(access: NotesAccess, request: string, base: number, body: string): Promise<NoteVersion> {
     if (!Number.isSafeInteger(base) || base < 0 || typeof body !== 'string' || !request || request.length > 200)
@@ -227,16 +224,7 @@ export class BoardNotes {
     const data = Buffer.from(body);
     if (decodeNote(data) !== body) throw new Error('Use valid Unicode in notes.');
     await access.check(true);
-    const scope = this.scope(access);
-    const pending = (this.lanes.get(scope) ?? Promise.resolve())
-      .catch(() => {})
-      .then(() => this.commit(access, request, base, data));
-    this.lanes.set(scope, pending);
-    try {
-      return await pending;
-    } finally {
-      if (this.lanes.get(scope) === pending) this.lanes.delete(scope);
-    }
+    return this.lanes.run(this.scope(access), () => this.commit(access, request, base, data));
   }
   private async commit(access: NotesAccess, request: string, base: number, data: Buffer): Promise<NoteVersion> {
     await access.check(true);
@@ -326,7 +314,7 @@ export class BoardNotes {
     return result;
   }
   async close() {
-    await Promise.allSettled(this.lanes.values());
+    await this.lanes.settled();
     await Promise.allSettled(this.requests);
     await (await this.authority)?.close();
   }

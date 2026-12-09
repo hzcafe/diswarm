@@ -1,9 +1,12 @@
+import { matchesFields } from './validation.js';
+import { hasTable } from './sqlite-columns.js';
 import { sha256Hex, sha256Json } from './digest.js';
 import type { Database } from 'bun:sqlite';
 import { isDeepStrictEqual } from 'node:util';
-import type { BoardEventView } from '@vercel/board';
-import { boardPrincipal, gatewayObserver, type openBoardAuthority } from './board-authority.js';
-import { logColumns, taskLog, type NativeRow } from './board-task-stage.js';
+import type { BoardEventView, MessageView } from '@vercel/board';
+import { boardAuthor, boardPrincipal, gatewayObserver, type BoardAuthority } from './board-authority.js';
+import { readTaskEvent } from './board-managed-history.js';
+import { logColumns, taskJournal, taskLog, type NativeRow } from './board-task-stage.js';
 import type { Task, TaskBoard } from './board.js';
 
 export type DiscordRemoval = {
@@ -19,11 +22,10 @@ export type DiscordRemoval = {
   boundary: string;
   source: { channel: string; message: string };
 };
-type Authority = Awaited<ReturnType<typeof openBoardAuthority>>;
 export type RemovalReceipt = { actor: string; request: string; digest: string; command: string; boundary: number };
 export const registrySession = 'board-registry\x1fregistry';
-const principal = boardPrincipal(gatewayObserver);
-const by = { actor: principal, principal, profile: null };
+const by = boardAuthor(gatewayObserver);
+const principal = by.principal;
 const author = { id: 'discordex:event:gateway', handle: 'gateway', name: 'Discord Gateway', avatar: null, isBot: true };
 const registration = { watch: {}, sync: [{ key: 'discordex', platform: 'discord' }] };
 const registryPayload = {
@@ -43,9 +45,7 @@ export function observerReceipt(journal: Database) {
   if (
     rows.length !== 1 ||
     !row ||
-    row.idx !== 1 ||
-    row.cause !== null ||
-    row.event_type !== 'watchers.registered' ||
+    !matchesFields(row, { idx: 1, cause: null, event_type: 'watchers.registered' }) ||
     !isDeepStrictEqual(JSON.parse(row.payload), registryPayload)
   )
     throw new Error('Unexpected native Gateway observer registration.');
@@ -56,10 +56,7 @@ export function observerReceipt(journal: Database) {
 // complete registry row. Nothing else may create a registry event or a background watcher session.
 export function verifyObserver(registry: Database, journal: Database, forum: string, ticket: string) {
   const actual = observerReceipt(journal);
-  const exists = registry
-    .query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='board_managed_requests'")
-    .get();
-  const receipts = exists
+  const receipts = hasTable(registry, 'board_managed_requests')
     ? registry
         .query<{ pending: number; digest: string | null }, [string, string]>(
           `
@@ -81,19 +78,13 @@ export function checkRemoval(
   prior: ReturnType<TaskBoard['source']>
 ) {
   if (
-    receipt.actor !== 'discord' ||
-    receipt.request !== 'discord-delete:' + c.source.message ||
+    !matchesFields(receipt, { actor: 'discord', request: 'discord-delete:' + c.source.message }) ||
     sha256Hex(receipt.command) !== receipt.digest ||
     !/^discord:\d{1,20}$/.test(c.author) ||
     !/^\d{1,20}$/.test(c.source.message) ||
-    task.id !== c.id ||
-    task.channel !== c.source.channel ||
-    task.recordAfter !== c.boundary ||
+    !matchesFields(task, { id: c.id, channel: c.source.channel, recordAfter: c.boundary }) ||
     BigInt(c.source.message) <= BigInt(c.boundary) ||
-    prior?.task !== c.id ||
-    prior.actor !== c.author ||
-    prior.seq !== c.previous ||
-    prior.type === 'message.deleted'
+    !prior || prior.type === 'message.deleted' || !matchesFields(prior, { task: c.id, actor: c.author, seq: c.previous })
   )
     throw new Error('The removal is outside its observed Discord reply.');
 }
@@ -112,15 +103,20 @@ function binding(forum: string, c: DiscordRemoval) {
       'message.deleted': {
         id,
         thread,
-        by: { actor: principal + '+' + author.id, principal, profile: author.id },
+        by: boardAuthor(gatewayObserver, author.id),
         from: 'discordex'
       }
     }
   };
 }
+function removalTarget(message: MessageView | undefined, forum: string, c: DiscordRemoval): message is MessageView {
+  return !!message?.noSync && message.by.actor === boardPrincipal(c.author) &&
+    matchesFields(message, { channel: 'tasks/' + forum, thread: c.thread, re: c.root, id: c.target });
+}
 export function verifyRemovalEvent(forum: string, c: DiscordRemoval, row: NativeRow, e?: BoardEventView) {
-  const type = row.event_type as keyof ReturnType<typeof binding>['payloads'];
-  const expected = binding(forum, c).payloads[type];
+  const type = row.event_type;
+  const payloads: Readonly<Record<string, object>> = binding(forum, c).payloads;
+  const expected = payloads[type];
   if (!expected || row.cause !== null || !isDeepStrictEqual(expected, JSON.parse(row.payload)))
     throw new Error('The native removal receipt differs from its Discord destination or observer.');
   if (type === 'thread.synced' || !e) return;
@@ -130,15 +126,8 @@ export function verifyRemovalEvent(forum: string, c: DiscordRemoval, row: Native
     e.type !== type ||
     Number(e.cursor) !== row.idx ||
     Date.parse(e.createdAt) !== row.created_at ||
-    !m ||
-    m.channel !== 'tasks/' + forum ||
-    m.thread !== c.thread ||
-    m.re !== c.root ||
-    m.id !== c.target ||
-    m.by.actor !== boardPrincipal(c.author) ||
-    m.by.principal !== boardPrincipal(c.author) ||
-    m.by.profile !== null ||
-    !m.noSync ||
+    !removalTarget(m, forum, c) ||
+    !matchesFields(m.by, { principal: boardPrincipal(c.author), profile: null }) ||
     m.deleted !== tombstone ||
     (tombstone ? m.revision !== row.idx || m.text !== '' || m.attachments?.length : m.revision !== c.revision)
   )
@@ -171,12 +160,7 @@ export function removalProgress(
     .get(taskLog, boundary, c.thread, target);
   if (previousBinding) verifyRemovalEvent(forum, c, previousBinding);
   const stages = [...(previousBinding ? [] : ['thread.synced']), 'message.synced', 'message.deleted'];
-  const rows = journal
-    .query<
-      NativeRow,
-      [string, number, number]
-    >(`SELECT ${logColumns} FROM a2_events WHERE session_id=? AND idx>? AND idx<=? ORDER BY idx`)
-    .all(taskLog, boundary, through);
+  const rows = Array.from(taskJournal(journal, boundary, through));
   for (const [i, row] of rows.entries()) {
     if (row.event_type !== stages[i]) throw new Error('Unexpected native event during the Discord removal.');
     verifyRemovalEvent(forum, c, row);
@@ -184,7 +168,7 @@ export function removalProgress(
   return { rows, next: stages[rows.length] };
 }
 export async function importRemoval(
-  native: Authority,
+  native: BoardAuthority,
   journal: Database,
   forum: string,
   c: DiscordRemoval,
@@ -200,28 +184,12 @@ export async function importRemoval(
     if (!r.ok) throw new Error('Native Discord removal ' + path + ' returned HTTP ' + r.status);
     return r.json();
   }
-  async function readEvent(idx: number): Promise<BoardEventView | undefined> {
-    const query = new URLSearchParams({ channel: 'tasks/' + forum, after: String(idx - 1), all: '1', limit: '1' });
-    const r = await native.request(gatewayObserver, '/events?' + query);
-    const event = r.ok && (await r.json()).events[0];
-    if (event && Number(event.cursor) === idx) return event;
-  }
   const progress = () => removalProgress(journal, forum, c, boundary);
   let current = progress();
   if (current.next) {
     // Revision is checked before binding a destination, including on restart after a partial import.
-    const m = (await readEvent(c.revision))?.message;
-    if (
-      !m ||
-      m.deleted ||
-      !m.noSync ||
-      m.channel !== 'tasks/' + forum ||
-      m.thread !== c.thread ||
-      m.re !== c.root ||
-      m.id !== c.target ||
-      m.by.actor !== boardPrincipal(c.author) ||
-      m.revision !== c.revision
-    )
+    const m = (await readTaskEvent(native, gatewayObserver, forum, c.revision))?.message;
+    if (!removalTarget(m, forum, c) || m.deleted || m.revision !== c.revision)
       throw new Error('The Discord removal no longer addresses the observed native revision.');
     await post('/watchers', registration);
     if (current.next === 'thread.synced') await post('/messages/' + c.root + '/sync', { target });
@@ -240,7 +208,7 @@ export async function importRemoval(
   }
   const deleted = current.rows.at(-1);
   if (!deleted || deleted.event_type !== 'message.deleted') throw new Error('Missing native Discord removal.');
-  const e = await readEvent(deleted.idx);
+  const e = await readTaskEvent(native, gatewayObserver, forum, deleted.idx);
   if (!e) throw new Error('The native Discord removal is missing its public tombstone.');
   verifyRemovalEvent(forum, c, deleted, e);
   return deleted;

@@ -3,7 +3,7 @@ import { constants } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { boardCli } from './board-service.js';
-import type { Task } from './board.js';
+import { taskResult, type Task } from './board.js';
 
 export const boardRunUsage = 'diswarm board run (ID | --ready [--label KEY=VALUE ...] [--from OWNER ...] [--wait | --wait-seconds N]) [--profile NAME | --credential-file PATH] [--result TEXT] -- PROGRAM [ARG ...]';
 
@@ -14,7 +14,7 @@ export async function runBoardWorker(dir: string, args: string[]): Promise<numbe
     ready: { type: 'boolean' }, label: { type: 'string', multiple: true }, from: { type: 'string', multiple: true }, wait: { type: 'boolean' }, 'wait-seconds': { type: 'string' }, profile: { type: 'string' }, 'credential-file': { type: 'string' }, result: { type: 'string' }
   } });
   if (values.ready ? positionals.length !== 0 : positionals.length !== 1 || values.from || values.label || values.wait || values['wait-seconds']) throw new Error(boardRunUsage);
-  if (values.result && values.result.length > 2000) throw new Error('Task result exceeds 2000 characters');
+  const result = taskResult(values.result);
   const profile = values.profile ?? process.env.BOARD_PROFILE ?? process.env.CODEX_THREAD_ID ?? 'operator';
   const path = values['credential-file'];
   if (path && (values.profile || values.from)) throw new Error('A credentialed worker takes its own assignments');
@@ -84,7 +84,7 @@ export async function runBoardWorker(dir: string, args: string[]): Promise<numbe
     } finally { monitor.abort(); }
     if (interrupted) { await settle('release'); return interrupted; }
     if (outcome.reason) await settle('fail', outcome.reason);
-    else await settle('complete', values.result ?? '');
+    else await settle('complete', result);
     return outcome.code;
   } finally { process.off('SIGINT', sigint); process.off('SIGTERM', sigterm); }
 }

@@ -1,9 +1,9 @@
-import { approvalActions } from './approvals.js';
+import { offeredChoice } from './approvals.js';
 import { RpcError } from './codex.js';
 import { proposedPlan } from './render.js';
 import type { ApprovalResponse } from './session-harness.js';
 import type { Approval, ApprovalState, DiscordDecision, Store } from './store.js';
-import type { Binding, CodexPort, Packet, Thread, Turn } from './types.js';
+import type { ApprovalRequest, Binding, CodexPort, Thread, Turn } from './types.js';
 
 /** The plan turn an approver chose to keep planning from, so a reconnect does not ask about it again. */
 const keptMeta = 'codex:plan-kept:';
@@ -21,7 +21,7 @@ export class CodexPlanReviews {
     private finish: (token: string, state: Exclude<ApprovalState, 'pending'>, decision?: DiscordDecision) => boolean,
     private leavePlanMode: (binding: Binding) => Promise<unknown>) {}
 
-  owns(packet: Packet): boolean { return packet.method === 'harness/plan'; }
+  owns(packet: { method?: string }): boolean { return packet.method === 'harness/plan'; }
 
   /** Offer the review once the turn that proposed a plan is complete. The plan itself is that turn's answer. */
   offer(binding: Binding, turn: Turn): void {
@@ -55,22 +55,22 @@ export class CodexPlanReviews {
       if (a.threadId === binding.threadId && a.state === 'pending' && this.owns(JSON.parse(a.packet))) this.finish(a.token, 'expired');
   }
 
-  async decide(a: Approval, packet: Packet, response: ApprovalResponse): Promise<void> {
-    if (!approvalActions(packet).some(offered => offered === response.action)) throw Error('This decision is not offered for this request');
+  async decide(a: Approval, packet: ApprovalRequest, response: ApprovalResponse): Promise<void> {
+    offeredChoice(a, packet, response);
     const binding = this.store.binding(a.threadId);
     if (!binding) throw Error('This prompt is no longer active');
     if (response.action === 'decline') {
       // Keep planning: the session stays in plan mode and waits for the next message.
       if (!this.finish(a.token, 'submitted', response.receipt)) throw Error('This approval interaction was already handled');
       this.finish(a.token, 'resolved');
-      this.store.setMeta(keptMeta + a.threadId, String(packet.params!.planTurn));
+      this.store.setMeta(keptMeta + a.threadId, String(packet.params.planTurn));
       return;
     }
     const threadId = a.threadId;
     const { thread } = await this.codex.request<{ thread: Thread }>('thread/read', { threadId });
     const latest = (await this.codex.request<{ data: Turn[] }>('thread/turns/list', { threadId, limit: 1, itemsView: 'summary', sortDirection: 'desc' })).data[0];
     if (a.epoch !== this.codex.epoch || !this.codex.connected) throw Error('This prompt is no longer active');
-    if (latest?.id !== packet.params!.planTurn || thread.status.type !== 'idle') {
+    if (latest?.id !== packet.params.planTurn || thread.status.type !== 'idle') {
       this.finish(a.token, 'expired');
       throw Error('New work in this session superseded this plan.');
     }

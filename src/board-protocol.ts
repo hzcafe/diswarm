@@ -1,3 +1,4 @@
+import { boardBearer } from './board-agent-access.js';
 import { compileAccess, parseCan } from '@vercel/board/access';
 import type { EventsPage } from '@vercel/board';
 import type { BoardService } from './board-service.js';
@@ -143,14 +144,15 @@ export async function boardProtocol(board: BoardService, spaces: BoardSpaces, re
   if (!match) return unavailable();
   const id = match[1]!,
     path = match[2]!;
-  const token = /^Bearer ([\w-]{43})$/.exec(req.headers.get('authorization') ?? '')?.[1];
+  const token = boardBearer(req.headers.get('authorization'));
   if (!token) return error(401, 'unauthorized', 'Supply an enrolled agent credential.');
   let agent: string;
   try {
-    const observer = board.decisions.readerEnrollment(token);
-    if (observer && (req.method !== 'GET' || req.headers.has('x-discordex-integration'))) return unavailable();
-    agent = observer?.agent ?? board.decisions.agentIdentity(token);
-    if (!observer) board.presence.seen(agent);
+    const enrollment = board.agentAccess.enrollment(token);
+    if (!enrollment) return unavailable();
+    agent = enrollment.agent;
+    if (enrollment.role === 'worker') board.presence.seen(agent);
+    else if (req.method !== 'GET' || req.headers.has('x-discordex-integration')) return unavailable();
   } catch {
     return unavailable();
   }

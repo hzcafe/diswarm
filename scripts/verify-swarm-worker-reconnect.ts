@@ -42,7 +42,7 @@ try {
   );
   const resumes: string[] = [];
   class ProbeClient extends CodexClient {
-    override request<T = any>(method: string, params: JsonObject = {}): Promise<T> {
+    override request<T>(method: string, params: JsonObject = {}): Promise<T> {
       if (method === 'initialize') return super.request<T>(method, params);
       assert(['thread/read', 'thread/resume'].includes(method) && params.threadId === binding.threadId);
       if (method === 'thread/resume') resumes.push(String(params.permissions));

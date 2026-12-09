@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { stat, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -75,6 +75,7 @@ test('host counts physical waits, each operator sees only currently readable hel
 });
 
 test('report queue removes expired and disconnected requests, counts a slow read and drains on close', async () => {
+  using clock = spyOn(performance, 'now').mockReturnValue(0);
   const queue = new BoardReportQueue(2, 30, 10),
     hold = Promise.withResolvers<void>(),
     abort = new AbortController();
@@ -102,6 +103,7 @@ test('report queue removes expired and disconnected requests, counts a slow read
     calls.push('last');
     return 7;
   });
+  clock.mockReturnValue(15);
   hold.resolve();
   await active;
   expect(await last).toBe(7);

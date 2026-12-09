@@ -1,17 +1,20 @@
+import { z } from 'zod';
+import { outputSchema, workerReport } from './worker-report.js';
 import { gitLineCount, InvalidReview, reviewAreas } from './review-evidence.js';
 import type { WorkerSpec } from './swarm-provider.js';
 
-const kinds = ['bug', 'feature', 'question', 'other'];
-export const triageSchema = {
-  type: 'object', additionalProperties: false, required: ['status', 'kind', 'summary', 'citations'],
-  properties: {
-    status: { type: 'string', enum: ['completed', 'blocked', 'failed'] },
-    kind: { type: 'string', enum: kinds },
-    summary: { type: 'string' },
-    citations: { type: 'array', items: { type: 'object', additionalProperties: false,
-      required: ['path', 'line'], properties: { path: { type: 'string' }, line: { type: 'integer' } } } }
-  }
-};
+const triage = workerReport.extend({
+  kind: z.enum(['bug', 'feature', 'question', 'other']),
+  citations: z.array(z.object({ path: z.string(), line: z.int() })),
+});
+export const triageSchema = outputSchema(triage);
+
+const nextQuestion = {
+  bug: 'What reproduction result should the team use before starting a fix?',
+  feature: 'What scope should the team build?',
+  other: 'What outcome should the team pursue?',
+  question: null,
+} satisfies Record<z.infer<typeof triage>['kind'], string | null>;
 
 export function triageInstructions(report: { title: string; body: string }) {
   return [
@@ -22,29 +25,29 @@ export function triageInstructions(report: { title: string; body: string }) {
   ].join('\n\n');
 }
 
-type Report = { status: string; kind: string; summary: string; citations: { path: string; line: number }[] };
-type Outcome = { action: 'complete' | 'ask' | 'fail'; text: string };
-export async function triageOutcome(report: Report, spec: WorkerSpec): Promise<Outcome> {
-  if (!kinds.includes(report.kind) || !Array.isArray(report.citations) || report.citations.length > 3 ||
-      (report.status === 'completed' && !report.citations.length))
+export async function triageOutcome(input: unknown, spec: WorkerSpec) {
+  const parsed = triage.safeParse(input);
+  if (!parsed.success || parsed.data.citations.length > 3 ||
+      (parsed.data.status === 'completed' && !parsed.data.citations.length))
     throw new InvalidReview('Issue triage returned an invalid classification or missing source citations.');
+  const report = parsed.data;
   const citations: string[] = [];
   if (report.citations.length) {
     const [files] = await reviewAreas(spec.cwd, spec.revision, 1);
     const byPath = new Map(files!.map(f => [f.path, f]));
     for (const citation of report.citations) {
-      const file = byPath.get(citation?.path);
+      const file = byPath.get(citation.path);
       if (!file || !['100644', '100755'].includes(file.mode) || file.rawPath ||
-          !Number.isSafeInteger(citation.line) || citation.line < 1 || citation.line > await gitLineCount(spec.cwd, file))
+          citation.line < 1 || citation.line > await gitLineCount(spec.cwd, file))
         throw new InvalidReview('Issue triage cited a file or line outside the pinned source.');
       citations.push(file.path + ':' + citation.line);
     }
   }
-  const text = ['Issue triage · ' + report.kind + ' · ' + spec.revision, report.summary.trim(),
-    ...citations, ...(report.status !== 'completed' ? [] : report.kind === 'feature' ? ['What scope should the team build?'] :
-    report.kind === 'bug' ? ['What reproduction result should the team use before starting a fix?'] :
-    report.kind === 'other' ? ['What outcome should the team pursue?'] : [])].join('\n');
+  const lines = ['Issue triage · ' + report.kind + ' · ' + spec.revision, report.summary, ...citations];
+  const question = nextQuestion[report.kind];
+  if (report.status === 'completed' && question) lines.push(question);
+  const text = lines.join('\n');
   if (text.length > 2000) throw new InvalidReview('Issue triage exceeded the shared task result length.');
   const action = report.status === 'failed' ? 'fail' : report.status === 'completed' && report.kind === 'question' ? 'complete' : 'ask';
-  return { action, text };
+  return { action, text, kind: report.kind } as const;
 }

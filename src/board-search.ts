@@ -1,5 +1,7 @@
+import { cursorPage } from './pagination.js';
 import { SnowflakeUtil } from 'discord.js';
 import type { Database } from 'bun:sqlite';
+import type { BoardEventRow, BoardHistoryFact } from './board.js';
 import type { Store } from './store.js';
 
 export type SearchSort = 'newest' | 'oldest' | 'relevance';
@@ -128,16 +130,7 @@ function parse(query: SearchQuery, clock: number) {
     throw new Error('Supply a word, quoted phrase or search filter.');
   return { conditions, args, replies, fts: terms.join(' AND ') };
 }
-type Row = { seq: number; root: string; at: number; actor: string; fact: string };
-type Fact = {
-  hostOnly?: boolean;
-  revises?: number;
-  type: string;
-  text?: string;
-  files?: { name: string }[];
-  source?: { channel: string; message: string; replyTo?: string; editedAt?: number };
-  replyTo?: string;
-};
+type SearchFact = Extract<BoardHistoryFact, { type: 'message.posted' | 'message.replied' | 'message.edited' | 'message.deleted' }>;
 
 export class BoardSearch {
   private initialized = false;
@@ -187,7 +180,7 @@ export class BoardSearch {
         const through = batchEnd ?? this.latest();
         if (through <= after) return through;
         for (const row of db
-          .query<Row, [string, number, number]>(
+          .query<BoardEventRow, [string, number, number]>(
             `SELECT seq,root,at,actor,fact FROM board_events WHERE forum=? AND seq>? AND seq<=?
         AND json_extract(fact,'$.type') IN ('message.posted','message.replied','message.edited','message.deleted') ORDER BY seq`
           )
@@ -222,7 +215,7 @@ export class BoardSearch {
       after = Number(this.store.getMeta('board-search-v1:' + this.forum));
     }
   }
-  private project(db: Database, row: Row, fact: Fact) {
+  private project(db: Database, row: BoardEventRow, fact: SearchFact) {
     const source = fact.source;
     if (fact.type === 'message.deleted') {
       if (fact.revises !== undefined)
@@ -370,8 +363,8 @@ export class BoardSearch {
       ORDER BY ${order}`
       )
       .all(...params, ...(parsed.fts ? [mark, mark, parsed.fts] : []));
-    const last = rows[4];
-    const hits: SearchHit[] = rows.slice(0, 5).map(({ score, fileJson, snippet: marked, ...hit }) => {
+    const { items, next } = cursorPage(rows, 5, ({ at, entry, score }) => ({ through, at, entry, score, clock }));
+    const hits: SearchHit[] = items.map(({ score, fileJson, snippet: marked, ...hit }) => {
       const highlights: [number, number][] = [];
       let snippet = '';
       for (const [i, chunk] of marked.split(mark).entries()) {
@@ -386,7 +379,7 @@ export class BoardSearch {
       hits,
       total: Math.min(1000, count),
       capped: count > 1000,
-      next: rows.length > 5 && last ? { through, at: last.at, entry: last.entry, score: last.score, clock } : undefined
+      next: next ?? undefined
     };
   }
 }

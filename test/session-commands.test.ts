@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import { ApplicationCommandOptionType, ChannelType, Events, MessageFlags, type SlashCommandBuilder } from 'discord.js';
 import { Bridge } from '../src/bridge.js';
-import type { Config } from '../src/config.js';
+import { defaultArtifacts, type Config } from '../src/config.js';
+import { diswarmCommand } from '../src/discord-commands.js';
 import { DiscordAdapter } from '../src/discord.js';
 import { Store } from '../src/store.js';
 import type { CodexPort, Thread } from '../src/types.js';
@@ -49,6 +50,29 @@ for (const autoDiscover of [true, false]) {
     } finally { await adapter.close(); store.close(); }
   });
 }
+
+test('retained runs and recovered member files remain reachable through their original forum commands', () => {
+  const store = new Store(':memory:');
+  const config = { ...configuration(false), boardForumId: 'forum' };
+  function routes(settings: Config = config) {
+    return (diswarmCommand(settings, store.db).toJSON().options ?? []).flatMap(group =>
+      group.type === ApplicationCommandOptionType.SubcommandGroup
+        ? group.options?.map(command => group.name + '/' + command.name) ?? [] : []);
+  }
+  try {
+    expect(routes()).not.toContain('run/status');
+    expect(routes()).not.toContain('board/recovered-file');
+    store.db.exec(`CREATE TABLE board_runs(id TEXT);
+      CREATE TABLE board_native_files(forum TEXT, owner TEXT);
+      INSERT INTO board_native_files VALUES('other', 'discord:member'), ('forum', 'agent:worker');`);
+    expect(routes()).toContain('run/status');
+    expect(routes()).not.toContain('board/recovered-file');
+    store.db.exec("INSERT INTO board_native_files VALUES('forum','discord:member')");
+    expect(routes()).toContain('board/recovered-file');
+    expect(routes({ ...config, artifacts: { ...defaultArtifacts, enabled: false } })).not.toContain('board/recovered-file');
+    expect(routes(configuration(false))).toEqual([]);
+  } finally { store.close(); }
+});
 
 function sessionCommands() {
   const config = configuration(false);

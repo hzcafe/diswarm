@@ -63,8 +63,7 @@ export class FactoryPosts {
       >('SELECT mapping,number,post,task FROM board_factory_posts WHERE mapping=? AND number=? AND task IS NOT NULL')
       .get(mapping, number);
     if (!row || this.owned(mapping, number)) return;
-    const linked = this.board.inThread(row.post);
-    if (linked?.id === row.task && linked.recordAfter === row.post) return row;
+    if (this.board.boundTask(row.task, row.post, row.post)) return row;
   }
 
   settled() {

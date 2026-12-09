@@ -1,6 +1,9 @@
+import { runWorkArguments } from './board-request.js';
 import { randomUUID } from 'node:crypto';
+import type { LaunchRunWorker, Run } from './swarm-runs.js';
 import type { Bridge } from './bridge.js';
 import type { BoardService } from './board-service.js';
+import { holdsLeaseAtEpoch } from './board.js';
 import { swarmLaunchVersion } from './config.js';
 import { candidateFile, discussionFile } from './swarm-provider.js';
 
@@ -18,23 +21,12 @@ type Invitation = {
   originBoundary: string;
   channel: string;
   boundary: string;
-  phase: string;
+  phase: Run['phase'];
   deadline: number;
   version: string;
   revision: string;
 };
 type Guest = { worker: string; invitation: string; heartbeat: number; hash: string | null };
-type Launch = (
-  actor: string,
-  request: string,
-  channel: string,
-  task: string,
-  epoch: number,
-  version: string,
-  mode: 'pair' | 'review',
-  run: string,
-  attach?: (worker: string) => void
-) => void | Promise<void>;
 class InvitationUnavailable extends Error {
   constructor() {
     super('This run invitation or task is unavailable.');
@@ -51,7 +43,7 @@ export class RunParticipation {
   constructor(
     private bridge: Bridge,
     private board: BoardService,
-    private launch: Launch,
+    private launch: LaunchRunWorker<'pair'>,
     private wake: () => void
   ) {
     this.db.exec(`CREATE TABLE IF NOT EXISTS board_run_invites(
@@ -81,7 +73,7 @@ export class RunParticipation {
       cfg.artifacts?.enabled !== false &&
       cfg.swarm.launcherUserIds.includes(i.launcher) &&
       cfg.allowedUserIds.includes(i.launcher) &&
-      (!this.board.sourceFenced() || this.board.writerHandoff()?.state === 'native')
+      this.board.writerAvailable()
     );
   }
   // Called inside the transaction admitting a run, or after the launcher's original-post check.
@@ -93,9 +85,7 @@ export class RunParticipation {
       if (existing.task !== task || existing.agent !== agent || existing.launcher !== member) throw unavailable();
       return existing.id;
     }
-    const identity = this.db
-      .query<{ owner: string }, string[]>('SELECT owner FROM board_enabled_agents WHERE forum=? AND agent=?')
-      .get(this.forum, agent);
+    const identity = this.board.agentAccess.enabledWorker(agent);
     if (!identity || !this.bridge.config.allowedUserIds.includes(identity.owner)) throw unavailable();
     const same = this.db
       .query<Invitation, string[]>(inviteQuery + ' AND i.run=? AND i.task=? AND i.agent=? AND i.revoked=0')
@@ -119,19 +109,9 @@ export class RunParticipation {
       )
       .get(this.forum, run, task);
     const now = Date.now();
-    if (
-      !slot ||
-      this.board.inThread(slot.origin)?.id !== slot.originTask ||
-      this.board.inThread(slot.origin)?.recordAfter !== slot.originBoundary
-    )
-      throw unavailable();
-    const scoped = this.board.inThread(slot.channel);
-    if (
-      scoped?.id !== task ||
-      scoped.recordAfter !== slot.boundary ||
-      !['ready', 'waiting', 'blocked'].includes(scoped.state) ||
-      scoped.review
-    )
+    if (!slot || !this.board.boundTask(slot.originTask, slot.origin, slot.originBoundary)) throw unavailable();
+    const scoped = this.board.boundTask(task, slot.channel, slot.boundary);
+    if (!scoped || !['ready', 'waiting', 'blocked'].includes(scoped.state) || scoped.review)
       throw unavailable();
     const headStart = Math.min(60_000, Math.max(0, Math.floor((slot.deadline - now) / 2)));
     const id = randomUUID();
@@ -151,17 +131,13 @@ export class RunParticipation {
       .get(run, task, Date.now());
   }
   private current(i: Invitation) {
-    const row = this.find(i.id),
-      origin = this.board.inThread(i.origin),
-      task = this.board.inThread(i.channel);
+    const row = this.find(i.id);
     if (
       row.revoked ||
       !this.bridge.config.allowedUserIds.includes(i.owner) ||
       !this.board.decisions.ownsAgent(i.owner, i.agent) ||
-      origin?.id !== i.originTask ||
-      origin.recordAfter !== i.originBoundary ||
-      task?.id !== i.task ||
-      task.recordAfter !== i.boundary
+      !this.board.boundTask(i.originTask, i.origin, i.originBoundary) ||
+      !this.board.boundTask(i.task, i.channel, i.boundary)
     )
       throw unavailable();
     return row;
@@ -212,7 +188,7 @@ export class RunParticipation {
   }
   async manage(member: string, origin: string, id: string, action: 'accept' | 'revoke') {
     const i = this.find(id);
-    if (this.board.sourceFenced() && this.board.writerHandoff()?.state !== 'native') throw unavailable();
+    if (!this.board.writerAvailable()) throw unavailable();
     if (i.origin !== origin || (i.owner !== member && !(action === 'revoke' && member === i.launcher)))
       throw unavailable();
     if (action === 'revoke') {
@@ -279,17 +255,19 @@ export class RunParticipation {
   }
   async command(token: string, args: string[]) {
     const agent = this.board.decisions.agentIdentity(token);
-    const [action, id, worker, hash] = args;
+    const command = runWorkArguments(args);
+    if (!command) throw unavailable();
+    const [action, id, worker, hash] = command;
     const checkIdentity = () => {
       if (this.board.decisions.agentIdentity(token) !== agent) throw unavailable();
     };
-    if (action === 'list' && args.length === 2) {
+    if (action === 'list') {
       const rows = this.db
         .query<
           Invitation,
           string[]
         >(inviteQuery + ' AND i.run=? AND i.agent=? AND i.accepted=1 AND i.revoked=0 ORDER BY t.position')
-        .all(this.forum, id!, agent);
+        .all(this.forum, id, agent);
       const result = [];
       for (const row of rows) {
         try {
@@ -316,12 +294,6 @@ export class RunParticipation {
       checkIdentity();
       return result;
     }
-    if (
-      !id ||
-      !['claim', 'status', 'renew', 'submit'].includes(action ?? '') ||
-      args.length !== (action === 'submit' ? 4 : action === 'claim' ? 2 : 3)
-    )
-      throw unavailable();
     const i = await this.authorized(id, agent, 'write', true);
     checkIdentity();
     if (!i.accepted) throw unavailable();
@@ -360,10 +332,7 @@ export class RunParticipation {
           this.active(fresh) &&
           job.stage === 'external' &&
           job.heartbeat > Date.now() &&
-          task.state === 'claimed' &&
-          task.holder === 'swarm:' + job.worker &&
-          task.epoch === job.epoch &&
-          (task.until ?? 0) > Date.now();
+          holdsLeaseAtEpoch(task, 'swarm:' + job.worker, job.epoch);
         if (action === 'renew' || (action === 'submit' && !job.hash)) {
           if (!live) throw unavailable();
           if (action === 'renew')
@@ -371,7 +340,7 @@ export class RunParticipation {
               .query('UPDATE board_run_guests SET heartbeat=? WHERE worker=?')
               .run(Date.now() + heartbeatMs, job.worker);
           else {
-            if (!hash || !/^[a-f0-9]{64}$/.test(hash)) throw new Error('Supply the SHA-256 of the candidate patch.');
+            if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error('Supply the SHA-256 of the candidate patch.');
             this.db.query('UPDATE board_run_guests SET hash=? WHERE worker=?').run(hash, job.worker);
           }
         }

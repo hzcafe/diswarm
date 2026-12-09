@@ -1,18 +1,15 @@
+import { replyDraftError, threadIn } from './discord-board-interaction.js';
+import { textModal, actionRow, discordButton, textInput } from './components.js';
 import {
-  ActionRowBuilder,
-  ButtonBuilder,
   ButtonStyle,
   escapeMarkdown,
   MessageFlags,
-  ModalBuilder,
-  TextInputBuilder,
   TextInputStyle,
   type ButtonInteraction,
   type ChatInputCommandInteraction,
   type ModalSubmitInteraction
 } from 'discord.js';
 import type { BoardService } from './board-service.js';
-import type { ReplyDraft } from './board-browser.js';
 import { ReplyConflict } from './board-reply-tip.js';
 import { compact, inline } from './render.js';
 
@@ -23,57 +20,42 @@ export async function interactTaskReply(input: Input, board: BoardService | unde
     channel = input.channelId!;
   const hidden = { flags: MessageFlags.Ephemeral as const, allowedMentions: { parse: [] } };
   try {
-    if (!board || !forum || !input.channel?.isThread() || input.channel.parentId !== forum)
+    if (!board || !threadIn(input.channel, forum))
       throw new Error('Open the reply composer in a recorded task post.');
-    const service = board;
-    const opened = service.inThread(channel);
+    const opened = board.inThread(channel);
     if (!opened?.recordAfter) throw new Error('Open the reply composer in a recorded task post.');
     const task = opened.id,
       boundary = opened.recordAfter;
     const guard = async <T>(work: () => T) => {
-      if (!(await service.postAccess(member, channel, 'write'))) throw new Error('The task post is unavailable.');
-      service.checkOpen();
-      const current = service.inThread(channel);
-      if (current?.id !== task || current.recordAfter !== boundary) throw new Error('The recorded task post changed.');
+      if (!(await board.postAccess(member, channel, 'write'))) throw new Error('The task post is unavailable.');
+      board.checkOpen();
+      if (!board.boundTask(task, channel, boundary)) throw new Error('The recorded task post changed.');
       return work();
     };
-    let draft: ReplyDraft | undefined;
-    let token: string | undefined;
-    if (!input.isChatInputCommand()) {
-      const [, , action, key] = input.customId.split(':');
-      if (!key || action !== (input.isButton() ? 'compose' : 'send')) throw new Error('Open the reply composer again.');
-      const saved = service.browser.load(member, channel, key);
-      if (saved.kind !== 'replyDraft' || saved.task !== task || saved.boundary !== boundary)
-        throw new Error('Open the reply composer again.');
-      token = key;
-      draft = saved;
-    }
-    if (input.isButton() && draft) {
-      await guard(() => {});
-      const body = new TextInputBuilder()
-        .setCustomId('text')
-        .setLabel('Reply')
-        .setStyle(TextInputStyle.Paragraph)
-        .setMaxLength(4000)
-        .setRequired(true);
-      if (draft.text) body.setValue(draft.text);
-      await input.showModal(
-        new ModalBuilder()
-          .setTitle('Reply after entry ' + draft.after)
-          .setCustomId('dx:reply:send:' + token)
-          .addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(body))
-      );
-      return;
-    }
-    if (input.isModalSubmit() && input.isFromMessage()) await input.deferUpdate();
-    else await input.deferReply(hidden);
-    await guard(() => {});
     let body = '';
-    if (input.isModalSubmit() && draft && token) {
+    if (input.isChatInputCommand()) {
+      await input.deferReply(hidden);
+      await guard(() => {});
+    } else {
+      const [, , action, token] = input.customId.split(':');
+      if (!token || action !== (input.isButton() ? 'compose' : 'send')) throw new Error('Open the reply composer again.');
+      const draft = board.browser.load(member, channel, token, 'Open the reply composer again.', 'replyDraft');
+      if (draft.task !== task || draft.boundary !== boundary)
+        throw new Error('Open the reply composer again.');
+      if (input.isButton()) {
+        await guard(() => {});
+        const field = textInput('text', 'Reply', 4000, TextInputStyle.Paragraph);
+        if (draft.text) field.setValue(draft.text);
+        await input.showModal(textModal('dx:reply:send:' + token, 'Reply after entry ' + draft.after, field));
+        return;
+      }
+      if (input.isFromMessage()) await input.deferUpdate();
+      else await input.deferReply(hidden);
+      await guard(() => {});
       body = input.fields.getTextInputValue('text');
-      service.browser.rememberReplyDraft(member, channel, token, body);
+      board.browser.rememberReplyDraft(member, channel, token, body);
       try {
-        const receipt = await service.postLocal('discord:' + member, 'reply-' + token, task, body, {
+        const receipt = await board.postLocal('discord:' + member, 'reply-' + token, task, body, {
           withAccess: guard,
           after: draft.after
         });
@@ -89,9 +71,9 @@ export async function interactTaskReply(input: Input, board: BoardService | unde
         if (!(error instanceof ReplyConflict)) throw error;
       }
     }
-    const latest = await service.readReplyTip(task);
+    const latest = await board.readReplyTip(task);
     const saved = await guard(() =>
-      service.browser.save(member, channel, { kind: 'replyDraft', task, boundary, after: latest.entry, text: body })
+      board.browser.save(member, channel, { kind: 'replyDraft', task, boundary, after: latest.entry, text: body })
     );
     const detail = [
       latest.removed ? 'This message was removed.' : latest.text,
@@ -109,21 +91,19 @@ export async function interactTaskReply(input: Input, board: BoardService | unde
       inline(latest.actor);
     const rendered = escapeMarkdown(detail);
     const attach = heading.length + rendered.length > 1950;
-    const compose = new ButtonBuilder()
-      .setCustomId('dx:reply:compose:' + saved)
-      .setLabel(body ? 'Edit saved draft' : 'Compose reply')
-      .setStyle(ButtonStyle.Primary);
+    const compose = discordButton(
+      'dx:reply:compose:' + saved,
+      body ? 'Edit saved draft' : 'Compose reply',
+      ButtonStyle.Primary
+    );
     await input.editReply({
       content: heading + '\n' + (attach ? compact(rendered, 1350) + '\nFull message attached.' : rendered),
-      components: [new ActionRowBuilder<ButtonBuilder>().addComponents(compose)],
+      components: [actionRow(compose)],
       attachments: [],
       files: attach ? [{ name: 'entry-' + latest.entry + '.txt', attachment: Buffer.from(detail) }] : [],
       allowedMentions: { parse: [] }
     });
   } catch (error) {
-    const content = compact(error instanceof Error ? error.message : String(error));
-    if (input.deferred)
-      await input.editReply({ content, components: [], attachments: [], allowedMentions: { parse: [] } });
-    else await input.reply({ ...hidden, content });
+    await replyDraftError(input, error);
   }
 }

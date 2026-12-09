@@ -1,25 +1,27 @@
+import type { OutboxRow } from './store.js';
 import { sha256Hex, sha256Json } from './digest.js';
 import { registryPath } from './install.js';
 import { Database } from 'bun:sqlite';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { MessageView } from '@vercel/board';
-import { boardPrincipal, openBoardAuthority } from './board-authority.js';
-import { copyBoardDatabase, copyRegular, present, snapshotLiveRegistry } from './board-backup.js';
-import { writerHandoff } from './board-writer-park.js';
+import { boardAuthor, boardPrincipal, openBoardAuthority, type BoardAuthority } from './board-authority.js';
+import { copyBoardDatabase, copyRegular, outputDirectory, present, publishDirectory, snapshotLiveRegistry } from './board-backup.js';
+import { transferred, writerHandoff } from './board-writer-park.js';
 import { discussionPlan, stageDiscussion, type Discussion } from './board-task-discussion.js';
-import { foldBoardTask, type Task } from './board.js';
+import { foldBoardTask, type BoardEventRow, type Task } from './board.js';
 
 type Identity = { actor: string; profile?: string };
 export type Mapping = { source: string; upstream: string; sourceEpoch: number; upstreamEpoch: number };
-type Authority = Awaited<ReturnType<typeof openBoardAuthority>>;
+export const sourceLeaseEpoch = (mapping: Mapping, native: number) => mapping.sourceEpoch + native - mapping.upstreamEpoch;
+export const nativeLeaseEpoch = (mapping: Mapping, source: number) => source - mapping.sourceEpoch + mapping.upstreamEpoch;
 type Target = { task: MessageView; claim?: { epoch: number; token: string } };
 const clientKey = (forum: string, id: string) => 'discordex-task-' + sha256Json([forum, id]);
 
-async function api<T>(authority: Authority, who: Identity, path: string, body?: unknown): Promise<T> {
+async function api<T>(authority: BoardAuthority, who: Identity, path: string, body?: unknown): Promise<T> {
   const headers = new Headers({ 'content-type': 'application/json' });
   if (who.profile) headers.set('x-board-profile', who.profile);
   const result = await authority.request(who.actor, path, {
@@ -47,20 +49,13 @@ export function deterministicTask(forum: string, digest: string, id: string) {
   return [s.slice(0, 8), s.slice(8, 12), '8' + s.slice(13, 16), 'a' + s.slice(17, 20), s.slice(20, 32)].join('-');
 }
 
-export function identity(actor: string, owner: string, agents: Map<string, string>): Identity {
-  if (
-    actor !== owner &&
-    (agents.get(actor) === owner ||
-      (actor.startsWith('local:') && owner.startsWith('local:') && actor.split('+')[0] === owner.split('+')[0]))
-  )
-    return { actor: owner, profile: 'p-' + sha256Hex(actor).slice(0, 30) };
-  return { actor };
+export const workerProfile = (actor: string, owner: string) => ({ actor: owner, profile: 'p-' + sha256Hex(actor).slice(0, 30) });
+
+export function assignmentIdentity(actor: string, owner: string, agentOwner: string | undefined): Identity {
+  const sameLocalOwner = actor.startsWith('local:') && owner.startsWith('local:') && actor.split('+')[0] === owner.split('+')[0];
+  return actor === owner || agentOwner === owner || sameLocalOwner ? workerProfile(actor, owner) : { actor };
 }
-// Board reserves assignments for a profile of the owner, including an explicit assignment to oneself.
-export function assignmentIdentity(actor:string,owner:string,agents:Map<string,string>):Identity {
-  return actor===owner ? {actor:owner,profile:'p-'+sha256Hex(actor).slice(0,30)} : identity(actor,owner,agents);
-}
-export const nativeActor = (who: Identity) => boardPrincipal(who.actor) + (who.profile ? '+' + who.profile : '');
+export const nativeActor = (who: Identity) => boardAuthor(who.actor, who.profile).actor;
 const channelFor = (forum: string) => 'tasks/' + forum;
 
 export function sourceState(db: Database, forum: string) {
@@ -124,10 +119,7 @@ export function sourceState(db: Database, forum: string) {
   if(additions.size)throw new Error('A recorded native enrollment is absent.');
   section('history');
   for (const row of db
-    .query<
-      { seq: number; root: string; actor: string; at: number; fact: string },
-      [string]
-    >('SELECT seq,root,actor,at,fact FROM board_events WHERE forum=? ORDER BY seq')
+    .query<BoardEventRow, [string]>('SELECT seq,root,actor,at,fact FROM board_events WHERE forum=? ORDER BY seq')
     .iterate(forum)) {
     if (!tasks.has(row.root)) throw new Error('History references a missing task.');
     record(row);
@@ -154,24 +146,7 @@ export function sourceState(db: Database, forum: string) {
   section('deliveries');
   const deliveries = [];
   for (const row of db
-    .query<
-      {
-        key: string;
-        channel: string;
-        message: string | null;
-        revision: number;
-        generation: number;
-        pending: number;
-        blocked: number;
-        partial: number;
-        firstSendRevision: number | null;
-        payload: string;
-        attempts: number;
-        nextAttempt: number;
-        failure: string | null;
-      },
-      [string]
-    >("SELECT * FROM outbox WHERE json_extract(payload,'$.boardTask.forum')=? ORDER BY key")
+    .query<OutboxRow, [string]>("SELECT * FROM outbox WHERE json_extract(payload,'$.boardTask.forum')=? ORDER BY key")
     .iterate(forum)) {
     const { payload, failure, ...receipt } = row;
     const checkpoint = {
@@ -230,7 +205,7 @@ function dependencyOrder(tasks: Map<string, Task>) {
   return ordered;
 }
 
-async function importTasks(authority: Authority, source: Source) {
+async function importTasks(authority: BoardAuthority, source: Source) {
   const refs = new Map<string, string>();
   const order = dependencyOrder(source.tasks);
   for (const task of order) {
@@ -253,15 +228,15 @@ async function importTasks(authority: Authority, source: Source) {
     const owner = { actor: task.owner },
       path = '/tasks/' + refs.get(task.id);
     const actor = source.lastActor.get(task.id) ?? task.owner;
-    const worker = actor === task.assignee
-      ? assignmentIdentity(actor, task.owner, source.agents)
-      : identity(actor, task.owner, source.agents);
+    const worker = actor === task.owner && actor !== task.assignee
+      ? owner
+      : assignmentIdentity(actor, task.owner, source.agents.get(actor));
     const needsClaim =
       task.state === 'completed' || task.state === 'failed' || (task.state === 'blocked' && !task.ownerHold);
     const claim = needsClaim ? (await api<Target>(authority, worker, path + '/claim', {})).claim : undefined;
     if (needsClaim && !claim) throw new Error('Target did not grant the import claim.');
     if (task.assignee) {
-      const assignee = assignmentIdentity(task.assignee, task.owner, source.agents);
+      const assignee = assignmentIdentity(task.assignee, task.owner, source.agents.get(task.assignee));
       if (assignee.actor !== task.owner) throw new Error('The backup cannot establish the assignee’s owner.');
       await api(authority, owner, path + '/assign', { for: nativeActor(assignee) });
     }
@@ -279,7 +254,40 @@ async function importTasks(authority: Authority, source: Source) {
   }
 }
 
-export async function verifyTasks(authority: Authority, source: Source) {
+export function matchesTaskContent(
+  root: MessageView,
+  task: Task
+): root is MessageView & { task: NonNullable<MessageView['task']> } {
+  const native = root.task;
+  const labels = { ...root.labels };
+  delete labels['board.task'];
+  return !!native &&
+    root.text === task.text &&
+    native.state === task.state &&
+    isDeepStrictEqual(labels, task.labels ?? {}) &&
+    native.reason === (task.reason ?? null) &&
+    (native.blocked?.reason ?? null) === (task.question ?? null) &&
+    (native.blocked?.kind ?? null) === (task.state === 'blocked' ? (task.holdKind ?? null) : null);
+}
+
+type TaskPage = { tasks: { message: MessageView }[]; cursor: string };
+export async function readTaskListing(
+  channel: string,
+  read: (path: string) => Promise<TaskPage>,
+  visit: (root: MessageView) => void,
+  stalled: () => Error
+) {
+  const query = new URLSearchParams({ channel, state: 'all', limit: '100' });
+  for (;;) {
+    const page = await read('/tasks?' + query);
+    if (!page.tasks.length) return;
+    for (const { message } of page.tasks) visit(message);
+    if (!page.cursor || page.cursor === query.get('after')) throw stalled();
+    query.set('after', page.cursor);
+  }
+}
+
+async function verifyTasks(authority: BoardAuthority, source: Source) {
   const refs = new Map<string, MessageView>(),
     mapped: Mapping[] = [];
   for (const task of source.tasks.values()) {
@@ -297,49 +305,30 @@ export async function verifyTasks(authority: Authority, source: Source) {
     refs.set(task.id, thread.message);
   }
   for (const task of source.tasks.values()) {
-    const root = refs.get(task.id)!,
-      native = root.task;
-    const expectedAssignee = task.assignee ? nativeActor(assignmentIdentity(task.assignee, task.owner, source.agents)) : null;
-    const labels = { ...root.labels };
-    delete labels['board.task'];
+    const root = refs.get(task.id)!;
+    const expectedAssignee = task.assignee ? nativeActor(assignmentIdentity(task.assignee, task.owner, source.agents.get(task.assignee))) : null;
     if (
-      !native ||
+      !matchesTaskContent(root, task) ||
       root.channel !== channelFor(source.forum) ||
-      root.text !== task.text ||
       !root.noSync ||
       root.deleted ||
       root.re !== null ||
       root.by.actor !== boardPrincipal(task.owner) ||
-      native.owner !== boardPrincipal(task.owner) ||
-      native.for !== expectedAssignee ||
-      native.state !== task.state ||
-      native.claim !== null ||
-      native.epoch > task.epoch ||
-      !isDeepStrictEqual([...native.needs].sort(), task.needs.map((id) => refs.get(id)!.id).sort()) ||
-      !isDeepStrictEqual(labels, task.labels ?? {}) ||
-      native.result !== (task.result ?? null) ||
-      native.reason !== (task.reason ?? null) ||
-      (native.blocked?.reason ?? null) !== (task.question ?? null) ||
-      (native.blocked?.kind ?? null) !== (task.state === 'blocked' ? (task.holdKind ?? null) : null)
+      root.task.owner !== boardPrincipal(task.owner) ||
+      root.task.for !== expectedAssignee ||
+      root.task.claim !== null ||
+      root.task.epoch > task.epoch ||
+      !isDeepStrictEqual([...root.task.needs].sort(), task.needs.map((id) => refs.get(id)!.id).sort()) ||
+      root.task.result !== (task.result ?? null)
     )
       throw new Error('Native read-back differs from original task ' + task.id + ' (' + task.state + ').');
-    mapped.push({ source: task.id, upstream: root.id, sourceEpoch: task.epoch, upstreamEpoch: native.epoch });
+    mapped.push({ source: task.id, upstream: root.id, sourceEpoch: task.epoch, upstreamEpoch: root.task.epoch });
   }
   const missing = new Set(mapped.map((row) => row.upstream));
   const principal = { actor: source.tasks.values().next().value!.owner };
-  const query = new URLSearchParams({ channel: channelFor(source.forum), state: 'all', limit: '100' });
-  for (;;) {
-    const page = await api<{ tasks: { message: MessageView }[]; cursor: string }>(
-      authority,
-      principal,
-      '/tasks?' + query
-    );
-    for (const { message } of page.tasks)
-      if (!missing.delete(message.id)) throw new Error('Unexpected task in the staged board.');
-    if (!page.tasks.length) break;
-    if (!page.cursor || page.cursor === query.get('after')) throw new Error('The staged task listing did not advance.');
-    query.set('after', page.cursor);
-  }
+  await readTaskListing(channelFor(source.forum), path => api(authority, principal, path), message => {
+    if (!missing.delete(message.id)) throw new Error('Unexpected task in the staged board.');
+  }, () => new Error('The staged task listing did not advance.'));
   if (missing.size) throw new Error('The staged task listing is incomplete.');
   return mapped;
 }
@@ -355,51 +344,32 @@ export type NativeRow = {
 };
 export const taskLog = 'board\x1fboard';
 export const logColumns = 'idx,event_type,payload,event_id,created_at,cause';
-export function nativeCheckpoint(dir: string, through = Number.MAX_SAFE_INTEGER, verifyClock?: (db:Database)=>void) {
-  const db = new Database(join(dir, 'local.db'), { readonly: true, strict: true });
-  try {
-    if (verifyClock) verifyClock(db);
-    else if (db.query('SELECT 1 FROM a2_events WHERE session_id<>? LIMIT 1').get(taskLog))
-      throw Error('Unexpected native session in the task stage.');
-    const sum = createHash('sha256');
-    let cursor = 0;
-    for (const row of db
-      .query<
-        NativeRow,
-        [string, number]
-      >('SELECT ' + logColumns + ' FROM a2_events WHERE session_id=? AND idx<=? ORDER BY idx')
-      .iterate(taskLog, through)) {
-      if (row.idx !== cursor + 1) throw Error('The parked task history has a gap.');
-      cursor = row.idx;
-      sum.update(JSON.stringify(row) + '\n');
-    }
-    return { cursor, sha256: sum.digest('hex') };
-  } finally {
-    db.close();
-  }
+export function* taskJournal(db: Database, after = -Infinity, through = Infinity) {
+  using rows = db.prepare<NativeRow, [string, number, number]>(
+    `SELECT ${logColumns} FROM a2_events WHERE session_id=? AND idx>? AND idx<=? ORDER BY idx`
+  );
+  yield* rows.iterate(taskLog, after, through);
 }
-export const stageReport = (
-  source: Source,
-  mappings: Mapping[],
-  nativeHistory: ReturnType<typeof nativeCheckpoint>,
-  discussion?: Discussion
-) => ({
-  format: discussion ? 3 : 2,
-  ...(discussion ? { discussion } : {}),
-  nativeHistory,
-  authority: '@vercel/board@0.57.0',
-  forum: source.forum,
-  sourceDigest: source.sourceDigest,
-  sourceCursor: source.cursor,
-  events: source.events,
-  requestReceipts: source.receipts,
-  deliveries: source.deliveries,
-  ingress: source.ingress,
-  mappings
-});
-
-export type StageReport = ReturnType<typeof stageReport>;
+export function nativeCheckpoint(dir: string, through = Number.MAX_SAFE_INTEGER, verifyClock?: (db:Database)=>void) {
+  using db = new Database(join(dir, 'local.db'), { readonly: true, strict: true });
+  if (verifyClock) verifyClock(db);
+  else if (db.query('SELECT 1 FROM a2_events WHERE session_id<>? LIMIT 1').get(taskLog))
+    throw Error('Unexpected native session in the task stage.');
+  const sum = createHash('sha256');
+  let cursor = 0;
+  for (const row of taskJournal(db, -Infinity, through)) {
+    if (row.idx !== cursor + 1) throw Error('The parked task history has a gap.');
+    cursor = row.idx;
+    sum.update(JSON.stringify(row) + '\n');
+  }
+  return { cursor, sha256: sum.digest('hex') };
+}
+type StageFormat = { format: 2; discussion?: never } | { format: 3; discussion: Discussion };
+export type StageReport = Awaited<ReturnType<typeof buildStageReport>>;
 export type PublicationBindings = ReturnType<typeof discussionPlan>['bindings'];
+export function stageSigningKey(db: Database, forum: string) {
+  return db.query<{ value: string }, [string]>('SELECT value FROM meta WHERE key=?').get('board-secret:' + forum)?.value;
+}
 export function publicationSignature(secret: string, report: StageReport, bindings: PublicationBindings) {
   return createHmac('sha256', secret)
     .update(JSON.stringify(['discordex-native-publication-v1', report, bindings]))
@@ -430,6 +400,31 @@ export async function readSignedTaskStage(stage: string, forum: string, secret: 
   return { report, bindings };
 }
 
+type StageOperation =
+  | { kind: 'import' | 'verify'; plan: ReturnType<typeof discussionPlan> }
+  | { kind: 'recover'; manifest: StageFormat };
+
+export async function buildStageReport(dir: string, db: Database, source: Source, operation: StageOperation) {
+  const native = await openBoardAuthority(dir);
+  let mappings: Mapping[], discussion: Discussion | undefined;
+  try {
+    if (operation.kind === 'import') await importTasks(native, source);
+    mappings = await verifyTasks(native, source);
+    const plan = operation.kind === 'recover'
+      ? operation.manifest.format === 3 && discussionPlan(db, source, operation.manifest.discussion)
+      : operation.plan;
+    if (plan) discussion = await stageDiscussion(db, plan, source, mappings, native, dir, operation.kind === 'import');
+  } finally {
+    await native.close();
+  }
+  const format: StageFormat = discussion ? { format: 3, discussion } : { format: 2 };
+  return {
+    ...format, nativeHistory: nativeCheckpoint(dir), authority: '@vercel/board@0.57.0', forum: source.forum,
+    sourceDigest: source.sourceDigest, sourceCursor: source.cursor, events: source.events, requestReceipts: source.receipts,
+    deliveries: source.deliveries, ingress: source.ingress, mappings
+  };
+}
+
 export async function verifyTaskStage(
   location: string,
   scratch: string,
@@ -444,97 +439,49 @@ export async function verifyTaskStage(
   if (saved.sourceDigest !== source.sourceDigest) throw new Error('Staged source fingerprint changed.');
   const check = await mkdtemp(join(scratch, 'verification-'));
   await copyRegular(join(location, 'upstream'), check);
-  const authority = await openBoardAuthority(check);
-  try {
-    const mappings = await verifyTasks(authority, source);
-    const discussion = await stageDiscussion(db, plan, source, mappings, authority, check, false);
-    const expected = stageReport(source, mappings, nativeCheckpoint(check), discussion);
-    if (!isDeepStrictEqual(saved, expected)) throw new Error('Staged mapping or delivery checkpoint changed.');
-    if (
-      signingKey &&
-      !isDeepStrictEqual(JSON.parse(await readFile(join(location, 'publication.json'), 'utf8')), {
-        bindings: plan.bindings,
-        signature: publicationSignature(signingKey, expected, plan.bindings)
-      })
-    )
-      throw new Error('Staged publication audience differs from the source.');
-    return expected;
-  } finally {
-    await authority.close();
-  }
+  const expected = await buildStageReport(check, db, source, { kind: 'verify', plan });
+  if (!isDeepStrictEqual(saved, expected)) throw new Error('Staged mapping or delivery checkpoint changed.');
+  if (signingKey && !isDeepStrictEqual(JSON.parse(await readFile(join(location, 'publication.json'), 'utf8')), {
+    bindings: plan.bindings, signature: publicationSignature(signingKey, expected, plan.bindings)
+  })) throw new Error('Staged publication audience differs from the source.');
+  return expected;
 }
 
 /** Create an isolated, immutable-by-convention candidate. Runtime cutover is a separate operation. */
 export async function stageBoardTasks(backup: string, forum: string, output: string, mode: 'stopped' | 'live' = 'stopped') {
   if (!/^[0-9]{1,20}$/.test(forum)) throw new Error('Supply a Discord forum ID.');
   const sourceDir = await realpath(backup);
-  // Resolve existing parents before making a scratch directory, including when the output path is an alias.
-  let parent = resolve(output),
-    ancestor = parent;
-  while (!(await present(ancestor))) ancestor = dirname(ancestor);
-  parent = resolve(await realpath(ancestor), relative(ancestor, parent));
-  if (parent === sourceDir || parent.startsWith(sourceDir + sep))
-    throw new Error('Put the staged authority outside the backup.');
-  await mkdir(parent, { recursive: true, mode: 0o700 });
+  const parent = await outputDirectory(output, [sourceDir], 'Put the staged authority outside the backup.');
   const scratch = await mkdtemp(join(tmpdir(), 'discordex-stage-source-'));
-  let build: string | undefined, db: Database | undefined;
+  let build: string | undefined;
   try {
     if (mode === 'live') snapshotLiveRegistry(sourceDir, scratch);
     else await copyBoardDatabase(sourceDir, scratch);
-    db = new Database(registryPath(scratch), { readonly: true, strict: true });
-    if (mode === 'live') {
-      const handoff = writerHandoff(db, forum);
-      if (handoff?.state === 'native' || handoff?.state === 'sealed')
-        throw new Error('This forum has transferred its writer. Use the managed stage and seal-native for recovery.');
-    }
+    using db = new Database(registryPath(scratch), { readonly: true, strict: true });
+    if (mode === 'live' && transferred(writerHandoff(db, forum)))
+      throw new Error('This forum has transferred its writer. Use the managed stage and seal-native for recovery.');
     const source = sourceState(db, forum),
       plan = discussionPlan(db, source);
-    const signingKey = db
-      .query<{ value: string }, [string]>('SELECT value FROM meta WHERE key=?')
-      .get('board-secret:' + forum)?.value;
-    const audience = (report: StageReport) => ({
-      bindings: plan.bindings,
-      signature: publicationSignature(signingKey!, report, plan.bindings)
-    });
-    const directory = join(
-      parent,
-      'task-board-v3-' +
-        forum +
-        '-' +
-        sha256Json([source.sourceDigest, plan.fingerprint, signingKey ? 'publication-v1' : null])
-    );
-    let reused = true;
-    let checked: ReturnType<typeof stageReport> | undefined;
+    const signingKey = stageSigningKey(db, forum);
+    const digest = sha256Json([source.sourceDigest, plan.fingerprint, signingKey ? 'publication-v1' : null]);
+    const directory = join(parent, 'task-board-v3-' + forum + '-' + digest);
+    let checked: StageReport | undefined;
     if (!(await present(directory))) {
       build = await mkdtemp(join(parent, '.discordex-task-stage-'));
-      const upstream = await openBoardAuthority(join(build, 'upstream'));
-      try {
-        await importTasks(upstream, source);
-        const mappings = await verifyTasks(upstream, source);
-        const discussion = await stageDiscussion(db, plan, source, mappings, upstream, join(build, 'upstream'), true);
-        const report = stageReport(source, mappings, nativeCheckpoint(join(build, 'upstream')), discussion);
-        await writeFile(join(build, 'manifest.json'), JSON.stringify(report, null, 2) + '\n', {
-          mode: 0o600,
-          flag: 'wx'
-        });
-        if (signingKey)
-          await writeFile(join(build, 'publication.json'), JSON.stringify(audience(report)) + '\n', {
-            mode: 0o600,
-            flag: 'wx'
-          });
-      } finally {
-        await upstream.close();
+      const report = await buildStageReport(join(build, 'upstream'), db, source, { kind: 'import', plan });
+      const exclusive = { mode: 0o600, flag: 'wx' } as const;
+      await writeFile(join(build, 'manifest.json'), JSON.stringify(report, null, 2) + '\n', exclusive);
+      if (signingKey) {
+        const certificate = { bindings: plan.bindings, signature: publicationSignature(signingKey, report, plan.bindings) };
+        await writeFile(join(build, 'publication.json'), JSON.stringify(certificate) + '\n', exclusive);
       }
       const candidate = await verifyTaskStage(build, scratch, db, source, plan, signingKey);
-      try {
-        await rename(build, directory);
+      if (await publishDirectory(build, directory)) {
         build = undefined;
-        reused = false;
         checked = candidate;
-      } catch (error) {
-        if (!['EEXIST', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
       }
     }
+    const reused = checked === undefined;
     checked ??= await verifyTaskStage(directory, scratch, db, source, plan, signingKey);
     return {
       directory,
@@ -549,7 +496,6 @@ export async function stageBoardTasks(backup: string, forum: string, output: str
       deferredEntries: checked.discussion!.deferred.length
     };
   } finally {
-    db?.close();
     if (build) await rm(build, { recursive: true, force: true });
     await rm(scratch, { recursive: true, force: true });
   }

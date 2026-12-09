@@ -84,6 +84,32 @@ test('task profiles use readable discussions, count original authors and preserv
     await f.close();
   }
 });
+test('runtime and picture edits replay independently and roll back with their receipts', async () => {
+  const f = fixture();
+  const worker = credentialCommands(f.run, join(f.dir, 'worker.key'));
+  try {
+    const { agent } = await worker('pair', alice, 'Worker');
+    const actor = 'agent:' + agent;
+    for (const [table, write] of [
+      ['board_agent_runtime_requests', (value: number, key: string) =>
+        worker('runtime', 'set', JSON.stringify({ version: String(value) }), '--request-id', key)],
+      ['board_picture_changes', (value: number, key: string) =>
+        worker('picture', 'pattern', String(value), '--request-id', key)]
+    ] as const) {
+      expect(await write(1, 'first')).toEqual({ actor, appliedRevision: 1 });
+      expect(await write(2, 'second')).toEqual({ actor, appliedRevision: 2 });
+      expect(await write(1, 'first')).toEqual({ actor, appliedRevision: 1 });
+      f.store.db.exec(`CREATE TRIGGER reject_receipt BEFORE INSERT ON ${table}
+        BEGIN SELECT raise(ABORT, 'receipt failed'); END`);
+      await expect(write(3, 'third')).rejects.toThrow('receipt failed');
+      f.store.db.exec('DROP TRIGGER reject_receipt');
+      expect(await write(3, 'third')).toEqual({ actor, appliedRevision: 3 });
+    }
+  } finally {
+    await f.close();
+  }
+});
+
 test('a named Board profile keeps private channels out of counts and a withdrawn roster clears old attachments', async () => {
   const f = fixture(undefined, { boardSpaces: true, allowedUserIds: [alice, bob], boardOperatorUserIds: [alice] });
   const founder = { member: alice },

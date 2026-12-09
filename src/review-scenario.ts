@@ -1,10 +1,13 @@
 import { sha256Hex } from './digest.js';
+import type { z } from 'zod';
 import type { Database } from 'bun:sqlite';
 import type { BoardService } from './board-service.js';
 import type { Task } from './board.js';
 import type { Run } from './swarm-runs.js';
+import type { StepPost } from './pipeline-planner.js';
 import type { WorkerSpec } from './swarm-provider.js';
 import {
+  acceptedFindings, acceptedReport, acceptedVerdicts,
   checkedFindings,
   checkedPriority,
   checkedReport,
@@ -13,14 +16,13 @@ import {
   type Finding,
   type ReviewRole,
   type ReviewReport,
-  type TreeEntry,
-  type Verdict
+  type TreeEntry
 } from './review-evidence.js';
 
 type Area = { area: number; focus: string; files: string };
-type Step = { position: number; task: string | null; post: string | null; dependency: number };
+type Step = StepPost & { position: number; dependency: number };
 type Result = { worker: string; thread: string; turn: string; epoch: number; document: string };
-type Role = { role: ReviewRole; area: number };
+type Role = { role: 'report'; area: 0 } | { role: Exclude<ReviewRole, 'report'>; area: number };
 type Evidence = {
   id: string;
   path: string;
@@ -33,6 +35,10 @@ type Evidence = {
   reason: string;
 };
 type AcceptedWorker = { id: string; thread: string | null; task: string; epoch: number };
+function expectedNeeds(task: Task, step: Step, steps: Step[]) {
+  if (step.dependency < 0) return task.needs.length === 0;
+  return task.needs.length === 1 && task.needs[0] === steps[step.dependency]?.task;
+}
 const invalid = () => new InvalidReview('The Review run lost its original task, worker or verified evidence.');
 
 export class ReviewScenario {
@@ -150,33 +156,26 @@ export class ReviewScenario {
   }
   completed(run: Run, task: Task) {
     const result = this.result(run, task.id);
-    return (
-      !!result && task.state === 'completed' && task.epoch === result.epoch && task.holder === 'swarm:' + result.worker
-    );
+    return !!result && task.state === 'completed' && task.epoch === result.epoch && task.holder === 'swarm:' + result.worker;
   }
   private bound(step: Step) {
-    if (!step.post || !step.task) return;
-    const t = this.board.inThread(step.post);
-    if (t?.id === step.task && t.recordAfter === step.post) return t;
+    if (step.task) return this.board.boundTask(step.task, step.post, step.post);
   }
   gate(run: Run, task: Task): 'ready' | 'waiting' | 'lost' {
     const role = this.role(run, task.id);
     if (!role) return 'ready';
     const steps = this.steps(run.id);
-    const root = this.board.inThread(run.channel);
-    if (root?.id !== run.task || root.recordAfter !== run.boundary) return 'lost';
+    const root = this.board.boundTask(run.task, run.channel, run.boundary);
+    if (!root) return 'lost';
     if (root.state === 'completed' && !this.completed(run, root)) return 'lost';
-    if (role.role !== 'report' && ['failed', 'canceled'].includes(root.state)) return 'lost';
-    if (role.role !== 'report' && root.state === 'waiting') return 'waiting';
-    const own = steps.find((s) => s.task === task.id);
-    if (
-      role.role !== 'report' &&
-      (!own ||
-        !this.bound(own) ||
-        JSON.stringify(task.needs) !== JSON.stringify(own.dependency < 0 ? [] : [steps[own.dependency]?.task]))
-    )
-      return 'lost';
-    const dependencies = role.role === 'report' ? steps : role.role === 'verify' ? [steps[own!.dependency]!] : [];
+    let dependencies: (Step | undefined)[] = steps;
+    if (role.role !== 'report') {
+      if (['failed', 'canceled'].includes(root.state)) return 'lost';
+      if (root.state === 'waiting') return 'waiting';
+      const own = steps.find(s => s.task === task.id);
+      if (!own || !this.bound(own) || !expectedNeeds(task, own, steps)) return 'lost';
+      dependencies = role.role === 'verify' ? [steps[own.dependency]] : [];
+    }
     let pending = false;
     for (const s of dependencies) {
       if (!s?.task) {
@@ -186,7 +185,7 @@ export class ReviewScenario {
       const t = this.bound(s);
       if (
         !t ||
-        JSON.stringify(t.needs) !== JSON.stringify(s.dependency < 0 ? [] : [steps[s.dependency]?.task]) ||
+        !expectedNeeds(t, s, steps) ||
         ['failed', 'canceled'].includes(t.state) ||
         (t.state === 'completed' && !this.completed(run, t))
       )
@@ -199,9 +198,9 @@ export class ReviewScenario {
     const role = this.role(run, task);
     if (!role) return true;
     const all = this.steps(run.id);
-    const sources = role.role === 'report' ? all : role.role === 'verify' ? [all[(role.area - 1) * 2]!] : [];
+    const sources = role.role === 'report' ? all : role.role === 'verify' ? [all[(role.area - 1) * 2]] : [];
     for (const s of sources)
-      if (!s || !this.bound(s) || !(await this.board.postAccess(member, s.post!, 'read')) || !this.bound(s))
+      if (!s?.task || !this.bound(s) || !(await this.board.postAccess(member, s.post, 'read')) || !this.bound(s))
         return false;
     return true;
   }
@@ -212,18 +211,23 @@ export class ReviewScenario {
     if (!a) throw invalid();
     return { ...a, files: JSON.parse(a.files) as TreeEntry[] };
   }
+  private evidenceSource<T>(run: Run, step: Step | undefined, schema: z.ZodType<T>) {
+    if (!step?.task) throw invalid();
+    const result = this.result(run, step.task);
+    if (!result) throw invalid();
+    const { worker, thread, turn, document } = result;
+    return { source: { task: step.task, post: step.post, worker, thread, turn }, document: schema.parse(JSON.parse(document)) };
+  }
   private verified(run: Run) {
     const steps = this.steps(run.id);
     return this.areas(run.id).map((a) => {
       const files = new Map((JSON.parse(a.files) as TreeEntry[]).map((f) => [f.id, f]));
-      const find = steps[(a.area - 1) * 2]!,
-        verify = steps[(a.area - 1) * 2 + 1]!;
-      const origin = this.result(run, find.task!),
-        checker = this.result(run, verify.task!);
-      if (!origin || !checker || origin.thread === checker.thread) throw invalid();
-      const findings = JSON.parse(origin.document) as Finding[],
-        verdicts = JSON.parse(checker.document) as Verdict[];
-      const entries: Evidence[] = findings.map((f, i) => ({
+      const position = 2 * (a.area - 1);
+      const origin = this.evidenceSource(run, steps[position], acceptedFindings);
+      const checker = this.evidenceSource(run, steps[position + 1], acceptedVerdicts);
+      if (origin.source.thread === checker.source.thread) throw invalid();
+      const verdicts = checker.document;
+      const entries: Evidence[] = origin.document.map((f, i) => ({
         id: a.area + '.' + (i + 1),
         path: files.get(f.file)!.path,
         line: f.line,
@@ -234,20 +238,13 @@ export class ReviewScenario {
         disposition: verdicts[i]!.disposition,
         reason: verdicts[i]!.reason
       }));
-      const source = (s: Step, r: Result) => ({
-        task: s.task!,
-        post: s.post!,
-        worker: r.worker,
-        thread: r.thread,
-        turn: r.turn
-      });
       return {
         area: a.area,
         files: files.size,
         manifestSha256: sha256Hex(a.files),
         focus: a.focus,
-        finder: source(find, origin),
-        verifier: source(verify, checker),
+        finder: origin.source,
+        verifier: checker.source,
         entries
       };
     });
@@ -259,15 +256,13 @@ export class ReviewScenario {
     if (detail.role === 'report') return { ...common, areas: this.verified(run) };
     const a = this.area(run.id, detail.area);
     if (detail.role === 'find') return { ...common, focus: a.focus, files: a.files };
-    const find = this.steps(run.id)[(a.area - 1) * 2]!;
-    const receipt = this.result(run, find.task!);
-    if (!receipt) throw invalid();
+    const { source, document } = this.evidenceSource(run, this.steps(run.id)[(a.area - 1) * 2], acceptedFindings);
     return {
       ...common,
       focus: a.focus,
       files: a.files,
-      finder: { task: find.task, thread: receipt.thread, turn: receipt.turn },
-      findings: JSON.parse(receipt.document)
+      finder: { task: source.task, thread: source.thread, turn: source.turn },
+      findings: document
     };
   }
   async accept(
@@ -284,10 +279,9 @@ export class ReviewScenario {
     if (role.role === 'find')
       document = await checkedFindings(output.findings, this.area(run.id, role.area).files, spec);
     else if (role.role === 'verify') {
-      const finder = this.steps(run.id)[(role.area - 1) * 2]!;
-      const source = this.result(run, finder.task!);
-      if (!source || source.thread === job.thread) throw invalid();
-      document = checkedVerdicts(output.verdicts, (JSON.parse(source.document) as Finding[]).length, spec.reviewFormat);
+      const finder = this.evidenceSource(run, this.steps(run.id)[(role.area - 1) * 2], acceptedFindings);
+      if (finder.source.thread === job.thread) throw invalid();
+      document = checkedVerdicts(output.verdicts, finder.document.length, spec.reviewFormat);
     } else {
       const all = this.verified(run);
       if (all.some((a) => a.finder.thread === job.thread || a.verifier.thread === job.thread)) throw invalid();
@@ -334,7 +328,7 @@ export class ReviewScenario {
     )
       throw invalid();
     const reporter = this.result(run, root.id)!;
-    const document = JSON.parse(reporter.document) as string[] | ReviewReport;
+    const document = acceptedReport.parse(JSON.parse(reporter.document));
     const grouped = Array.isArray(document) ? undefined : document;
     const priority = Array.isArray(document) ? document : document.issues.flatMap((g) => g.findings);
     const headings = new Map(
@@ -355,16 +349,7 @@ export class ReviewScenario {
       run.objective,
       'Revision ' + run.revision,
       'Run ' + run.id,
-      'Reporter · task ' +
-        root.id +
-        ' · post ' +
-        run.channel +
-        ' · worker ' +
-        reporter.worker +
-        ' · session ' +
-        reporter.thread +
-        ' · turn ' +
-        reporter.turn,
+      `Reporter · task ${root.id} · post ${run.channel} · worker ${reporter.worker} · session ${reporter.thread} · turn ${reporter.turn}`,
       '',
       ...(grouped ? [grouped.summary, ''] : []),
       priority.length ? priority.length + ' confirmed findings' : 'No confirmed findings'
@@ -385,19 +370,7 @@ export class ReviewScenario {
         'Area ' + a.area + ' · ' + a.files + ' tracked entries · ' + a.entries.length + ' findings',
         'Manifest SHA-256 ' + a.manifestSha256,
         ...(a.focus ? ['Focus · ' + a.focus] : []),
-        ...[a.finder, a.verifier].map(
-          (s) =>
-            'Task ' +
-            s.task +
-            ' · post ' +
-            s.post +
-            ' · worker ' +
-            s.worker +
-            ' · session ' +
-            s.thread +
-            ' · turn ' +
-            s.turn
-        )
+        ...[a.finder, a.verifier].map(s => `Task ${s.task} · post ${s.post} · worker ${s.worker} · session ${s.thread} · turn ${s.turn}`)
       );
     return lines.join('\n') + '\n';
   }

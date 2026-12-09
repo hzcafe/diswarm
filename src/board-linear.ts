@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
-import { boundedBody } from './board-dm-upload.js';
+import { boundedBody } from './bounded-stream.js';
 
 const id = z.uuid();
 const binding = z.strictObject({

@@ -1,17 +1,25 @@
+import { DueQueue } from './due-queue.js';
+import { addColumns } from './sqlite-columns.js';
 import type { Database } from 'bun:sqlite';
 import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BoardService } from './board-service.js';
 import { swarmLaunchVersion, type Config } from './config.js';
+import { checkInAccess } from './factory-publications.js';
 import { triageDigest } from './factory-triage.js';
 import { PublicationDenied, PublicationThrottled } from './github-app.js';
-import { PipelineGitHub, type ForgeTransport } from './github-pipeline.js';
+import { PipelineGitHub, publicationRefs, publishOnce, type ForgeTransport, type PublicationCandidate, type PublicationNamespace } from './github-pipeline.js';
 import { inspectPull, type PRObservation } from './github-pr-check.js';
 import { regressionCommand } from './issue-implementation.js';
 import { InvalidPipelinePlan, type PipelineForum } from './pipeline-planner.js';
 import type { PRFollowups } from './pr-followups.js';
-import { openRevisionSource, revisionCommit, type RevisionOrigin } from './pr-revision-git.js';
+import { matchesRevision, openRevisionSource, revisionCommit, type RevisionOrigin } from './pr-revision-git.js';
 
+type ActiveStage =
+  | { state: 'waiting'; post: null; task: null }
+  | { state: 'preparing'; post: null; task: null }
+  | { state: 'posting'; post: string | null; task: null }
+  | { state: 'launching' | 'running' | 'publishing'; post: string; task: string };
 export type RevisionRequest = {
   id: string;
   forum: string;
@@ -30,17 +38,16 @@ export type RevisionRequest = {
   feedback: string;
   excerpts: string;
   mustReproduce: number;
-  state: string;
   attempted: number;
-  post: string | null;
-  task: string | null;
   detail: string;
   due: number;
   nextHead: string | null;
   commenting: number;
   comment: number | null;
-};
-type Launch = (r: RevisionRequest, epoch: number, reviewing?: boolean) => Promise<void> | void;
+} & (ActiveStage | { state: 'draft' | 'stopped' | 'failed' | 'denied' | 'published'; post: string | null; task: string | null });
+type ActiveRevision = Extract<RevisionRequest, ActiveStage>;
+type PairedRevision = Extract<ActiveRevision, { task: string }>;
+type Launch = (r: PairedRevision, epoch: number, reviewing?: boolean) => Promise<void> | void;
 
 function feedbackText(observation: PRObservation) {
   return [...observation.failed, ...observation.changes]
@@ -50,9 +57,7 @@ function feedbackText(observation: PRObservation) {
 }
 
 export class PRRevisions {
-  private timer?: ReturnType<typeof setTimeout>;
-  private running?: Promise<void>;
-  private closed = false;
+  private readonly queue: DueQueue<ActiveRevision>;
   constructor(
     private db: Database,
     private board: BoardService,
@@ -71,23 +76,19 @@ export class PRRevisions {
       CREATE UNIQUE INDEX IF NOT EXISTS board_pr_revision_task ON board_pr_revisions(forum,task);
       CREATE UNIQUE INDEX IF NOT EXISTS board_pr_revision_head ON board_pr_revisions(forum,run,originTask,head)
       WHERE state NOT IN ('draft','denied','failed','stopped');`);
-    const columns = new Set(
-      db
-        .query<{ name: string }, []>('PRAGMA table_info(board_pr_revisions)')
-        .all()
-        .map((c) => c.name)
+    addColumns(db, 'board_pr_revisions', { mustReproduce: 'INTEGER NOT NULL DEFAULT 1', excerpts: "TEXT NOT NULL DEFAULT ''" });
+    this.queue = new DueQueue(
+      () => this.db.query<ActiveRevision, [string]>(
+        "SELECT * FROM board_pr_revisions WHERE forum=? AND state IN ('waiting','preparing','posting','launching','running','publishing') ORDER BY due,rowid LIMIT 1"
+      ).iterate(this.board.tasks.forum),
+      row => this.tick(row)
     );
-    if (!columns.has('mustReproduce'))
-      db.exec('ALTER TABLE board_pr_revisions ADD COLUMN mustReproduce INTEGER NOT NULL DEFAULT 1');
-    if (!columns.has('excerpts'))
-      db.exec("ALTER TABLE board_pr_revisions ADD COLUMN excerpts TEXT NOT NULL DEFAULT ''");
     this.follows.onObservation = (run, task) => {
       const due = this.db
         .query("UPDATE board_pr_revisions SET due=0 WHERE run=? AND originTask=? AND state='waiting'")
         .run(run, task);
-      if (due.changes) this.schedule();
+      if (due.changes) this.queue.schedule();
     };
-    this.schedule();
   }
   get(id: string) {
     return this.db
@@ -166,7 +167,7 @@ export class PRRevisions {
     return this.get(id)!;
   }
   private async access(r: RevisionRequest) {
-    if (this.closed || !this.board.factory?.writable())
+    if (this.queue.closed || !this.board.factory?.writable())
       throw Error('The revision supervisor is stopped or its writer is parked.');
     const p = await this.follows.panel(r.member, r.channel, r.number);
     if (
@@ -179,7 +180,7 @@ export class PRRevisions {
       (r.fingerprint && !r.nextHead && !(p.last.failed.length || p.last.changes.length))
     )
       throw new PublicationDenied('The approved PR feedback, check-ins or launcher settings changed.');
-    return p;
+    return { source: p.source, last: p.last };
   }
   async workerAccess(r: RevisionRequest) {
     try {
@@ -208,7 +209,7 @@ export class PRRevisions {
         )
         .run(id);
     }
-    this.schedule();
+    this.queue.schedule();
     return this.get(id)!;
   }
   async latest(member: string, channel: string, number: number) {
@@ -231,23 +232,16 @@ export class PRRevisions {
         "UPDATE board_pr_revisions SET state='stopped',detail='Further work stopped.' WHERE id=? AND state IN ('waiting','preparing','posting','launching','running','publishing')"
       )
       .run(id);
-    this.schedule();
+    this.queue.schedule();
     return this.get(id)!;
   }
   private origin(r: RevisionRequest, pullId: number): RevisionOrigin {
     const receipt = this.db
       .query<
-        {
-          namespace: string;
-          baseBranch: string;
-          entry: number;
-          hash: string;
-          revision: string;
-          base: string | null;
-        },
+        PublicationCandidate & { namespace: PublicationNamespace; baseBranch: string },
         [string, string, string]
       >(
-        `SELECT t.namespace,t.base baseBranch,p.entry,p.hash,json_extract(v.candidate,'$.revision') revision,json_extract(v.candidate,'$.base') base
+        `SELECT t.namespace,t.base baseBranch,p.entry,p.hash,json_extract(v.candidate,'$.revision') revision,nullif(json_extract(v.candidate,'$.base'),'') base
        FROM board_pull_targets t JOIN board_pull_receipts p ON p.run=t.run JOIN board_workers w ON w.task=p.task AND w.forum=?3
        JOIN board_worker_reviews v ON v.implementer=w.id AND v.hash=p.hash AND json_extract(v.candidate,'$.entry')=p.entry
        WHERE t.run=?1 AND p.task=?2`
@@ -255,26 +249,8 @@ export class PRRevisions {
       .get(r.run, r.originTask, r.forum);
     if (!receipt?.revision)
       throw new PublicationDenied('The original reviewed publication receipt is unavailable.');
-    const prefix = receipt.namespace + '/' + r.run + '/' + r.originTask;
-    return {
-      number: r.number,
-      pullId,
-      head: r.head,
-      branch: prefix + '/work',
-      base: receipt.base && receipt.base !== receipt.revision ? prefix + '/base' : receipt.baseBranch,
-      marker:
-        '<!-- ' +
-        receipt.namespace +
-        ' run ' +
-        r.run +
-        ' task ' +
-        r.originTask +
-        ' entry ' +
-        receipt.entry +
-        ' sha256 ' +
-        receipt.hash +
-        ' -->'
-    };
+    const { branch, baseRef, marker } = publicationRefs(receipt.namespace, r.run, r.originTask, receipt.baseBranch, receipt);
+    return { number: r.number, pullId, head: r.head, branch, base: baseRef, marker };
   }
   async restoreCheckout(id: string) {
     const r = this.get(id);
@@ -285,7 +261,7 @@ export class PRRevisions {
     });
     if (exists?.isDirectory()) return;
     const p = await this.access(r);
-    const source = this.origin(r, p.source.route.pullId!);
+    const source = this.origin(r, p.source.route.pullId);
     const fetch = await openRevisionSource(
       p.source.target,
       source,
@@ -304,19 +280,10 @@ export class PRRevisions {
     text: string,
     authorize: () => Promise<void>
   ) {
-    return this.board.postLocal('discord:' + r.member, 'revision-' + key + '-' + r.id, r.originTask, text, {
-      audit: {
-        member: r.member,
-        recordAfter: boundary,
-        checkIn: { number: r.number, generation: r.generation, scope: r.scope }
-      },
-      withAccess: async (work) => {
-        await authorize();
-        return work();
-      }
-    });
+    return this.board.postLocal('discord:' + r.member, 'revision-' + key + '-' + r.id, r.originTask, text,
+      checkInAccess(r, boundary, authorize));
   }
-  private async advance(r: RevisionRequest) {
+  private async advance(r: ActiveRevision) {
     if (
       r.state === 'running' &&
       this.db.query("SELECT 1 FROM board_workers WHERE forum=? AND task=? AND stage<>'ended'").get(r.forum, r.task)
@@ -326,13 +293,13 @@ export class PRRevisions {
     }
     const p = await this.access(r);
     if (r.state === 'waiting') {
-      const feedback = feedbackText(p.last!);
+      const feedback = feedbackText(p.last);
       if (feedback) {
         this.db
           .query(
             "UPDATE board_pr_revisions SET state='preparing',fingerprint=?,feedback=?,mustReproduce=?,due=0 WHERE id=? AND state='waiting'"
           )
-          .run(p.last!.fingerprint, feedback, Number(!!p.last!.failed.length), r.id);
+          .run(p.last.fingerprint, feedback, Number(!!p.last.failed.length), r.id);
       } else {
         this.db
           .query("UPDATE board_pr_revisions SET due=? WHERE id=? AND state='waiting'")
@@ -343,7 +310,7 @@ export class PRRevisions {
     const authorize = async () => {
       await this.access(r);
     };
-    if (!this.posts || !p.source.route.pullId)
+    if (!this.posts)
       throw new PublicationDenied('The PR publishing task is unavailable.');
     const origin = this.origin(r, p.source.route.pullId);
     if (r.state === 'preparing') {
@@ -410,13 +377,7 @@ export class PRRevisions {
         .query("UPDATE board_pr_revisions SET state='launching',task=?,detail='' WHERE id=? AND state='posting'")
         .run(child.id, r.id);
     } else if (r.state === 'launching') {
-      const child = await this.board.readTask(r.task!);
-      if (
-        !(await this.board.postAccess(r.member, r.post!, 'write')) ||
-        child.channel !== r.post ||
-        child.recordAfter !== r.post
-      )
-        throw new PublicationDenied('The revision task is unavailable.');
+      await this.pairedTask(r, 'write');
       await this.originNote(
         r,
         p.source.route.boundary,
@@ -432,13 +393,7 @@ export class PRRevisions {
     } else if (r.state === 'publishing') {
       await this.publish(r, origin);
     } else {
-      const child = await this.board.readTask(r.task!);
-      if (
-        !(await this.board.postAccess(r.member, r.post!, 'read')) ||
-        child.channel !== r.post ||
-        child.recordAfter !== r.post
-      )
-        throw new PublicationDenied('The independent review post is unavailable.');
+      const child = await this.pairedTask(r, 'read');
       if (child.state === 'completed' && child.reviewedPatch?.revision === r.head) {
         await this.originNote(
           r,
@@ -473,10 +428,16 @@ export class PRRevisions {
       }
     }
   }
-  private async publish(r: RevisionRequest, origin: RevisionOrigin) {
+  private async pairedTask(r: PairedRevision, mode: 'read' | 'write') {
+    const child = await this.board.readTask(r.task);
+    if (!(await this.board.postAccess(r.member, r.post, mode)) || child.channel !== r.post || child.recordAfter !== r.post)
+      throw new PublicationDenied(mode === 'write' ? 'The revision task is unavailable.' : 'The independent review post is unavailable.');
+    return child;
+  }
+  private async publish(r: PairedRevision, origin: RevisionOrigin) {
     const source = await this.access(r),
       target = source.source.target;
-    const task = await this.board.readTask(r.task!),
+    const task = await this.board.readTask(r.task),
       candidate = task.reviewedPatch;
     if (
       task.channel !== r.post ||
@@ -506,7 +467,7 @@ export class PRRevisions {
           task.holder.slice(6),
           task.id,
           r.forum,
-          r.post!,
+          r.post,
           task.epoch,
           r.id,
           r.id,
@@ -515,7 +476,7 @@ export class PRRevisions {
         );
     if (!pair) throw new PublicationDenied('The accepted revision lacks its independent worker receipts.');
     const authorize = async () => {
-      if (!(await this.board.postAccess(r.member, r.post!, 'read')))
+      if (!(await this.board.postAccess(r.member, r.post, 'read')))
         throw new PublicationDenied('The repair post is unavailable.');
       const live = this.get(r.id);
       if (live?.state !== 'publishing')
@@ -535,20 +496,7 @@ export class PRRevisions {
         await authorize();
         await github.checkGrant();
         const pr = await github.pull(r.number);
-        if (
-          pr.id !== origin.pullId ||
-          pr.number !== r.number ||
-          pr.state !== 'open' ||
-          pr.user?.id !== target.botUserId ||
-          pr.head.repo?.id !== target.repositoryId ||
-          pr.base.repo?.id !== target.repositoryId ||
-          pr.head.repo.full_name.toLowerCase() !== target.repository.toLowerCase() ||
-          pr.base.repo.full_name.toLowerCase() !== target.repository.toLowerCase() ||
-          pr.base.ref !== origin.base ||
-          pr.head.ref !== origin.branch ||
-          !pr.body?.split('\n').includes(origin.marker) ||
-          (pr.head.sha !== r.head && pr.head.sha !== head)
-        )
+        if (!matchesRevision(target, pr, origin, head))
           throw new PublicationDenied('The PR, its origin or reviewed head changed.');
         return pr.head.sha;
       };
@@ -577,18 +525,10 @@ export class PRRevisions {
       let comment = await github.findComment(r.number, marker, body, check);
       if (!comment) {
         await check();
-        if (
-          !this.db.query('UPDATE board_pr_revisions SET commenting=1 WHERE id=? AND commenting=0').run(r.id)
-            .changes
-        )
-          throw Error('Waiting for GitHub to confirm the original revision comment.');
-        try {
-          comment = await github.comment(r.number, body);
-        } catch (error) {
-          if (error instanceof PublicationThrottled)
-            this.db.query('UPDATE board_pr_revisions SET commenting=0 WHERE id=?').run(r.id);
-          throw error;
-        }
+        const attempt = this.db.query('UPDATE board_pr_revisions SET commenting=1 WHERE id=? AND commenting=0').run(r.id);
+        comment = await publishOnce(attempt.changes, 'Waiting for GitHub to confirm the original revision comment.',
+          () => github.comment(r.number, body),
+          () => this.db.query('UPDATE board_pr_revisions SET commenting=0 WHERE id=?').run(r.id));
       }
       await check();
       const url = 'https://github.com/' + target.repository + '/pull/' + r.number + '#issuecomment-' + comment;
@@ -606,44 +546,23 @@ export class PRRevisions {
         .run(comment, r.id);
     });
   }
-  private schedule() {
-    clearTimeout(this.timer);
-    if (this.closed || this.running) return;
-    const row = this.db
-      .query<
-        RevisionRequest,
-        [string]
-      >("SELECT * FROM board_pr_revisions WHERE forum=? AND state IN ('waiting','preparing','posting','launching','running','publishing') ORDER BY due,rowid LIMIT 1")
-      .get(this.board.tasks.forum);
-    if (!row) return;
-    this.timer = setTimeout(
-      () => {
-        this.running = this.advance(row)
-          .catch((error) => {
-            if (this.closed) return;
-            const denied = error instanceof PublicationDenied || error instanceof InvalidPipelinePlan;
-            this.db
-              .query('UPDATE board_pr_revisions SET state=?,detail=?,due=? WHERE id=? AND state=?')
-              .run(
-                denied ? 'denied' : row.state,
-                error instanceof Error ? error.message : 'Revision needs another attempt.',
-                error instanceof PublicationThrottled ? error.retryAt : Date.now() + 30000,
-                row.id,
-                row.state
-              );
-          })
-          .finally(() => {
-            this.running = undefined;
-            this.schedule();
-          });
-      },
-      Math.min(2147483647, Math.max(0, row.due - Date.now()))
-    );
+  private tick(row: ActiveRevision) {
+    return this.advance(row).catch((error) => {
+      if (this.queue.closed) return;
+      const denied = error instanceof PublicationDenied || error instanceof InvalidPipelinePlan;
+      this.db
+        .query('UPDATE board_pr_revisions SET state=?,detail=?,due=? WHERE id=? AND state=?')
+        .run(
+          denied ? 'denied' : row.state,
+          error instanceof Error ? error.message : 'Revision needs another attempt.',
+          error instanceof PublicationThrottled ? error.retryAt : Date.now() + 30000,
+          row.id,
+          row.state
+        );
+    });
   }
-  async close() {
-    this.closed = true;
+  close() {
     this.follows.onObservation = undefined;
-    clearTimeout(this.timer);
-    await this.running;
+    return this.queue.close();
   }
 }

@@ -33,7 +33,7 @@ import { verifyReviewScenario } from './swarm-review-scenario.js';
 import {submitJoinedPatch,readJoinedPatch} from './swarm-run-join.js';
 import { startPilotPipeline, guidePilotReviewer, steerPilotReviewer, readPilotSteer } from './swarm-run-guidance.js';
 import {pressLaunch,runNativeDependent} from './swarm-native-review.js';
-import type {Task} from '../src/board.js';
+import type { BoardHistoryEntry, Task } from '../src/board.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -51,7 +51,7 @@ import { pullRequestTarget, readConfig, swarmLaunchVersion, type Config } from '
 import { DiscordAdapter } from '../src/discord.js';
 import { Store } from '../src/store.js';
 import { Swarm } from '../src/swarm.js';
-import type { ChatPort, Delivery, Packet, Turn, UploadedFile } from '../src/types.js';
+import { storedApproval, type ChatPort, type Delivery, type RpcNotification, type ServerRequest, type Turn, type UploadedFile } from '../src/types.js';
 import { PilotForum } from './swarm-forum.js';
 import { FixtureImplementer } from './swarm-fixture-implementer.js';
 import { reviewedCommandReceipts } from './swarm-approval-receipts.js';
@@ -258,7 +258,7 @@ function openPilot() {
     }
   };
   const bridge: Bridge = new Bridge(config, codex, store, chat);
-  codex.on('serverRequest', (packet: Packet) => {
+  codex.on('serverRequest', (packet: ServerRequest) => {
     if (!store.binding(packet.params?.threadId)) return;
     if (codex instanceof FixtureImplementer && packet.id === codex.fixtureRequest && packet.params?.threadId === codex.fixtureThread) return;
     approvals.push(packet.method!);
@@ -305,7 +305,7 @@ const workerRows = () => store.db.query<{ id: string; thread: string | null; tur
   'SELECT id,thread,turn,stage,epoch FROM board_workers ORDER BY epoch').all();
 
 async function restartDuringTurn(signal: AbortSignal) {
-  for await (const [packet] of on(codex, 'notification', { signal }) as AsyncIterable<[Packet]>) {
+  for await (const [packet] of on(codex, 'notification', { signal }) as AsyncIterable<[RpcNotification]>) {
     if (packet.method !== 'turn/started' || packet.params?.turn.status !== 'inProgress') continue;
     const first = workerRows()[0];
     if (!first?.thread || first.thread !== packet.params.threadId) continue;
@@ -322,11 +322,10 @@ async function restartDuringTurn(signal: AbortSignal) {
   }
   throw new Error('Missing implementer turn at restart');
 }
-type Entry = { seq: number; actor: string; type: string; text?: string; files?: { hash: string }[] };
 async function waitForOutcome(taskId: string, signal: AbortSignal) {
   let cursor = 0;
   for (;;) {
-    const page = JSON.parse(await boardCli(root, ['wait', String(cursor), taskId], signal)) as Entry[];
+    const page = JSON.parse(await boardCli(root, ['wait', String(cursor), taskId], signal)) as BoardHistoryEntry[];
     cursor = page.at(-1)!.seq;
     const view = await board.readTask(taskId);
     console.log('Board entry', cursor, view.state, 'epoch', view.epoch);
@@ -523,7 +522,7 @@ async function checkPair(signal: AbortSignal) {
     const { token } = delivery.approvalReview!;
     const approval = store.approval(token);
     assert(approval?.threadId === codex.fixtureThread && approval.channel === channelId && approval.reviewDelivery === 'ready');
-    const request: Packet = JSON.parse(approval.packet);
+    const request = storedApproval(approval);
     assert.equal(request.id, codex.fixtureRequest);
     assert.equal(request.params?.command, codex.command);
     assert(delivery.buttons?.some(b => b.id === `dx:${token}:accept`));
@@ -598,8 +597,9 @@ async function checkPair(signal: AbortSignal) {
   const candidates = (await board.history(0,task.id)).filter(entry => entry.actor === 'swarm:' + implementer.id && entry.files?.length);
   assert.equal(candidates.length, 1);
   const [evidence] = candidates;
-  assert(evidence && evidence.files.length === 1);
-  const file = evidence.files[0];
+  assert(evidence?.files?.length === 1);
+  const [file] = evidence.files;
+  assert(file);
   const handoff = store.db.query<{ reviewer: string; hash: string }, [string]>('SELECT reviewer,hash FROM board_worker_reviews WHERE implementer=?').get(implementer.id);
   assert.equal(handoff?.reviewer, reviewer.id); assert.equal(handoff?.hash, file.hash);
   const patch = join(root, 'candidate.patch.txt');
@@ -944,7 +944,7 @@ async function checkApproval(signal: AbortSignal) {
   assert.equal(channelId, store.binding(job.thread)?.channelId);
   assert.equal(approval.channel, channelId); assert.equal(approval.state, 'pending'); assert.equal(approval.reviewDelivery, 'ready');
   assert(delivery.buttons?.some(button => button.id === `dx:${token}:accept`));
-  const packet: Packet = JSON.parse(approval.packet);
+  const packet = storedApproval(approval);
   assert.equal(packet.method, 'item/commandExecution/requestApproval');
   assert.equal(packet.params?.turnId, job.turn); assert.equal(packet.params?.cwd, join(workspaceRoot, job.id));
   assert(String(packet.params?.command).includes(command), 'The request must identify the copy source and destination');
@@ -954,12 +954,12 @@ async function checkApproval(signal: AbortSignal) {
   await boardCli(root, ['cancel', task.id, 'Cancel the pending receipt copy', '--profile', profile], signal);
   const stopped = await outcome;
   assert.equal(stopped.state, 'canceled');
-  const confirmation = (e: Entry) => e.actor === 'swarm:' + job.id && e.type === 'message.replied'
+  const confirmation = (e: BoardHistoryEntry) => e.actor === 'swarm:' + job.id && e.type === 'message.replied'
     && e.text === 'Codex confirmed the worker turn ended with status interrupted.';
   let cursor = stopped.cursor;
   let confirmed = board.tasks.events(0, task.id).find(confirmation);
   while (!confirmed) {
-    const page = JSON.parse(await boardCli(root, ['wait', String(cursor), task.id], signal)) as Entry[];
+    const page = JSON.parse(await boardCli(root, ['wait', String(cursor), task.id], signal)) as BoardHistoryEntry[];
     confirmed = page.find(confirmation);
     cursor = page.at(-1)!.seq;
   }

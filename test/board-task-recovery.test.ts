@@ -9,7 +9,7 @@ import { DiscordAdapter } from '../src/discord.js';
 import { discordPayload } from '../src/components.js';
 import { defaultArtifacts, type Config } from '../src/config.js';
 import { ChannelType, MessageFlags } from 'discord.js';
-import { openBoardAuthority } from '../src/board-authority.js';
+import { openBoardAuthority, type BoardAuthority } from '../src/board-authority.js';
 import { stageBoardTasks } from '../src/board-task-stage.js';
 import { recoverBoardTasks } from '../src/board-task-recovery.js';
 const forum = '7',
@@ -59,7 +59,7 @@ async function setup(enroll?: (board: BoardService) => void) {
   const nativeId = mf.mappings.find((m: any) => m.source === root.id).upstream as string;
   await cp(join(stage.directory, 'upstream'), changed, { recursive: true });
   const recovery = () => recoverBoardTasks(backup, stage.directory, changed, output);
-  const use = async <T>(work: (api: (path: string, body?: unknown, who?: string) => Promise<any>) => Promise<T>) => {
+  const use = async <T>(work: (api: (path: string, body?: unknown, who?: string) => Promise<any>, authority: BoardAuthority) => Promise<T>) => {
     const a = await openBoardAuthority(changed);
     try {
       return await work(async (path, body, who = owner) => {
@@ -70,7 +70,7 @@ async function setup(enroll?: (board: BoardService) => void) {
         });
         if (!r.ok) throw Error(path + ' ' + (await r.text()));
         return r.json();
-      });
+      }, a);
     } finally {
       await a.close();
     }
@@ -120,7 +120,7 @@ test('reverse a real native fork through a cold registry, preserve receipts, fen
       await api('/messages/' + message.id + '/delete', {});
       await api('/messages', { re: task.id, id: 'detached-note', text: 'Host evidence', noSync: true });
       await api('/messages/' + task.id + '/labels', { set: { stage: 'review' } });
-      return { native: task.id, actor: worker };
+      return { native: task.id, actor: worker, until: Date.parse(claim.until) };
     });
     const result = await x.recovery();
     expect(result.tasks).toBe(3);
@@ -140,6 +140,11 @@ test('reverse a real native fork through a cold registry, preserve receipts, fen
       expect(restored.needs).toEqual([x.root.id]);
       expect(restored.labels).toEqual({ stage: 'review' });
       expect(service.tasks.get(x.root.id)).toMatchObject({ state: 'completed', holder: saved.actor, epoch: 3 });
+      // Previously published recovery snapshots include these exact bytes in their registry digest.
+      const claim = store.db.query<{ fact: string }, [string, string]>(
+        "SELECT fact FROM board_events WHERE forum=? AND root=? AND json_extract(fact,'$.type')='task.claimed' ORDER BY seq DESC LIMIT 1"
+      ).get(forum, x.root.id);
+      expect(claim?.fact).toBe(JSON.stringify({ type: 'task.claimed', proof: 'retired-native-claim', epoch: 3, until: saved.until }));
       expect(() =>
         service.act(worker, 'stale-claim', { action: 'renew', id: x.root.id, epoch: 2, token: x.oldToken })
       ).toThrow();
@@ -525,17 +530,24 @@ test('only an authenticated, settled publication restores a linked native reply 
   const profile = 'pilot',
     actor = 'local:' + process.getuid!() + '+' + profile,
     proof = join(x.dir, 'signed.json');
+  const bytes = Buffer.from('Published review evidence\n'), name = 'review.txt';
+  const hash = createHash('sha256').update(bytes).digest('hex');
   try {
-    const native = await x.use(async (api) => {
+    const native = await x.use(async (api, authority) => {
       await api(
         '/tasks',
         { id: 'independent-native-task', text: 'Work written before the reply', channel, noSync: true },
         actor
       );
+      const upload = await authority.request(actor, '/attachments', {
+        method: 'POST', body: bytes, headers: { 'x-board-filename': name, 'content-type': 'text/plain' }
+      });
+      expect(upload.ok).toBe(true);
+      const { attachment } = await upload.json();
       return (
         await api(
           '/messages',
-          { id: 'case-receipt', re: x.nativeId, noSync: true, text: 'Ready for independent review' },
+          { id: 'case-receipt', re: x.nativeId, noSync: true, text: 'Ready for independent review', attachments: [attachment.id] },
           actor
         )
       ).message.id;
@@ -547,6 +559,7 @@ test('only an authenticated, settled publication restores a linked native reply 
     await expect(boardCli(x.backup, exportProof)).rejects.toThrow('Settle');
     const pending = store.outgoing().find((r) => r.key === 'board-entry:' + forum + ':' + queued.entry)!;
     store.delivered(pending, '998');
+    store.setMeta('attachments:81:998', JSON.stringify([{ name, hash, id: '997' }]));
     await boardCli(x.backup, exportProof);
     const recover = (file?: string) => recoverBoardTasks(backup, x.stage.directory, x.changed, x.output, file);
     await expect(recover()).rejects.toThrow('audience');
@@ -563,6 +576,7 @@ test('only an authenticated, settled publication restores a linked native reply 
       const status = JSON.parse(await boardCli(r.directory, ['publication-status', queued.origin, native]));
       expect(status).toMatchObject({ message: '998', state: 'delivered', task: x.root.id });
       expect(status.entry).not.toBe(queued.entry);
+      expect(await service.readEvidence(x.root.id, status.entry, hash, true)).toEqual(bytes);
       expect(JSON.parse(await boardCli(r.directory, ['recovery-message', queued.origin, native]))).toMatchObject({
         entry: status.entry,
         message: '998'

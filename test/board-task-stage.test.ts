@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { Store } from '../src/store.js';
 import { TaskBoard, type BoardCommand } from '../src/board.js';
 import { openBoardAuthority } from '../src/board-authority.js';
-import { stageBoardTasks } from '../src/board-task-stage.js';
+import { sourceState, stageBoardTasks } from '../src/board-task-stage.js';
+import { discussionPlan } from '../src/board-task-discussion.js';
 import { recoverBoardTasks } from '../src/board-task-recovery.js';
 import { BoardService, boardCli } from '../src/board-service.js';
 
@@ -43,8 +44,9 @@ test('offline staging verifies journal, task graph, receipts, paused states and 
     act(worker, { action: 'ask', id: asked.id, token, epoch: claim(asked.id).epoch, result: 'Which baseline?' });
     act('discord:42', { action: 'create', text: 'Second owner', needs: [], labels: { lane: 'review' } });
     store.setMeta('board-inbox:7:9', '101');
-    const staged = await stageBoardTasks(source, '7', output);
-    expect(staged).toMatchObject({ tasks: 8, reused: false, ingressCursors: 1 });
+    const [staged, concurrent] = await Promise.all([stageBoardTasks(source, '7', output), stageBoardTasks(source, '7', output)]);
+    expect(concurrent).toEqual({ ...staged, reused: !staged.reused });
+    expect(staged).toMatchObject({ tasks: 8, ingressCursors: 1 });
     const manifestFile = join(staged.directory, 'manifest.json');
     const manifest = JSON.parse(await readFile(manifestFile, 'utf8'));
     expect(manifest.mappings.find((row: any) => row.source === ready.id)).toMatchObject({
@@ -131,6 +133,34 @@ test('independent native authorities cannot preserve a short remaining lease or 
     await authority.close();
     store.close();
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('edited incoming and settled outgoing replies reproduce sealed discussion fingerprints across format versions', () => {
+  const store = new Store(':memory:');
+  const forum = '7', actor = 'discord:71', task = 'recorded-task', channel = '81';
+  try {
+    const board = new TaskBoard(store, forum, () => {});
+    const entry = store.db.transaction(() => {
+      board.restoreFact(task, actor, 1000, { type: 'message.posted', text: 'Review' });
+      board.restoreFact(task, actor, 1001, { type: 'task.created', needs: [], channel, recordAfter: '100' });
+      const source = { channel, message: '101' };
+      board.restoreFact(task, actor, 1002, { type: 'message.replied', source, text: 'Draft' });
+      board.restoreFact(task, actor, 1003, { type: 'message.edited', source: { ...source, editedAt: 1003 }, text: 'Ready' });
+      return board.restoreFact(task, actor, 1004, { type: 'message.replied', text: 'Reviewed', replyTo: '101' });
+    })();
+    store.enqueue('board-entry:' + forum + ':' + entry, channel, {
+      content: 'Reviewed', card: { title: 'Reply', subtitle: actor },
+      boardTask: { forum, id: task, state: 'ready', entry, replyTo: '101' }
+    });
+    store.delivered(store.outgoing()[0]!, '102');
+    const source = sourceState(store.db, forum);
+    expect(discussionPlan(store.db, source).fingerprint)
+      .toBe('d09040e9bc08bdd7a0c88de6752b684f077d534c193f7d61046c63320da2d0cd');
+    expect(discussionPlan(store.db, source, { copies: [], deferred: [] }).fingerprint)
+      .toBe('19b307270ee1bf412c238f4f6b75439d8dc07d261014d2b75419c6d96fd6ba8a');
+  } finally {
+    store.close();
   }
 });
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { isMainThread, Worker } from 'node:worker_threads';
-import type { ReaderReply } from '../src/board-analytics-reader.js';
+import type { ReaderJob, ReaderReply } from '../src/board-analytics-reader.js';
 
 // Preloaded only by smoke-release inside each downloaded executable. Resolve the secondary
 // entry point relative to its embedded main module while the working directory has no sources.
@@ -14,6 +14,7 @@ if (isMainThread) {
     worker.postMessage({
       filename: fixture.filename,
       query: {
+        kind: 'report',
         forum: fixture.forum,
         partition: fixture.forum,
         member: fixture.member,
@@ -21,7 +22,7 @@ if (isMainThread) {
         to: Date.now() + 1,
         tasks: []
       }
-    });
+    } satisfies ReaderJob);
     const [reply] = (await received) as [ReaderReply];
     if ('error' in reply) throw Error(reply.error);
     assert('report' in reply.data);

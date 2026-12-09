@@ -1,15 +1,17 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import {
   activityViews,
+  followModes,
   type ActivityPanel,
   type ActivityScope,
-  type ActivityView,
-  type FollowMode
+  type ActivityView
 } from './board-activity.js';
 import type { AssignmentAudience } from './board-assigned-work.js';
 import type { BoardService } from './board-service.js';
 
-export const activityCommands = ['activity', 'activity-read', 'activity-follow', 'activity-wait', 'activity-poll'];
+const streams = ['activity-wait', 'activity-poll'];
+export const activityCommands = ['activity', 'activity-read', 'activity-follow', ...streams];
+export const activityStream = (action: string) => streams.includes(action);
 type Reader = { context: string; signal?: AbortSignal } & (
   | { member: string; credential?: never; localActor?: never }
   | { credential: string; member?: never; localActor?: never }
@@ -30,30 +32,16 @@ export class ActivityControls {
   ) {}
   private checkpoint(reader: Viewer, target: string, scopes: ActivityScope[], after: number, view: ActivityView) {
     const anchor = this.board.tasks.activity.anchor(after);
-    const binding = [
-      this.board.tasks.forum,
-      reader.actor,
-      reader.context,
-      target,
-      target === 'all' ? [] : scopes,
-      after,
-      view,
-      anchor
-    ];
-    return (
-      'a1.' +
-      view +
-      '.' +
-      after +
-      '.' +
-      createHmac('sha256', this.checkpointKey).update(JSON.stringify(binding)).digest('base64url')
-    );
+    const binding = [this.board.tasks.forum, reader.actor, reader.context, target,
+      target === 'all' ? [] : scopes, after, view, anchor];
+    const mac = createHmac('sha256', this.checkpointKey).update(JSON.stringify(binding)).digest('base64url');
+    return `a1.${view}.${after}.${mac}`;
   }
   private resume(reader: Viewer, target: string, scopes: ActivityScope[], cursor: string, head: number) {
     const [, filter, seq] = cursor.split('.'),
       after = Number(seq),
-      view = filter as ActivityView;
-    if (!activityViews.includes(view)) throw stale();
+      view = activityViews.find(value => value === filter);
+    if (!view) throw stale();
     if (!Number.isSafeInteger(after) || after < 0 || after > head) throw stale();
     const expected = Buffer.from(this.checkpoint(reader, target, scopes, after, view)),
       supplied = Buffer.from(cursor);
@@ -61,8 +49,8 @@ export class ActivityControls {
     return { after, view };
   }
   async command(reader: Reader, args: string[], request: string, cursor?: string) {
-    const [action, target, arg] = args;
-    if (!target || !activityCommands.includes(action!) || args.length > 3)
+    const [action = '', target, arg] = args;
+    if (!target || !activityCommands.includes(action) || args.length > 3)
       throw new Error('Supply an Activity action and task ID or all.');
     const { tasks, browser, assigned } = this.board,
       log = tasks.activity,
@@ -72,22 +60,25 @@ export class ActivityControls {
         ? 'agent:' + this.board.decisions.agentIdentity(credential)
         : member !== undefined
           ? 'discord:' + member
-          : reader.localActor!;
+          : reader.localActor;
     const viewer = { actor, context };
-    const streaming = action === 'activity-wait' || action === 'activity-poll';
+    const streaming = activityStream(action);
+    const mode = followModes.find(value => value === arg);
     if (
       (streaming && (!cursor || arg)) ||
       (action === 'activity-read' && (!cursor || (arg !== 'page' && arg !== 'all'))) ||
-      (action === 'activity-follow' && (!['follow', 'mute', 'auto', 'status'].includes(arg ?? '') || target === 'all'))
+      (action === 'activity-follow' && ((!mode && arg !== 'status') || target === 'all'))
     )
       throw new Error('Supply the Activity page, checkpoint or subscription mode for this action.');
-    const view = (arg ?? 'unread') as ActivityView;
-    if (action === 'activity' && !activityViews.includes(view))
+    const view = action === 'activity' ? activityViews.find(value => value === (arg ?? 'unread')) : 'unread';
+    if (!view)
       throw new Error('Choose unread, all, mentions, replies or reactions.');
-    const saved = cursor && !streaming ? browser.load(actor, context, cursor) : undefined;
-    if (saved && (saved.kind !== 'activity' || (saved.task !== target && action !== 'activity-follow'))) throw stale();
-    const panel = saved?.kind === 'activity' ? saved : undefined;
-    if (cursor && !streaming && !panel) throw stale();
+    let panel: ActivityPanel | undefined;
+    if (cursor && !streaming) {
+      const saved = browser.load(actor, context, cursor);
+      if (saved.kind !== 'activity' || (saved.task !== target && action !== 'activity-follow')) throw stale();
+      panel = saved;
+    }
     if (action === 'activity' && panel && (panel.view !== view || panel.next === null)) throw stale();
     const agent = credential ? actor.slice('agent:'.length) : undefined;
     const ticket = agent && (streaming || (action === 'activity' && !cursor)) ? this.board.presence.begin() : undefined;
@@ -97,13 +88,6 @@ export class ActivityControls {
       signal?.throwIfAborted();
       const head = tasks.lastSequence(target === 'all' ? undefined : target);
       const point = streaming ? this.resume(viewer, target, scopes, cursor!, head) : undefined;
-      if (
-        target !== 'all' &&
-        panel &&
-        action !== 'activity-follow' &&
-        !scopes.some((a) => panel.scopes.some((b) => same(a, b)))
-      )
-        throw stale();
       if (action === 'activity-follow') {
         const task = tasks.get(target),
           current = log.subscription(actor, task),
@@ -116,22 +100,22 @@ export class ActivityControls {
             !scopes.some((a) => a.id === target))
         )
           throw stale();
-        if (arg === 'status') return current;
+        if (!mode) return current;
         return tasks.write(actor, request, { action, target, arg, cursor, boundary: current.boundary }, () =>
-          log.setSubscription(actor, task, arg as FollowMode, expected?.revision)
+          log.setSubscription(actor, task, mode, expected?.revision)
         );
       }
+      const active = panel ? scopes.filter(a => panel.scopes.some(b => same(a, b))) : scopes;
+      if (target !== 'all' && panel && !active.length) throw stale();
       if (action === 'activity-read') {
         if (!panel) throw stale();
-        const allowed = scopes.filter((a) => panel.scopes.some((b) => same(a, b)));
         return tasks.write(actor, request, { action, target, arg, cursor }, () => {
-          const result=log.mark(actor, allowed, panel, arg === 'all');
+          const result=log.mark(actor, active, panel, arg === 'all');
           if(member && arg==='all' && panel.chatHead!==undefined)result.marked+=this.board.chats.markAll(member,panel.chatHead);
           if(arg==='all' && direct) result.marked+=direct(true).unread;
           return result;
         });
       }
-      const active = panel ? scopes.filter((a) => panel.scopes.some((b) => same(a, b))) : scopes;
       const ceiling = panel?.head ?? head,
         before = panel?.next ?? null;
       const filter = point?.view ?? view;
@@ -168,9 +152,9 @@ export class ActivityControls {
       observe(false);
       return { ...result, unread:result.unread+(chat?.unread??0)+(dm?.unread??0),dmUnread:dm?.unread,chatUnread:chat?.unread, subscription: sub, panel: handle, next: capture.next === null ? null : handle, checkpoint };
     };
+    if (credential && target === 'all') throw new Error('An enrolled worker reads Activity for one assigned task.');
     const check = async () => {
       if (credential) {
-        if (target === 'all') throw new Error('An enrolled worker reads Activity for one assigned task.');
         return assigned.withActivity(credential, target, (_, audience) => run([log.scope(tasks.get(target))], audience));
       }
       if (member) return browser.withActivityScopes(member, context, target, run);
@@ -178,7 +162,6 @@ export class ActivityControls {
       return run(ids.map((id) => log.scope(tasks.get(id))));
     };
     if (action === 'activity-wait') {
-      if (credential && target === 'all') throw new Error('An enrolled worker reads Activity for one assigned task.');
       const keys = credential ? assigned.watchKeys(actor, target) : [target === 'all' ? 'commit' : 'commit:' + target];
       try {
         return await this.board.watch(member?[...keys,'member:'+member]:keys, signal ?? new AbortController().signal, check);

@@ -3,6 +3,10 @@ import { ownedPulls } from './factory-publications.js';
 
 export const factoryViews = ['repositories', 'recent', 'open-pulls'] as const;
 export type FactoryView = (typeof factoryViews)[number];
+export const factoryDetailChoices = {
+  Activity: 'activity', 'CI for current head': 'ci', 'PR reviews and comments': 'feedback', 'PR deployments': 'deployments'
+} as const;
+export const factoryDetails = Object.values(factoryDetailChoices);
 type Counts = { repositories: number; events: number; subjects: number; openPulls: number };
 export type OverviewRow = {
   repository: string;
@@ -45,56 +49,22 @@ export function factoryStatus(db: Database, id: string, routes: Destination[], n
   return { week: counts, recent };
 }
 
-export function factoryOverview(
-  db: Database,
-  ids: string[],
-  routes: Destination[],
-  now: number,
-  view: FactoryView,
-  page: number
-) {
-  const scope = JSON.stringify(ids),
-    published = JSON.stringify(routes),
-    since = now - 7 * 86400000;
-  const counts = db
-    .query<Counts, [string, string, number, number]>(
-      items +
-        week +
-        `
+const overviewQueries = {
+  repositories: `SELECT repository,channel,NULL number,NULL title,NULL state,NULL kind FROM board_factory_changes
+    WHERE id IN (SELECT value FROM json_each(?1)) ORDER BY repository`,
+  'open-pulls': items + ` SELECT repository,channel,number,title,state,kind FROM items WHERE kind='pull' AND state='open'
+    ORDER BY updated DESC,repository,number`,
+  recent: items + week + ` SELECT i.repository,i.channel,i.number,i.title,i.state,i.kind FROM items i JOIN week w
+    ON w.mapping=i.mapping AND w.number=i.number GROUP BY i.mapping,i.number ORDER BY max(w.at) DESC,i.repository,i.number`
+} satisfies Record<FactoryView, string>;
+
+export function factoryOverview(db: Database, ids: string[], routes: Destination[], now: number, view: FactoryView, page: number) {
+  const scope = [JSON.stringify(ids), JSON.stringify(routes), now - 7 * 86400000, now] as const;
+  const rows = db.query<OverviewRow, [...typeof scope, number]>(overviewQueries[view] + ' LIMIT 6 OFFSET ?5')
+    .all(...scope, (page - 1) * 5);
+  const counts = () => db.query<Counts, [...typeof scope]>(items + week + `
     SELECT (SELECT count(*) FROM visible) repositories,(SELECT count(*) FROM (SELECT DISTINCT mapping,id FROM week)) events,
       (SELECT count(*) FROM (SELECT DISTINCT mapping,number FROM week)) subjects,
-      (SELECT count(*) FROM items WHERE kind='pull' AND state='open') openPulls`
-    )
-    .get(scope, published, since, now)!;
-  const offset = (page - 1) * 5;
-  let rows: OverviewRow[];
-  if (view === 'repositories') {
-    rows = db
-      .query<OverviewRow, [string, number]>(
-        `SELECT repository,channel,NULL number,NULL title,NULL state,NULL kind FROM board_factory_changes
-      WHERE id IN (SELECT value FROM json_each(?)) ORDER BY repository LIMIT 6 OFFSET ?`
-      )
-      .all(scope, offset);
-  } else if (view === 'open-pulls') {
-    rows = db
-      .query<OverviewRow, [string, string, number]>(
-        items +
-          `
-      SELECT repository,channel,number,title,state,kind FROM items WHERE kind='pull' AND state='open'
-      ORDER BY updated DESC,repository,number LIMIT 6 OFFSET ?3`
-      )
-      .all(scope, published, offset);
-  } else {
-    rows = db
-      .query<OverviewRow, [string, string, number, number, number]>(
-        items +
-          week +
-          `
-      SELECT i.repository,i.channel,i.number,i.title,i.state,i.kind FROM items i JOIN week w
-      ON w.mapping=i.mapping AND w.number=i.number GROUP BY i.mapping,i.number
-      ORDER BY max(w.at) DESC,i.repository,i.number LIMIT 6 OFFSET ?5`
-      )
-      .all(scope, published, since, now, offset);
-  }
-  return { counts, rows: rows.slice(0, 5), more: rows.length > 5 };
+      (SELECT count(*) FROM items WHERE kind='pull' AND state='open') openPulls`).get(...scope)!;
+  return { rows: rows.slice(0, 5), more: rows.length > 5, counts };
 }

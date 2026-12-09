@@ -1,28 +1,36 @@
+import { matchesFields } from './validation.js';
+import type { ReplyReplay } from './board-task-recovery.js';
 import { sha256Hex, sha256Json } from './digest.js';
-import { verifyCorrectionCopy, type CorrectionCopy, type AuthorCorrection } from './board-author-correction.js';
+import type { ManagedCommand } from './board-managed-writer.js';
+import { verifyCorrectionCopy, type CorrectionCopy } from './board-author-correction.js';
 import { replyTip } from './board-reply-tip.js';
 import { taskLog } from './board-task-stage.js';
 import type { Database } from 'bun:sqlite';
-import { detectMediaFormat } from './inbound-media.js';
-import { artifactKind, BoardEvidenceFull } from './artifacts.js';
+import { artifactKind, retainBoardFile } from './artifacts.js';
 import { confirmedFiles } from './board-publication.js';
-import { stageDiscordUpload, discordUploadTable } from './board-managed-uploads.js';
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { managedUploadTables, type ManagedUploads } from './board-managed-uploads.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { MessageView } from '@vercel/board';
 import type { Store } from './store.js';
 import type { ArtifactConfig } from './config.js';
-import type { BoardEntry, Task, TaskScope } from './board.js';
-import type { Artifact, Delivery, PRCheckDelivery, UploadFile } from './types.js';
-import { boardPrincipal, type openBoardAuthority } from './board-authority.js';
-import { nativeFileName, uploadIds, verifiedNativeUpload } from './board-recovered-files.js';
-import { historyPartition } from './board-managed-history.js';
-import type { JournalChange } from './board-managed-create.js';
-import { card } from './render.js';
+import { assignmentGrant, type BoardEntry, type Task, type TaskScope } from './board.js';
+import type { Artifact, Delivery, PRCheckDelivery } from './types.js';
+import { boardAuthor, boardPrincipal } from './board-authority.js';
+import {
+  nativeAttachment,
+  type ManagedFile,
+  recordRecoveredCopy,
+  restoreReplyUpload
+} from './board-recovered-files.js';
+import { acceptedReplyEntry, historyPartition, isLocalPost, journalPayload, nativeFactWriter, type JournalChange } from './board-managed-history.js';
+import { taskReplyCard } from './render.js';
 
-type Native = Awaited<ReturnType<typeof openBoardAuthority>>;
-export interface ManagedReply {
+type DiscordSource = { source: NonNullable<BoardEntry['source']>; notices: string[]; parent?: string };
+export type ReplyDestination = { scope?: TaskScope } & (
+  | { incoming: DiscordSource; channel: string; boundary: string }
+  | { incoming?: undefined; channel: string | null; boundary?: string }
+);
+export type ManagedReply = ReplyDestination & {
   audit?:true | PRCheckDelivery;
   after?: { entry: number; native: string };
   action: 'post';
@@ -30,12 +38,8 @@ export interface ManagedReply {
   key: string;
   root: string;
   text: string;
-  channel: string | null;
-  boundary?: string;
-  scope?: TaskScope;
-  incoming?: { source: NonNullable<BoardEntry['source']>; notices: string[]; parent?: string };
-  files: { native: string; artifact: Artifact; type: string }[];
-}
+  files: ManagedFile[];
+};
 // The native guard counts original posts, including tombstones. Use the journal order and the
 // bridge's delivery map so that an out-of-order Gateway arrival cannot substitute a different reply.
 export function nativeReplyTip(
@@ -78,7 +82,7 @@ export function discordObservationMatches(
 }
 // Keep the visible Discord identity on the canonical native message. The snapshot digest binds
 // notices and original text even for an attachment-only message that could not be downloaded.
-export function replyContent(c: ManagedReply) {
+export function replyContent(c: ManagedReply): Pick<MessageView, 'text' | 'labels'> {
   if (!c.incoming)
     return {
       text: c.text,
@@ -100,7 +104,7 @@ export function replyContent(c: ManagedReply) {
     labels: {
       'discord.post': source.channel,
       'discord.message': source.message,
-      'discord.boundary': c.boundary!,
+      'discord.boundary': c.boundary,
       'discord.snapshot': sha256Hex(snapshot),
       ...(source.replyTo ? { 'discord.reply-to': source.replyTo } : {})
     }
@@ -129,12 +133,7 @@ function replyFact(c: ManagedReply, actor: string, files: Artifact[]) {
     throw new Error('Invalid Discord source on the native task reply.');
   return { ...entry, source, ...(notices.length ? { notices } : {}) };
 }
-export const replyTables = discordUploadTable + `CREATE TABLE IF NOT EXISTS board_managed_uploads (
-  forum TEXT,ticket TEXT,actor TEXT,name TEXT,hash TEXT,native TEXT,
-  PRIMARY KEY(forum,ticket,actor,name,hash));
-  CREATE TABLE IF NOT EXISTS board_managed_reply_inputs (
-  forum TEXT,ticket TEXT,actor TEXT,request TEXT,digest TEXT NOT NULL,binding TEXT NOT NULL,files TEXT NOT NULL,PRIMARY KEY(forum,ticket,actor,request));
-  CREATE TABLE IF NOT EXISTS board_managed_replies (
+export const replyTables = managedUploadTables + `CREATE TABLE IF NOT EXISTS board_managed_replies (
   forum TEXT,ticket TEXT,entry INTEGER,id TEXT,event TEXT NOT NULL,post TEXT,boundary TEXT,
   payload TEXT,message TEXT,delivered INTEGER NOT NULL DEFAULT 0,attempts INTEGER NOT NULL DEFAULT 0,retry_at INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(forum,ticket,entry),UNIQUE(forum,ticket,event));
@@ -142,160 +141,18 @@ export const replyTables = discordUploadTable + `CREATE TABLE IF NOT EXISTS boar
   CREATE INDEX IF NOT EXISTS board_managed_reply_queue ON board_managed_replies(forum,ticket,retry_at,entry) WHERE delivered=0;
   CREATE INDEX IF NOT EXISTS board_managed_discord_message ON board_managed_replies(forum,ticket,post,message) WHERE delivered=1;`;
 
-type ReplyKey = readonly [string, string, string, string];
-type ReplyBinding = Pick<ManagedReply, 'channel' | 'boundary' | 'scope'> & { observation?: string };
-
-function retainUpload(store: Store, key: string, file: UploadFile, limits: ArtifactConfig) {
-  if (
-    !store.saveArtifact(
-      key,
-      key,
-      JSON.stringify({ name: file.name }),
-      file.hash,
-      file.data,
-      limits.cacheBytes,
-      Date.now() + limits.retentionDays * 86400000
-    )
-  )
-    throw new BoardEvidenceFull('Board evidence storage is full');
-}
-
-// Freeze the selected file before the upload service can accept it and lose the acknowledgement.
-export async function replyInputs(
-  store: Store,
-  key: ReplyKey,
-  digest: string,
-  binding: ReplyBinding,
-  read: () => Promise<UploadFile[]>,
-  limits: ArtifactConfig
-) {
-  const prior = store.db
-    .query<
-      { digest: string; binding: string; files: string },
-      [string, string, string, string]
-    >('SELECT digest,binding,files FROM board_managed_reply_inputs WHERE forum=? AND ticket=? AND actor=? AND request=?')
-    .get(...key);
-  const audience = JSON.stringify(binding);
-  if (prior) {
-    if (prior.digest !== digest || prior.binding !== audience)
-      throw new Error('The original evidence request or audience has changed.');
-    const expected = JSON.parse(prior.files) as Artifact[];
-    const saved = expected.map((a) => ({ ...a, data: store.artifactBlob(a.hash) }));
-    if (saved.every((f): f is UploadFile => f.data !== undefined)) return saved;
-    const files = await read();
-    if (
-      !isDeepStrictEqual(
-        expected,
-        files.map(({ data, ...f }) => f)
-      )
-    )
-      throw new Error('The original evidence bytes are unavailable.');
-    return files;
-  }
-  const files = await read();
-  if (files.length)
-    store.db
-      .transaction(() => {
-        const metadata = files.map(({ data, ...f }) => f);
-        for (const f of files) {
-          validateUpload(f, limits);
-          retainUpload(store, 'native-upload:' + JSON.stringify([key[0], key[1], key[2], f.name, f.hash]), f, limits);
-        }
-        store.db
-          .query(
-            'INSERT INTO board_managed_reply_inputs(forum,ticket,actor,request,digest,binding,files) VALUES(?,?,?,?,?,?,?)'
-          )
-          .run(...key, digest, audience, JSON.stringify(metadata));
-      })
-      .immediate();
-  return files;
-}
-
-function validateUpload(file: UploadFile, limits: ArtifactConfig) {
-  const { data, name, hash, size } = file;
-  if (
-    !limits.enabled ||
-    !nativeFileName(name) ||
-    size !== data.length ||
-    !size ||
-    size > Math.min(4 * 1024 * 1024, limits.maxFileBytes, limits.maxTotalBytes) ||
-    sha256Hex(data) !== hash
-  )
-    throw new Error('The evidence exceeds the native upload limit or has invalid metadata.');
-}
-
-export async function stageReplyFile(
-  store: Store,
-  forum: string,
-  ticket: string,
-  actor: string,
-  file: UploadFile,
-  native: Native,
-  writer: string,
-  limits: ArtifactConfig,
-  discord?: { secret: string; source: NonNullable<BoardEntry['source']> }
-) {
-  const { data, name, hash, kind, size } = file;
-  validateUpload(file, limits);
-  if (discord && file.discordId)
-    return stageDiscordUpload(store, forum, ticket, actor, file, native, writer, discord.secret, discord.source);
-  const key = [forum, ticket, actor, name, hash] as const;
-  const row = store.db
-    .query<
-      { native: string | null },
-      [string, string, string, string, string]
-    >('SELECT native FROM board_managed_uploads WHERE forum=? AND ticket=? AND actor=? AND name=? AND hash=?')
-    .get(...key);
-  let id = row?.native;
-  if (row && !id) {
-    // The stock uploader chooses the ID. Inspect its inventory after an uncertain response.
-    for (const candidate of await uploadIds(writer)) {
-      const meta = JSON.parse(
-        await readFile(join(writer, 'local', 'board', 'attachments', candidate + '.json'), 'utf8')
-      );
-      if (meta.uploadedBy !== boardPrincipal(actor) || meta.name !== name || meta.size !== size) continue;
-      const saved = await verifiedNativeUpload(writer, native, candidate, () => actor);
-      if (saved.digest === hash) {
-        id = candidate;
-        break;
-      }
-    }
-  }
-  if (!id) {
-    if (!row)
-      store.db.query('INSERT INTO board_managed_uploads(forum,ticket,actor,name,hash) VALUES(?,?,?,?,?)').run(...key);
-    const uploaded = await native.upload(actor, {
-      method: 'POST',
-      headers: {
-        'x-board-filename': encodeURIComponent(name),
-        'content-type': detectMediaFormat(data)?.mimeType ?? 'application/octet-stream'
-      },
-      body: new Uint8Array(data)
-    });
-    if (!uploaded.ok) throw new Error('Native evidence upload returned HTTP ' + uploaded.status);
-    id = String((await uploaded.json()).attachment.id);
-  }
-  const saved = await verifiedNativeUpload(writer, native, id, () => actor);
-  if (saved.name !== name || saved.bytes.length !== size || saved.digest !== hash)
-    throw new Error('The native attachment differs from the supplied evidence.');
-  if (row?.native !== id)
-    store.db
-      .query('UPDATE board_managed_uploads SET native=? WHERE forum=? AND ticket=? AND actor=? AND name=? AND hash=?')
-      .run(id, ...key);
-  return { native: id, artifact: { name, hash, kind, size }, type: saved.type };
-}
-
 function checkReplyGrant(actor: string, task: Task, c: ManagedReply, at: number) {
   if (actor.startsWith('agent:')) {
-    const scope =
-      task.state === 'claimed' && task.holder === actor && task.until! > at
-        ? task.leaseScope
-        : task.assignee === actor
-          ? task.assignmentScope
-          : undefined;
+    const { scope } = assignmentGrant(task, actor, at);
     if (!c.scope || !isDeepStrictEqual(c.scope, scope))
       throw new Error('The managed evidence differs from its task grant.');
   } else if (c.scope) throw new Error('Unexpected task grant for the managed reply.');
+}
+
+function matchesReply(c: ManagedReply, task: Task, row: JournalChange, message: MessageView, content = replyContent(c)) {
+  return c.key === row.event_id && !message.deleted && !message.editedAt &&
+    matchesFields(task, { id: c.id, channel: c.channel, recordAfter: c.boundary }) &&
+    matchesFields(message, { ...content, re: c.root, replyTo: c.incoming?.parent ?? null, revision: row.idx });
 }
 
 export function recordManagedReply(
@@ -309,68 +166,29 @@ export function recordManagedReply(
   row: JournalChange,
   m: MessageView
 ) {
-  const by = { actor: boardPrincipal(actor), principal: boardPrincipal(actor), profile: null };
+  const by = boardAuthor(actor);
   const files = c.files.map((f) => f.artifact);
-  const attachments = c.files.map(({ native, artifact, type }) => ({
-    id: native,
-    name: artifact.name,
-    type,
-    size: artifact.size
-  }));
-  const p = JSON.parse(row.payload);
-  const { text, labels } = replyContent(c);
+  const attachments = c.files.map(nativeAttachment);
+  const raw = journalPayload(row);
+  const post: Record<string, unknown> = { ...raw, labels: raw.labels ?? {}, attachments: raw.attachments ?? [], links: raw.links ?? [] };
+  const content = replyContent(c);
+  const evidence = { channel: 'tasks/' + forum, by, attachments, links: [] };
   const parent = c.incoming?.parent ?? null;
   if (
     !store.db.inTransaction ||
     row.event_type !== 'message.posted' ||
-    row.event_id !== c.key ||
-    m.id !== String(row.idx) ||
-    m.channel !== 'tasks/' + forum ||
-    m.re !== c.root ||
-    m.replyTo !== parent ||
-    m.deleted ||
-    m.editedAt ||
-    !m.noSync ||
-    m.links.length ||
-    m.origin ||
-    m.from ||
-    m.schedule ||
-    !isDeepStrictEqual(m.labels, labels) ||
-    m.text !== text ||
-    m.revision !== row.idx ||
-    !isDeepStrictEqual(m.by, by) ||
-    !isDeepStrictEqual(m.attachments, attachments) ||
-    p.channel !== m.channel ||
-    p.thread !== m.thread ||
-    String(p.re) !== c.root ||
-    (p.replyTo == null ? null : String(p.replyTo)) !== parent ||
-    p.text !== text ||
-    !p.noSync ||
-    p.origin ||
-    p.from ||
-    p.schedule ||
-    p.links?.length ||
-    !isDeepStrictEqual(p.labels ?? {}, labels) ||
-    !isDeepStrictEqual(p.attachments ?? [], attachments) ||
-    !isDeepStrictEqual(p.by, by) ||
-    task.id !== c.id ||
-    c.channel !== task.channel ||
-    c.boundary !== task.recordAfter
+    !matchesReply(c, task, row, m, content) ||
+    !matchesFields(m, { ...evidence, id: String(row.idx) }) ||
+    !isLocalPost(m) || !isLocalPost(post) ||
+    !matchesFields(post, { ...content, ...evidence, thread: m.thread }) ||
+    String(post.re) !== c.root ||
+    (post.replyTo == null ? null : String(post.replyTo)) !== parent
   )
     throw new Error('The native reply differs from its accepted author, evidence or task post.');
   checkReplyGrant(actor, task, c, row.created_at);
   const fact = replyFact(c, actor, files);
-  const seq = Number(
-    store.db
-      .query('INSERT INTO board_events(forum,root,actor,at,fact) VALUES(?,?,?,?,?)')
-      .run(
-        historyPartition(forum, ticket),
-        c.id,
-        actor,
-        row.created_at,
-        JSON.stringify({ ...fact, nativePosition: row.idx, nativeEvent: row.event_id })
-      ).lastInsertRowid
-  );
+  const append = nativeFactWriter(store.db, historyPartition(forum, ticket));
+  const seq = append(c.id, actor, row, fact);
   const delivery = replyDelivery(forum, origin, actor, c, task, seq, m.id);
   store.db
     .query(
@@ -400,46 +218,22 @@ export function replyDelivery(
   seq: number,
   native: string
 ): Delivery | undefined {
-  const files = c.files.map((f) => f.artifact);
-  if (c.channel && c.boundary && !c.incoming) {
-    const marker = c.key;
-    return {
-      ...card(
-        c.text || 'Attached evidence',
-        { title: 'Task reply', subtitle: actor, footer: 'Board reply ' + seq + ' · ' + marker },
-        'reply.txt'
-      ),
-      artifacts: files,
-      boardTask: {
-        forum,
-        id: c.id,
-        state: task.state,
-        entry: seq,
-        scopedNonce: true,
-        managedReply: { origin, native, recordAfter: c.boundary, marker },
-        ...(c.audit && /^discord:\d{1,20}$/.test(actor) ? {audit:{member:actor.slice(8),recordAfter:c.boundary,marker,
-          ...(c.audit !== true && {checkIn:c.audit})}} : {}),
-        ...(c.after && /^discord:\d{1,20}$/.test(actor)
-          ? { contributor: { member: actor.slice(8), recordAfter: c.boundary, marker } }
-          : {}),
-        ...(c.scope ? { assigned: { actor, scope: c.scope, recordAfter: c.boundary, marker } } : {})
-      }
-    };
-  }
+  if (!c.channel || !c.boundary || c.incoming) return;
+  const marker = c.key, recordAfter = c.boundary, member = /^discord:\d{1,20}$/.test(actor) ? actor.slice(8) : undefined;
+  return taskReplyCard(actor, c.text, c.files.map(f => f.artifact), {
+    forum, id: c.id, state: task.state, entry: seq, scopedNonce: true,
+    managedReply: { origin, native, recordAfter, marker },
+    ...(c.audit && member && { audit: { member, recordAfter, marker, ...(c.audit !== true && { checkIn: c.audit }) } }),
+    ...(c.after && member && { contributor: { member, recordAfter, marker } }),
+    ...(c.scope && { assigned: { actor, scope: c.scope, recordAfter, marker } })
+  });
 }
 
 export function recoverManagedReply(
-  store: Store,
-  forum: string,
-  ticket: string,
-  origin: string,
-  actor: string,
-  task: Task,
-  row: JournalChange,
-  m: MessageView,
-  add: (fact: { type: 'message.replied' } & BoardEntry) => number,
-  previousCondition: () => NonNullable<ManagedReply['after']>
+  replay: ReplyReplay,
+  ticket: string, previousCondition: () => NonNullable<ManagedReply['after']>
 ) {
+  const { store, board: { forum }, task, actor, origin, row, message: m, add } = replay;
   const receipt = store.db
     .query<
       {
@@ -469,29 +263,18 @@ export function recoverManagedReply(
     actor !== receipt.actor ||
     m.by.actor !== boardPrincipal(actor) ||
     m.by.principal !== m.by.actor ||
-    m.by.profile ||
-    m.deleted ||
-    m.editedAt ||
-    m.revision !== row.idx
+    m.by.profile
   )
     throw invalid();
-  const c = JSON.parse(receipt.command) as ManagedReply;
-  const { text, labels } = replyContent(c);
+  const c = JSON.parse(receipt.command) as ManagedCommand;
   if (
     c.action !== 'post' ||
     (c.incoming && !discordObservationMatches(receipt.request, receipt.digest, task.id, c.incoming.source)) ||
-    c.key !== row.event_id ||
-    c.id !== task.id ||
-    c.root !== m.re ||
-    text !== m.text ||
-    !isDeepStrictEqual(m.labels, labels) ||
-    (c.incoming?.parent ?? null) !== m.replyTo ||
-    c.channel !== task.channel ||
-    c.boundary !== task.recordAfter ||
+    !matchesReply(c, task, row, m) ||
     receipt.post !== task.channel ||
     receipt.boundary !== (task.recordAfter ?? null) ||
     c.files.length !== m.attachments.length ||
-    receipt.entry !== JSON.parse(receipt.response).seq
+    receipt.entry !== acceptedReplyEntry(receipt.response)
   )
     throw invalid();
   checkReplyGrant(actor, task, c, row.created_at);
@@ -508,14 +291,10 @@ export function recoverManagedReply(
     throw invalid();
   const files: Artifact[] = [];
   for (const [i, a] of m.attachments.entries()) {
-    const saved = store.db
-      .query<
-        { bytes: Uint8Array; sha256: string },
-        [string, string, string, string, string, string, number]
-      >('SELECT bytes,sha256 FROM board_native_files WHERE forum=? AND authority=? AND id=? AND owner=? AND name=? AND type=? AND size=?')
-      .get(forum, origin, a.id, actor, a.name, a.type, a.size);
-    if (!saved || a.id !== c.files[i]?.native || a.type !== c.files[i]?.type) throw invalid();
-    const discordId = c.files[i]!.artifact.discordId;
+    const saved = restoreReplyUpload(replay, a);
+    const binding = c.files[i];
+    if (!saved || !binding || a.id !== binding.native || a.type !== binding.type) throw invalid();
+    const discordId = binding.artifact.discordId;
     if (discordId && !c.incoming?.source.attachmentIds?.includes(discordId)) throw invalid();
     const file = {
       ...(discordId ? { discordId } : {}),
@@ -524,11 +303,8 @@ export function recoverManagedReply(
       hash: saved.sha256,
       kind: c.incoming ? ('file' as const) : artifactKind(a.name, Buffer.from(saved.bytes))
     };
-    if (!isDeepStrictEqual(file, c.files[i]!.artifact)) throw invalid();
+    if (!isDeepStrictEqual(file, binding.artifact)) throw invalid();
     files.push(file);
-    store.db
-      .query('INSERT OR IGNORE INTO artifact_blobs(hash,content,touchedAt) VALUES(?,?,?)')
-      .run(file.hash, saved.bytes, row.created_at);
   }
   const seq = add(replyFact(c, actor, files));
   if (seq !== receipt.entry) throw invalid();
@@ -549,22 +325,10 @@ export function recoverManagedReply(
     for (const f of files) store.saveArtifactResult(key + ':' + f.hash, key, JSON.stringify({ name: f.name }), f.hash);
   } else if (receipt.message !== (c.incoming?.source.message ?? null) || receipt.payload) throw invalid();
   if (receipt.message)
-    store.db
-      .query(
-        'INSERT INTO board_native_discussion_copies(forum,authority,native,task,entry,revision,channel,message,boundary,direction) VALUES(?,?,?,?,?,?,?,?,?,?)'
-      )
-      .run(
-        forum,
-        origin,
-        m.id,
-        task.id,
-        seq,
-        seq,
-        task.channel,
-        receipt.message,
-        task.recordAfter!,
-        c.incoming ? 'incoming' : 'outgoing'
-      );
+    recordRecoveredCopy(store.db, forum, origin, {
+      native: m.id, task: task.id, entry: seq, revision: seq, post: task.channel!,
+      message: receipt.message, boundary: task.recordAfter!, direction: c.incoming ? 'incoming' : 'outgoing'
+    });
   return seq;
 }
 
@@ -578,7 +342,7 @@ export type ReplySender = (
 export async function deliverPendingReply(
   store: Store,
   forum: string,
-  ctx: { ticket: string; native: Native; writer: string },
+  ctx: { ticket: string; uploads: ManagedUploads },
   limits: ArtifactConfig,
   send: ReplySender
 ) {
@@ -607,7 +371,7 @@ export async function deliverPendingReply(
     >('SELECT actor,command FROM board_managed_requests WHERE forum=? AND ticket=? AND event=? AND response IS NOT NULL')
     .get(forum, ctx.ticket, next.event);
   if (!record) throw new Error('Missing native reply request.');
-  const command = JSON.parse(record.command) as ManagedReply | AuthorCorrection;
+  const command = JSON.parse(record.command) as ManagedCommand;
   if (command.action === 'correct-reply') verifyCorrectionCopy(store, forum, ctx.ticket, next, false);
   else if (command.action !== 'post' || payload.boardTask?.contributor?.correction)
     throw new Error('The delivery differs from its native reply request.');
@@ -617,22 +381,9 @@ export async function deliverPendingReply(
     if (store.artifactBlob(a.hash)) continue;
     const source = command.files.find((f) => f.artifact.hash === a.hash);
     if (!source) throw new Error('Missing native attachment binding.');
-    const file = await verifiedNativeUpload(ctx.writer, ctx.native, source.native, () => record.actor);
-    if (file.digest !== a.hash || file.name !== a.name || file.bytes.length !== a.size)
-      throw new Error('Native attachment differs from the pending delivery.');
+    const file = await ctx.uploads.read(record.actor, source.native, a, 'Native attachment differs from the pending delivery.');
     const pin = 'board-entry:' + forum + ':' + next.entry;
-    if (
-      !store.saveArtifact(
-        pin + ':' + a.hash,
-        pin,
-        JSON.stringify({ name: a.name }),
-        a.hash,
-        file.bytes,
-        limits.cacheBytes,
-        Date.now() + limits.retentionDays * 86400000
-      )
-    )
-      throw new Error('Board evidence storage is full');
+    retainBoardFile(store, pin + ':' + a.hash, pin, { ...a, data: file.bytes }, limits);
   }
   const sent = await send(next.post, payload, next.attempts > 0, next.message);
   if (

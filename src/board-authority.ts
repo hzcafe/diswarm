@@ -4,11 +4,27 @@ import { mkdirSync } from 'node:fs';
 import type { LocalOptions, LocalTimerTask } from '@vercel/board/backend-local';
 import { compileAccess, parseCan } from '@vercel/board/access';
 import type { GuestCan } from './board-guests.js';
-import type { Backend, Middleware } from '@vercel/board';
+import type { Backend, MessageView, Middleware } from '@vercel/board';
 
+export type BoardAuthority = Awaited<ReturnType<typeof openBoardAuthority>>;
 export const gatewayObserver = 'discord-observer';
-export const principalPrefix = 'vercel:user:discordex-';
+const principalPrefix = 'vercel:user:discordex-';
 export const boardPrincipal = (actor: string) => principalPrefix + Buffer.from(actor).toString('base64url');
+export const boardUserId = (actor: string) => boardPrincipal(actor).slice('vercel:user:'.length);
+
+export function decodeBoardActor(principal: string | null) {
+  if (principal?.startsWith(principalPrefix)) return Buffer.from(principal.slice(principalPrefix.length), 'base64url').toString();
+}
+
+export function canonicalBoardActor(principal: string) {
+  const actor = decodeBoardActor(principal);
+  if (actor !== undefined && boardPrincipal(actor) === principal) return actor;
+}
+
+export function boardAuthor(actor: string, profile?: string): MessageView['by'] {
+  const principal = boardPrincipal(actor);
+  return { actor: principal + (profile ? '+' + profile : ''), principal, profile: profile ?? null };
+}
 
 // The local backend schedules projection work after returning the HTTP response. Board and its
 // log publish these promises through the same request context used in the upstream queue tests.
@@ -73,7 +89,7 @@ export async function openBoardAuthority(
     if (!can) return undefined;
     return {
       id: 'discordex-guest',
-      principals: [{ kind: 'user', userId: boardPrincipal(actor).slice('vercel:user:'.length) }],
+      principals: [{ kind: 'user', userId: boardUserId(actor) }],
       can: Object.keys(can).length ? can : { '*': [] }
     };
   };
@@ -102,7 +118,7 @@ export async function openBoardAuthority(
                   {
                     id: 'discordex-reader',
                     principals: [
-                      { kind: 'user' as const, userId: boardPrincipal(observer).slice('vercel:user:'.length) }
+                      { kind: 'user' as const, userId: boardUserId(observer) }
                     ],
                     can
                   }
@@ -118,10 +134,8 @@ export async function openBoardAuthority(
           async accessNow(principal, grants) {
             // Gateway observations are explicit imports. The observer has no background subscriptions.
             if (principal.id === boardPrincipal(gatewayObserver)) return null;
-            const guest =
-              timers?.guestCan && principal.id.startsWith(principalPrefix)
-                ? guestGrant(Buffer.from(principal.id.slice(principalPrefix.length), 'base64url').toString())
-                : undefined;
+            const actor = timers?.guestCan && decodeBoardActor(principal.id);
+            const guest = actor === undefined ? undefined : guestGrant(actor);
             const access = await binding.accessNow(principal, guest ? [guest] : grants);
             return access && (!timers || (await timers.canAct(principal.id))) ? access : null;
           }

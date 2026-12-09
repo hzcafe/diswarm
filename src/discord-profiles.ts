@@ -1,40 +1,29 @@
+import { deferPanel, inBoardForum, panelError, type PanelInput } from './discord-board-interaction.js';
+import { fileField, modalText, textModal, actionRow, discordButton, textInput } from './components.js';
 import {
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
   ModalBuilder,
-  FileUploadBuilder,
   LabelBuilder,
-  TextInputBuilder,
   TextInputStyle,
-  MessageFlags,
   escapeMarkdown,
   type ButtonInteraction,
-  type ModalSubmitInteraction,
-  type ChatInputCommandInteraction,
-  type StringSelectMenuInteraction
+  type ModalSubmitInteraction
 } from 'discord.js';
 import type { BoardService } from './board-service.js';
 import type { ParticipantProfile } from './board-profiles.js';
-import { maxPictureBytes } from './board-pictures.js';
+import { maxPictureBytes, type PictureChange } from './board-pictures.js';
 import { downloadBoardAttachment } from './inbound-media.js';
 import { compact } from './render.js';
 
 export type ProfilePanel = {
   kind: 'participantProfile';
   target: string;
-  board?: string;
-  identity?: string;
-  path?: string;
   back: string;
   revision?: number;
   pictureRevision?: number;
-};
-type Input =
-  | ButtonInteraction
-  | ModalSubmitInteraction
-  | ChatInputCommandInteraction
-  | StringSelectMenuInteraction;
+} & (
+  | { board?: never; identity?: never; path?: never }
+  | { board: string; identity: string; path: string }
+);
 const clean = (v: string, max: number) =>
   compact(
     escapeMarkdown(
@@ -46,7 +35,7 @@ const clean = (v: string, max: number) =>
     max
   );
 const button = (label: string, id: string) =>
-  new ButtonBuilder().setLabel(label).setCustomId(id).setStyle(ButtonStyle.Secondary);
+  discordButton(id, label);
 export function profileButton(
   board: BoardService,
   member: string,
@@ -99,7 +88,7 @@ function description(profile: ParticipantProfile) {
   return lines.join('\n');
 }
 export async function showProfile(
-  input: Input,
+  input: PanelInput,
   board: BoardService,
   panel: ProfilePanel,
   action = 'show',
@@ -110,7 +99,7 @@ export async function showProfile(
     forum = board.tasks.forum;
   if (
     !input.guildId ||
-    !(channel === forum || (input.channel?.isThread() && input.channel.parentId === forum)) ||
+    !inBoardForum(input, forum) ||
     !(await board.postAccess(member, channel, 'read'))
   )
     throw Error('Open the profile in its original forum.');
@@ -123,41 +112,39 @@ export async function showProfile(
   let profile = await get();
   if (action === 'save' && input.isModalSubmit()) {
     if (!profile.editable || panel.revision === undefined) throw Error('Reopen your worker profile.');
-    await board.profiles.change(
-      { member },
+    await board.profiles.edit(
       profile.actor,
-      input.fields.getTextInputValue('runtime'),
+      { kind: 'runtime', editor: { member }, raw: input.fields.getTextInputValue('runtime') },
       input.id,
       panel.revision
     );
     profile = await get();
   }
   if (action === 'replace-picture' && input.isModalSubmit()) {
-    if (panel.pictureRevision === undefined || !board.pictures.canEdit(member, profile.actor))
+    if (panel.pictureRevision === undefined || !board.profiles.canEditPicture(member, profile.actor))
       throw Error('Reopen the profile.');
     const file = input.fields.getUploadedFiles('picture')?.first();
     const choice = input.fields.getTextInputValue('pattern').trim();
     if (file && choice) throw Error('Choose one uploaded picture or one pattern.');
-    const change = file
-      ? { bytes: await fetchPicture(file, maxPictureBytes) }
+    const change: PictureChange | null = file
+      ? { kind: 'upload', bytes: await fetchPicture(file, maxPictureBytes) }
       : choice === 'remove'
-        ? { remove: true as const }
+        ? { kind: 'remove' }
         : /^[0-9]{1,10}$/.test(choice)
-          ? { seed: Number(choice) }
+          ? { kind: 'pattern', seed: Number(choice) }
           : null;
     if (!change)
       throw Error('Upload a picture, enter a pattern number, or enter remove to restore the pattern.');
-    await board.pictures.change(
-      { member, profile: get },
+    await board.profiles.edit(
       profile.actor,
-      change,
+      { ...change, editor: { member, profile: get } },
       input.id,
       panel.pictureRevision
     );
     profile = await get();
   }
-  const picture = board.pictures.file(profile);
-  const pictureRevision = board.pictures.canEdit(member, profile.actor)
+  const picture = board.profiles.pictures.file(profile);
+  const pictureRevision = board.profiles.canEditPicture(member, profile.actor)
     ? profile.picture.revision
     : undefined;
   const token = board.browser.save('discord:' + member, channel, {
@@ -195,7 +182,7 @@ export async function showProfile(
         }
       }
     ],
-    components: [new ActionRowBuilder<ButtonBuilder>().addComponents(buttons)],
+    components: [actionRow(...buttons)],
     files,
     attachments: [],
     allowedMentions: { parse: [] }
@@ -209,35 +196,19 @@ export async function interactProfile(
   try {
     const [, , action, token] = input.customId.split(':');
     if (!board || !input.channelId || !token) throw Error('Reopen the profile.');
-    const panel = board.browser.load('discord:' + input.user.id, input.channelId, token);
-    if (panel.kind !== 'participantProfile') throw Error('Reopen the profile.');
+    const panel = board.browser.load('discord:' + input.user.id, input.channelId, token, 'Reopen the profile.', 'participantProfile');
     if (action === 'picture' && input.isButton()) {
-      if (panel.pictureRevision === undefined || !board.pictures.canEdit(input.user.id, panel.target))
+      if (panel.pictureRevision === undefined || !board.profiles.canEditPicture(input.user.id, panel.target))
         throw Error('Reopen the profile.');
       const modal = new ModalBuilder()
         .setCustomId('dx:profile:replace-picture:' + token)
         .setTitle('Change profile picture')
         .addLabelComponents(
-          new LabelBuilder()
-            .setLabel('Upload a picture')
-            .setDescription('PNG, JPEG, GIF or WebP · up to 256 KiB')
-            .setFileUploadComponent(
-              new FileUploadBuilder()
-                .setCustomId('picture')
-                .setRequired(false)
-                .setMinValues(0)
-                .setMaxValues(1)
-            ),
+          fileField('picture', 'Upload a picture', 'PNG, JPEG, GIF or WebP · up to 256 KiB', false),
           new LabelBuilder()
             .setLabel('Or choose a pattern')
             .setDescription('Enter 0–4294967295, or enter remove to use your saved pattern.')
-            .setTextInputComponent(
-              new TextInputBuilder()
-                .setCustomId('pattern')
-                .setStyle(TextInputStyle.Short)
-                .setMaxLength(10)
-                .setRequired(false)
-            )
+            .setTextInputComponent(modalText('pattern', 10, TextInputStyle.Short, false))
         );
       await input.showModal(modal);
       return;
@@ -245,37 +216,18 @@ export async function interactProfile(
     if (action === 'edit' && input.isButton()) {
       if (panel.revision === undefined) throw Error('Reopen the profile.');
       await input.showModal(
-        new ModalBuilder()
-          .setTitle('Replace declared runtime')
-          .setCustomId('dx:profile:save:' + token)
-          .addComponents(
-            new ActionRowBuilder<TextInputBuilder>().addComponents(
-              new TextInputBuilder()
-                .setCustomId('runtime')
-                .setLabel('Runtime JSON, or null to clear')
-                .setStyle(TextInputStyle.Paragraph)
-                .setRequired(true)
-                .setMaxLength(4000)
-                .setPlaceholder('{"harness":"Codex","model":"example"}')
-            )
-          )
+        textModal(
+          'dx:profile:save:' + token,
+          'Replace declared runtime',
+          textInput('runtime', 'Runtime JSON, or null to clear', 4000, TextInputStyle.Paragraph)
+          .setPlaceholder('{"harness":"Codex","model":"example"}')
+        )
       );
       return;
     }
-    if (input.isModalSubmit() && !input.isFromMessage())
-      await input.deferReply({ flags: MessageFlags.Ephemeral });
-    else await input.deferUpdate();
+    await deferPanel(input);
     await showProfile(input, board, panel, action, fetchPicture);
   } catch (error) {
-    const response = {
-      content: error instanceof Error ? error.message : 'Profile unavailable.',
-      components: [],
-      embeds: [],
-      attachments: [],
-      files: [],
-      allowedMentions: { parse: [] }
-    };
-    if (input.deferred || input.replied) await input.editReply(response);
-    else await input.reply({ ...response, flags: MessageFlags.Ephemeral });
+    await panelError(input, error, 'Profile unavailable.', { embeds: [], attachments: [], files: [] });
   }
 }
