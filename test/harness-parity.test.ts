@@ -596,7 +596,8 @@ test('a goal reads the same on both harnesses apart from who checks it and what 
       const key = h.store.goalCard(thread)?.deliveryKey;
       const row = key ? h.store.db.query<{ payload: string }, [string]>('SELECT payload FROM outbox WHERE key = ?').get(key) : null;
       const d = row ? JSON.parse(row.payload) as Delivery : undefined;
-      return d && [d.card?.subtitle, d.content, (d.buttons ?? []).map(b => b.label).join(' | ')];
+      // The elapsed time is a clock reading, so it is left out of the comparison.
+      return d && [d.card?.subtitle, d.content.replace(/ · \d+s\b/g, ' · <elapsed>'), (d.buttons ?? []).map(b => b.label).join(' | ')];
     };
     const act = async (action: string, input = {}, to?: ReturnType<typeof reply>) => {
       steps.push(action, await h.said(() => h.bridge.serial(() => h.bridge.goalAction(channel, 'owner', thread, h.store.goalCard(thread)!.version, action as never, input, to))));

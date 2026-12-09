@@ -694,7 +694,13 @@ test('a Claude worker’s card reads like a Codex worker’s: the remark stays a
     const says = (id: string, content: unknown[]) => q.emit({ type: 'assistant', parent_tool_use_id: null, message: { id, content } });
     const result = (id: string, is_error = false) => q.emit({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: is_error ? 'Exit code 2' : 'ok', is_error }] } });
     const steps: unknown[] = [];
-    const step = async (act: () => void) => { act(); await Bun.sleep(20); steps.push(card()); };
+    // Each step changes the card; wait for that change instead of a fixed time.
+    const step = async (act: () => void) => {
+      const before = JSON.stringify(card());
+      act();
+      for (let i = 0; i < 400 && JSON.stringify(card()) === before; i++) await Bun.sleep(5);
+      steps.push(card());
+    };
     // The same steps, and the same words, as the session cards in the harness parity test.
     await step(() => q.init(implementerInit));
     await step(() => says('m1', [{ type: 'text', text: 'Looking at the tests first.' }]));
