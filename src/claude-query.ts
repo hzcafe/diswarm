@@ -50,6 +50,10 @@ export function liveUsage(query: Query) {
 export function validCost(usd: unknown): usd is number {
   return typeof usd === 'number' && Number.isFinite(usd) && usd >= 0;
 }
+/** What Claude wrote in one message, apart from thinking and tool calls. */
+export function saidText(message: Extract<SDKMessage, { type: 'assistant' }>): string {
+  return (message.message.content ?? []).flatMap(block => block.type === 'text' && typeof block.text === 'string' ? [block.text] : []).join('\n\n').trim();
+}
 export function toolCalls(message: Extract<SDKMessage, { type: 'assistant' }>) {
   return (message.message.content ?? []).filter(block => block.type === 'tool_use').map(({ id, name, input }) => ({
     id, name, input: input && typeof input === 'object' ? input as Record<string, unknown> : {},

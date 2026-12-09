@@ -1,6 +1,6 @@
 import { withDeadline } from './deadline.js';
 import { addColumns } from './sqlite-columns.js';
-import { claudeSdkModule, Inbox, liveUsage, recordResponse, responseTokens, restartSettledMs, seededUuid, toolCalls, toolResultText, totalResponseTokens, validCost } from './claude-query.js';
+import { claudeSdkModule, Inbox, liveUsage, recordResponse, responseTokens, restartSettledMs, saidText, seededUuid, toolCalls, toolResultText, totalResponseTokens, validCost } from './claude-query.js';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -382,6 +382,9 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
       if (tool) {
         const detail = ['file_path', 'pattern', 'path', 'command'].map(k => tool.input[k]).find(v => typeof v === 'string');
         this.show(run, 'working', `Using \`${tool.name}\`${detail ? ' · `' + detail.replace(/`/g, "'").slice(0, 200) + '`' : ''}`);
+      } else if (!calls.length && saidText(message)) {
+        // What the worker says between steps shows on its card, as a session's commentary does.
+        this.show(run, 'working', saidText(message));
       }
       return;
     }

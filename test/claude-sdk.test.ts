@@ -993,6 +993,38 @@ test('a message sent during a Claude turn joins the turn when Claude reads it, a
   await until(() => next.payload('harness-reply:902')?.content === 'All done.');
 }, 20000);
 
+test('the working card shows what Claude says between steps, as a Codex card shows its commentary', async () => {
+  const h = await host();
+  const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  await h.submit(b.channelId, '821', 'Fix the parser');
+  const q = h.sdk.queries[0]!;
+  const turn = messageUuid('821');
+  const says = (parent: string | null, ...content: object[]) => q.emit({ type: 'assistant', parent_tool_use_id: parent, user_message_uuids: [turn], message: { id: 'm' + Math.random(), content } } as never);
+  const card = () => h.payload('harness-reply:821');
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [turn] } as never);
+  await until(() => card()?.content === 'Working…');
+  says(null, { type: 'text', text: 'The date handling looks wrong. Checking the tests first.' });
+  await until(() => card()?.content === 'The date handling looks wrong. Checking the tests first.');
+  expect(card()?.card?.footer).toBe('Claude Code SDK · claude-opus-5-5 · Working');
+  // Thinking alone changes nothing; a tool call takes the card over.
+  says(null, { type: 'thinking', thinking: '' });
+  await Bun.sleep(20);
+  expect(card()?.content).toBe('The date handling looks wrong. Checking the tests first.');
+  says(null, { type: 'text', text: 'Running them now.' }, { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'bun test' } });
+  await until(() => card()?.content === 'Using `Bash` · `bun test`');
+  // A sub-agent's card shows what it says, too.
+  says(null, { type: 'tool_use', id: 'agent-1', name: 'Agent', input: { description: 'Look at the dates' } });
+  says('agent-1', { type: 'text', text: 'The parser drops the time zone.' });
+  await until(() => h.payload('turn:' + b.threadId + ':agent-agent-1')?.content === 'The parser drops the time zone.');
+  // Long commentary is shortened on the card, and the final answer still ends the turn.
+  says(null, { type: 'text', text: 'x'.repeat(4000) });
+  await until(() => (card()?.content.length ?? 0) > 1000);
+  expect(card()!.content.length).toBeLessThanOrEqual(1500);
+  q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'Fixed.', user_message_uuids: [turn], usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, total_cost_usd: 0 } as never);
+  await until(() => card()?.card?.footer === 'Claude Code SDK · claude-opus-5-5 · Complete');
+  expect(card()?.content).toBe('Fixed.');
+});
+
 test('when a Stop hook keeps a Claude turn going, the answer Claude gave is posted as its own card, as each turn of a Codex goal is', async () => {
   const h = await host();
   const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');

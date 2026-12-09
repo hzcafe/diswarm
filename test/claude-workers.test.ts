@@ -398,6 +398,9 @@ test('a Claude implementer edits its checkout, asks Discord for other commands, 
     expect(await tests).toMatchObject({ behavior: 'allow' });
     await expect(bridge.decide(card.token, 'accept', binding.channelId, actor)).rejects.toThrow();
     await until(() => turnCard()?.includes('Working'));
+    // What the worker says between steps shows on its card, as a session's commentary does.
+    q.emit({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text: 'The fix is in; running the tests.' }] } });
+    await until(() => turnCard()?.includes('The fix is in; running the tests.'));
 
     q.emit({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'python3 -m pytest' } }] } });
     q.answer({ status: 'completed', summary: 'Fixed add() to return a + b.' });

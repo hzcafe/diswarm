@@ -1,7 +1,7 @@
 import { withDeadline } from './deadline.js';
 import { shareInFlight } from './keyed-queue.js';
 import { z } from 'zod';
-import { claudeSdkModule, Inbox, liveUsage, recordResponse, restartSettledMs, seededUuid, toolCalls, toolResultText, totalResponseTokens, validCost } from './claude-query.js';
+import { claudeSdkModule, Inbox, liveUsage, recordResponse, restartSettledMs, saidText, seededUuid, toolCalls, toolResultText, totalResponseTokens, validCost } from './claude-query.js';
 import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -193,9 +193,14 @@ function ruleName(rule: { toolName: string; ruleContent?: string }): string {
   return rule.ruleContent ? `${rule.toolName}(${rule.ruleContent})` : rule.toolName;
 }
 
-function activity(calls: ReturnType<typeof toolCalls>): string {
+/**
+ * What a working card shows for one assistant message: the tool it calls, else what Claude says
+ * between steps, as a Codex card shows a commentary message. A message with neither, such as
+ * thinking, leaves the card as it is.
+ */
+function activity(message: Extract<SDKMessage, { type: 'assistant' }>, calls: ReturnType<typeof toolCalls>): string | undefined {
   const tool = calls.at(-1);
-  if (!tool) return 'Working…';
+  if (!tool) return saidText(message) || undefined;
   const detail = ['command', 'file_path', 'pattern', 'url', 'description'].map(k => tool.input[k]).find(v => typeof v === 'string');
   return `Using ${inline(tool.name ?? 'tool')}${typeof detail === 'string' ? ' · ' + inline(detail) : ''}`;
 }
@@ -579,7 +584,8 @@ export class ClaudeSdkSessions implements SessionHarness {
       if (message.parent_tool_use_id !== null) {
         // A sub-agent's work shows on its own card, as a Codex child session's does.
         const agent = live.agents.get(message.parent_tool_use_id);
-        if (agent) { this.publish(binding, agentCard(message.parent_tool_use_id), { status: 'working', text: activity(calls), agent }); void this.host.flush(); }
+        const doing = agent && activity(message, calls);
+        if (agent && doing) { this.publish(binding, agentCard(message.parent_tool_use_id), { status: 'working', text: doing, agent }); void this.host.flush(); }
         return;
       }
       const written = message.message.content ?? [];
@@ -596,7 +602,8 @@ export class ClaudeSdkSessions implements SessionHarness {
         if (message.error === 'rate_limit') live.rateErrors.add(target);
         else live.rateErrors.delete(target);
         this.changeGoal(binding, 'active', [target]);
-        this.publish(binding, this.inputFor(live, target), { status: 'working', text: activity(calls) });
+        const doing = activity(message, calls);
+        if (doing) this.publish(binding, this.inputFor(live, target), { status: 'working', text: doing });
       }
       void this.host.flush();
       return;
