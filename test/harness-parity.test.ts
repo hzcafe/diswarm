@@ -257,6 +257,7 @@ const declaredDifferences = {
   whatStatusReports: 'Codex is reached through one daemon, so its status line says whether that connection is up. Claude has no daemon: each session is a process started on demand, so its line says it is ready and how many are running.',
   whatAModeMeans: 'The five modes map onto each agent’s own permission model, so the description of a mode names what that agent does in it.',
   allowanceBeforeAnyReply: 'Codex reads the account’s limits from its daemon on request. Claude reports them only from a running process, so until one Claude session has answered, the Claude usage card has no allowance to show.',
+  whenASessionCostShows: 'Claude reports a cost estimate for every session. Codex reports what a session cost only for accounts with a billing route, so on a subscription account its usage card has no cost line. The other sections are the same.',
   privateReviewOnCodexRequests: 'A Codex request can carry choices that only fit a private review, such as saving a command rule, so its card adds Review privately. A Claude request offers all of its choices on the card.',
   whatASteerDoes: 'Codex adds a steer to the running turn, which reads it at its next step, and an open request stays open. Claude reads new input only between steps and not while a request is open, so Diswarm sends a steer at interrupt priority: the card shows Steering…, an open request is declined, and the turn carries on from the steer.',
   howLongForThisSessionLasts: 'Codex keeps an approval given for the session in its daemon, for as long as the daemon has that session loaded. Diswarm stores a Claude one with the linked session and hands it to each new Claude process, so it also holds after a restart (the owner chose this); the Claude card says so.',
@@ -568,6 +569,13 @@ test('a usage limit announces the same wait on both harnesses; where it shows is
   expect(shown('harness-reply:901')).toEqual(wait);
   expect(h.card('turn:t1:T1')).toEqual(['Turn failed: You have hit your usage limit.', 'Failed']);
   expect(h.card('harness-reply:901')![1]).toBe('Usage limited');
+  // A stop while the continuation waits calls it off on both.
+  const stop = (channel: string) => h.said(() => h.bridge.control(channel, 'stop', undefined, 'owner', 'Alice', 'stop-' + channel));
+  expect([await stop(h.codexChannel), await stop(h.claudeChannel)]).toEqual(['Accepted', 'Accepted']);
+  await Bun.sleep(30);
+  expect(shown('usage-continuation:%')).toEqual(['Automatic continuation cancelled.', []]);
+  expect(shown('harness-reply:901')).toEqual(['Automatic continuation cancelled.', []]);
+  expect(h.store.db.query('SELECT count(*) n FROM usage_continuations').get()).toEqual({ n: 0 });
 });
 
 test('a goal reads the same on both harnesses apart from who checks it and what a pause stops', async () => {
@@ -748,4 +756,25 @@ test('a steer and a stop on a running turn are acknowledged the same way; what a
   expect(await control(h.codexChannel, 'stop')).toBe('Accepted');
   expect(await control(h.claudeChannel, 'stop')).toBe('Accepted');
   expect(h.sent).toEqual(['turn/steer', 'turn/interrupt']);
+});
+
+test('the usage card has the same sections on both harnesses; the cost line is the declared difference', async () => {
+  const h = await sideBySide();
+  await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '996', 'owner', 'Alice', 'Go'));
+  await h.note('turn/started', { turn: { id: 'T1', status: 'inProgress' } });
+  const q = h.sdk.queries[0]!;
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('996')] } as never);
+  const spent = { inputTokens: 1000, cachedInputTokens: 0, outputTokens: 200, reasoningOutputTokens: 0, totalTokens: 1200 };
+  await h.note('thread/tokenUsage/updated', { turnId: 'T1', tokenUsage: { total: spent, last: spent, modelContextWindow: 200000 } });
+  q.emit({ type: 'rate_limit_event', session_id: sideBySideSession, rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.35, resetsAt: Math.floor(Date.now() / 1000) + 3600 } } as never);
+  q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'Done.', user_message_uuids: [messageUuid('996')], usage: { input_tokens: 1000, output_tokens: 200 },
+    modelUsage: { 'claude-opus-5-5': { contextWindow: 200000 } }, total_cost_usd: 0.0123 } as never);
+  await Bun.sleep(30);
+  const sections = async (channel: string) => (await h.bridge.usage(channel, 'owner')).content.split('\n').filter(l => l.startsWith('**')).map(l => l.replace(/ · \d[\d.,]*%? .*|\*\*/g, '').replace(/ · .*/, ''));
+  expect(await sections(h.codexChannel)).toEqual(['5-hour allowance', 'Context', 'Session tokens']);
+  // whenASessionCostShows
+  expect(await sections(h.claudeChannel)).toEqual(['5-hour allowance', 'Context', 'Session cost', 'Session tokens']);
+  const lines = async (channel: string) => (await h.bridge.usage(channel, 'owner')).content.split('\n');
+  expect((await lines(h.claudeChannel)).filter(l => /allowance|Session tokens|in · /.test(l)).map(l => l.replace(/<t:\d+:R>/, '<t>')))
+    .toEqual((await lines(h.codexChannel)).filter(l => /allowance|Session tokens|in · /.test(l)).map(l => l.replace(/<t:\d+:R>/, '<t>')));
 });

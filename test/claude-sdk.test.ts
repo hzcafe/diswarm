@@ -876,7 +876,7 @@ test('a crashed session leaves its in-flight input uncertain and the next messag
   expect(h.store.pendingApprovals()).toHaveLength(0);
   // The first input was acknowledged by its waiting card, so it ends with the failure instead of uncertainty.
   expect(h.store.input('801')?.state).toBe('delivered');
-  expect(h.payload('harness-reply:801')).toMatchObject({ content: 'Turn failed: The Claude session stopped: process exited', card: { footer: 'Claude Code SDK · sonnet · high · Failed' } });
+  expect(h.payload('harness-reply:801')).toMatchObject({ content: 'Turn failed: The Claude session stopped: process exited. Send a message to continue.', card: { footer: 'Claude Code SDK · sonnet · high · Failed' } });
   expect(h.payload('uncertain:802')).toMatchObject({ replyTo: '802', content: 'Could not confirm that Claude received this message. It may already have acted on it. Check its latest reply before sending it again.' });
   expect(h.payload('uncertain:801')).toBeUndefined();
   await h.submit(b.channelId, '803', 'Try again');

@@ -432,14 +432,14 @@ export class ClaudeSdkSessions implements SessionHarness {
   }
 
   private async pump(live: Live): Promise<void> {
-    let reason = 'The Claude session ended.';
+    let reason = 'The Claude session ended. Send a message to continue.';
     try {
       for await (const message of live.query) {
         if (live.closed) break;
         await this.host.serial(async () => { if (!live.closed) this.handle(live, message); });
       }
     } catch (error) {
-      reason = 'The Claude session stopped: ' + (error instanceof Error ? error.message : String(error));
+      reason = 'The Claude session stopped: ' + (error instanceof Error ? error.message : String(error)).replace(/\.$/, '') + '. Send a message to continue.';
       this.log(reason);
     }
     await this.host.serial(async () => this.close(live, reason)).catch(() => {});

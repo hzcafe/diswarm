@@ -612,6 +612,9 @@ export class CodexSessions implements SessionHarness {
     }
     const page = await this.latestTurns(binding.threadId);
     const turn = page.data.find(t => t.status === 'inProgress');
+    // With no turn running, a stop calls off a continuation that is waiting for the allowance, as it does on Claude.
+    const waiting = !turn && action === 'stop' ? this.waits.get(binding.threadId) : undefined;
+    if (waiting?.phase === 'waiting') { this.endWait(waiting, 'Automatic continuation cancelled.'); return 'Accepted'; }
     if (!turn) throw new Error(noActiveTurn + (action === 'steer' ? ' Send a message instead.' : ''));
     if (action === 'stop') {
       await this.codex.request('turn/interrupt', { threadId: binding.threadId, turnId: turn.id });
