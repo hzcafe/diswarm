@@ -36,11 +36,7 @@ export const approvalTransitions = {
   resolved: [],
   expired: [],
 } as const satisfies Record<ApprovalState, readonly ApprovalState[]>;
-/**
- * Where a Discord input may go from each state. `delivered` is final. An input whose delivery is
- * `unknown` is never offered again as `new` or `submitting`, because a replay could run the
- * instruction twice; only the agent confirming it (`queued`, `delivered`) moves it on.
- */
+/** Where a Discord input may go from each state. Replaying an input whose delivery is `unknown` could run the instruction twice. */
 export const inputTransitions = {
   preparing: ['new'],
   new: ['submitting', 'queued', 'delivered'],
@@ -236,7 +232,7 @@ export class Store {
       try { process.kill(legacyPid, 0); throw new Error(`A legacy Discordex process may still own this state directory (PID ${legacyPid}). Stop the older bridge before upgrading.`); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
     }
-    // Older binaries replace the PID row on startup. That write must invalidate the modern ownership marker.
+    // Older binaries replace the PID row on startup, which removes the modern ownership marker.
     this.db.exec(`CREATE TRIGGER IF NOT EXISTS legacy_pid_claim AFTER INSERT ON meta WHEN NEW.key = 'pid'
       BEGIN DELETE FROM meta WHERE key = 'pidUsesOwnerLock'; END`);
     this.setMeta('context', context); this.setMeta('pid', String(process.pid));
@@ -420,12 +416,10 @@ export class Store {
     const existing = this.resolveApproval(epoch, packet.id);
     if (existing) {
       // A fresh daemon replay is evidence the uncertain request is still pending.
-      // Submitted and terminal requests must never be reopened by ordinary item updates.
       if (existing.state === 'uncertain') this.db.query("UPDATE approvals SET state = 'pending', reviewDelivery = 'pending' WHERE token = ?").run(existing.token);
       if (existing.state !== 'pending' && existing.state !== 'uncertain') return existing;
       const old = storedApproval(existing);
-      // Replays can fill omitted review details. A different callback, scope, or set
-      // of choices must invalidate even a quick button already visible in Discord.
+      // Replays can fill omitted review details. A different callback, scope or set of choices is a different request.
       const fields = Object.entries(packet.params).filter(([, value]) => value != null);
       const enrichable = ['command', 'cwd', 'discordexDiff', 'permissions'];
       const changed = old.method !== packet.method || existing.channel !== channel || fields.some(([key, value]) =>

@@ -20,7 +20,7 @@ export function terminalInputReview(command: string): string {
     keys.length ? 'Control keys in this input · ' + keys.join(', ') : ''].filter(Boolean).join('\n');
 }
 
-/** Fill missing review details; never replace an action already shown to an approver. */
+/** Fill the review details a request arrived without. */
 export function enrichApproval(packet: ApprovalRequest, item?: Item): ApprovalRequest {
   const next = structuredClone(packet);
   const p = next.params;

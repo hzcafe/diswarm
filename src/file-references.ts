@@ -20,7 +20,7 @@ export function localReference(value: string, url: boolean): string | undefined 
   return path;
 }
 
-/** Parse Markdown structure so examples, HTML, and command/code blocks are never scanned. */
+/** File references in Markdown text. The structure is parsed so that examples, HTML and code blocks are skipped. */
 export function fileReferences(text: string): string[] {
   const root = fromMarkdown(text.slice(0, 256_000));
   const definitions = new Map<string, string>();

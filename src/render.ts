@@ -121,7 +121,7 @@ export function turnResponse(state: TurnState, waiting = false): SessionResponse
   return { status: turn.status === 'completed' ? 'complete' : turn.status, text, model: state.model, error: turn.error?.message };
 }
 
-/** A note about one Discord message, shown as a reply to it so nobody has to look up a message ID. */
+/** A note about one Discord message, shown as a reply to it so the message is one click away. */
 export const inputNotice = (messageId: string, content: string): Delivery => ({ content, replyTo: messageId });
 
 export function responseDelivery(binding: Binding, response: SessionResponse): Delivery {
@@ -197,8 +197,8 @@ export function approvalDelivery(approval: Approval, binding?: Binding): Deliver
     : packet.method === 'harness/plan' ? 'Plan ready for review' : 'Approval needed');
   const delivery = card(details.join('\n\n'), { title, subtitle: binding?.label ?? 'Codex',
     tone: approval.state === 'pending' ? 'warning' : approval.state === 'resolved' ? 'success' : 'neutral' }, 'approval.txt', buttons);
-  // Approval details must describe the exact action, including executable, cwd,
-  // file targets, and network scope. Reference hiding is for ordinary output.
+  // An approval card shows the exact action: executable, cwd, file targets and network scope.
+  // Reference hiding is for ordinary output.
   delivery.preserveReferences = true;
   delivery.approvalReview = { token: approval.token, state: review.state === 'ready' ? 'ready' : 'unavailable' };
   if (approval.state === 'pending' &&

@@ -1,6 +1,6 @@
 import type { UsageReport } from './usage.js';
 
-/** What a session last reported about itself. A missing value is unknown, never zero. */
+/** What a session last reported about itself. A missing value means unknown. */
 export interface HarnessStatus {
   model?: { id: string; name?: string };
   effort?: string;

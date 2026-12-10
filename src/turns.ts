@@ -6,7 +6,7 @@ export function fullTurnItems(turn: Turn): Item[] | undefined {
   return turn.itemsView === undefined || turn.itemsView === 'full' ? turn.items : undefined;
 }
 
-/** One durable presentation per agent turn; lifecycle events never reopen a final card. */
+/** One durable presentation per agent turn. */
 export class TurnCards {
   constructor(private store: Store) {}
 
@@ -18,7 +18,7 @@ export class TurnCards {
   }
   private publish(binding: Binding, state: TurnState): void {
     // Capture once while live, including upgrades of existing active cards.
-    // Never backfill historical replies from today's session settings.
+    // A reply from older history gets none: today's settings are not its own.
     if (state.model === undefined) state.model = state.turn.status === 'inProgress' ? this.selectedModel(binding) : null;
     const waiting = state.turn.status === 'inProgress' && this.store.pendingApprovalTokens(binding.threadId, state.turn.id).length > 0;
     this.store.publishTurn(binding, state, turnResponse(state, waiting));
@@ -40,7 +40,7 @@ export class TurnCards {
     const index = items.findIndex(i => i.id === item.id);
     if (index < 0) items.push(item); else items[index] = item;
     if (completed && !wasCompleted) state.completedItemIds.push(item.id);
-    // Replayed completions must not replace a more recent activity indicator.
+    // A replayed completion is older than the activity now shown.
     if (!wasCompleted && item.type !== 'userMessage') state.lastItemId = item.id;
     this.publish(binding, state);
   }

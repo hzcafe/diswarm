@@ -26,7 +26,7 @@ export function prepareUploads(delivery: Delivery, artifacts: UploadFile[] = [],
     delivery = withoutGeneratedFile(delivery);
     return withoutGeneratedFile(value);
   };
-  // Do not parse an arbitrarily large generated transcript just to reject its upload.
+  // An oversized generated transcript is dropped before anything parses it.
   if (delivery.file && Buffer.byteLength(delivery.file.content) > Math.min(limits.maxFileBytes, limits.maxTotalBytes)) omit(delivery);
   let selected = artifacts;
   // Rewriting can grow the response file and its share of the upload budget.

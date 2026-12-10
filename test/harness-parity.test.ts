@@ -140,7 +140,7 @@ test('an approver switches a Codex session through the same five modes a Claude 
     return request(method, params);
   };
   await expect(bridge.permissionMode('c1', 'owner', 'plan')).rejects.toThrow('Send it a first message, then change the mode.');
-  // A daemon reconnect while the session is being read must not let the write go out on the new connection.
+  // A daemon reconnect while the session is being read: the write does not go out on the new connection.
   codex.request = async (method: string, params?: Record<string, unknown>) => {
     if (method === 'thread/resume') (codex as { epoch: string }).epoch = 'e2';
     return request(method, params);
@@ -163,7 +163,7 @@ test('bypass on Codex removes the sandbox only when allowed, and any other mode 
     const had = profile ? { permissions: ':read-only' } : { sandboxPolicy: { type: 'workspaceWrite', networkAccess: false } };
     expect(await bridge.permissionMode('c1', 'owner', 'bypassPermissions')).toContain('no sandbox and no approval requests');
     expect(calls.at(-1)?.params).toMatchObject({ approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } });
-    // The session now reports full access. Asking for bypass again must not record that as what it had.
+    // The session now reports full access. Asking for bypass again does not record that as what it had.
     settings.sandbox = { type: 'dangerFullAccess' }; settings.activePermissionProfile = null;
     await bridge.permissionMode('c1', 'owner', 'bypassPermissions');
     expect(JSON.parse(store.getMeta('codex:sandbox-before-bypass:t1')!)).toEqual(had);
@@ -194,7 +194,7 @@ test('the store allows exactly the input and approval transitions its tables dec
     expect([id, store.inputState(id, to)]).toEqual([id, allowed]);
     expect(store.input(id)?.state).toBe(allowed ? to : from);
   }
-  // A delivery that may already have run is never offered again, and a delivered input never reopens.
+  // A delivery that may already have run is not offered again, and a delivered input does not reopen.
   expect(inputTransitions.unknown).not.toContain('new');
   expect(inputTransitions.unknown).not.toContain('submitting');
   expect(inputTransitions.delivered).toEqual(['delivered']);
@@ -515,7 +515,7 @@ test('a failure, a stop, a long answer and an empty answer end the same way on b
   const failed = await ends({ status: 'failed', error: { message: 'The model is overloaded.' } }, { subtype: 'success', is_error: true, api_error_status: 529, result: 'The model is overloaded.' });
   expect(failed[0]).toEqual(['Turn failed: The model is overloaded.', 'Failed']);
   expect(failed[1]).toEqual(failed[0]);
-  // Claude names its own reasons in words, never the SDK's result code.
+  // Claude names its own reasons in words, not by the SDK's result code.
   expect((await ends({ status: 'failed', error: { message: 'x' } }, { subtype: 'error_max_turns', is_error: true }))[1]).toEqual(['Turn failed: Claude reached its turn limit.', 'Failed']);
   const stopped = await ends({ status: 'interrupted', items: [] }, { subtype: 'error_during_execution', is_error: true, errors: ['aborted'] }, true);
   expect(stopped[0]).toEqual(['Turn interrupted.', 'Interrupted']);

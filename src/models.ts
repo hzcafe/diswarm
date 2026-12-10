@@ -70,10 +70,7 @@ export async function availableModels(
   return [...models.values()];
 }
 
-/**
- * Provider-neutral access to a session's model settings. `epoch` identifies the
- * connection; a picker opened on one epoch can never apply through another.
- */
+/** Provider-neutral access to a session's model settings. `epoch` identifies the connection a picker was opened on. */
 export interface ModelCatalog {
   readonly name: string;
   /** The agent takes a change before its next response, even in a running turn. Otherwise it reads settings as a turn starts. */
@@ -110,7 +107,7 @@ export function codexModelCatalog(codex: CodexPort, eligible: (thread: Thread) =
   };
 }
 
-/** Private, short-lived drafts. Selecting an option never writes session settings. */
+/** Private, short-lived drafts of a model choice. */
 export class Models {
   private pickers = new Map<string, ModelPicker>();
   constructor(private catalog: ModelCatalog) {}
@@ -141,7 +138,7 @@ export class Models {
     if (!picker || picker.userId !== userId || picker.threadId !== binding.threadId || picker.channelId !== binding.channelId
       || picker.revision !== revision || picker.expiresAt <= Date.now()) throw expired();
     this.catalog.check(picker.epoch);
-    // Claim this revision before awaiting anything; duplicate Apply clicks cannot write twice.
+    // The revision is claimed before anything is awaited, which makes a second Apply click a stale one.
     picker.revision++;
     picker.notice = this.words.hint;
     if (action === 'model') {

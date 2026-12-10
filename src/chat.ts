@@ -1,4 +1,4 @@
-/** Only an explicit Discord 404 identifies deletion; access/network failures do not. */
+/** True for an explicit Discord 404 with this code. An access or network failure says nothing about deletion. */
 export function discordNotFound(error: unknown, code: number): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === code
     && 'status' in error && error.status === 404;

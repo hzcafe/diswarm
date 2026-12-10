@@ -341,8 +341,7 @@ export class CodexSessions implements SessionHarness {
     if (packet.method === 'thread/reverted') {
       await this.reconcile(binding);
     } else if (packet.method === 'thread/goal/updated' || packet.method === 'thread/goal/cleared') {
-      // Read the authoritative snapshot: delayed notifications must not restore
-      // a replaced goal or clear a newer one created in another client.
+      // A delayed notification may describe a goal another client has since replaced, so the goal is read from Codex itself.
       if (!binding.parentThreadId) await this.goals.read(binding);
     } else if (packet.method === 'thread/tokenUsage/updated') {
       const usage = tokenUsageSnapshot(p.tokenUsage);
@@ -501,8 +500,7 @@ export class CodexSessions implements SessionHarness {
       // An acknowledged queue entry can disappear before its userMessage arrives.
       // Keep that acceptance; only history or an item event confirms consumption.
     }
-    // queue/add can immediately wake another client. Refresh both snapshots before
-    // starting a remaining entry; never start an ID from the pre-submission snapshot.
+    // queue/add can immediately wake another client, so both snapshots are read again before a remaining entry starts.
     const remaining = await this.queuedInputs(binding.threadId);
     const current = await readThread(this.codex, binding.threadId);
     if (current.status.type === 'idle') {
@@ -551,7 +549,6 @@ export class CodexSessions implements SessionHarness {
       // The swarm decides what happens to a worker whose turn failed.
       if (isSwarmWorker(thread)) return;
       const { rateLimits } = await this.codex.request<AccountRateLimits>('account/rateLimits/read', { excludeResetCreditDetails: true });
-      // Every exhausted window has to reset before the turn can run again.
       const resets = [rateLimits?.primary, rateLimits?.secondary].flatMap(w => w && w.usedPercent >= 100 && typeof w.resetsAt === 'number' ? [w.resetsAt * 1000] : []);
       if (resets.length) resetsAt = Math.max(...resets);
     } catch (error) { this.log(`Usage limit reset for ${binding.threadId}: ${error}`); }
@@ -598,7 +595,7 @@ export class CodexSessions implements SessionHarness {
         void this.host.flush();
       } catch (error) {
         this.log(`Usage continuation ${wait.threadId}: ${error}`);
-        // A refusal is certain. Anything else after dispatch may have reached Codex, so it is never sent again.
+        // A refusal is certain. Anything else after dispatch may have reached Codex.
         if (!dispatched || error instanceof RpcError) this.endWait(wait, 'Codex could not continue the interrupted task. Send a message to continue.');
         else this.endWait(wait, 'Diswarm lost contact after dispatching the continuation. Codex may already have acted. Check the session before continuing.');
       }

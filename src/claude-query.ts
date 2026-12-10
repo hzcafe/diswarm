@@ -9,7 +9,7 @@ type Sdk = typeof import('@anthropic-ai/claude-agent-sdk');
 export function claudeSdkModule(configured?: string) {
   let sdk: Promise<Sdk> | undefined;
   const load = () => sdk ??= import('@anthropic-ai/claude-agent-sdk');
-  // A compiled release cannot resolve the SDK's bundled CLI, so it uses `claude` from PATH.
+  // The SDK's bundled CLI is not part of a compiled release, which uses `claude` from PATH instead.
   const executable = configured ?? (import.meta.path.startsWith('/$bunfs') ? Bun.which('claude') ?? undefined : undefined);
   return {
     load,

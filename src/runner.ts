@@ -32,7 +32,7 @@ export function bridgeRunner(
     stop(): Promise<void> {
       stopping = true;
       return cleanup ??= (async () => {
-        // Login must settle before close, so it cannot resurrect a destroyed client.
+        // A login still in flight would otherwise bring a destroyed client back to life.
         await login?.catch(() => {});
         const errors: unknown[] = [];
         // Discord stops taking input first and disconnects last, so a session's last word, such as a paused turn, is still posted.

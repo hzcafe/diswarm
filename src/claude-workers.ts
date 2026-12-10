@@ -30,11 +30,7 @@ const outputTool = 'StructuredOutput';
 const deniedTools = ['Bash', 'BashOutput', 'KillShell', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch',
   'Task', 'Agent', 'Skill', 'SlashCommand', 'TodoWrite', 'ExitPlanMode', 'EnterWorktree', 'Monitor', 'CronCreate', 'RemoteTrigger'];
 
-/**
- * Permission settings for a writable worker, passed as flag settings that no user, project or
- * local file can loosen. File tools cannot read or write outside the checkout, including through
- * symlinks, and Git metadata cannot be edited. A shell command that names an outside path asks.
- */
+/** Permission settings for a writable worker, passed as flag settings, which take precedence over user, project and local files. */
 export function implementerSettings(cwd: string) {
   return { permissions: { blockReadsOutsideWorkingDirectories: true, blockWritesOutsideWorkingDirectories: true,
     disableBypassPermissionsMode: 'disable' as const, disableAutoMode: 'disable' as const,
@@ -107,23 +103,7 @@ interface WorkerState {
   step?: { id: string; name: string; input: Record<string, unknown> };
 }
 const efforts = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
-/**
- * Swarm workers on Claude Code through the Agent SDK.
- *
- * Each worker is a persisted Claude session with a deterministic ID. A turn runs one `query()`
- * that loads no user, project or local settings and has no MCP servers. Claude must confirm the
- * expected tool set and permission mode in its `system/init` message, or the turn fails.
- *
- * - Read-only Review workers see only Read, Grep and Glob and every permission prompt is denied,
- *   like Codex's `approvalPolicy: never`.
- * - Writable workers also get Edit, Write and Bash in `acceptEdits` mode with `implementerSettings`.
- *   Edits inside the checkout and commands Claude treats as safe there run directly. Everything
- *   else becomes an approval in the worker's Discord session, like Codex's `on-request`. An
- *   approval expires when the swarm stops the task.
- *
- * Turn records are saved before input is sent. The SDK process ends with the bridge, so a turn
- * still marked running after a restart is reported as interrupted.
- */
+/** Swarm workers on Claude Code through the Agent SDK. Each worker is a persisted Claude session with a deterministic ID; a turn runs one `query()`. */
 export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerLauncher {
   readonly name = 'Claude';
   readonly kind = 'claude' as const;
@@ -163,7 +143,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
       },
     };
     // The Claude process of a running turn ended with the earlier bridge process. Its session and checkout remain,
-    // so the turn is picked up again below. A turn that cannot be, or was already picked up twice, is interrupted.
+    // so the turn is picked up again below.
     this.db.query("UPDATE claude_worker_turns SET status='interrupted', error='The bridge restarted during the turn.' WHERE status='inProgress' AND (request IS NULL OR NOT " + resumable + ')')
       .run(maxResumes, Date.now() - restartSettledMs);
     for (const a of this.host.store.pendingApprovals())
@@ -195,7 +175,6 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
         const now = Date.now();
         this.db.query('UPDATE claude_worker_turns SET resumes = CASE WHEN resumedAt <= ? THEN 1 ELSE resumes+1 END, resumedAt=? WHERE turn=?').run(now - restartSettledMs, now, turn.turn);
         const request = JSON.parse(turn.request!) as WorkerTurnRequest;
-        // A turn whose first message never reached Claude starts with its task. Otherwise Claude continues its own session.
         const saved = await this.sdk.saved(row.session, row.cwd);
         if (this.closed || this.db.query<{ status: string }, [string]>('SELECT status FROM claude_worker_turns WHERE turn=?').get(turn.turn)?.status !== 'inProgress') continue;
         await this.launch(row, turn.turn, request, user, saved ? resumePrompt : request.text, { tokens: turn.tokens, usdMicros: turn.usdMicros });

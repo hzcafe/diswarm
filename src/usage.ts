@@ -7,7 +7,7 @@ const count = (value: unknown): value is number => finite(value) && Number.isSaf
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 const label = (value: string) => escapeMarkdown(compact(value.replace(/\s+/g, ' '), 60));
 
-/** Keep only reported counters, never turn missing values into zero. */
+/** The reported counters. A counter that was not reported stays absent. */
 export function tokenUsageSnapshot(value: unknown, reportedAt = Math.floor(Date.now() / 1000)): TokenUsageSnapshot | null {
   const usage = value as { total?: TokenUsageSnapshot['total']; last?: { totalTokens?: unknown }; modelContextWindow?: unknown } | null;
   const total = usage?.total;
@@ -37,7 +37,7 @@ function windowLines(window: RateLimitWindow, fallback: string, prefix: string, 
   const title = `${prefix}${windowName(window, fallback)} allowance`;
   if (left === null) return `**${title}** · Usage unavailable`;
   // Ten native emoji segments fit on mobile and render outside code formatting.
-  // Floor segments so the bar never overstates the available allowance.
+  // Segments are floored: rounding up would show more allowance than is left.
   const filled = Math.floor(left / 10);
   const color = left <= 10 ? '🟥' : left <= 20 ? '🟨' : '🟦';
   const bar = color.repeat(filled) + '⬛'.repeat(10 - filled);

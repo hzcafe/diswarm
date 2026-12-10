@@ -1,3 +1,4 @@
+import { tiers } from '../scripts/verify.js';
 import { expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,8 +7,8 @@ import { readConfig } from '../src/config.js';
 
 /**
  * Prose drifts because nothing runs it. These checks make every markdown file in the repo
- * answerable to the code: what it links, names, runs or configures must exist, and the text an
- * agent loads on every turn must stay small.
+ * answerable to the code: what it links, names, runs or configures exists, and the text an
+ * agent loads on every turn stays small.
  */
 const root = resolve(import.meta.dir, '..');
 const markdown = ['README.md', 'AGENTS.md', 'CLAUDE.md', ...(existsSync(join(root, 'docs')) ? readdirSync(join(root, 'docs')).filter(n => n.endsWith('.md')).map(n => 'docs/' + n) : [])]
@@ -72,8 +73,9 @@ test('every file, identifier, command and environment variable the docs name exi
     for (const [, command] of body.matchAll(/`(?:diswarm|bun src\/cli\.ts) ([a-z]+)\b[^`]*`/g)) {
       if (!new RegExp("command === '" + command + "'").test(sources)) missing.push(path + ': CLI command ' + command);
     }
-    for (const [, script] of body.matchAll(/`bun run ([\w:-]+)`/g)) {
+    for (const [, script, argument] of body.matchAll(/`bun run ([\w:-]+)(?: (\w+))?`/g)) {
       if (!(script! in JSON.parse(text('package.json')).scripts)) missing.push(path + ': package script ' + script);
+      if (script === 'verify' && argument && !(argument in tiers)) missing.push(path + ': verify tier ' + argument);
     }
   }
   expect([...new Set(missing)]).toEqual([]);

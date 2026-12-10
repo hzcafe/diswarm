@@ -182,7 +182,6 @@ export class DiscordAdapter implements ChatPort {
     if (channel?.type !== ChannelType.GuildText || channel.guildId !== this.config.guildId) throw new Error('channelId must identify a text channel in the configured guild');
     this.parent = channel;
     const command = diswarmCommand(this.config, this.store.db);
-    // Upsert our command by name; do not overwrite other commands on the application.
     const commands = channel.guild.commands;
     const registered = await commands.fetch();
     const old = registered.find(c => c.type === ApplicationCommandType.ChatInput && c.name === 'codex');
@@ -841,7 +840,7 @@ export class DiscordAdapter implements ChatPort {
     const { threadId, version, action } = parseGoalControl(interaction.customId);
     const form = action === 'create' || action === 'budget';
     if (interaction.isButton() && form) {
-      // Opening a modal must be the initial response. Cached validation is fast;
+      // Discord accepts a modal only as the initial response. Cached validation is fast;
       // submission checks the current daemon state again before any mutation.
       const state = bridge.goalForm(channelId, interaction.user.id, threadId, version, action);
       const budget = textInput('budget', 'Total token budget (optional)', 16, TextInputStyle.Short, false)

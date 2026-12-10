@@ -197,7 +197,7 @@ test('sync brings a finished sub-agent up to date from its history when Codex wi
   await bridge.codexSessions.sync();
   expect(store.turnState('child', 'turn9')?.turn).toMatchObject({ status: 'completed', items: [{ text: 'Sub-agent report.' }] });
   expect(logs.filter(line => line.startsWith('Sync '))).toEqual([]);
-  // A session of its own that cannot be resumed is still reported.
+  // A session of its own that fails to resume is still reported.
   codex.request = async (method, params) => { if (method === 'thread/resume') throw new RpcError(-32600, 'thread not found'); return request(method, params); };
   (bridge.codexSessions as unknown as { subscribed: Set<string> }).subscribed.clear();
   await bridge.codexSessions.sync();
@@ -614,7 +614,7 @@ test('usage rejects unauthorized users, unknown channels, and excluded projects 
 
 test('reconnect recovers one final card and ignores replayed completed items', async () => {
   const { bridge, codex, chat, store } = fixture();
-  codex.thread.model = 'new-session-model'; // Must not be attributed to older history.
+  codex.thread.model = 'new-session-model'; // Older history carries no model, even though the session has one now.
   codex.turns = [{ id: 'turn1', status: 'completed', completedAt: 10, items: [
     { id: 'comment', type: 'agentMessage', phase: 'commentary', text: 'Working' },
     { id: 'private', type: 'reasoning', text: 'internal reasoning' },
@@ -829,7 +829,7 @@ test('a genuinely uncertain submission warning is corrected when delivery is lat
   store.addInput('m1', 't1', 'hello'); store.inputState('m1', 'submitting'); store.inputState('m1', 'unknown');
   codex.thread.status = { type: 'active' };
   await bridge.codexSessions.sync(); await bridge.flush();
-  // The notice is a reply to the message it is about, so nobody has to look up a message ID.
+  // The notice is a reply to the message it is about.
   expect(chat.sent[0]!.delivery).toMatchObject({ content: 'Could not confirm that Codex received this message. It may already have acted on it. Check its latest reply before sending it again.', replyTo: 'm1' });
   codex.turns = [{ id: 'turn1', status: 'inProgress', items: [{ id: 'u1', type: 'userMessage', clientId: 'm1' }] }];
   await bridge.codexSessions.sync(); await bridge.flush();

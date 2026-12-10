@@ -52,6 +52,14 @@ function host(enabled = true, store = new Store(':memory:')) {
   return { bridge, store, codex, calls, state, fail, wait, notice, sent };
 }
 
+test('when both allowance windows are used up, the continuation waits for the later reset', async () => {
+  const h = host();
+  const now = Math.floor(Date.now() / 1000);
+  h.state.windows = () => ({ primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: now + 60 }, secondary: { usedPercent: 100, windowDurationMins: 10080, resetsAt: now + 3600 } });
+  await h.fail('turn-1');
+  expect(h.wait()).toMatchObject({ phase: 'waiting', resetsAt: (now + 3600) * 1000 });
+});
+
 test('a Codex turn that fails on the usage limit is continued once when the exhausted allowance resets', async () => {
   const h = host();
   await h.fail('turn-1');

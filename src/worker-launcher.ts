@@ -26,7 +26,7 @@ interface WorkerListener {
  * - `epoch` changes whenever earlier connection state can no longer be trusted, such as a reconnect.
  * - Events use the swarm's packet shapes: `turn/started`, `turn/completed`, `thread/status/changed`
  *   and `item/completed` with `params.threadId`, plus `ready` after a reconnect.
- * - `open` must confirm the worker's identity and permissions, or throw `WorkerSettingsMismatch`.
+ * - `open` confirms the worker's identity and permissions, or throws `WorkerSettingsMismatch`.
  * - `rejected(error)` is true when the provider definitively refused a request, as opposed to an
  *   error that leaves the outcome uncertain.
  */

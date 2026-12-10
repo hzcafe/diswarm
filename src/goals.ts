@@ -242,7 +242,7 @@ export class Goals {
       }
       goal = result;
     } catch (error) {
-      // Never replay a mutation after an uncertain reply. Read the daemon again.
+      // The reply was uncertain, so the goal is read from the daemon again.
       this.unavailable(binding, 'Goal action could not be confirmed. Refresh before trying again.');
       throw new Error(`Could not confirm the goal action. Refresh before retrying. ${error instanceof Error ? error.message : String(error)}`);
     }

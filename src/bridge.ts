@@ -301,7 +301,7 @@ export class Bridge {
           else this.store.recreateMessage(row);
         } else {
           this.store.retry(row);
-          // Do not await the serial queue: callers may already hold it while flushing.
+          // Awaiting the serial queue here would deadlock a caller that already holds it while flushing.
           if (error instanceof MissingThreadError && error.channelId === row.channel) {
             void this.serial(() => this.recoverChannel(row.channel)).catch(() => {});
           }

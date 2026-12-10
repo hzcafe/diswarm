@@ -137,7 +137,7 @@ export class CodexClient extends EventEmitter<CodexEvents> {
     try {
       await withDeadline(this.write(error ? { id, error } : { id, result }), this.timeoutMs, 'Codex approval response timed out; outcome may be unknown');
     } catch (error) {
-      // A fresh epoch lets Codex replay an approval if the original write never reached it.
+      // A fresh epoch lets Codex replay an approval whose original write did not reach it.
       if (socket && this.socket === socket) socket.terminate();
       throw error;
     }

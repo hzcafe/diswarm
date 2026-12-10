@@ -46,8 +46,8 @@ export async function readSharedFile(path: string, roots: string[], limit: numbe
   const canonical = await realpath(path);
   if (sensitive(canonical) || !roots.some(root => inside(root, canonical))) throw new Error('outside file-sharing permissions');
   if (!artifactExtensions.has(extname(canonical).toLowerCase())) throw new Error('target is not a supported document or media file');
-  // Nonblocking prevents a swapped FIFO from hanging the bridge. Check the
-  // opened descriptor as well, so a parent symlink race cannot escape a root.
+  // Nonblocking keeps a swapped FIFO from hanging the bridge. The opened descriptor is checked as well,
+  // which closes the race where a parent directory becomes a symlink.
   const file = await open(canonical, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const before = await file.stat({ bigint: true });

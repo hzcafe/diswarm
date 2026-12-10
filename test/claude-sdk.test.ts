@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import { copyFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +8,7 @@ import type { CanUseTool, PermissionResult, PermissionUpdate, SDKUserMessage } f
 import { Bridge } from '../src/bridge.js';
 import { DiscordAdapter } from '../src/discord.js';
 import { Store } from '../src/store.js';
-import { agentReport, ClaudeSdkSessions, messageUuid, type ClaudeSdkConfig } from '../src/claude-sdk.js';
+import { agentReport, ClaudeSdkSessions, messageUuid, openInClaudeProcess, type ClaudeSdkConfig } from '../src/claude-sdk.js';
 import { fakeSdk, until, type FakeQuery } from './claude-sdk-fixture.js';
 import { UsageContinuations, type UsageContinuation } from '../src/usage-continuations.js';
 import { readHarnessConfig } from '../src/harness-config.js';
@@ -321,7 +321,7 @@ test('with autoDiscover, sessions created since discovery began are linked once 
   h.sdk.open.delete(id(12));
   await h.harness.discover();
   expect(h.store.bindings().map(b => b.threadId).sort()).toEqual(['claude-sdk/' + id(11), 'claude-sdk/' + id(12)]);
-  // A restart keeps the original start time, so the backlog is never swept in later.
+  // A restart keeps the original start time, so the backlog is not swept in later.
   expect(h.store.getMeta('claude-sdk:discover-since')).toBe(String(since));
   expect(h.sdk.queries).toHaveLength(0);
 });
@@ -811,7 +811,7 @@ test('steer, stop, model and usage use the native SDK controls', async () => {
   expect(h.payload('harness-reply:701')?.content).not.toContain('Turn failed');
   await expect(h.bridge.control(b.channelId, 'stop', undefined, 'owner', 'Alice', 'x3')).rejects.toThrow('This session has no active turn.');
 
-  // An answer for a message this thread does not know never lands on another card.
+  // An answer for a message this thread does not know lands on no card.
   await h.submit(b.channelId, '702', 'Next');
   await until(() => q.received.length === 3);
   q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'Stray', user_message_uuids: [messageUuid('elsewhere')],
@@ -942,7 +942,7 @@ test('a Claude goal can be paused, resumed and capped by a token budget that the
   expect(h.payload('turn:' + b.threadId + ':' + q.received[1]!.uuid)).toBeUndefined();
   expect(goal()).toMatchObject({ status: 'paused', tokensUsed: 100 });
 
-  // A budget below what is already used cannot be resumed. Raising it can.
+  // A budget below what is already used refuses to resume. Raising it allows it.
   expect(await act('budget', { budget: '80' })).toContain('Token budget set to 80');
   await expect(act('resume')).rejects.toThrow('used its token budget');
   await act('budget', { budget: '250' });
@@ -967,7 +967,7 @@ test('a Claude goal can be paused, resumed and capped by a token budget that the
   expect(text(q.received[3]!)).toBe('/goal clear');
   expect(goal().tokensUsed).toBe(300);
   expect(h.payload(h.store.goalCard(b.threadId)!.deliveryKey!)?.content).toContain('Increase or remove the budget, then choose Resume.');
-  // Later responses of the interrupted turn do not send a second clear.
+  // Later responses of the interrupted turn send no second clear.
   respond('msg-4');
   await Bun.sleep(20);
   expect(q.received).toHaveLength(4);
@@ -1239,3 +1239,70 @@ test('with autoContinueAfterRestart a turn cut off by a bridge restart continues
   expect(savedWait(settled.store)).toMatchObject({ inputId: '501', attempt: 1, phase: 'waiting', reason: 'restart' });
   expect(settled.payload('harness-reply:501')?.content).toBe('Diswarm restarted during this turn. Continuing it shortly (attempt 1 of 3).');
 }, 30000);
+
+test('a session’s remembered approvals keep the newest two hundred rules', async () => {
+  const h = await host();
+  const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  await h.submit(b.channelId, '1301', 'Go');
+  const q = h.sdk.queries[0]!;
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('1301')] } as never);
+  const rules = Array.from({ length: 250 }, (_, i) => ({ toolName: 'Bash', ruleContent: 'cmd-' + i + ':*' }));
+  const verdict = (q.options.canUseTool as CanUseTool)('Bash', { command: 'cmd-0' }, { signal: new AbortController().signal, toolUseID: 'g1', requestId: 'r1',
+    suggestions: [{ type: 'addRules', behavior: 'allow', destination: 'session', rules }] } as never);
+  await until(() => h.store.pendingApprovals().length === 1);
+  await h.bridge.decide(h.store.pendingApprovals()[0]!.token, 'acceptForSession', b.channelId, 'owner', undefined, 'i1');
+  await verdict;
+  const saved = JSON.parse(h.store.getMeta('claude-sdk:session-grants:' + b.threadId)!) as { tools: string[] };
+  expect(saved.tools).toHaveLength(200);
+  expect([saved.tools[0], saved.tools.at(-1)]).toEqual(['Bash(cmd-50:*)', 'Bash(cmd-249:*)']);
+});
+
+test('a Claude message that names a message Diswarm did not send changes no card', async () => {
+  const h = await host();
+  const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  await h.submit(b.channelId, '1311', 'Go');
+  const q = h.sdk.queries[0]!;
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('1311')] } as never);
+  await until(() => h.payload('harness-reply:1311')?.content === 'Working…');
+  const stranger = [crypto.randomUUID()];
+  q.emit({ type: 'assistant', parent_tool_use_id: null, user_message_uuids: stranger, message: { id: 'm1', content: [{ type: 'text', text: 'For another conversation.' }] } } as never);
+  q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'For another conversation.', user_message_uuids: stranger, usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, total_cost_usd: 0 } as never);
+  await Bun.sleep(30);
+  expect(h.payload('harness-reply:1311')).toMatchObject({ content: 'Working…', card: { footer: expect.stringContaining('Working') } });
+  expect(h.store.db.query<{ n: number }, []>("SELECT count(*) n FROM outbox WHERE key LIKE 'harness-reply:%' OR key LIKE 'turn:%'").get()!.n).toBe(1);
+});
+
+test('the goal card offers a new goal only when none is being pursued, so a goal is never replaced mid-turn', async () => {
+  const h = await host();
+  const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  const reply = (id: string) => ({ id, edit: async () => 'reply-' + id });
+  const create = (objective: string, id: string) => h.bridge.serial(() => h.bridge.goalAction(b.channelId, 'owner', b.threadId, h.store.goalCard(b.threadId)!.version, 'create', { objective }, reply(id)));
+  await h.bridge.serial(() => h.bridge.showGoal(b.channelId, 'owner', reply('1320')));
+  await create('The build is green', '1321');
+  const q = h.sdk.queries[0]!;
+  await until(() => q.received.length === 1);
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [q.received[0]!.uuid!] } as never);
+  await expect(create('The docs are current', '1322')).rejects.toThrow('The goal changed since this control was opened');
+  expect(q.received).toHaveLength(1);
+});
+
+test('a Claude session counts as open elsewhere only for a live process other than this one', async () => {
+  const dir = mkdtempSync('/tmp/dx-claude-registry-');
+  const before = process.env.CLAUDE_CONFIG_DIR;
+  try {
+    mkdirSync(join(dir, 'sessions'));
+    const exited = Bun.spawnSync(['true']).pid, entry = (name: string, body: unknown) => writeFileSync(join(dir, 'sessions', name), typeof body === 'string' ? body : JSON.stringify(body));
+    entry(process.ppid + '.json', { sessionId: 'held-by-a-live-process', pid: process.ppid });
+    entry(exited + '.json', { sessionId: 'held-by-an-exited-process', pid: exited });
+    entry(process.pid + '.json', { sessionId: 'held-by-this-process', pid: process.pid });
+    entry('1.json', '{ not json');
+    entry('notes.json', { sessionId: 'held-by-a-live-process', pid: process.ppid });
+    process.env.CLAUDE_CONFIG_DIR = dir;
+    const open = (id: string) => openInClaudeProcess(id);
+    expect([await open('held-by-a-live-process'), await open('held-by-an-exited-process'), await open('held-by-this-process'), await open('held-by-nobody')])
+      .toEqual([true, false, false, false]);
+  } finally {
+    if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

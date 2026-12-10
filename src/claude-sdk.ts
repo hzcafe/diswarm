@@ -34,7 +34,7 @@ export interface ClaudeSdkPort {
 }
 
 /** Claude's own process registry: `<config dir>/sessions/<pid>.json`. Undocumented, so used only as a guard. */
-async function openInClaudeProcess(sessionId: string): Promise<boolean> {
+export async function openInClaudeProcess(sessionId: string): Promise<boolean> {
   const dir = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'sessions');
   const names = await readdir(dir).catch(() => [] as string[]);
   for (const name of names) {
@@ -44,7 +44,7 @@ async function openInClaudeProcess(sessionId: string): Promise<boolean> {
       if (entry?.sessionId !== sessionId || !Number.isSafeInteger(entry.pid) || entry.pid === process.pid) continue;
       process.kill(entry.pid, 0);
       return true;
-    } catch { /* Unreadable entries and exited processes do not hold the session. */ }
+    } catch { /* An unreadable entry or an exited process: go on to the next entry. */ }
   }
   return false;
 }
@@ -108,8 +108,7 @@ const permissionModes = { default: 'Default (ask before edits and commands)', ac
 interface GoalRun {
   goal: ThreadGoal; tokensAtStart: number; trigger?: string;
   /**
-   * The bridge cleared Claude's own goal, to pause it or because its token budget ran out. Claude
-   * is no longer pursuing it, so new turns do not reactivate it. Resume sends the goal again.
+   * The bridge cleared Claude's own goal, to pause it or because its token budget ran out.
    */
   held?: true;
 }
@@ -254,7 +253,6 @@ export class ClaudeSdkSessions implements SessionHarness {
       if (s.type === 'addRules' && s.behavior === 'allow') grants.tools.push(...s.rules.map(ruleName));
       if (s.type === 'addDirectories') grants.directories.push(...s.directories);
     }
-    // The newest two hundred of each are kept, so the record cannot grow without bound.
     const latest = (values: string[]) => [...new Set(values)].slice(-200);
     this.store.setMeta(grantsMeta + threadId, JSON.stringify({ tools: latest(grants.tools), directories: latest(grants.directories) }));
   }
@@ -339,7 +337,7 @@ export class ClaudeSdkSessions implements SessionHarness {
 
   /**
    * With `autoDiscover`, link Claude sessions created since discovery was first enabled, once no
-   * terminal has them open. Older saved sessions stay in `/diswarm sessions`, so history never floods Discord.
+   * terminal has them open. Older saved sessions stay in `/diswarm sessions`; linking all of them would flood Discord.
    */
   async discover(): Promise<void> {
     if (this.discovering) return;
@@ -469,8 +467,7 @@ export class ClaudeSdkSessions implements SessionHarness {
   }
   /**
    * Message uuids this SDK message belongs to, in send order: its own `user_message_uuids`,
-   * else the running turn's (some assistant messages carry none). Unknown uuids are dropped,
-   * never guessed, so an answer cannot land on an unrelated card.
+   * else the running turn's (some assistant messages carry none).
    */
   private targets(live: Live, uuids: string[] | undefined, single: string | undefined): string[] {
     const own = uuids?.length ? uuids : single ? [single] : live.turn;
@@ -690,7 +687,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     if (message.type === 'user' && message.parent_tool_use_id === null && Array.isArray(message.message?.content)) {
       const blocked = message.message.content.some(b => b.type === 'text' && typeof b.text === 'string' && b.text.startsWith(stopHookFeedback));
       if (blocked && live.said.trim()) {
-        // The turn carries on, so the answer Claude gave would never be shown. A Codex goal posts each turn's answer; this posts it the same way.
+        // The turn carries on, so without a card of its own the answer Claude gave would go unseen. A Codex goal posts each turn's answer.
         this.publish(binding, bridgeTurn + 'report-' + crypto.randomUUID(), { status: 'complete', text: live.said.trim() });
       }
       if (blocked) live.commentary = '';
@@ -1131,9 +1128,7 @@ export class ClaudeSdkSessions implements SessionHarness {
       get: async binding => this.currentGoal(binding),
       set: async (binding, change, interactionId) => {
         if (change.objective !== undefined) {
-          // A new goal replaces one Claude is still pursuing, so it cannot wait for that goal's turn to end.
-          const replacing = this.trackedGoal(binding)?.goal.status === 'active';
-          const id = await this.command(binding, '/goal ' + change.objective, interactionId, replacing);
+          const id = await this.command(binding, '/goal ' + change.objective, interactionId);
           this.noteGoalCommand(binding, change.objective, id, false);
           const created = this.goalRuns.get(binding.threadId)!;
           created.goal = { ...created.goal, tokenBudget: change.tokenBudget };

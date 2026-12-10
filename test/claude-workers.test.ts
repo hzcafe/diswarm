@@ -297,7 +297,7 @@ test('a Claude worker that loads extra tools fails its turn, and a turn cut off 
     expect((await restarted.turns(thread.id)).data[0]).toMatchObject({ id: second.id, status: 'completed' });
     restarted.close();
 
-    // A turn whose first message never reached Claude starts with its task. One the swarm stopped meanwhile is not picked up.
+    // A turn whose first message did not reach Claude starts with its task. One the swarm stopped meanwhile is not picked up.
     sdk.saved.clear();
     const fresh = new ClaudeWorkers(host, sdk.port, undefined, () => {});
     const third = await fresh.start(thread, { ...request, clientId: 'job-5', text: 'Review the parser' });
@@ -592,7 +592,7 @@ test('a run model reaches a Claude worker, Claude must confirm it, and usage is 
     expect(await workers.meter.usage(thread.id)).toMatchObject({ estimatedUsageUsdMicros: 0, groups: [{ totalTokens: 500 }] });
     q.cost = Error('not available');
     expect(await workers.meter.usage(thread.id)).toMatchObject({ estimatedUsageUsdMicros: 0 });
-    // With it, the meter reads what the running turn has cost so far, and never goes backwards.
+    // With it, the meter reads what the running turn has cost so far; a lower later reading leaves it where it was.
     q.cost = 0.004;
     expect(await workers.meter.usage(thread.id)).toMatchObject({ estimatedUsageUsdMicros: 4000, groups: [{ totalTokens: 500 }] });
     q.cost = 0.003;
