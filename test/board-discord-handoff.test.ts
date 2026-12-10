@@ -401,8 +401,8 @@ test('native task discussion records Discord evidence and exact replies once thr
       [...board.discussionLines(task.id, '90', board.snapshotDiscussion(task))].map((l) => JSON.parse(l).text)
     ).toEqual([original.content, finalCaption.content]);
     expect(pending()).toEqual([]);
-    // Lose the native deletion after the platform mapping commits. Restart must use the same reply,
-    // even when Discord has already removed it and its only remaining evidence is the local receipt.
+    // Lose the native deletion after the platform mapping commits. After the restart the removal finishes on
+    // the same reply, which Discord has already removed and whose only remaining evidence is the local receipt.
     const gone = { ...reply, id: '404', content: 'Time-limited evidence', reference: null } as Message;
     await receive(gone);
     const goneEntry = (await run('history', task.id)).at(-1);
@@ -458,7 +458,8 @@ test('native task discussion records Discord evidence and exact replies once thr
       [...board.discussionLines(task.id, '90', board.snapshotDiscussion(task))].map((l) => JSON.parse(l).message)
     ).not.toContain('404');
     // The second deletion on the same post reuses its thread binding. Lose the bridge's acknowledgement,
-    // then deliver the same Gateway event again. It must recognize the committed native tombstone.
+    // then deliver the same Gateway event again. The committed native tombstone is recognized: the history
+    // below holds one deletion for this reply.
     await receive(message('405', 'Another temporary reply'));
     store.db.exec(
       "CREATE TRIGGER interrupt_removal BEFORE UPDATE OF response ON board_managed_requests WHEN NEW.request='discord-delete:405' BEGIN SELECT RAISE(ABORT,'lost removal acknowledgement'); END"

@@ -406,8 +406,8 @@ test('a reverse transfer omits the skipped document and its files and preserves 
     );
     await expect(readBundle(f.dir, forum, digest)).rejects.toThrow('one of its files is unavailable');
     await writeFile(includedPath, saved);
-    // Queue a normal channel post while the export holds the initial snapshot. It should finish
-    // between the initial read and the delivery check, even when no native attachments need reading.
+    // Queue a normal channel post while the export holds the initial snapshot. The post lands between
+    // the initial read and the delivery check, with no native attachment to read, and the export reports the change.
     let concurrentPost: Promise<unknown> | undefined;
     f.access(async () => {
       concurrentPost ??= spaces.post(owner, name, path, 'arrived during export', 'race');

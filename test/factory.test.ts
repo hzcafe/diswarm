@@ -936,7 +936,8 @@ for (const native of [false, true]) {
         // Advance only the disposable queue's retry deadline.
         f.store.db.query('UPDATE board_factory_posts SET retryAt=0').run();
         await f.restart();
-        // A submitted review carries a full signed PR snapshot. Comments alone cannot open new work.
+        // A submitted review carries a full signed PR snapshot, so the review of PR 8 opens its post. The inline
+        // comment on PR 21 and the review of PR 22 without a title open none: two posts are attempted in all.
         expect(await a.send(port(),'pull_request_review_comment',a.inline(21,now))).toBe(204);
         const partial=a.review(22,now);
         delete (partial.pull_request as Record<string,unknown>).title;
@@ -1046,6 +1047,100 @@ test('Factory retries a rejected creation and recovers a committed adoption with
     });
     expect(sends).toBe(2);
     expect(receipt()).toEqual({ attempted: 1, post: '7010', task: first.id });
+  } finally {
+    await s.close();
+  }
+});
+
+test('an issue retitled on GitHub while its forum post awaits adoption is adopted under its first title', async () => {
+  const s = setup(),
+    { a, f, port } = s;
+  try {
+    await s.mobile('81', bob, 'create', {}, undefined, '100');
+    const p = await f.board.factory!.propose(bob, '81', 'posts', a.config.repository, 'onboard', true);
+    await f.board.factory!.review(alice, '81', p.id, true);
+    const now = Date.now() + 1000,
+      opened = a.item(9, now);
+    expect(await a.send(port(), 'issues', opened)).toBe(204);
+    const board = f.board,
+      create = board.createTask.bind(board);
+    board.createTask = async (...args) => {
+      await create(...args);
+      throw Error('Lost adoption receipt after the Board committed.');
+    };
+    const publish: import('../src/pipeline-planner.js').PublishPlanPost = async (_step, begin, authorize) => {
+      await authorize();
+      begin();
+      return '7010';
+    };
+    await board.factory!.posts.deliver(publish);
+    const first = board.inThread('7010')!;
+    expect(first.text).toContain('Aqua sky');
+    board.createTask = create;
+    const edited = structuredClone(opened) as any;
+    edited.action = 'edited';
+    edited.changes = { title: { from: edited.issue.title } };
+    edited.issue.title = 'Renamed during recovery';
+    edited.issue.updated_at = new Date(now + 1000).toISOString();
+    expect(await a.send(port(), 'issues', edited)).toBe(204);
+    expect(f.store.db.query('SELECT title FROM board_factory_items WHERE mapping=?').get(p.id)).toEqual({
+      title: 'Renamed during recovery'
+    });
+    f.store.db.query('UPDATE board_factory_posts SET retryAt=0').run();
+    await board.factory!.posts.deliver(publish);
+    expect(f.store.db.query('SELECT post,task FROM board_factory_posts WHERE mapping=?').get(p.id)).toEqual({
+      post: '7010',
+      task: first.id
+    });
+    expect(board.inThread('7010')!.text).toBe(first.text);
+  } finally {
+    await s.close();
+  }
+});
+
+test('a pull authored by the publishing app stays out of the repository import while its publication target is disabled', async () => {
+  const s = setup(),
+    { a, f, mobile, port, settings } = s;
+  try {
+    const author = 701;
+    settings.swarm = {
+      repository: s.root,
+      revision: a.head,
+      workspaceRoot: join(s.root, 'work'),
+      launcherUserIds: [alice],
+      maxWorkers: 1,
+      timeoutMinutes: 5,
+      pullRequests: {
+        repository: a.config.repository,
+        repositoryId: a.id,
+        baseBranch: 'main',
+        appId: 78,
+        installationId: a.installation,
+        botUserId: author,
+        privateKeyFile: join(s.root, 'key.pem')
+      }
+    } as typeof settings.swarm;
+    await f.restart();
+    delete settings.swarm;
+    await f.restart();
+    await mobile('81', bob, 'create', {}, undefined, '100');
+    const p = await f.board.factory!.propose(bob, '81', 'posts', a.config.repository, 'onboard', true);
+    await f.board.factory!.review(alice, '81', p.id, true);
+    const now = Date.now() + 1000,
+      published = a.item(8, now, 'pull_request'),
+      ordinary = a.item(9, now, 'pull_request');
+    expect((published.pull_request as any).user.id).toBe(author);
+    (ordinary.pull_request as any).user.id = author + 1;
+    expect(await a.send(port(), 'pull_request', published)).toBe(204);
+    expect(f.board.factory!.posts.counts(p.id).waiting).toBe(0);
+    const item = async (number: number) =>
+      (await mobile('81', bob, 'item', { repository: a.config.repository, number })).content;
+    expect(await item(8)).toContain('unavailable');
+    expect(await a.send(port(), 'pull_request', ordinary)).toBe(204);
+    expect(f.board.factory!.posts.counts(p.id).waiting).toBe(1);
+    expect(f.store.db.query('SELECT number FROM board_factory_posts WHERE mapping=?').all(p.id)).toEqual([
+      { number: 9 }
+    ]);
   } finally {
     await s.close();
   }

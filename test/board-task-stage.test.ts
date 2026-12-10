@@ -272,7 +272,7 @@ test('stage the current Discord discussion with stable reply targets, cold evide
       await native.close();
     }
     db.db.query('DELETE FROM artifact_blobs WHERE hash=?').run(digest);
-    // Cache retention after parking must not invalidate a verified source hash or refill the expired cache.
+    // The cached blob expires after parking. Recovery still accepts the verified source hash and leaves the cache empty.
     const recovered = await recoverBoardTasks(source, stage.directory, fork, join(dir, 'recoveries'));
     const s = new Store(join(recovered.directory, 'discordex.sqlite')),
       bridge = new BoardService(s, forum, () => {});

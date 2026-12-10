@@ -104,7 +104,7 @@ export async function exerciseLinearMirror(
   assert.equal((await spaces().thread(who, name, path, root)).items[1]!.text, item.body);
   assert.equal(await send(remote.event('Comment', 'remove', parent), 'remove'), 202);
   await settle(1);
-  // A late create cannot resurrect the parent. Its already imported child remains in the original thread.
+  // Deliver the parent's create after its removal. The parent stays deleted and its imported child stays in the original thread.
   assert.equal(await send(remote.event('Comment', 'create', parent), 'late'), 202);
   await settle(1);
   const after = await spaces().thread(who, name, path, root);

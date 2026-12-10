@@ -56,7 +56,6 @@ export function currentWorkflowResults(
   page: number
 ) {
   // Rank by the provider's run sequence, not the time a webhook happened to reach us.
-  // A rerun of an older workflow run cannot supersede a later run of the same workflow.
   return db
     .query<
       Pick<FactoryWorkflow, 'path' | 'runId' | 'attempt' | 'conclusion'>,

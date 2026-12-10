@@ -1171,7 +1171,7 @@ try {
       originalIds
     );
     // An independent grant still makes the Board discoverable in the reference pilot.
-    // The initially revoked channel must stay unreadable in every scenario.
+    // The initially revoked channel is unreadable in every scenario.
     await assert.rejects(read('history', proof.board, proof.path), /unavailable/);
     if (result.referenceReceipt) assert.equal((await read('info', proof.board)).id, proof.boardId);
     else await assert.rejects(read('info', proof.board), /unavailable/);

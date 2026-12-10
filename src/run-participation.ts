@@ -36,7 +36,7 @@ const unavailable = () => new InvitationUnavailable();
 const inviteQuery = `SELECT i.*,r.actor AS launcher,r.channel AS origin,r.task AS originTask,r.boundary AS originBoundary,
   r.phase,r.deadline,r.version,r.revision,t.channel,t.boundary FROM board_run_invites i
   JOIN board_runs r ON i.run=r.id JOIN board_run_tasks t ON t.run=i.run AND t.task=i.task WHERE r.forum=?`;
-// A worker must renew independently of the host. Renewing the underlying Board lease cannot extend this deadline.
+// How long a joined worker's claim lasts after it claims or renews. The host renews the Board lease separately.
 const heartbeatMs = 5 * 60_000;
 
 export class RunParticipation {
@@ -142,7 +142,8 @@ export class RunParticipation {
       throw unavailable();
     return row;
   }
-  // An invitation to one task must not disclose a dependency's private post through its inherited checkout.
+  // The checkout of a joined worker inherits the reviewed patches of the task's dependencies, so the posts of
+  // those dependencies belong to the invitation's audience.
   private posts(i: Invitation) {
     const channels = new Map([
         [i.origin, i.originTask + '/' + i.originBoundary],

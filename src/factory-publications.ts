@@ -38,8 +38,8 @@ export const ownedPulls = `SELECT i.mapping,i.number
       EXISTS(SELECT 1 FROM board_pull_publishers p WHERE p.forum=c.forum AND p.bot=i.authorId) OR
       EXISTS(SELECT 1 FROM board_pull_github_subjects g WHERE g.forum=c.forum AND g.repo=c.repo AND g.number=i.number))`;
 
-// Keep the publisher identity even when the target is temporarily disabled. A missing publication
-// receipt must never turn an app-authored pull into an ordinary repository import.
+// The publisher's bot ID is stored here because the configured target can be switched off, and a
+// publication receipt can be missing, while the app's pulls are still open.
 export function rememberPullPublisher(db: Database, forum: string, bot?: number) {
   db.exec(`CREATE TABLE IF NOT EXISTS board_pull_publishers(forum TEXT NOT NULL,bot INTEGER NOT NULL,PRIMARY KEY(forum,bot));
     CREATE TABLE IF NOT EXISTS board_pull_github_subjects(run TEXT NOT NULL,task TEXT NOT NULL,pullId INTEGER NOT NULL,forum TEXT NOT NULL,repo INTEGER NOT NULL,number INTEGER NOT NULL,PRIMARY KEY(run,task));

@@ -50,7 +50,7 @@ export class RunSteerHistory {
       throw new Error('This form already submitted a different steer.');
     return row.outcome;
   }
-  // The run receipt and daemon correlation must either both commit or both roll back.
+  // One transaction writes the run receipt and the daemon correlation.
   reserve(
     id: string,
     interaction: string,

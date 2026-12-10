@@ -86,7 +86,8 @@ test('listener history respects the observation time, private consent, task gran
     f.access(async (viewer, channel) => !(viewer === operator && channel === '81'));
     expect(counts(await report(operator))).toEqual([0, 0, null, 0]);
     expect(counts(await report(bob))).toEqual([0, 2, null, 0]);
-    // A task grant revoked during the final Discord lookup must disappear even from a partial total.
+    // The task grant is revoked and granted anew during the final Discord lookup. The report in flight leaves
+    // its listener out, and the later total of two falls to one.
     let checks = 0;
     f.access(async (viewer, channel) => {
       if (viewer === operator && channel === forum && ++checks === 2) {

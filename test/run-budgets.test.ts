@@ -138,6 +138,23 @@ test('a replay cannot confirm a missed token interval across reconnection', asyn
   }
 });
 
+test('usage reported before the dispatch acknowledgement counts toward the run only under the accepted turn', async () => {
+  const f = fixture(false);
+  try {
+    await f.meter.prepare('worker', 'thread');
+    f.db.exec("UPDATE board_workers SET stage='sent'");
+    expect(f.meter.observe('thread', 'stray', 150)).toBe('run');
+    expect(f.meter.observe('thread', 'owned', 40)).toBe('run');
+    f.bind();
+    expect(f.meter.reading('worker', 'stray')?.tokens).toBe(150);
+    expect(f.meter.reached('run')).toBeUndefined();
+    f.meter.observe('thread', 'owned', 100);
+    expect(f.meter.reached('run')).toContain('token budget');
+  } finally {
+    f.db.close();
+  }
+});
+
 test('a late periodic failure cannot reopen or reject a settled receipt', async () => {
   const f = fixture();
   try {

@@ -135,7 +135,7 @@ function feedback(
   };
 }
 
-// A completed workflow must match the reported PR head. Deployments can refer to an earlier commit.
+// A deployment can refer to an earlier commit than the PR head, so only a workflow run passes a head to compare.
 function pullAssociations(values: unknown[], repo: FactoryRepo, workflowHead?: string) {
   const pulls = [];
   for (const value of values) {

@@ -193,7 +193,7 @@ export class RunBudgets {
       )
       .get(this.forum, thread, turn);
     if (!worker) return;
-    // An event can precede the dispatch acknowledgement. Totals join the accepted turn ID, never just the thread.
+    // An event can precede the dispatch acknowledgement, so the reading is stored under the event's own turn ID.
     this.db
       .query(
         `INSERT INTO board_run_meter_readings(worker,turn,tokens,epoch) VALUES(?,?,?,?)

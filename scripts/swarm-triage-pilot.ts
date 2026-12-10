@@ -472,7 +472,7 @@ try {
       assert(confirm && preview.content.includes(verified.sha256), preview.content);
       const response = await invoke(subject.post, '', {}, confirm.custom_id);
       assert(response.content.includes('pending') && forge.dropped.includes('pull'), response.content);
-      // The first supervisor exits after GitHub accepts the draft. A new one must finish from the saved approval alone.
+      // The first supervisor exits after GitHub accepts the draft. A new one finishes from the saved approval alone.
       await supervisor.close();
       supervisor = new Swarm(bridge, board, posts, forge);
       Object.assign(adapter, {swarm: supervisor});

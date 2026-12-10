@@ -113,7 +113,8 @@ export class PipelinePulls {
 
   private assertSource(r: Review, target: Target) {
     const c = r.candidate;
-    // A replacement after a blocked review must belong to the same run and hold the same accepted candidate.
+    // The publisher is the reviewer named in the parent row, or a later worker once that reviewer has
+    // ended: the replacement after a blocked review.
     const pair = this.db.query(`WITH parents AS (
       SELECT v.implementer,v.reviewer,coalesce(json_extract(v.candidate,'$.base'),$revision) base
       FROM board_worker_reviews v JOIN board_run_workers l ON l.worker=v.implementer JOIN board_workers w ON w.id=l.worker

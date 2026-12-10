@@ -107,7 +107,7 @@ export class PipelinePlanner {
       .get(run)!.n;
   }
   // A stop can land after Board commits a child but before the planner receives its acknowledgement.
-  // Reflect only accepted creation receipts. Reading a receipt cannot create a task or restart a run.
+  // The Board's saved receipt for that creation then names the child.
   recoverStopped(attach: (run: string, child: Task) => void) {
     if (!this.db.query('SELECT 1 FROM board_pipeline_steps WHERE task IS NULL AND post IS NOT NULL LIMIT 1').get())
       return;

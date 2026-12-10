@@ -17,8 +17,8 @@ export type OverviewRow = {
   kind: string | null;
 };
 
-// JSON inputs contain the mappings and publication receipts authorized for this reader. Apply
-// the destination before counting or paging, so an unreachable pull cannot affect any result.
+// JSON inputs contain the mappings and publication receipts authorized for this reader. Every
+// item count and page reads `items`, which drops an app-published pull that has no destination here.
 const items = `WITH visible(id) AS (SELECT value FROM json_each(?1)),
   routes AS (SELECT json_extract(value,'$.mapping') mapping,json_extract(value,'$.number') number,json_extract(value,'$.channel') channel FROM json_each(?2)),
   items AS (SELECT i.*,c.repository,coalesce(r.channel,c.channel) channel FROM board_factory_items i

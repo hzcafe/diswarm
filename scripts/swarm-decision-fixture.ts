@@ -9,7 +9,7 @@ import { interactDecisions } from '../src/discord-decisions.js';
 import { interactAgentChat } from '../src/discord-agent-chat.js';
 import { chatDevice } from './swarm-chat-fixture.js';
 
-/** Exercise the Discord command handler as the pilot bot. Discord member clicks are never synthesized on the network. */
+/** Exercise the Discord command handler as the pilot bot. A member's click is a local call into the handler, with no network request as that member. */
 export async function answerPilotDecision(board: BoardService, root: string, owner: string, forum: string,
   guild: string, post: string, task: string, source: number, message: string, rich = false) {
   let path = join(root, 'fixture-agent.key');

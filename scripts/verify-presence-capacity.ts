@@ -77,7 +77,7 @@ try {
     );
   }
   const settled = Promise.all(workers);
-  // Keep early failures observable even if a transport cannot create all the simultaneous requests.
+  // Surface an early failure in the loop below, including a transport that fails to create all the simultaneous requests.
   const failure = settled.then(() => {
     throw Error('All waits completed before the scoped wake');
   });

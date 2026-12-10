@@ -38,7 +38,7 @@ export class FactoryPosts {
 
   enqueue(mapping: FactoryChange, item: FactoryItem) {
     if (mapping.itemPosts && !this.owned(mapping.id, item.number)) {
-      // Freeze the original title. A webhook edit during recovery cannot change a retry's task command.
+      // The Board recognises a retried creation by its exact command, and the command contains this title.
       this.db
         .query('INSERT OR IGNORE INTO board_factory_posts(mapping,number,title) VALUES(?,?,?)')
         .run(mapping.id, item.number, item.title);

@@ -157,7 +157,8 @@ test('delegation checks quote grants, changed sources, human drafts, grant and c
     await f.board.decisions.link(alice, helper.agent, '81', 'new-source');
     release.resolve();
     expect(await late).toBe(true);
-    // Changing a question's sources during the permission lookup must hide both the old title and the new quote.
+    // The question's sources change during the permission lookup. The search in flight finds nothing under the
+    // old title, and the item with its new quote is closed to the helper.
     const restricted = f.root('Third post', '82');
     await f.board.decisions.link(alice, author.agent, '82', 'last-source');
     const privateSeq = f.post(restricted.id, { text: 'new limited quote' });

@@ -726,7 +726,8 @@ export class SwarmRuns {
   openSteer(member: string, channel: string, run: string, selection: string) {
     const target = this.board.browser.load(member, channel, selection, unavailableRun, 'runSteer');
     if (!this.allowed(member) || target.run !== run) throw denied();
-    // Opening a blank modal must acknowledge Discord immediately. Submitting it rechecks every live grant.
+    // Discord accepts a modal only as the first response to an interaction, within three seconds, so
+    // opening one waits on no grant lookup. Submitting it rechecks every live grant.
     return this.board.browser.save(member, channel, target);
   }
   async steer(

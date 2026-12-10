@@ -1390,6 +1390,19 @@ for (const writer of ['source', 'native'])
           codex.reviewTurns = [actualTurn];
         }
         expect(codex.steers).toHaveLength(0);
+        // The daemon correlation for this form is already taken, so its submission leaves no run receipt either.
+        const taken = await openSteer(),
+          correlation = 'run-steer-' + taken.split(':')[3];
+        f.store.db
+          .query("INSERT INTO pending_steers(id,threadId,turnId,payload) VALUES(?,'elsewhere','elsewhere','{}')")
+          .run(correlation);
+        try {
+          expect((await send(taken)).text).toContain('daemon correlation');
+          expect(f.store.db.query('SELECT count(*) AS n FROM board_run_steers').get()).toEqual({ n: 0 });
+          expect(codex.steers).toHaveLength(0);
+        } finally {
+          f.store.db.query('DELETE FROM pending_steers WHERE id=?').run(correlation);
+        }
         codex.steerMode = 'reject';
         const rejected = await openSteer();
         expect((await phone(right, { modal: rejected, note: body, nonce: 'steer-collision' })).text).toContain(
@@ -1493,7 +1506,7 @@ for (const writer of ['source', 'native'])
         const stop = ask.button('Confirm stop');
         expect((await phone(left, { button: stop, member: other })).text).toContain('unavailable');
         expect((await deniedPost.run(left, () => phone(left, { button: stop }))).text).toContain('unavailable');
-        // A failed durable card update must roll back the stop fence as well.
+        // The durable card update fails. The run stays active and no turn is interrupted.
         f.store.db.exec(`CREATE TEMP TRIGGER refuse_run_card BEFORE UPDATE OF payload ON outbox
       WHEN OLD.key GLOB 'board-run:*' BEGIN SELECT RAISE(ABORT,'fixture card failure'); END`);
         try {
@@ -2140,6 +2153,15 @@ for (const writer of ['source', 'native'])
         await wait(() => f.board.scopedTask(expired.task.id).state === 'blocked');
         await f.swarm.runs.stop(actor, '92', expired.runId);
         await wait(() => f.store.db.query("SELECT 1 FROM board_runs WHERE id=? AND phase='stopped'").get(expired.runId));
+        // This task builds on one whose post is closed to the member, so the member's enrollment gets no work from it.
+        const dependent = await create('Build on the restricted investigation', '93', [sibling.id]);
+        const shielded = (await card(actor, '93', 'start', { agent: enrollment.agent })).button('Refresh').split(':')[3]!;
+        const closedOffer = await card(member, '93', 'join', { id: shielded });
+        expect(closedOffer.text).toContain(dependent.id);
+        expect((await card(member, '93', '', {}, closedOffer.button('Accept'))).text).toContain('unavailable');
+        expect(await worker('list', shielded)).toEqual([]);
+        await f.swarm.runs.stop(actor, '93', shielded);
+        await wait(() => f.store.db.query("SELECT 1 FROM board_runs WHERE id=? AND phase='stopped'").get(shielded));
         if (writer === 'native') {
           await f.board.workerControl('discord:' + actor, 'finish-gate', 'complete', gate.id, gate.epoch, 'Done');
           await cli('drain');
@@ -2392,7 +2414,7 @@ for (const writer of ['source', 'native']) {
           { title: 'Fix item', brief: 'Change item to fixed and check its contents.' },
           { title: 'Update copy', brief: 'Check the alternative copy independently.' }
         ];
-        // A final answer on a sibling thread and commentary on the planner do not publish tasks.
+        // Neither a final answer on a sibling thread nor commentary on the planner publishes a task.
         codex.emit('notification', {
           method: 'turn/completed',
           params: { threadId: 'foreign', turn: { id: 'job-turn', status: 'completed' } }
@@ -2585,6 +2607,19 @@ for (const writer of ['source', 'native']) {
         expect(
           f.store.db.query('SELECT COUNT(*) AS jobs FROM board_run_workers WHERE run=?').get(stoppedAfterCommit)
         ).toEqual({ jobs: 1 });
+        expect(f.store.db.query('SELECT phase FROM board_runs WHERE id=?').get(stoppedAfterCommit)).toEqual({
+          phase: 'stopped'
+        });
+        const reflected = (edit: string) => {
+          f.store.db
+            .query('UPDATE board_pipeline_steps SET task=NULL,brief=brief||? WHERE run=? AND position=0')
+            .run(edit, stoppedAfterCommit);
+          const children: string[] = [];
+          f.swarm.runs.planner.recoverStopped((_run, child) => void children.push(child.id));
+          return children;
+        };
+        expect(reflected('')).toEqual([adopted]);
+        expect(reflected(' Edited after the Board accepted it.')).toEqual([]);
       } finally {
         dropCreation.resolve();
         continuePost.resolve();
@@ -2827,6 +2862,27 @@ for (const writer of ['source', 'native'])
         } finally {
           f.store.db.query('DELETE FROM board_worker_reviews WHERE implementer=?').run(reviewer.id);
         }
+        // A stand-in for the ended reviewer publishes with this run and this candidate, and with neither changed.
+        const standIn = 'stand-in-reviewer';
+        f.store.db.query(`INSERT INTO board_workers(id,request,forum,task,epoch,actor,channel,spec,deadline,renewAt,stage)
+          SELECT ?,?,forum,task,epoch,actor,channel,spec,deadline,renewAt,'ended' FROM board_workers WHERE id=?`)
+          .run(standIn, standIn, reviewer.id);
+        f.store.db.query('INSERT INTO board_run_workers(worker,run) VALUES(?,?)').run(standIn, run);
+        try {
+          const candidate = f.board.scopedTask(first.id).reviewedPatch!;
+          const publish = () => f.swarm.runs.pulls.publish(
+            { run, task: first.id, worker: standIn, repository: repo, candidate }, async () => {});
+          expect(await publish()).toBe('https://github.com/' + forge.config.repository + '/pull/1');
+          f.store.db.query("UPDATE board_run_workers SET run='another-run' WHERE worker=?").run(standIn);
+          await expect(publish()).rejects.toThrow('independent reviewer');
+          f.store.db.query('UPDATE board_run_workers SET run=? WHERE worker=?').run(run, standIn);
+          f.store.db.query("UPDATE board_workers SET spec=json_set(spec,'$.candidate.hash',?) WHERE id=?")
+            .run('0'.repeat(64), standIn);
+          await expect(publish()).rejects.toThrow('independent reviewer');
+        } finally {
+          f.store.db.query('DELETE FROM board_run_workers WHERE worker=?').run(standIn);
+          f.store.db.query('DELETE FROM board_workers WHERE id=?').run(standIn);
+        }
         const published = await item('801');
         expect(published.publication).toMatchObject({
           mapping,
@@ -2905,7 +2961,7 @@ for (const writer of ['source', 'native'])
           moved.head.sha = dependent.base;
           return Response.json(moved);
         })).rejects.toThrow('changed during its check-in');
-        // The publishing receipt must be enough to follow this PR before its first GitHub webhook.
+        // No GitHub webhook has arrived for this PR. The check-ins below follow it from its publishing receipt.
         const {exercisePRFollowups} = await import('../scripts/swarm-pr-follow-fixture.js');
         let armedId='';
         const adapter = new DiscordAdapter(config,f.store,f.board);
@@ -3828,7 +3884,7 @@ for (const writer of ['source', 'native'] as const)
         await stopped(missing);
         expect((await phone('85', 'status', { id: missing })).content).toContain('could not confirm token usage');
         const under = await start('86', { 'budget-tokens': 100, workers: 1 });
-        // Each finder, verifier and reporter must settle its own turn before handing off.
+        // Each finder, verifier and reporter has settled its own turn by the time it ends and hands off.
         for (const payload of [{ findings: [] }, { verdicts: [] }, { issues: [] }]) {
           await wait(() => jobs(under).some((w) => w.stage === 'sent' && w.turn));
           const w = jobs(under).find((w) => w.stage === 'sent' && w.turn)!;
@@ -3844,6 +3900,9 @@ for (const writer of ['source', 'native'] as const)
           turn.status = 'completed';
           codex.emit('notification', { method: 'turn/completed', params: { threadId: w.thread, turn } });
           await wait(() => jobs(under).find((job) => job.id === w.id)?.stage === 'ended');
+          expect(
+            f.store.db.query('SELECT tokens,settled FROM board_run_meter_readings WHERE worker=?').get(w.id)
+          ).toEqual({ tokens: 15, settled: 1 });
         }
         await wait(() => f.store.db.query("SELECT 1 FROM board_runs WHERE id=? AND phase='completed'").get(under));
         expect((await phone('86', 'status', { id: under })).content).toContain('45 / 100 · 3/3 measured');
