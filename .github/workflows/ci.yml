@@ -1,8 +1,15 @@
 name: Check
-on: [push, pull_request]
+on:
+  push:
+    branches: [master]
+  pull_request:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -13,9 +20,22 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
-      - run: bun run check
-      - run: bun test
-      - run: bun run build
+      - run: bun run verify full
+
+  flake:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: bun run verify flake
+        env:
+          VERIFY_BASE: origin/${{ github.base_ref }}
 
   package:
     needs: check
@@ -37,8 +57,7 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
-      - run: bun run build:release ${{ matrix.target }}
-      - run: bun scripts/smoke-release.ts
+      - run: bun run verify package ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push'
         with:

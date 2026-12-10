@@ -17,6 +17,7 @@
     "build:release": "bun scripts/build-release.ts",
     "check": "tsc --noEmit",
     "test": "bun test",
+    "verify": "bun scripts/verify.ts",
     "swarm:poc": "bun test test/swarm.test.ts",
     "swarm:smoke": "bun scripts/smoke-swarm.ts",
     "dev": "bun --watch src/cli.ts start",
