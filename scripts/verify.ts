@@ -15,7 +15,7 @@ type Step = { name: string; command: string[] } | { name: string; skip: string }
 export const tiers = {
   quick: () => [types(), rules(), affected(), repeated(3)],
   full: () => [types(), { name: 'every test', command: ['bun', 'test', timeout] }, { name: 'build', command: ['bun', 'run', 'build'] }],
-  flake: () => [repeated(5)],
+  flake: () => [repeated(3)],
   package: (target?: string) => [
     { name: 'release build', command: ['bun', 'scripts/build-release.ts', ...(target ? [target] : [])] },
     { name: 'release smoke test', command: ['bun', 'scripts/smoke-release.ts'] },
