@@ -40,8 +40,8 @@ export type ManagedReply = ReplyDestination & {
   text: string;
   files: ManagedFile[];
 };
-// The native guard counts original posts, including tombstones. Use the journal order and the
-// bridge's delivery map so that an out-of-order Gateway arrival cannot substitute a different reply.
+// The native guard counts original posts, including tombstones. Gateway arrivals can reach the registry
+// out of order, so the tip comes from the journal order and the bridge's delivery map.
 export function nativeReplyTip(
   store: Store,
   forum: string,

@@ -509,8 +509,8 @@ export class BoardSpaces {
     channels: StartingChannel[],
     commit: (grant: (agent: string) => void) => T
   ): Promise<T> {
-    // Hold each authority in the same order. A permission change cannot interleave between the last
-    // native check and the transaction that creates the identity, guest grants and use receipt.
+    // Each authority is locked in name order and held through the transaction that creates the identity,
+    // guest grants and use receipt. Name order keeps two enrollments from waiting on each other.
     const groups = Map.groupBy(channels, channel => boardName(channel.board));
     const names = [...groups.keys()].sort();
     const checked: {
@@ -974,7 +974,7 @@ export class BoardSpaces {
       await this.transferTarget(scope, path);
       return scope.space.id;
     });
-    // Checksumming a large bundle must not hold up other writers on the Board.
+    // Checksum outside the Board lock: a large bundle takes long enough to stall other writers.
     const m = await readBundle(this.dir, this.forum, digest);
     return this.use(reader, name, 'write', async (scope) => {
       const { space, who, api } = scope;

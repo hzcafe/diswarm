@@ -42,7 +42,7 @@ export function isLocalPost(post: { noSync?: unknown; origin?: unknown; from?: u
   return !!post.noSync && !post.origin && !post.from && !post.schedule;
 }
 
-// Imported claims share the lease timeline but cannot authenticate a new write.
+// Imported claims share the lease timeline. Their proof is no token digest, unlike a live lease's.
 export const retiredClaimProof = 'retired-native-claim';
 export const claimReceipt = z.object({ epoch: z.number(), until: z.string(), token: z.unknown().optional() });
 

@@ -27,7 +27,7 @@ export class ChannelMentions {
     CREATE TABLE IF NOT EXISTS board_channel_mention_progress(space TEXT PRIMARY KEY,position INTEGER NOT NULL);`);
   }
 
-  // A native post or edit carries only the opaque reference. Failed writes cannot publish this private set.
+  // A native post or edit carries only the opaque reference. The set stays in this registry until a committed event names it.
   capture(space: string, path: string, targets: Map<string, string>) {
     if (!targets.size) return undefined;
     const contents = JSON.stringify([...targets].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));

@@ -213,7 +213,7 @@ export class BoardBrowser {
     if (stale !== undefined && !kinds.includes(control.kind)) throw Error(stale);
     return control;
   }
-  // A plan child can have a second, independent post. Both audiences must allow the operation.
+  // A plan child can have a second, independent post, so a task has up to two audiences.
   private scope(task: Task): Binding[] | undefined {
     const channels = new Map<string,string>();
     const origin = this.store.db.query<{origin:string|null},[string,string]>(`SELECT p.origin FROM board_plan_items i

@@ -412,7 +412,6 @@ export class BoardWatchers {
     return 0;
   }
   async parent(space: string, m: MessageView, lookup: (w: ManagedWatcher, key: string) => Promise<string | null>) {
-    // A user-supplied label or a lookalike display name cannot establish a causal parent.
     const plus = m.by.actor.indexOf('+');
     if (plus < 0) return null;
     const base = m.by.actor.slice(0, plus),

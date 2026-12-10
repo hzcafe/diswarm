@@ -135,8 +135,8 @@ export function verifyRemovalEvent(forum: string, c: DiscordRemoval, row: Native
 }
 export const removalFact = (c: DiscordRemoval) => ({ type: 'message.deleted' as const, source: c.source });
 
-// The native journal omits thread.synced from the public feed. Inspect every row between the
-// recorded request and tombstone, so recovery cannot silently skip another native operation.
+// The native journal omits thread.synced from the public feed, so this reads the journal rows
+// between the recorded request and the tombstone instead of the feed.
 export function removalProgress(
   journal: Database,
   forum: string,

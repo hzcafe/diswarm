@@ -875,7 +875,7 @@ async function replay(
   }
 }
 
-/** Build a detached rollback registry from stopped snapshots. Never opens the live writer or a Discord client. */
+/** Build a detached rollback registry from copies of stopped snapshots. */
 export async function recoverBoardTasks(
   backup: string,
   stage: string,

@@ -7,8 +7,8 @@ export class ReplyConflict extends Error {
   }
 }
 
-// The entry identifies a message throughout its life. Edits and reactions do not move it
-// to the end of the thread. A new adoption starts a fresh audience, even on the same task.
+// The entry identifies a message throughout its life: an edit changes its revision, a reaction changes
+// neither. A new adoption starts a fresh audience, even on the same task.
 export function replyTip(db: Database, forum: string, task: Task, partition = forum, selected?: number | 'root') {
   const scope: [string, string, string] = [forum, partition, task.id];
   const adoption = db

@@ -64,7 +64,7 @@ export async function openManagedUploads(
   function reservedId(f: Omit<Pending, 'native' | 'bytes'>) {
     const identity = ['discord-upload', forum, ticket, f.actor, f.channel, f.message, f.discord_id, f.name, f.hash];
     const bytes = createHmac('sha256', secret).update(JSON.stringify(identity)).digest().subarray(0, 16);
-    bytes[0] = bytes[0]! & 127; // A2 attachment IDs cannot begin with a hyphen.
+    bytes[0] = bytes[0]! & 127; // A hyphen is not a valid first character of an A2 attachment ID. A clear top bit yields a letter there.
     return bytes.toString('base64url');
   }
   const upload = (actor: string, name: string, data: Uint8Array, id?: string) => {

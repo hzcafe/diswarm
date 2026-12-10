@@ -86,8 +86,8 @@ export async function settleTypedMentions(
   // Name lookup can cross a guild permission change. Only current readers compete for a span.
   for await (const { target, name, hits } of visibleRecipients(candidates, c => canSee(c.target))) add(target, name, hits);
   if (!matches.size) return native(text);
-  // Let Board settle its own handles in the same message. Shield an ambiguous display name
-  // as a whole, so its first word cannot accidentally resolve as a native handle.
+  // Let Board settle its own handles in the same message. An ambiguous display name is masked
+  // as a whole: unmasked, its first word would be read as a native handle.
   let marker = '\uE000';
   while (text.includes(marker)) marker = '\uE000' + randomUUID();
   const bindings: { written: string; actor: MentionedActor | null }[] = [];

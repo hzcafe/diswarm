@@ -52,7 +52,7 @@ export class BoardListenerHistory {
     this.timer = undefined;
   }
 
-  // Capture only observed minutes. Restoring the daemon never backfills a gap.
+  // Capture only observed minutes. Downtime stays a gap in the record.
   sample() {
     if (!this.operators.length) return;
     const db = this.store.db,

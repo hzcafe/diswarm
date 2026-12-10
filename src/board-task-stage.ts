@@ -93,7 +93,7 @@ export function sourceState(db: Database, forum: string) {
   const agents = new Map<string, string>();
   section('agents');
   // The parked source fingerprint covers the original identity registry. Replayed native events can also name
-  // enrollments created by the active writer, all of which must have their recorded owner in this backup.
+  // enrollments created by the active writer. Those are matched against board_native_enrollments instead.
   const ticket=tables.has('board_native_enrollments') && writerHandoff(db,forum);
   const additions = new Map(ticket && (ticket.state==='native' || ticket.state==='sealed')
     ? db.query<{agent:string;owner:string},string[]>('SELECT agent,owner FROM board_native_enrollments WHERE forum=? AND ticket=?')
@@ -415,7 +415,7 @@ export async function buildStageReport(dir: string, db: Database, source: Source
       : operation.plan;
     if (plan) discussion = await stageDiscussion(db, plan, source, mappings, native, dir, operation.kind === 'import');
     // Read the journal while the board still has it open. Once it is closed, the SQLite that macOS ships
-    // cannot open this database read-only; the release smoke test on macOS covers this.
+    // fails to open this database read-only; the release smoke test on macOS covers this.
     nativeHistory = nativeCheckpoint(dir);
   } finally {
     await native.close();

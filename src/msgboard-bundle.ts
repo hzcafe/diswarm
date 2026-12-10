@@ -345,7 +345,7 @@ export async function prepareHistory(dir: string, forum: string, source: string)
     requireValid(actual.size === sizes.size + 1, 'ZIP contents differ from the manifest.');
     for (const [sha, size] of sizes)
       requireValid(actual.get('blobs/' + sha) === size, 'Missing file or incorrect length.');
-    // The schema emits object keys in declaration order. ZIP compression, JSON spacing and key order do not affect this ID.
+    // The schema emits object keys in declaration order, so this ID is independent of ZIP compression, JSON spacing and key order.
     const json = JSON.stringify(m);
     const digest = sha256Hex(json);
     await writeFile(join(scratch, 'manifest.json'), json, { mode: 0o600 });

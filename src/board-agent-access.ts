@@ -69,7 +69,7 @@ export class BoardAgentAccess {
       CREATE INDEX IF NOT EXISTS board_reader_changes ON board_agent_access_changes(forum)
       WHERE action IN ('make-reader','restore-worker');
 `);
-    // Existing worker and automation entry points use board_enabled_agents. A reader never enters that view.
+    // Existing worker and automation entry points read board_enabled_agents, which is why the view leaves readers out.
     store.db
       .transaction(() => {
         const view = store.db
@@ -95,7 +95,7 @@ export class BoardAgentAccess {
     return this.operators.includes(member) && this.members.includes(member);
   }
   readerRevision() {
-    // A composer opened before a reader was added and removed must still show a fresh audience.
+    // The latest role change, not the reader count: adding then removing a reader returns the count to its old value.
     return (
       this.store.db
         .query<{ version: number }, [string]>(

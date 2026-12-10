@@ -28,7 +28,7 @@ export class ChannelMembers {
       .run(space, path, actor, by, at);
   }
   // Checkpoint original creations and accepted posts together. A retry of a post adds no native event.
-  // Stop at the captured head so a busy Board cannot indefinitely delay an interaction.
+  // The replay ends at the head captured on entry: a busy Board keeps appending while an interaction waits.
   async sync(space: string, dir: string, throughOrigin?: string) {
     if (throughOrigin && this.origin(space, throughOrigin)) return;
     const origin = this.store.db.query('INSERT OR IGNORE INTO board_channel_origins(space,path,principal,created) VALUES(?,?,?,?)');

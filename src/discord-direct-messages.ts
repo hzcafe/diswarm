@@ -159,7 +159,7 @@ export async function interactDirectMessages(
         const { name, url, contentType, size } = file;
         rows.push(row(button(compact('Share ' + name, 80), 'share-file', { ...audience, upload: { name, url, contentType, size } })));
       }
-      // Large configured operator lists must remain inspectable without overflowing Discord's content limit.
+      // Discord caps message content at 2000 characters. A long reader list moves to its own paged view.
       if (summary.length > 1900) {
         if (action === 'audience') {
           const start = panel.head ?? 0, next = start + 12;

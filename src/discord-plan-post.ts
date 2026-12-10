@@ -16,7 +16,8 @@ import { InvalidPipelinePlan, RejectedForumPost, UnconfirmedPlanPost, type Pipel
 type Threads = { threads: APIThreadChannel[]; has_more?: boolean };
 
 export function discordPlanPublisher(client: Client, config: Config): PipelineForum {
-  // Forum-post creation has no documented idempotency key. A transport error must go through lookup.
+  // Forum-post creation has no documented idempotency key, so this client makes one attempt and a
+  // transport error is settled by the lookup below.
   const writes = new REST({ retries: 0 });
   const destination = async (channel: string, launcher: string) => {
     const origin = await client.channels.fetch(channel, { force: true });

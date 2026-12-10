@@ -149,7 +149,7 @@ export class BoardHealth {
           >("SELECT COUNT(*) AS n FROM sqlite_schema WHERE type='table' AND name IN ('meta','board_events','board_tasks')")
           .get()?.n === 3;
     } catch {
-      /* The readiness probe must remain usable when SQLite cannot read the registry. */
+      /* An unreadable registry is reported as registryReadable: false. */
     }
     const file = db.filename;
     const memory = !file || file === ':memory:';

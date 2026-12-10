@@ -44,7 +44,8 @@ interface DecisionRow extends Grant {
 const unavailable = () => new DecisionUnavailable('This item or its destination is unavailable.');
 const stale = () => new StaleDecision('This item changed. Reopen it to use its current choices.');
 const validKey = /^[a-zA-Z0-9._-]{1,80}$/;
-// Chat grants are derived from the owner's current consent. Older forum-only readers cannot resolve these IDs.
+// Chat grants are derived from the owner's current consent. board_agent_grants, the only table an older
+// forum-only reader consults, holds no row for these IDs.
 const chatGrants=`SELECT c.forum,c.agent,'chat' AS task,'dm:'||c.agent AS channel,CAST(c.generation AS TEXT) AS boundary,
   'chat/'||c.forum||'/'||c.agent||'/'||c.generation AS grantId,NULL AS revoked FROM board_chats c
   JOIN board_agents identity ON identity.forum=c.forum AND identity.agent=c.agent AND identity.owner=c.owner
@@ -672,7 +673,7 @@ export class BoardDecisions {
         const prior = this.receipt<true | { orderVersion: number }>(actor, request, input);
         if (prior) return prior === true ? this.orderVersion(owner) : prior.orderVersion;
         if (version !== this.orderVersion(owner)) throw new Error('Your Inbox order changed. Open Move again.');
-        // Reassign existing rank slots so new questions (whose rank defaults to their ID) always append.
+        // Reuse the existing rank slots: a new question's rank defaults to its ID, which is larger than every slot.
         const rows = this.store.db
           .query<{ id: number; rank: number }, [string, string]>(
             `SELECT d.id,COALESCE(d.rank,d.id) AS rank

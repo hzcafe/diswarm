@@ -331,7 +331,7 @@ export class BoardService {
   }
   issueAction(task: Task): IssueAction | undefined {
     if (this.factory) return this.factory.issueAction(task);
-    // Removing host credentials withdraws issue work. An old task must never start on the default repository.
+    // Without Factory configuration an issue post stays inactive: an ordinary start would run it on the default repository.
     if (task.channel && task.channel === task.recordAfter &&
         this.store.db.query("SELECT 1 FROM pragma_table_info('board_factory_changes') WHERE name='triageScope'").get() &&
         issuePost(this.store.db, task)) return 'inactive';

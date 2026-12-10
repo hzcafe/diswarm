@@ -60,7 +60,7 @@ function inspectSource(db: Database, forum: string, manifest: StageReport) {
   return { state, blockers, source, plan, unresolved };
 }
 
-/** Check the running source and a private native read-back. The result describes a checkpoint, never a future write lease. */
+/** Check the running source and a private native read-back. Without a park generation the registry is opened read-only and the result describes a checkpoint. */
 export function checkTaskCutover(stateDir: string, forum: string, stage: string, parkGeneration?: number) {
   return evaluateCutover(stateDir, forum, stage, parkGeneration === undefined ? { kind: 'check' } : { kind: 'park', generation: parkGeneration });
 }

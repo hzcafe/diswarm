@@ -311,7 +311,6 @@ export class BoardSearch {
     }
     conditions.push(...parsed.conditions);
     params.push(...parsed.args);
-    // A reply in an earlier adoption must not influence even a yes/no search predicate.
     if (parsed.replies)
       conditions.push(`EXISTS (SELECT 1 FROM board_search_docs child WHERE child.forum=d.forum AND child.root=d.root
       AND child.isRoot=0 AND child.entry>scope.boundary AND child.revision<=? AND (child.origin IS NULL OR child.origin=scope.channel)
@@ -319,7 +318,7 @@ export class BoardSearch {
     if (parsed.replies) params.push(through);
     const relevance = query.sort === 'relevance' && Boolean(parsed.fts),
       oldest = query.sort === 'oldest';
-    // Count highlighted spans in this document. A hidden forum post cannot change visible ranking or scores.
+    // Count highlighted spans in this document. bm25 would fold corpus statistics, hidden posts included, into the score.
     const score = relevance
       ? "length(CAST(highlight(board_search_fts,0,'',char(1)) AS BLOB))-length(CAST(d.body AS BLOB))"
       : '0';
