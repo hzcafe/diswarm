@@ -60,6 +60,28 @@ test('two members open one pair on Discord, see their readers and mark through t
   }
 }, 20000);
 
+test('a conversation with a hundred operators fits one Discord message and pages its whole reader list', async () => {
+  const operators = Array.from({ length: 100 }, (_, i) => String(600000000000000000n + BigInt(i)));
+  const f = fixture(undefined, { ...opts, boardOperatorUserIds: operators, allowedUserIds: [alice, bob, ...operators] });
+  const a = chatDevice((i) => interactDirectMessages(i, f.board), config.guildId, forum, '81', alice);
+  try {
+    const view = await a({ command: 'dm', strings: { with: bob } });
+    expect(view.content.length).toBeLessThanOrEqual(2000);
+    const seen = new Set<string>();
+    let page = await a({ button: view.control('View all readers') });
+    for (;;) {
+      const lines = page.content.split('\n').slice(1);
+      expect(lines.length).toBeLessThanOrEqual(12);
+      for (const line of lines) seen.add(line);
+      if (!page.controls.some((c: any) => c.label === 'More readers')) break;
+      page = await a({ button: page.control('More readers') });
+    }
+    expect(seen.size).toBe(102);
+  } finally {
+    await f.close();
+  }
+}, 20000);
+
 test('peer messaging uses enrolled workers, current owner consent and read-only observation without opening the owner chat', async () => {
   const f = fixture(undefined, opts),
     key = join(f.dir, 'peer.key');

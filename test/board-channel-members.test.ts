@@ -1,12 +1,39 @@
 import { test, expect } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
 import type { REST } from 'discord.js';
 import { alice, bob, config, fixture } from './board-navigation-fixture.js';
 import { verifyForumChannelMembers } from '../scripts/swarm-channel-members-fixture.js';
+import { ChannelMembers } from '../src/board-channel-members.js';
+import { taskLog } from '../src/board-task-stage.js';
 
 const options = { boardSpaces: true, boardOperatorUserIds: [alice] },
   owner = { member: alice },
   writer = { member: bob };
+test('a membership sync stops at the log head it found on entry and leaves a later event to the next sync', async () => {
+  const f = fixture();
+  try {
+    using log = new Database(join(f.dir, 'local.db'), { create: true });
+    log.exec(
+      'CREATE TABLE a2_events(session_id TEXT,idx INTEGER,event_type TEXT,payload TEXT,created_at INTEGER,PRIMARY KEY(session_id,idx))'
+    );
+    const add = log.query("INSERT INTO a2_events VALUES(?,?,'channel.created',?,?)");
+    const created = (idx: number, channel: string) =>
+      add.run(taskLog, idx, JSON.stringify({ channel, by: { principal: '' } }), idx);
+    for (let i = 1; i <= 513; i++) created(i, 'c' + i);
+    const members = new ChannelMembers(f.store);
+    // The first page of 512 events commits before the sync first yields.
+    const entered = members.sync('work', f.dir);
+    created(514, 'late');
+    await entered;
+    expect(members.origin('work', 'c513')).toBeTruthy();
+    expect(members.origin('work', 'late')).toBeNull();
+    await members.sync('work', f.dir);
+    expect(members.origin('work', 'late')).toBeTruthy();
+  } finally {
+    await f.close();
+  }
+});
 test('Discord, paired CLI and existing SDK share membership across replay, invitation, access withdrawal and restart', async () => {
   const f = fixture(undefined, options),
     name = 'participants';

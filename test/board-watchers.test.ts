@@ -126,6 +126,30 @@ test('two managed watchers autonomously bound each other’s replies and their o
   }
 }, 30_000);
 
+test('a managed reply names its watcher as causal parent only under that watcher’s own profile label', async () => {
+  const x = await setup();
+  try {
+    const { f, name, lane, install, inspect, cli, get } = x;
+    const a = (await install('alpha')).result;
+    const root = await cli('post', name, lane, 'Original', '--request-id', 'root');
+    await wait(
+      () => inspect(a.generation),
+      (s) => s.effects.some((e: any) => e.acked)
+    );
+    const reply = (await get('/messages?channel=' + lane)).messages.find((m: any) => m.re === root.id);
+    const space = f.store.db.query<{ id: string }, [string]>('SELECT id FROM board_spaces WHERE name=?').get(name)!.id;
+    const parent = (actor: string) =>
+      (f.board.spaces as any).watchers.parent(space, { ...reply, by: { ...reply.by, actor } }, async () => null);
+    expect(reply.by.actor).toEndWith('+alpha');
+    expect(await parent(reply.by.actor)).toMatchObject({ gen: a.generation, nativeId: reply.id });
+    expect(await parent(reply.by.actor.replace(/\+alpha$/, '+relabeled'))).toBe('unknown');
+    expect(await parent('alpha')).toBeNull();
+    expect((await cli('stop-watcher', name, lane, a.generation)).state).toBe('stopped');
+  } finally {
+    await x.close();
+  }
+}, 30_000);
+
 test('Discord previews, duplicate confirmation, scoped reads and stop controls complete the watcher workflow', async () => {
   const x = await setup();
   try {

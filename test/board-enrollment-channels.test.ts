@@ -169,3 +169,58 @@ test('a failed guest grant rolls back the worker, every grant and the invitation
     await f.close();
   }
 });
+
+test('an enrollment keeps every starting Board locked until it commits, whatever order its channels are listed in', async () => {
+  const f = fixture(undefined, {
+    allowedUserIds: [alice, bob, manager],
+    boardOperatorUserIds: [manager],
+    boardSpaces: true
+  });
+  const founder = { member: manager },
+    spaces = f.board.spaces!;
+  try {
+    const starting: { board: string; space: string; path: string; writing: boolean }[] = [];
+    for (const name of ['alpha', 'beta']) {
+      await spaces.create(founder, name);
+      await spaces.channel(founder, name, 'owned', true, name);
+      await spaces.grant(founder, name, 'owned', 'discord:' + alice, 'manager', 'manage-' + name);
+      const { board, space, path } = await spaces.startingChannel(alice, name, 'owned');
+      starting.push({ board, space, path, writing: false });
+    }
+    const pair = async (name: string) =>
+      (await f.run('pair', alice, name, '--credential-file', join(f.dir, name + '.key'))).agent as string;
+    const [first, second, third] = [await pair('first'), await pair('second'), await pair('third')];
+    const order: string[] = [];
+    const enroll = (agent: string, channels: typeof starting) =>
+      spaces.withStartingChannels(alice, channels, (grant) =>
+        f.store.db
+          .transaction(() => {
+            grant(agent);
+            order.push('enrolled ' + agent);
+          })
+          .immediate()
+      );
+    // The second write check belongs to beta, after alpha has been checked. The third precedes the commit.
+    let writes = 0,
+      change: Promise<unknown> | undefined;
+    f.access(async (member, _channel, mode) => {
+      if (member !== alice || mode !== 'write') return true;
+      writes++;
+      if (writes === 2)
+        change = spaces
+          .grant(founder, 'alpha', 'owned', 'discord:' + bob, 'reader', 'during-enrollment')
+          .then(() => order.push('permission changed'));
+      if (writes === 3) await Bun.sleep(200);
+      return true;
+    });
+    await enroll(first, starting);
+    await change;
+    expect(writes).toBe(3);
+    expect(order).toEqual(['enrolled ' + first, 'permission changed']);
+    f.access(async () => true);
+    await Promise.all([enroll(second, starting), enroll(third, [...starting].reverse())]);
+    expect(order.slice(2).sort()).toEqual(['enrolled ' + second, 'enrolled ' + third].sort());
+  } finally {
+    await f.close();
+  }
+});

@@ -1,10 +1,14 @@
 import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { createWriteStream } from 'node:fs';
+import { cp, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { ZipFile } from 'yazl';
 import { writeHashedStream } from '../src/bounded-stream.js';
 import { prepareHistory, readBundle, channelManifest, bundleDirectory, linkedFiles, archiveThreads } from '../src/msgboard-bundle.js';
 import { DiscordAdapter } from '../src/discord.js';
@@ -59,6 +63,32 @@ test('a real msgboard ZIP validates reply graphs, link scope and bytes before it
     await writeFile(join(bundleDirectory(dir, forum, a.digest), m.attachments[0]!.sha256), 'x');
     await expect(prepareHistory(dir, forum, zip)).rejects.toThrow('changed');
     await expect(readBundle(dir, forum, '../read')).rejects.toThrow('digest');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a bundle keeps its ID when its ZIP is stored uncompressed and its manifest is respaced with reordered keys', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'diswarm-zip-'));
+  try {
+    const original = await prepareHistory(join(dir, 'first'), forum, zip);
+    const m = await readBundle(join(dir, 'first'), forum, original.digest);
+    const reordered = (value: unknown): unknown =>
+      Array.isArray(value)
+        ? value.map(reordered)
+        : value && typeof value === 'object'
+          ? Object.fromEntries(Object.entries(value).reverse().map(([key, item]) => [key, reordered(item)]))
+          : value;
+    const respaced = JSON.stringify(reordered(m), null, 4);
+    expect(respaced).not.toBe(JSON.stringify(m));
+    const rebuilt = new ZipFile();
+    rebuilt.addBuffer(Buffer.from(respaced), 'manifest.json', { compress: false });
+    for (const file of new Set([...m.attachments, ...m.storage_files].map((f) => f.sha256)))
+      rebuilt.addBuffer(await readFile(join(bundleDirectory(join(dir, 'first'), forum, original.digest), file)), 'blobs/' + file, { compress: false });
+    rebuilt.end();
+    const copy = join(dir, 'rebuilt.zip');
+    await pipeline(rebuilt.outputStream, createWriteStream(copy));
+    expect((await prepareHistory(join(dir, 'second'), forum, copy)).digest).toBe(original.digest);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -190,6 +220,36 @@ test('a Discord operator imports a reviewed channel quietly and a newly authoriz
     await f.close();
   }
 }, 30000);
+
+test('another member posts to the Board while an import preview is still checksumming its bundle', async () => {
+  const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] });
+  const admin = { member: alice },
+    spaces = f.board.spaces!;
+  try {
+    const b = await spaces.create(admin, 'archive');
+    await spaces.channel(admin, b.name, 'history', false, 'history');
+    await spaces.channel(admin, b.name, 'live', false, 'live');
+    const { digest } = await prepareHistory(f.dir, forum, zip);
+    const m = await readBundle(f.dir, forum, digest);
+    const blob = join(bundleDirectory(f.dir, forum, digest), m.attachments[0]!.sha256);
+    const bytes = await readFile(blob);
+    // A named pipe in place of one stored file holds the checksum open until this test supplies the bytes.
+    await rm(blob);
+    execFileSync('mkfifo', [blob]);
+    const preview = spaces.transferHistory(admin, b.name, 'history', digest);
+    const feed = await open(blob, 'w');
+    const posted = await Promise.race([
+      spaces.post(admin, b.name, 'live', 'posted during the checksum', 'during-checksum').then(() => true),
+      Bun.sleep(3000).then(() => false)
+    ]);
+    await feed.write(bytes);
+    await feed.close();
+    expect((await preview).digest).toBe(digest);
+    expect(posted).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
 
 test('a native watcher sees the first live post after import and skips the entire historical reply chain', async () => {
   const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] });

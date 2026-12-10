@@ -186,6 +186,44 @@ test('directory finds visible post titles and distinct participants with the sam
   }
 });
 
+test('has:replies ignores a reply recorded under an earlier adoption of the same task', async () => {
+  const f = fixture();
+  try {
+    const task = f.root('Entry point', '83');
+    f.post(task.id, { text: 'Retired answer' });
+    const withReplies = () => f.run('search', 'all', 'has:replies').then((r) => r.hits.map((h: any) => h.task));
+    expect(await withReplies()).toEqual([task.id]);
+    f.board.unlink('83');
+    f.board.act(task.owner, 'move', { action: 'link', id: task.id, channel: '84', recordAfter: '300' });
+    expect(await withReplies()).toEqual([]);
+    f.post(task.id, { text: 'Current answer' });
+    expect(await withReplies()).toEqual([task.id]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('relevance orders visible messages by their own matches, whatever a hidden post contains', async () => {
+  const f = fixture();
+  try {
+    const visible = f.root('Visible', '81'),
+      secret = f.root('Hidden', '82');
+    const filler = Array.from({ length: 60 }, (_, i) => 'padding' + i).join(' ');
+    const thrice = f.post(visible.id, { text: 'quartz ' + filler + ' quartz ' + filler + ' quartz' });
+    const once = f.post(visible.id, { text: 'quartz' });
+    f.access(async (_member, channel) => channel !== '82');
+    const ranked = async () =>
+      (await f.board.browser.searchMember(alice, forum, { text: 'quartz', sort: 'relevance' })).hits.map((h) => h.entry);
+    const before = await ranked();
+    const long = Array.from({ length: 550 }, (_, i) => 'c' + i).join(' ');
+    for (let i = 0; i < 12; i++) f.post(secret.id, { text: long + ' ' + i });
+    expect(await ranked()).toEqual(before);
+    expect(before).toEqual([thrice, once]);
+  } finally {
+    await f.close();
+  }
+});
+
 test('a native message recovered late keeps its original creation date in filters and ordering', async () => {
   const f = fixture();
   try {

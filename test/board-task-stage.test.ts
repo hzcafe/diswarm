@@ -164,6 +164,33 @@ test('edited incoming and settled outgoing replies reproduce sealed discussion f
   }
 });
 
+test('a source is refused when an enrollment recorded by the native writer names another owner or a missing agent', () => {
+  const store = new Store(':memory:');
+  const forum = '7', actor = 'discord:71', task = 'recorded-task';
+  try {
+    const board = new TaskBoard(store, forum, () => {});
+    store.db.transaction(() => {
+      board.restoreFact(task, actor, 1000, { type: 'message.posted', text: 'Review' });
+      board.restoreFact(task, actor, 1001, { type: 'task.created', needs: [], channel: null });
+    })();
+    store.db.exec(`CREATE TABLE board_agents(
+      forum TEXT NOT NULL, agent TEXT NOT NULL, owner TEXT NOT NULL, name TEXT NOT NULL, digest TEXT NOT NULL,
+      PRIMARY KEY(forum,agent), UNIQUE(forum,digest));
+      CREATE TABLE board_native_enrollments(
+      forum TEXT NOT NULL,ticket TEXT NOT NULL,agent TEXT NOT NULL,owner TEXT NOT NULL,PRIMARY KEY(forum,ticket,agent));
+      INSERT INTO board_agents VALUES('7','later-agent','71','worker','credential');
+      INSERT INTO board_native_enrollments VALUES('7','ticket','later-agent','71');`);
+    store.setMeta('board-source-handoff:' + forum, JSON.stringify({ state: 'native', ticket: 'ticket' }));
+    expect(sourceState(store.db, forum).agents.get('agent:later-agent')).toBe('discord:71');
+    store.db.exec("UPDATE board_native_enrollments SET owner='72'");
+    expect(() => sourceState(store.db, forum)).toThrow('A native enrollment has a different owner.');
+    store.db.exec("UPDATE board_native_enrollments SET owner='71',agent='unknown-agent'");
+    expect(() => sourceState(store.db, forum)).toThrow('A recorded native enrollment is absent.');
+  } finally {
+    store.close();
+  }
+});
+
 test('stage the current Discord discussion with stable reply targets, cold evidence and authenticated copy receipts', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dx-discussion-stage-')),
     source = join(dir, 'source'),

@@ -337,6 +337,27 @@ test('manual moves have an independent version, refuse a foreign neighbor, and s
   } finally { await f.close(); }
 });
 
+test('a question proposed after a manual move is listed last', async () => {
+  const f = fixture();
+  try {
+    const task = f.task();
+    const { agent } = await f.agent('pair', alice, 'zebra');
+    await f.cmd('link-agent', alice, { agent });
+    const items = [];
+    for (let i = 0; i < 3; i++) items.push(await f.agent('propose', task.id, 'q' + i, 'Question ' + i, 'Yes', 'No'));
+    const ids = (page: any) => control(page, 'Open a question').options.map((o: any) => Number(o.value));
+    const click = (page: any, name: string) => f.request('button', alice, { customId: control(page, name).custom_id });
+    const select = (page: any, name: string, value: string) => f.request('select', alice, { customId: control(page, name).custom_id, values: [value] });
+    const inbox = await f.cmd('inbox', alice, { view: 'open' });
+    const detail = await select(inbox, 'Open a question', String(items[2].id));
+    const place = await click(await click(detail, 'Move'), 'Place after');
+    const moved = await select(place, 'Place after this question', items[0].id.toString(36));
+    expect(ids(moved)).toEqual([items[0].id, items[2].id, items[1].id]);
+    const later = await f.agent('propose', task.id, 'q3', 'Question 3', 'Yes', 'No');
+    expect(ids(await f.cmd('inbox', alice, { view: 'open' }))).toEqual([items[0].id, items[2].id, items[1].id, later.id]);
+  } finally { await f.close(); }
+});
+
 test('marking a rendered page read is atomic across grants and excludes questions received after it was displayed', async () => {
   const f = fixture();
   try {

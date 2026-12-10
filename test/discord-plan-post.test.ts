@@ -87,6 +87,21 @@ test('publish a Diswarm forum post and recover current or legacy starters after 
   } finally {
     create.mockRestore();
   }
+  // A lost creation response surfaces as itself from a client that makes one attempt. The loop below
+  // then finds the post by lookup, as the planner does once an attempt is on record.
+  const lost = Error('socket hang up');
+  let retries: number | undefined;
+  const dropped = spyOn(REST.prototype, 'post').mockImplementation(function (this: REST) {
+    retries = this.options.retries;
+    return Promise.reject(lost);
+  });
+  try {
+    await expect(p.publish(step, () => true, async () => {})).rejects.toBe(lost);
+    expect(dropped).toHaveBeenCalledTimes(1);
+    expect(retries).toBe(0);
+  } finally {
+    dropped.mockRestore();
+  }
   for (const name of ['Diswarm', 'Agent Disboard', 'Discordex']) {
     archivedStarter = name + ' ' + body;
     scans = 0;

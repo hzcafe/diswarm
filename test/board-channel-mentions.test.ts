@@ -6,9 +6,36 @@ import { alice, bob, config, fixture } from './board-navigation-fixture.js';
 import { verifyForumChannelMentions } from '../scripts/swarm-channel-mentions-fixture.js';
 import { chatDevice } from '../scripts/swarm-chat-fixture.js';
 import { interactSpaces } from '../src/discord-spaces.js';
+import { Database } from 'bun:sqlite';
+import { ChannelMentions } from '../src/board-channel-mentions.js';
+import { taskLog } from '../src/board-task-stage.js';
 const options = { boardSpaces: true, boardOperatorUserIds: [alice] },
   owner = { member: alice },
   writer = { member: bob };
+test('a captured audience reaches nobody until a committed native event carries its reference', async () => {
+  const f = fixture();
+  try {
+    using log = new Database(join(f.dir, 'local.db'), { create: true });
+    log.exec('CREATE TABLE a2_events(session_id TEXT,idx INTEGER,event_type TEXT,payload TEXT,PRIMARY KEY(session_id,idx))');
+    const posted = (idx: number, payload: object) =>
+      log.query("INSERT INTO a2_events VALUES(?,?,'message.posted',?)").run(taskLog, idx, JSON.stringify(payload));
+    const mentions = new ChannelMentions(f.store),
+      recipient = 'discord:' + bob;
+    const notices = async () => {
+      await mentions.sync('work', f.dir);
+      return mentions.page('work', recipient, undefined, Number.MAX_SAFE_INTEGER);
+    };
+    const ref = mentions.capture('work', 'review', new Map([[recipient, 'direct']]))!;
+    expect(ref).not.toContain(bob);
+    // The write that captured this audience failed. The next committed post in the channel is unrelated.
+    posted(1, { channel: 'review', text: 'Unrelated' });
+    expect(await notices()).toEqual([]);
+    posted(2, { channel: 'review', text: 'Read this', mentionAudience: ref });
+    expect(await notices()).toMatchObject([{ message: 2, path: 'review', reason: 'direct' }]);
+  } finally {
+    await f.close();
+  }
+});
 test('a Discord group notice opens the reviewed file, and SDK retries, edits and departures keep the original audience', async () => {
   const f = fixture(undefined, options),
     name = 'reviews';

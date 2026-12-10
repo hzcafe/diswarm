@@ -433,6 +433,39 @@ test('Factory off leaves the session bridge alone and host registration normaliz
   }
 });
 
+test('an issue post has no start action once the host stops configuring Factory', async () => {
+  const s = setup(),
+    { f, a, mobile } = s;
+  try {
+    a.config.triageCheckout = { repository: a.directory, revision: a.head };
+    Object.assign(s.settings, {
+      projectRoots: [s.root],
+      swarm: { repository: s.b.directory, revision: s.b.head, workspaceRoot: join(s.root, 'workers'), launcherUserIds: [alice], timeoutMinutes: 3, maxWorkers: 1 }
+    });
+    await f.restart();
+    f.root('Triage setup', '81');
+    const proposal = await mobile('81', alice, 'onboard', { repository: a.config.repository, destination: 'triage' });
+    const id = /Proposal `([0-9a-f-]+)`/.exec(proposal.content)![1]!;
+    expect((await mobile('81', alice, '', {}, 'dx:factory:accept:' + id)).content).toContain('approved');
+    const opened = a.item(7, Date.now() + 2000);
+    const issue = { ...(opened.issue as object), body: 'Look up the fixture name.' };
+    expect(await a.send(s.port(), 'issues', { ...opened, issue })).toBe(204);
+    await f.board.factory!.posts.deliver(async (_step, begin, authorize) => {
+      await authorize();
+      expect(begin()).toBe(true);
+      return '701';
+    });
+    expect(f.board.issueAction(f.board.inThread('701')!)).toBe('triage');
+    delete (s.settings as { factory?: unknown }).factory;
+    await f.restart();
+    expect(f.board.factory).toBeUndefined();
+    expect(f.board.issueAction(f.board.inThread('701')!)).toBe('inactive');
+    expect(f.board.issueAction(f.board.inThread('81')!)).toBeUndefined();
+  } finally {
+    await s.close();
+  }
+});
+
 test('CI pages fit a Discord reply with a long repository, workflow paths and run numbers', async () => {
   const s = setup(), { a, f, approve, mobile, port } = s;
   try {

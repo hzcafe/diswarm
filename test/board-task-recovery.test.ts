@@ -12,6 +12,7 @@ import { ChannelType, MessageFlags } from 'discord.js';
 import { openBoardAuthority, type BoardAuthority } from '../src/board-authority.js';
 import { stageBoardTasks } from '../src/board-task-stage.js';
 import { recoverBoardTasks } from '../src/board-task-recovery.js';
+import { retiredClaimProof } from '../src/board-managed-history.js';
 const forum = '7',
   channel = 'tasks/7',
   owner = 'local:11+owner',
@@ -197,6 +198,30 @@ test('reverse a real native fork through a cold registry, preserve receipts, fen
       store.close();
     }
     await expect(x.recovery()).rejects.toThrow('modified');
+  } finally {
+    await rm(x.dir, { recursive: true, force: true });
+  }
+});
+test('an imported claim carries a proof that no lease token hashes to', () => {
+  // A live lease stores the SHA-256 of its token as 64 hexadecimal digits and compares a write's token hash with it.
+  expect(retiredClaimProof).not.toMatch(/^[0-9a-f]{64}$/);
+});
+test('a successful recovery leaves the registry backup, the parked stage and the writer snapshot byte-identical', async () => {
+  const x = await setup();
+  const contents = async (dir: string) => {
+    const files: [string, string][] = [];
+    for (const name of (await readdir(dir, { recursive: true })).sort()) {
+      const data = await readFile(join(dir, name)).catch((e) => (e.code === 'EISDIR' ? undefined : Promise.reject(e)));
+      if (data) files.push([name, createHash('sha256').update(data).digest('hex')]);
+    }
+    return files;
+  };
+  try {
+    await x.use((api) => api('/tasks', { id: 'post-switch', channel, text: 'New isolated task', noSync: true }));
+    const inputs = [x.backup, x.stage.directory, x.changed];
+    const before = await Promise.all(inputs.map(contents));
+    expect((await x.recovery()).tasks).toBe(3);
+    expect(await Promise.all(inputs.map(contents))).toEqual(before);
   } finally {
     await rm(x.dir, { recursive: true, force: true });
   }

@@ -441,6 +441,11 @@ test('native task discussion records Discord evidence and exact replies once thr
     await expect(inbox.remove('90', '404')).rejects.toThrow();
     expect(pending()).toEqual([{ forum: '7', channel: '90', boundary: '100', message: '404' }]);
     nativeSql('DROP TRIGGER interrupt_import');
+    // A native event of another kind between the recorded request and its tombstone stops the retry.
+    nativeSql(`INSERT INTO a2_events(session_id,idx,event_type,payload,event_id,created_at,cause)
+      SELECT session_id,idx+1,'message.posted','{}','fixture-unrelated',created_at,NULL FROM a2_events ORDER BY idx DESC LIMIT 1`);
+    await expect(inbox.remove('90', '404')).rejects.toThrow('Unexpected native event during the Discord removal.');
+    nativeSql("DELETE FROM a2_events WHERE event_id='fixture-unrelated'");
     await close();
     ({ store, board, inbox } = open());
     await inbox.catchUp();

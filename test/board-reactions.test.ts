@@ -69,6 +69,18 @@ test('worker reactions normalize aliases, preserve attribution and receipts, and
   } finally {await f.close();}
 });
 
+test('a reaction leaves the reply tip on the reply it targets',async()=>{
+  const f=fixture();
+  try {
+    const before=await f.run('reply-tip',f.task.id);
+    expect(before.entry).toBe(f.entry);
+    const cursor=f.board.tasks.lastSequence();
+    await f.run('react',f.task.id,'eyes','--entry',String(f.entry));
+    expect(f.board.tasks.lastSequence()).toBeGreaterThan(cursor);
+    expect(await f.run('reply-tip',f.task.id)).toEqual(before);
+  } finally {await f.close();}
+});
+
 test('native reactions combine normal and burst membership, distinguish custom IDs and clear only the affected copy',async()=>{
   const f=fixture();
   try {
