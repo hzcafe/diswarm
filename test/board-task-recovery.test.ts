@@ -206,16 +206,17 @@ test('an imported claim carries a proof that no lease token hashes to', () => {
   // A live lease stores the SHA-256 of its token as 64 hexadecimal digits and compares a write's token hash with it.
   expect(retiredClaimProof).not.toMatch(/^[0-9a-f]{64}$/);
 });
+/** The name and digest of every file under a directory. */
+async function contents(dir: string) {
+  const files: [string, string][] = [];
+  for (const name of (await readdir(dir, { recursive: true })).sort()) {
+    const data = await readFile(join(dir, name)).catch((e) => (e.code === 'EISDIR' ? undefined : Promise.reject(e)));
+    if (data) files.push([name, createHash('sha256').update(data).digest('hex')]);
+  }
+  return files;
+}
 test('a successful recovery leaves the registry backup, the parked stage and the writer snapshot byte-identical', async () => {
   const x = await setup();
-  const contents = async (dir: string) => {
-    const files: [string, string][] = [];
-    for (const name of (await readdir(dir, { recursive: true })).sort()) {
-      const data = await readFile(join(dir, name)).catch((e) => (e.code === 'EISDIR' ? undefined : Promise.reject(e)));
-      if (data) files.push([name, createHash('sha256').update(data).digest('hex')]);
-    }
-    return files;
-  };
   try {
     await x.use((api) => api('/tasks', { id: 'post-switch', channel, text: 'New isolated task', noSync: true }));
     const inputs = [x.backup, x.stage.directory, x.changed];
@@ -229,13 +230,18 @@ test('a successful recovery leaves the registry backup, the parked stage and the
 test('a live claim, an unportable audience, or a divergent branch leaves both inputs and the output unmodified', async () => {
   const x = await setup();
   try {
+    // The registry backup and the parked stage are the two inputs this test leaves alone between attempts.
+    const inputs = () => Promise.all([x.backup, x.stage.directory].map(contents));
+    const before = await inputs();
     const { claim } = await x.use((api) => api('/tasks/' + x.nativeId + '/claim', {}, worker));
     await expect(x.recovery()).rejects.toThrow('drain active');
     expect(await readdir(x.output)).toEqual([]);
+    expect(await inputs()).toEqual(before);
     await x.use((api) => api('/tasks/' + x.nativeId + '/release', { epoch: claim.epoch, token: claim.token }, worker));
     await x.use((api) => api('/messages', { re: x.nativeId, text: 'Private native evidence', noSync: true }));
     await expect(x.recovery()).rejects.toThrow('audience');
     expect(await readdir(x.output)).toEqual([]);
+    expect(await inputs()).toEqual(before);
     const elsewhere = join(x.dir, 'independent'),
       different = await openBoardAuthority(elsewhere);
     try {
@@ -249,6 +255,7 @@ test('a live claim, an unportable audience, or a divergent branch leaves both in
     }
     await expect(recoverBoardTasks(x.backup, x.stage.directory, elsewhere, x.output)).rejects.toThrow('diverges');
     expect(await readdir(x.output)).toEqual([]);
+    expect(await inputs()).toEqual(before);
   } finally {
     await rm(x.dir, { recursive: true, force: true });
   }

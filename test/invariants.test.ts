@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk';
 import { Bridge } from '../src/bridge.js';
 import { ClaudeSdkSessions, messageUuid } from '../src/claude-sdk.js';
@@ -93,4 +94,32 @@ test('steering a Claude session declines its open permission request instead of 
   expect(h.store.approval(token)?.state).toBe('expired');
   await until(() => q.received.length === 2);
   expect(q.received[1]).toMatchObject({ priority: 'now' });
+});
+
+/** What a source module can load from each package, following its own imports of other source modules. */
+function loadedFrom(entry: string): Map<string, string> {
+  const packages = new Map<string, string>(), seen = new Set<string>(), queue = [resolve(import.meta.dir, '../src', entry)];
+  while (queue.length) {
+    const file = queue.shift()!;
+    if (seen.has(file) || !existsSync(file)) continue;
+    seen.add(file);
+    const text = readFileSync(file, 'utf8');
+    const loaded = [...text.matchAll(/^\s*(?:import|export)\s+(?!type\s)([^'"]*?)from\s+['"]([^'"]+)['"]/gm), ...text.matchAll(/\bimport\(\s*()['"]([^'"]+)['"]\s*\)/g)];
+    for (const [, names, specifier] of loaded) {
+      if (specifier!.startsWith('.')) queue.push(resolve(dirname(file), specifier!.replace(/\.js$/, '.ts')));
+      else packages.set(specifier!, (packages.get(specifier!) ?? '') + ' ' + names);
+    }
+  }
+  return packages;
+}
+
+test('offline board recovery, staging and backup code cannot open a Discord client: what they load from discord.js connects to nothing', () => {
+  const connecting = /\b(Client|REST|WebhookClient|WebSocketManager|ShardingManager)\b/;
+  for (const entry of ['board-task-recovery.ts', 'board-task-stage.ts', 'board-backup.ts']) {
+    const packages = loadedFrom(entry);
+    expect(packages.size).toBeGreaterThan(3);
+    expect([entry, connecting.exec(packages.get('discord.js') ?? '')?.[0]]).toEqual([entry, undefined]);
+  }
+  // The walk does find the client where the bridge constructs it.
+  expect(loadedFrom('discord.ts').get('discord.js')).toMatch(connecting);
 });
