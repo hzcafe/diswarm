@@ -1,3 +1,5 @@
+import { ComponentType } from 'discord.js';
+import { modelKey, modelPickerPayload, parseModelControl, type ModelAction, type ModelPicker } from '../src/models.js';
 import { afterEach, expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -823,9 +825,13 @@ test('steer, stop, model and usage use the native SDK controls', async () => {
   const picker = await h.bridge.modelPicker(b.channelId, 'owner');
   expect(picker.current).toEqual({ model: 'opus', effort: null, provider: null });
   expect(picker.models.map(m => m.model)).toEqual(['default', 'opus', 'sonnet']);
-  const chosen = await h.bridge.modelAction(b.channelId, 'owner', picker.token, 0, 'model', '2');
-  const effort = await h.bridge.modelAction(b.channelId, 'owner', chosen.token, 1, 'effort', '1');
-  const applied = await h.bridge.modelAction(b.channelId, 'owner', effort.token, 2, 'apply');
+  const press = (shown: ModelPicker, action: ModelAction, value?: string) => {
+    const ids = modelPickerPayload(shown).components[0]!.toJSON().components.filter(c => c.type === ComponentType.ActionRow).flatMap(c => c.components).flatMap(c => 'custom_id' in c ? [c.custom_id] : []);
+    return h.bridge.modelAction(b.channelId, 'owner', parseModelControl(ids.find(id => parseModelControl(id).action === action)!), value);
+  };
+  const chosen = await press(picker, 'model', modelKey('sonnet'));
+  const effort = await press(chosen, 'effort', 'high');
+  const applied = await press(effort, 'apply');
   // Claude takes the change before its next response, so the receipt does not promise that a running turn is untouched.
   expect(applied.notice).toBe('Saved. It applies from the next response, also in a turn that is running.');
   expect(q.calls).toEqual(expect.arrayContaining(['setModel:sonnet', 'effort:high']));

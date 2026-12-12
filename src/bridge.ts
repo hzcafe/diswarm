@@ -10,7 +10,7 @@ import { Store, type Approval, type InputState, type SteerStatus } from './store
 import { prepareUploads } from './uploads.js';
 import { deliveryNonce, message, sessionCard } from './render.js';
 import type { GoalAction, GoalInput, GoalReply } from './goals.js';
-import type { ModelAction } from './models.js';
+import type { ModelControl } from './models.js';
 import { storedApproval, type Binding, type ChatPort, type CodexPort, type Delivery, type InputImage, type Thread, type ThreadDescriptor } from './types.js';
 
 export class Bridge {
@@ -123,16 +123,16 @@ export class Bridge {
   }
   async modelPicker(channelId: string, userId: string) {
     const { models, binding } = this.modelControls(channelId, userId);
-    return models.open(binding, userId);
+    return models.open(binding);
   }
-  async modelAction(channelId: string, userId: string, token: string, revision: number, action: ModelAction, value?: string) {
+  async modelAction(channelId: string, userId: string, control: ModelControl, value?: string) {
     const work = async () => {
       const { models, binding } = this.modelControls(channelId, userId);
-      const picker = await models.act(binding, userId, token, revision, action, value);
-      if (action === 'apply') this.store.saveBinding({ ...this.store.binding(binding.threadId)!, model: picker.current.model, reasoningEffort: picker.current.effort });
+      const picker = await models.act(binding, control, value);
+      if (control.action === 'apply') this.store.saveBinding({ ...this.store.binding(binding.threadId)!, model: picker.current.model, reasoningEffort: picker.current.effort });
       return picker;
     };
-    return action === 'apply' ? this.serial(work) : work();
+    return control.action === 'apply' ? this.serial(work) : work();
   }
   async usage(channelId: string, userId: string) {
     if (!this.config.allowedUserIds.includes(userId)) throw Error('You are not configured to control this bot');

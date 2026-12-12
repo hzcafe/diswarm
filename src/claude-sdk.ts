@@ -1233,32 +1233,26 @@ export class ClaudeSdkSessions implements SessionHarness {
   }
 
   private modelCatalog(): ModelCatalog {
-    const check = (epoch: string) => { if (epoch !== this.generation) throw Error('The Claude session restarted. Run `/diswarm model` again.'); };
     const option = (m: ModelInfo): ModelOption => ({ id: m.value, model: m.value, displayName: m.displayName, description: m.description, hidden: false,
       supportedReasoningEfforts: (m.supportedEffortLevels ?? []).map(e => ({ reasoningEffort: e, description: '' })), defaultReasoningEffort: '' });
     return {
       name: this.name,
       immediate: true,
       epoch: () => this.generation,
-      check,
-      read: async (binding, epoch) => {
-        check(epoch);
+      read: async binding => {
         if (!this.owns(binding) || !this.host.eligible(binding)) throw Error('This project is outside the configured projectRoots');
         const live = await this.ensure(binding);
-        check(epoch);
         this.catalog = await live.query.supportedModels();
-        check(epoch);
         const reported = live.selected?.model ?? this.statuses.get(binding.threadId)?.model?.id ?? binding.model ?? null;
         // Several aliases can resolve to one model ('default' and 'opus'); prefer an exact value, then a named alias.
         const row = this.catalog.find(m => m.value === reported) ?? this.catalog.find(m => m.resolvedModel === reported && m.value !== 'default')
           ?? this.catalog.find(m => m.resolvedModel === reported);
         return { model: row?.value ?? reported, effort: live.selected?.effort ?? binding.reasoningEffort ?? null, provider: null };
       },
-      list: async (_current, epoch) => { check(epoch); return this.catalog.map(option); },
-      apply: async (binding, choice, epoch) => {
-        check(epoch);
-        const live = this.lives.get(binding.threadId);
-        if (!live || live.closed) throw Error('The Claude session is not running.');
+      list: async () => this.catalog.map(option),
+      // A Claude process that ended since the picker was drawn is started again; the choice applies to the new one.
+      apply: async (binding, choice) => {
+        const live = await this.ensure(binding);
         await live.query.setModel(choice.model);
         if (choice.effort !== null) await live.query.applyFlagSettings({ effortLevel: choice.effort as 'low' });
         live.selected = { model: choice.model, effort: choice.effort ?? live.selected?.effort ?? null };

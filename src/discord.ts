@@ -822,7 +822,7 @@ export class DiscordAdapter implements ChatPort {
     if (control && !!selection !== ['model', 'effort'].includes(control.action)) throw new Error('Unknown model control. Run `/diswarm model` again.');
     await deferPanel(interaction);
     const bridge = this.activeBridge();
-    const picker = control ? await bridge.modelAction(channel, actor, control.token, control.revision, control.action, selection?.[0])
+    const picker = control ? await bridge.modelAction(channel, actor, control, selection?.[0])
       : await bridge.modelPicker(channel, actor);
     await interaction.editReply(modelPickerPayload(picker));
   });
