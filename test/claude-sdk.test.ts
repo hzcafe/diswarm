@@ -1306,3 +1306,28 @@ test('a Claude session counts as open elsewhere only for a live process other th
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a turn Claude starts by itself, when background work it left running finishes, gets a card of its own', async () => {
+  const h = await host();
+  const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  await h.submit(b.channelId, '1401', 'Start the tests in the background');
+  const q = h.sdk.queries[0]!, u = [messageUuid('1401')];
+  const own = () => h.store.db.query<{ payload: string }, []>("SELECT payload FROM outbox WHERE key LIKE 'turn:%own-%'").all().map(r => JSON.parse(r.payload) as Delivery);
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: u } as never);
+  q.emit({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b1', task_type: 'local_bash', description: 'bun test' }] } as never);
+  q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'Started.', user_message_uuids: u, usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, total_cost_usd: 0 } as never);
+  // The answer says the work goes on, so the thread is not left looking finished and silent.
+  await until(() => h.payload('harness-reply:1401')?.content === 'Started.\n\n-# A background task is still running. Claude carries on in this thread when it finishes.');
+  expect(own()).toEqual([]);
+  // The task ends; Claude starts a turn that names no Discord message.
+  q.emit({ type: 'system', subtype: 'background_tasks_changed', tasks: [] } as never);
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5' } as never);
+  await until(() => own().at(-1)?.content === 'Working…');
+  q.emit({ type: 'assistant', parent_tool_use_id: null, message: { id: 'm1', content: [{ type: 'text', text: 'The tests passed.' }] } } as never);
+  q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'The tests passed.', usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, total_cost_usd: 0 } as never);
+  await until(() => own().at(-1)?.card?.footer?.endsWith('Complete') === true);
+  expect(own()).toHaveLength(1);
+  expect(own()[0]!.content).toBe('The tests passed.');
+  // The first card is left as it was.
+  expect(h.payload('harness-reply:1401')?.content).toStartWith('Started.');
+});

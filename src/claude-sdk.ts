@@ -99,6 +99,8 @@ interface SessionState {
   step?: { id?: string; name: string; input: Record<string, unknown> };
   /** The step a steer cut short. Its result is the steer taking over, not a failure. */
   steered?: string;
+  /** Background tasks Claude has left running, such as sub-agents and shell commands. */
+  background: number;
 }
 
 const permissionModes = { default: 'Default (ask before edits and commands)', acceptEdits: 'Accept edits (edit files without asking)',
@@ -406,7 +408,7 @@ export class ClaudeSdkSessions implements SessionHarness {
       if (await this.sdk.openElsewhere(nativeId)) throw Error('This Claude session is open in another Claude process.');
       const inbox = new Inbox();
       const epoch = crypto.randomUUID();
-      const state: SessionState = { key: binding.threadId, nativeId, epoch, inbox, pending: new Map(), turn: [], interrupting: false,
+      const state: SessionState = { key: binding.threadId, nativeId, epoch, inbox, pending: new Map(), turn: [], background: 0, interrupting: false,
         closed: false, rateErrors: new Set(), responses: new Map(), agents: new Map(), said: '', commentary: '',
         approvals: new PermissionRelay(this.store, epoch, work => void this.host.serial(async () => work())) };
       const canUseTool: CanUseTool = (tool, input, options) => this.permission(state, tool, input, options);
@@ -639,7 +641,15 @@ export class ClaudeSdkSessions implements SessionHarness {
     }
     if (message.type === 'system' && message.subtype === 'init') {
       // Each turn starts with an init that names the messages it answers.
-      live.turn = ((message as { user_message_uuids?: string[] }).user_message_uuids ?? []).filter(u => live.pending.has(u));
+      const named = (message as { user_message_uuids?: string[] }).user_message_uuids ?? [];
+      live.turn = named.filter(u => live.pending.has(u));
+      if (!named.length && binding) {
+        // Claude started this turn by itself, for example when a background task it left running finished.
+        const own = crypto.randomUUID();
+        live.pending.set(own, { kind: 'input', inputId: bridgeTurn + 'own-' + own });
+        live.turn = [own];
+        this.publish(binding, bridgeTurn + 'own-' + own, { status: 'working', text: 'Working…' });
+      }
       this.saveStatus(live, s => { s.model = { id: message.model }; });
       let current = binding;
       if (binding && binding.model !== message.model) {
@@ -651,6 +661,10 @@ export class ClaudeSdkSessions implements SessionHarness {
         if (live.turn.length) this.changeGoal(current, 'active', live.turn);
         if (this.resumeWorking(live, current)) void this.host.flush();
       }
+      return;
+    }
+    if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
+      live.background = message.tasks.filter(task => !(task as { ambient?: boolean }).ambient).length;
       return;
     }
     if (message.type === 'rate_limit_event') {
@@ -779,7 +793,9 @@ export class ClaudeSdkSessions implements SessionHarness {
             if (live.limitedTurn) this.publish(binding, inputId, { status: 'usageLimited', text: 'Usage limit reached. No automatic continuation is scheduled. Send a message to continue.' });
             return;
           }
-          this.publish(binding, inputId, i === inputs.length - 1 ? { status, text, ...(error ? { error } : {}) }
+          const waiting = status === 'complete' && live.background
+            ? '\n\n-# ' + (live.background === 1 ? 'A background task is' : live.background + ' background tasks are') + ' still running. Claude carries on in this thread when ' + (live.background === 1 ? 'it finishes.' : 'they finish.') : '';
+          this.publish(binding, inputId, i === inputs.length - 1 ? { status, text: (text || (waiting ? 'Turn complete.' : '')) + waiting, ...(error ? { error } : {}) }
             : { status: 'complete', text: status === 'complete' ? 'Answered together with a later message in this thread.' : 'This turn ended under a later message in this thread.' });
         });
       })();
