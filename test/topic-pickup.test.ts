@@ -1,5 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
+import { ChannelType, Events, type ClientEvents } from 'discord.js';
+import { DiscordAdapter } from '../src/discord.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,9 +18,18 @@ const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).toReversed()) await close(); });
 const sid = '0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b0c', forum = 'forum';
 
-async function host() {
-  const dir = await mkdtemp(join(tmpdir(), 'diswarm-pickup-'));
-  cleanup.push(() => rm(dir, { recursive: true, force: true }));
+function reply(q: ReturnType<typeof fakeSdk>['queries'][number], post: string, result: string) {
+  q.emit({ type: 'result', subtype: 'success', is_error: false, result, user_message_uuid: messageUuid(post),
+    usage: { input_tokens: 1, output_tokens: 1 } } as never);
+}
+
+function starter(post: string) {
+  return { post, message: post, author: 'owner', name: 'Owner', text: 'Inspect ' + post };
+}
+
+async function host(previous?: { dir: string; sdk: ReturnType<typeof fakeSdk> }) {
+  const dir = previous?.dir ?? await mkdtemp(join(tmpdir(), 'diswarm-pickup-'));
+  if (!previous) cleanup.push(() => rm(dir, { recursive: true, force: true }));
   const config: Config = { stateDir: dir, guildId: 'guild', channelId: 'commands', sessionForumId: forum, boardForumId: forum, projectRoots: [dir],
     allowedUserIds: ['owner', 'member'], approverUserIds: ['owner'], autoDiscover: false, socketPath: '/unused', harnesses: { codex: { enabled: false } } };
   const chat: ChatPort = { createThread: async t => 'post-' + t.id.slice(-4), checkThread: async () => {}, hasUserInputAfter: async () => false,
@@ -27,20 +38,36 @@ async function host() {
     request: async () => { throw Error('Codex was contacted.'); }, respond: async () => { throw Error('Codex was contacted.'); } }) as CodexPort;
   const store = new Store(join(dir, 'state.sqlite'));
   const bridge = new Bridge(config, codex, store, chat, () => {});
-  const sdk = fakeSdk();
+  const sdk = previous?.sdk ?? fakeSdk();
   const harness = new ClaudeSdkSessions(bridge, sdk.port, { ownerUserId: 'owner' }, () => {});
   bridge.runtimes.register(harness);
-  const board = new BoardService(store, forum, () => {}, config, async () => true);
+  const denied = new Set<string>();
+  const board = new BoardService(store, forum, () => {}, config, async (_, channel) => !denied.has(channel));
   board.listen(join(dir, 'board'));
   bridge.start();
-  cleanup.push(() => bridge.stop().then(() => board.close()).finally(() => store.close()));
-  sdk.sessions.push({ sessionId: sid, summary: 'Diswarm', lastModified: 1, cwd: dir });
+  let closed = false;
+  async function close() {
+    if (closed) return;
+    closed = true;
+    await pickup.stop();
+    await bridge.stop();
+    await board.close();
+    store.close();
+  }
+  cleanup.push(close);
+  if (!previous) sdk.sessions.push({ sessionId: sid, summary: 'Diswarm', lastModified: 1, cwd: dir });
   const linked = await bridge.linkSession('claude-sdk/' + sid, 'owner');
   store.saveBinding({ ...linked, model: 'claude-haiku-5-5', reasoningEffort: 'low' });
   const base = store.binding(linked.threadId)!;
   let now = 1_000_000;
-  const pickup = new TopicPickup(bridge, board, { base: () => store.binding(base.threadId), fork: (b, post, title) => harness.forkInto(b, post, title) }, () => now);
-  return { dir, store, sdk, board, base, pickup, tick: (ms: number) => { now += ms; } };
+  const sessions = {
+    base: () => store.binding(base.threadId),
+    fork: (b: typeof base, post: string, title: string) => harness.forkInto(b, post, title),
+    tracksInput: (thread: string, input: string) => harness.tracksInput(thread, input),
+    starter: async (post: string) => starter(post)
+  };
+  const pickup = new TopicPickup(bridge, board, sessions, () => now);
+  return { dir, store, sdk, board, bridge, config, base, pickup, close, sessions, denied, tick: (ms: number) => { now += ms; } };
 }
 
 test('a member without access to the pickup session and a blank starter leave no claim or fork', async () => {
@@ -83,10 +110,285 @@ test('a new topic is claimed on the board, answered by a fork of the pickup sess
   await h.pickup.settle();
   expect(h.board.inThread('topic-1')!.until!).toBeGreaterThanOrEqual(until1);
   q.emit({ type: 'system', subtype: 'init', model: 'claude-haiku-5-5', session_id: fork.harness!.nativeId });
-  q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'src/config.ts defines sessionForumId.', user_message_uuid: messageUuid('topic-1'),
-    usage: { input_tokens: 1, output_tokens: 1 } } as never);
+  reply(q, 'topic-1', 'src/config.ts defines sessionForumId.');
   await until(() => !!h.store.db.query("SELECT 1 FROM response_receipts WHERE responseKey='harness-reply:topic-1' AND status='complete'").get());
   await h.pickup.settle();
   expect(h.board.inThread('topic-1')).toMatchObject({ state: 'completed', result: 'src/config.ts defines sessionForumId.' });
   expect(h.store.db.query('SELECT 1 FROM topic_pickups').get()).toBeNull();
 });
+
+test('a failed fork ends the claim and never sends the starter to the base session', async () => {
+  const h = await host();
+  const topic = starter('failed-fork');
+  h.sdk.port.fork = async () => { throw Error('private SDK failure'); };
+  await expect(h.pickup.pick(topic)).rejects.toThrow('private SDK failure');
+  h.tick(6 * 60_000);
+  await h.pickup.settle();
+  const task = h.board.inThread(topic.post)!;
+  expect(task.state).toBe('failed');
+  expect(task.reason).not.toContain('private SDK failure');
+  expect(h.store.db.query('SELECT 1 FROM topic_pickups').get()).toBeNull();
+  expect(h.sdk.queries).toHaveLength(0);
+});
+
+test('a superseded lease cannot block another post or settle under the replacement claim', async () => {
+  const h = await host();
+  await h.pickup.pick(starter('stale'));
+  await h.pickup.pick(starter('fresh'));
+  const task = h.board.inThread('stale')!;
+  await h.board.workerControl(topicPrincipal('stale'), 'release', 'release', task.id, task.epoch);
+  const replacement = await h.board.workerControl('swarm:other', 'other', 'claim', task.id, task.epoch);
+  const before = h.board.inThread('fresh')!.until!;
+  h.tick(6 * 60_000);
+  await h.pickup.settle();
+  expect(h.board.inThread('stale')).toEqual(replacement);
+  expect(h.board.inThread('fresh')!.until!).toBeGreaterThan(before);
+  expect(h.store.db.query('SELECT post FROM topic_pickups').all()).toEqual([{ post: 'fresh' }]);
+});
+
+for (const cut of ['create', 'claim', 'offer', 'saved']) {
+  test('restart after a lost ' + cut + ' acknowledgement uses one child, prompt and task', async () => {
+    const h = await host();
+    const topic = starter('lost-' + cut);
+    const create = h.board.createTask.bind(h.board), control = h.board.workerControl.bind(h.board);
+    const submit = h.bridge.submit.bind(h.bridge);
+    if (cut === 'create') h.board.createTask = async (...args) => { await create(...args); throw Error('offline'); };
+    if (cut === 'claim') h.board.workerControl = async (...args) => { await control(...args); throw Error('offline'); };
+    if (cut === 'offer' || cut === 'saved') h.bridge.submit = async (...args) => {
+      if (cut === 'saved') await submit(...args);
+      throw Error('offline');
+    };
+    await expect(h.pickup.pick(topic)).rejects.toThrow('offline');
+    if (cut === 'saved') {
+      await until(() => !!h.sdk.queries[0]?.received.length);
+      reply(h.sdk.queries[0]!, topic.post, 'Already answered');
+      await until(() => !!h.store.db.query("SELECT 1 FROM response_receipts WHERE status='complete'").get());
+    }
+    const id = h.board.inThread(topic.post)!.id;
+    await h.close();
+    const next = await host(h);
+    await Promise.all([next.pickup.settle(), next.pickup.settle()]);
+    const fork = next.store.byChannel(topic.post);
+    expect(fork?.harness?.id).toBe('claude-sdk');
+    expect(next.store.input(topic.post)?.threadId).toBe(fork!.threadId);
+    expect(next.sdk.forks).toHaveLength(1);
+    expect(next.sdk.queries).toHaveLength(1);
+    const q = next.sdk.queries[0]!;
+    await until(() => !!q.received.length);
+    expect(q.received).toHaveLength(1);
+    if (cut !== 'saved') {
+      reply(q, topic.post, 'Recovered');
+      await until(() => !!next.store.db.query("SELECT 1 FROM response_receipts WHERE status='complete'").get());
+    }
+    await next.pickup.settle();
+    expect(next.board.inThread(topic.post)).toMatchObject({ id, state: 'completed', epoch: 1, result: cut === 'saved' ? 'Already answered' : 'Recovered' });
+    expect(next.store.db.query('SELECT 1 FROM topic_pickups').get()).toBeNull();
+  });
+}
+
+for (const change of ['edit', 'revocation', 'wrong base', 'timeout', 'later chat']) {
+  test('recovery refuses an unsubmitted starter after ' + change, async () => {
+    const h = await host();
+    const topic = starter('pending');
+    h.bridge.submit = async () => { throw Error('offline'); };
+    await expect(h.pickup.pick(topic)).rejects.toThrow('offline');
+    await h.close();
+    const next = await host(h);
+    const child = next.store.byChannel(topic.post)!;
+    if (change === 'edit') next.sessions.starter = async () => ({ ...topic, text: 'Edited instructions' });
+    if (change === 'wrong base') next.sessions.base = () => child;
+    if (change === 'revocation') next.denied.add(topic.post);
+    if (change === 'timeout') next.tick(16 * 60_000);
+    if (change === 'later chat') next.store.addInput('later', child.threadId, 'Unrelated chat', []);
+    await next.pickup.settle();
+    expect(next.board.inThread(topic.post)?.state).toBe('failed');
+    expect(next.store.input(topic.post)).toBeUndefined();
+    if (change === 'later chat') expect(next.store.input('later')?.text).toBe('Unrelated chat');
+    expect(next.sdk.forks).toHaveLength(1);
+    expect(next.sdk.queries).toHaveLength(0);
+  });
+}
+
+test('a fork with an uncertain outcome is reported once, even after a second outage', async () => {
+  const h = await host();
+  const topic = starter('ambiguous');
+  const fork = h.sessions.fork, control = h.board.workerControl.bind(h.board);
+  h.sessions.fork = async (...args) => { await fork(...args); throw Error('connection lost'); };
+  h.board.workerControl = async (...args) => {
+    if (args[2] === 'fail') throw Error('board offline');
+    return control(...args);
+  };
+  await expect(h.pickup.pick(topic)).rejects.toThrow('board offline');
+  await h.close();
+  const next = await host(h);
+  await next.pickup.settle();
+  expect(next.board.inThread(topic.post)).toMatchObject({ state: 'failed', reason: expect.stringContaining('could not be confirmed') });
+  expect(next.sdk.forks).toHaveLength(1);
+  expect(next.sdk.queries).toHaveLength(0);
+  expect(next.store.db.query('SELECT 1 FROM topic_pickups').get()).toBeNull();
+});
+
+test('a duplicate gateway event, a concurrent timer and shutdown share a single launch', async () => {
+  const h = await host();
+  const topic = starter('duplicate');
+  const gate = Promise.withResolvers<void>();
+  const fork = h.sessions.fork;
+  h.sessions.fork = async (...args) => { await gate.promise; return fork(...args); };
+  const first = h.pickup.pick(topic);
+  await until(() => h.board.inThread(topic.post)?.state === 'claimed');
+  const second = h.pickup.pick(topic);
+  const tick = h.pickup.settle();
+  let done = false;
+  const stop = h.pickup.stop().then(() => { done = true; });
+  await Bun.sleep(1);
+  expect(done).toBe(false);
+  gate.resolve();
+  expect(await first).toBe(true);
+  expect(await second).toBe(false);
+  await Promise.all([tick, stop]);
+  expect(h.sdk.forks).toHaveLength(1);
+  expect(h.store.inputs()).toHaveLength(1);
+  expect(h.store.inputs(h.base.threadId)).toHaveLength(0);
+});
+
+test('a lost claim while the SDK is forking prevents the first prompt', async () => {
+  const h = await host();
+  const topic = starter('released');
+  const fork = h.sessions.fork;
+  h.sessions.fork = async (...args) => {
+    const task = h.board.inThread(topic.post)!;
+    await h.board.workerControl(topicPrincipal(topic.post), 'lost', 'release', task.id, task.epoch);
+    return fork(...args);
+  };
+  await h.pickup.pick(topic);
+  expect(h.board.inThread(topic.post)?.state).toBe('ready');
+  expect(h.sdk.queries).toHaveLength(0);
+  expect(h.store.inputs()).toHaveLength(0);
+});
+
+test('a saved but unsent starter resumes once, while an unacknowledged turn never replays', async () => {
+  const h = await host();
+  const topic = starter('unsent');
+  const query = h.sdk.port.query.bind(h.sdk.port);
+  h.sdk.port.query = async () => { throw Error('offline'); };
+  await h.pickup.pick(topic);
+  expect(h.store.input(topic.post)?.state).toBe('new');
+  await h.close();
+  h.sdk.port.query = query;
+  const next = await host(h);
+  await next.pickup.settle();
+  await until(() => next.sdk.queries[0]?.received.length === 1);
+  expect(next.board.inThread(topic.post)?.state).toBe('claimed');
+  await next.close();
+  const last = await host(next);
+  await last.pickup.settle();
+  expect(last.board.inThread(topic.post)?.state).toBe('failed');
+  expect(last.sdk.queries).toHaveLength(1);
+  expect(last.sdk.queries[0]!.received).toHaveLength(1);
+  expect(last.store.input(topic.post)?.state).toBe('unknown');
+});
+
+test('a failed renewal leaves other posts live and retries only the affected post', async () => {
+  const h = await host();
+  await h.pickup.pick(starter('blocked'));
+  await h.pickup.pick(starter('live'));
+  const control = h.board.workerControl.bind(h.board);
+  const renewals: string[] = [];
+  h.board.workerControl = async (...args) => {
+    if (args[2] === 'renew') {
+      renewals.push(args[0]);
+      if (args[0] === topicPrincipal('blocked') && renewals.length === 1) throw Error('temporary');
+    }
+    return control(...args);
+  };
+  h.tick(6 * 60_000);
+  await expect(h.pickup.settle()).rejects.toThrow('reconcile');
+  await h.pickup.settle();
+  expect(renewals).toEqual([topicPrincipal('blocked'), topicPrincipal('live'), topicPrincipal('blocked')]);
+});
+
+test('a legacy pickup settles from the final receipt even with older progress and a lost completion response', async () => {
+  const h = await host();
+  const topic = starter('legacy');
+  await h.pickup.pick(topic);
+  h.store.db.query('INSERT INTO response_receipts VALUES (?,?,?)').run('harness-reply:' + topic.message, 'working', 'progress');
+  reply(h.sdk.queries[0]!, topic.post, 'Done once');
+  await until(() => !!h.store.db.query("SELECT 1 FROM response_receipts WHERE status='complete'").get());
+  h.store.db.exec('ALTER TABLE topic_pickups DROP COLUMN stage; ALTER TABLE topic_pickups DROP COLUMN origin; ALTER TABLE topic_pickups DROP COLUMN child;');
+  await h.close();
+  const next = await host(h);
+  const control = next.board.workerControl.bind(next.board);
+  let calls = 0;
+  next.board.workerControl = async (...args) => { calls++; await control(...args); throw Error('reply lost'); };
+  await expect(next.pickup.settle()).rejects.toThrow('reconcile');
+  await next.pickup.settle();
+  expect(next.board.inThread(topic.post)).toMatchObject({ state: 'completed', result: 'Done once' });
+  expect(calls).toBe(1);
+  expect(next.store.db.query('SELECT 1 FROM topic_pickups').get()).toBeNull();
+});
+
+test('losing access before an unsent starter drains keeps it out of subsequent chat', async () => {
+  const h = await host();
+  const topic = starter('revoked');
+  const query = h.sdk.port.query.bind(h.sdk.port);
+  h.sdk.port.query = async () => { throw Error('start failed'); };
+  await h.pickup.pick(topic);
+  expect(h.store.input(topic.post)?.state).toBe('new');
+  h.sdk.port.query = query;
+  h.denied.add(topic.post);
+  await h.pickup.settle();
+  expect(h.board.inThread(topic.post)?.state).toBe('failed');
+  expect(h.store.input(topic.post)).toBeUndefined();
+  h.denied.clear();
+  await h.bridge.submit(topic.post, 'later', 'owner', 'Owner', 'Fresh input');
+  await until(() => !!h.sdk.queries[0]?.received.length);
+  expect(h.sdk.queries[0]!.received).toHaveLength(1);
+  expect(JSON.stringify(h.sdk.queries[0]!.received)).toContain('Fresh input');
+  expect(JSON.stringify(h.sdk.queries[0]!.received)).not.toContain(topic.text);
+});
+
+test('the Discord gateway preserves starter order during a slow fork, a redelivery and a quick follow-up', async () => {
+  const h = await host();
+  h.store.saveBinding({ ...h.base, channelId: '100' });
+  const adapter = new DiscordAdapter({ ...h.config, pickupSession: h.base.threadId }, h.store);
+  const gate = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  const fork = h.sdk.port.fork.bind(h.sdk.port);
+  h.sdk.port.fork = async (...args) => { entered.resolve(); await gate.promise; return fork(...args); };
+  const guild = { members: { fetch: async () => ({ isCommunicationDisabled: () => false }) }, roles: { fetch: async () => {} } };
+  const channel = (id: string) => ({
+    guildId: 'guild', guild, id, parentId: forum, type: ChannelType.PublicThread, isThread: () => true,
+    messages: { fetch: async () => new Map() }
+  });
+  Object.defineProperty(adapter.client, 'user', { value: { id: 'bot' }, writable: true });
+  const parent = { id: forum, type: ChannelType.GuildForum, guildId: 'guild', permissionsFor: () => ({ has: () => true }) };
+  adapter.client.channels.fetch = (async (id: string) => id === forum ? parent : channel(id)) as unknown as typeof adapter.client.channels.fetch;
+  const emit = (id: string, channelId: string, content: string, author = 'owner') =>
+    adapter.client.emit(Events.MessageCreate, { id, channelId, channel: channel(channelId), guildId: 'guild',
+      author: { id: author, username: author, bot: false }, content, attachments: new Map(), react: async () => {}, reply: async () => {} } as unknown as ClientEvents[Events.MessageCreate][0]);
+  try {
+    adapter.connect(h.bridge);
+    await adapter.catchUp();
+    emit('500', '500', 'First question');
+    await entered.promise;
+    emit('501', '500', 'Additional context');
+    emit('502', '500', 'Not my session', 'member');
+    emit('600', '600', '!task\nFor the other worker');
+    emit('101', '100', 'Unrelated parent conversation');
+    await until(() => h.store.hasInput('101', h.base.threadId));
+    gate.resolve();
+    await until(() => h.store.hasInput('500'));
+    emit('500', '500', 'First question');
+    await adapter.quiesce();
+    const child = h.store.byChannel('500')!;
+    expect(h.sdk.forks).toHaveLength(1);
+    expect(h.store.inputs(child.threadId).map(i => i.id)).toEqual(['500', '501']);
+    expect(h.store.inputs(h.base.threadId).map(i => i.id)).toEqual(['101']);
+    expect(h.store.byChannel('600')).toBeUndefined();
+    const sent = h.sdk.queries.find(q => q.options.resume === child.harness?.nativeId);
+    expect(sent?.received.map(msg => msg.uuid)).toEqual([messageUuid('500'), messageUuid('501')]);
+  } finally {
+    gate.resolve();
+    await adapter.close();
+  }
+}, 4000);

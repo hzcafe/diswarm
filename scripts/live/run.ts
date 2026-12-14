@@ -105,25 +105,56 @@ async function claudeSession(claudeSdk: Record<string, unknown> = {}) {
 }
 const finished = (d: Delivery) => /· (Complete|Failed|Interrupted)$/.test(d.card?.footer ?? '');
 
-const claudeChecks: Record<string, () => Promise<void>> = {
-  async 'pickup: a new topic is claimed on the board, answered by a fork of the pickup session and completed with its answer'() {
-    const c = await claudeSession();
+async function checkTopic(restart: boolean) {
+  const c = await claudeSession({ permissionMode: 'default', allowedTools: [] });
+  const post = 'topic-' + Date.now();
+  const topic = { post, message: post, author: owner, name: 'Tester', text: 'Reply with the single word: forked' };
+  function connect(interrupt: boolean) {
+    const sessions = c.bridge.runtimes.provider(claudeSdkHarness.id);
+    expectThat(sessions instanceof ClaudeSdkSessions, 'The Claude harness is not registered.');
     const board = new BoardService(c.store, 'forum', () => {}, c.settings, async () => true);
     board.listen(join(c.dir, 'board'));
-    try {
-      const sessions = c.bridge.runtimes.provider(claudeSdkHarness.id);
-      expectThat(sessions instanceof ClaudeSdkSessions, 'The Claude harness is not registered.');
-      const pickup = new TopicPickup(c.bridge, board, { base: () => c.store.binding(c.thread), fork: (base, post, title) => sessions.forkInto(base, post, title) });
-      const post = 'topic-' + Date.now();
-      expectThat(await pickup.pick({ post, message: post, author: owner, name: 'Tester', text: 'Reply with the single word: forked' }), 'The topic was not picked up.');
-      expectThat(board.inThread(post)?.state === 'claimed', 'The topic is not a claimed board task: ' + JSON.stringify(board.inThread(post)));
-      expectThat(c.store.byChannel(post)?.threadId !== c.thread, 'The topic is bound to the pickup session itself, not a fork.');
-      await c.watch('harness-reply:' + post, finished);
-      await pickup.settle();
-      const task = board.inThread(post);
-      expectThat(task?.state === 'completed' && /forked/i.test(task.result ?? ''), 'The task did not complete with the answer: ' + JSON.stringify(task));
-    } finally { await board.close(); await c.close(); }
-  },
+    const bridge = c.bridge;
+    const pickup = new TopicPickup(interrupt ? {
+      store: c.store, runtimes: bridge.runtimes, serial: bridge.serial.bind(bridge),
+      submit: async () => { throw Error('Stopped before submit'); }
+    } : bridge, board, {
+      base: () => c.store.binding(c.thread),
+      fork: (base, channel, title) => sessions.forkInto(base, channel, title),
+      tracksInput: (thread, input) => sessions.tracksInput(thread, input),
+      starter: async id => id === post ? topic : undefined
+    });
+    return { board, pickup, async close() { await pickup.stop(); await board.close(); } };
+  }
+  let host = connect(restart);
+  try {
+    const picked = await host.pickup.pick(topic).catch(error => {
+      if (restart && error instanceof Error && error.message === 'Stopped before submit') return false;
+      throw error;
+    });
+    const task = host.board.inThread(post);
+    const child = c.store.byChannel(post);
+    expectThat(task?.state === 'claimed' && child && child.threadId !== c.thread, 'Missing topic lease or fork.');
+    if (restart) {
+      expectThat(!picked && !c.store.input(post), 'The first bridge already submitted the topic.');
+      await host.close();
+      await c.restart();
+      host = connect(false);
+      host.pickup.start();
+    } else expectThat(picked, 'The topic was not picked up.');
+    await c.watch('harness-reply:' + post, finished);
+    await host.pickup.settle();
+    const result = host.board.inThread(post);
+    expectThat(result?.id === task.id && result.epoch === task.epoch && result.state === 'completed' && /forked/i.test(result.result ?? ''),
+      'The original claim did not complete with the answer: ' + JSON.stringify(result));
+    expectThat(c.store.byChannel(post)?.threadId === child.threadId && c.store.input(post)?.threadId === child.threadId &&
+      c.store.bindings().length === 2 && c.store.inputs().length === 1, 'The original fork did not receive exactly one starter.');
+  } finally { await host.close(); await c.close(); }
+}
+
+const claudeChecks: Record<string, () => Promise<void>> = {
+  'pickup: a topic is claimed, forked and completed with the answer': () => checkTopic(false),
+  'pickup restart: a saved Claude fork receives one starter after the bridge restarts': () => checkTopic(true),
   async 'working card: a remark stays above the step, the step is marked finished, the answer replaces both'() {
     const c = await claudeSession();
     try {

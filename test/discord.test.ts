@@ -1154,8 +1154,9 @@ test('with a session forum, a session gets a forum post, its messages reach it t
     const router = adapter as unknown as {
       pickup: Pick<import('../src/topic-pickup.js').TopicPickup, 'pick' | 'stop'>;
       receive(input: ReturnType<typeof message>): Promise<void>;
+      readStarter(post: string): Promise<{ post: string; text: string } | undefined>;
     };
-    router.pickup = { pick: async topic => { picked.push(topic.post + ':' + topic.text); return true; }, stop: () => {} };
+    router.pickup = { pick: async topic => { picked.push(topic.post + ':' + topic.text); return true; }, stop: async () => {} };
     const starter = (id: string, author: string, content = 'New question') =>
       ({ ...message(id), id, author: { id: author, bot: false }, content });
     await router.receive(starter('topic-2', 'alice'));
@@ -1163,6 +1164,21 @@ test('with a session forum, a session gets a forum post, its messages reach it t
     await router.receive(starter('topic-4', 'alice', '  !task <@100000000000000005>\nCheck this patch.'));
     await router.receive(starter('topic-5', 'alice', '!task\nOpen task'));
     expect(picked).toEqual(['topic-2:New question']);
+    const read = { id: 'topic-2', guildId: 'guild', isThread: () => true, parentId: 'forum', archived: false, locked: false,
+      messages: { fetch: async (options: { message: string; force: boolean }) => {
+        expect(options).toEqual({ message: 'topic-2', force: true });
+        return starter('topic-2', 'alice', 'Fresh text');
+      } } };
+    channels.set(read.id, read);
+    expect(await router.readStarter(read.id)).toMatchObject({ post: read.id, text: 'Fresh text' });
+    for (const patch of [{ parentId: 'other' }, { guildId: 'other' }, { archived: true }, { locked: true }]) {
+      channels.set(read.id, { ...read, ...patch });
+      expect(await router.readStarter(read.id)).toBeUndefined();
+    }
+    channels.set(read.id, { ...read, messages: { fetch: async () => starter(read.id, 'alice', '!task') } });
+    expect(await router.readStarter(read.id)).toBeUndefined();
+    channels.delete(read.id);
+    expect(await router.readStarter(read.id)).toBeUndefined();
     expect(routed.slice(-3)).toEqual(['board:topic-3', 'board:topic-4', 'board:topic-5']);
 
     // Moving replaces a session's channel thread with a post, points the old thread to it and locks it.

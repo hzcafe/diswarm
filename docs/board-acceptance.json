@@ -15,12 +15,12 @@
       "area": "Session routing, tools, model, usage and goals",
       "board": [25,26,27,28,29,30,33,34], "msgboard": [11,15,30,31,32,33,35],
       "tests": ["bridge","discord","session-commands","permission-relay","inbound-discord","goals","models","usage","forum-conversation","topic-pickup"],
-      "limit": "Real harnesses with simulated Discord, including Claude topic pickup. Tests cover shared forum routing, access to the pickup session and explicit !task starters. Live member interactions, two distinct live bots and all approval types still need cutover evidence."
+      "limit": "Real harnesses with simulated Discord, including Claude topic pickup. The gateway test holds a fork open during a reply, preserves order and leaves a second conversation live. Real Claude Code completed the original task after a restart before submission. See linkedSessions.topicPickup in forum-evidence.json for recovery and its limits. Live member interactions, two distinct live bots and all approval types still need cutover evidence."
     },
     {
       "area": "Forum adoption, task ownership, leases, holds and recovery",
       "board": [31,32,73,74,75,76,77,116,128], "msgboard": [12,34,116],
-      "tests": ["board","board-assignments","board-worker","board-task-recovery","board-writer-handoff","forum-agent","forum-claims","forum-lease","forum-activity","forum-review","forum-verdict","forum-work","forum-rounds","forum-handoff"],
+      "tests": ["topic-pickup","board","board-assignments","board-worker","board-task-recovery","board-writer-handoff","forum-agent","forum-claims","forum-lease","forum-activity","forum-review","forum-verdict","forum-work","forum-rounds","forum-handoff"],
       "limit": "The managed Board fences leases. Discord-only workers replay timed claims, renewals and request receipts. Automatic work renews its claim and stops a running model on loss. Opt-in rounds count visible claims after restart and can focus on a single post. Recovery covers graceful shutdown, a killed CLI, a second worker and revoked access. It relies on visible history, compatible clients and a distinct identity per worker. Expiry cannot stop another host. A later control can confirm an earlier accepted handoff without reviving a lost lease. Open races can leave visible losing replies."
     },
     {

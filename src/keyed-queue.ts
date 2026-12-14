@@ -11,6 +11,10 @@ export class KeyedQueue {
     return pending;
   }
 
+  busy(key: string) {
+    return this.tails.has(key);
+  }
+
   async settled() {
     await Promise.allSettled(this.tails.values());
   }

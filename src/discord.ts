@@ -204,7 +204,12 @@ export class DiscordAdapter implements ChatPort {
   private startPickup(bridge: Bridge, board: BoardService, key: string): TopicPickup {
     const sessions = bridge.runtimes.provider(claudeSdkHarness.id);
     if (!(sessions instanceof ClaudeSdkSessions)) throw new Error('pickupSession needs harnesses.claudeSdk.');
-    const pickup = new TopicPickup(bridge, board, { base: () => this.store.binding(key), fork: (base, post, title) => sessions.forkInto(base, post, title) });
+    const pickup = new TopicPickup(bridge, board, {
+      base: () => this.store.binding(key),
+      fork: (base, post, title) => sessions.forkInto(base, post, title),
+      tracksInput: (thread, input) => sessions.tracksInput(thread, input),
+      starter: post => this.readStarter(post)
+    });
     pickup.start();
     return pickup;
   }
@@ -260,6 +265,8 @@ export class DiscordAdapter implements ChatPort {
       try { this.connectBoard(bridge, this.config.boardForumId); }
       catch (error) {
         console.error('Task board startup:', error);
+        void this.pickup?.stop();
+        this.pickup = undefined;
         void this.board?.close().catch(error => console.error('Task board shutdown:', error));
         this.board = undefined;
       }
@@ -369,19 +376,40 @@ export class DiscordAdapter implements ChatPort {
   private permitsInput(binding: Binding, userId: string): boolean {
     return this.bridge!.runtimes.canUse(binding, userId);
   }
-  private async receiveTopic(msg: Message) {
-    // An explicit worker assignment and an ordinary topic can share the same forum.
-    if (this.pickup && msg.id === msg.channelId && this.config.allowedUserIds.includes(msg.author.id) &&
-        !/^!task(?:\s|$)/.test(msg.content.trimStart())) {
-      const picked = await this.pickup.pick({
-        post: msg.channelId, message: msg.id, author: msg.author.id, name: msg.member?.displayName ?? msg.author.username, text: msg.content
-      });
-      if (picked) return;
+  private topicStarter(msg: Message) {
+    if (msg.id !== msg.channelId || msg.author.bot || msg.webhookId || !this.config.allowedUserIds.includes(msg.author.id)
+        || /^!task(?:\s|$)/.test(msg.content.trimStart())) return undefined;
+    return { post: msg.channelId, message: msg.id, author: msg.author.id, name: msg.member?.displayName ?? msg.author.username, text: msg.content };
+  }
+  private unavailableStarter(error: unknown) {
+    return discordNotFound(error, 10003) || discordNotFound(error, 10008) ||
+      (typeof error === 'object' && error !== null && 'status' in error && error.status === 403);
+  }
+  private async readStarter(post: string) {
+    try {
+      const channel = threadIn(await this.client.channels.fetch(post, { force: true }), this.config.boardForumId);
+      if (!channel || channel.guildId !== this.config.guildId || channel.id !== post || channel.archived || channel.locked) return undefined;
+      const msg = await channel.messages.fetch({ message: post, force: true });
+      return msg.guildId === this.config.guildId && msg.channelId === post ? this.topicStarter(msg) : undefined;
+    } catch (error) {
+      if (this.unavailableStarter(error)) return undefined;
+      throw error;
     }
+  }
+  private async receiveTopic(msg: Message) {
+    const starter = this.topicStarter(msg);
+    if (starter && this.pickup && (await this.pickup.pick(starter) || this.store.byChannel(msg.channelId))) return;
     await this.boardInbox?.receive(msg);
   }
   private receive(msg: Message): Promise<void> {
     if (this.closed || !this.bridge || msg.guildId !== this.config.guildId || msg.author.bot || msg.webhookId) return Promise.resolve();
+    if (this.pickup && threadIn(msg.channel, this.config.boardForumId)) {
+      if (msg.id !== msg.channelId) return this.pickup.afterStarter(msg.channelId, () => this.routeMessage(msg));
+      if (this.store.byChannel(msg.channelId)) return Promise.resolve();
+    }
+    return this.routeMessage(msg);
+  }
+  private routeMessage(msg: Message): Promise<void> {
     // A session post can share the board forum; it is not a task, so the session gets its messages.
     const binding = this.store.byChannel(msg.channelId);
     if (!binding && threadIn(msg.channel, this.config.boardForumId)) return this.receiveTopic(msg);
@@ -1283,7 +1311,7 @@ export class DiscordAdapter implements ChatPort {
     return this.quiet ??= (async () => {
       this.approvalReviews.close();
       this.closed = true; clearInterval(this.inboxTimer);
-      this.pickup?.stop();
+      await this.pickup?.stop();
       await this.boardInbox?.close();
       await this.recovery;
       await Promise.allSettled(this.incoming.values());
