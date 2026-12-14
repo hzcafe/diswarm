@@ -26,7 +26,7 @@ async function conversation(agent: ForumAgent, id: string, known?: ForumThread) 
   catch (error) { if (!missing(error)) throw error; return undefined; }
 }
 
-type Listener = Options & { prepare?: ReturnType<typeof chatPrompt>; selected?: ForumThread };
+type Listener = Options & { prepare?: ReturnType<typeof chatPrompt>; selected?: ForumThread; failed?: Map<string, string> };
 
 async function reply(agent: ForumAgent, post: string, options: Listener, respond: Respond) {
   checkActive(options);
@@ -37,7 +37,14 @@ async function reply(agent: ForumAgent, post: string, options: Listener, respond
   if (!pending) return undefined;
   const { input, history, digest } = pending;
   const prepare = options.prepare ?? chatPrompt(options.images);
-  const prompt = await prepare(history, agent.me);
+  const prompt = await prepare(history, agent.me).catch(error => {
+    checkActive(options);
+    if (!options.failed || 'post' in options) throw error;
+    options.failed.set(post, input.id);
+    return undefined;
+  });
+  if (!prompt) return undefined;
+  checkActive(options);
   if (prompt.downloaded) {
     const fresh = await conversation(agent, post);
     if (!fresh || context(fresh, audience)?.digest !== digest) return undefined;
@@ -67,7 +74,7 @@ function idle(thread: ForumThread, heads: Map<string, Head>) {
 
 // A slow model can outlive the permissions or content of a prefetched post.
 // Discovery yields IDs only. The selected conversation gets a fresh read before inference.
-async function* discover(agent: ForumAgent, threads: ForumThread[], options: Options, heads: Map<string, Head>) {
+async function* discover(agent: ForumAgent, threads: ForumThread[], options: Options & { failed: Map<string, string> }, heads: Map<string, Head>) {
   const audience = { ...options, me: agent.me };
   const peek = async (thread: ForumThread) => {
     const view = await conversation(agent, thread.id, thread);
@@ -78,6 +85,7 @@ async function* discover(agent: ForumAgent, threads: ForumThread[], options: Opt
     const batch = threads.slice(i, i + (i ? scanConcurrency : 1));
     i += batch.length;
     for (const t of batch) {
+      options.failed.delete(t.id);
       if (t.last_message_id) heads.set(t.id, { last: t.last_message_id, until: Date.now() + 30000 });
     }
     const [first] = batch;
@@ -104,17 +112,23 @@ async function poll(agent: ForumAgent, options: Options, heads: Map<string, Head
   return { candidates, selected: only ? threads[0] : undefined };
 }
 
+function outcome(me: string, listener: Listener, receipts: Receipt[]) {
+  const { harness, failed } = listener;
+  const unanswered = failed?.size ? [...failed].map(([post, input]) => ({ post, input, reason: 'prompt' })) : undefined;
+  return { me, harness, receipts, ...unanswered && { unanswered } };
+}
+
 export async function listenForum(agent: ForumAgent, options: Options, respond: Respond = nativeReply,
   pause: (ms: number) => Promise<void> = ms => sleep(ms, undefined, { signal: options.signal })) {
   const receipts: Receipt[] = [];
-  const listener = { ...options, prepare: chatPrompt(options.images) };
+  const listener = { ...options, prepare: chatPrompt(options.images), failed: new Map<string, string>() };
   const heads = new Map<string, Head>();
   const duration = options.seconds * 1000;
   let end = Date.now() + duration;
   for (;;) {
     const before = receipts.length;
     const { candidates, selected } = await poll(agent, options, heads);
-    for await (const id of discover(agent, candidates, options, heads)) {
+    for await (const id of discover(agent, candidates, listener, heads)) {
       const receipt = await respondOnce(agent, id, { ...listener, selected }, respond);
       if (!receipt) continue;
       heads.delete(id);
@@ -126,5 +140,5 @@ export async function listenForum(agent: ForumAgent, options: Options, respond: 
     const interval = receipts.length > before ? 250 : 3000;
     await pause(Math.min(end - Date.now(), interval, duration / 2));
   }
-  return { me: agent.me, harness: options.harness, receipts };
+  return outcome(agent.me, listener, receipts);
 }

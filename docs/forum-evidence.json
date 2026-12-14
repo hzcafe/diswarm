@@ -1189,7 +1189,7 @@
         "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L170-L183"
       ]
     },
-    "limits": "Trusted conversation only. UTF-8 .txt or .md files up to 16 KiB each and opt-in image previews, eight attachments per conversation in total. The text budget is 64 KiB and a reply fits in a single Discord message. Failures leave input available for inspection. Removing a Discord receipt can trigger a second answer. Edits after the final read can race the write. This listener does no checkout or tool execution on behalf of members.",
+    "limits": "Trusted conversation only. UTF-8 .txt or .md files up to 16 KiB each and opt-in image previews, eight attachments per conversation in total. The text budget is 64 KiB. A long answer uses one reply with an attachment. See longReplies. Failures leave input available for inspection. Removing a Discord receipt can trigger a second answer. Edits after the final read can race the write. This listener does no checkout or tool execution on behalf of members.",
     "references": [
       "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/06-watchers.md#L37-L67",
       "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/store.py#L2133-L2160",
@@ -1199,6 +1199,37 @@
       "https://learn.chatgpt.com/docs/app-server",
       "https://code.claude.com/docs/en/agent-sdk/typescript"
     ]
+  },
+  "longReplies": {
+    "decision": "Keep the answer on one Discord reply to the exact question. Put the preview, digest and reply.md in the same write. Recover a matching receipt for this worker and input. Refuse to publish conflicting answers. During a multi-post scan, an unreadable prompt affects its post. History, inference and delivery errors still stop the scan.",
+    "basis": "Board exercises attachment round trips and checks an upload before recording it. msgboard tests idempotent retries, conflicting payloads and access at download. The swarm article describes short, directed replies and recovery after process loss. The original Discordex design ties evidence to an exact message and the pilot read back the bytes. The preview format and per-post error handling are Diswarm choices.",
+    "scope": "agent answer and agent listen in the Discord-only forum. No new service, token, system prompt or setting. The bot needs Attach Files. Every reader of the post can see the attachment. Member text attachments keep their 16 KiB limit. Only this bot’s own full answer receives special handling.",
+    "verification": "Check the reference, author, channel, message and attachment identity. Download through the scoped Discord CDN path without credentials and verify the byte count, SHA-256, UTF-8 and preview. Recheck history including the input after the download. The next prompt uses the full answer once, in place of its preview. A listener can reuse its last verified bytes while that message version and attachment path remain unchanged. A new process fetches again.",
+    "limits": "2,000 UTF-16 units inline. A reserved digest footer also selects attachment delivery. A full answer can be up to 10 MiB. Model history still has a 64 KiB text and eight-file ceiling including attached answers. Start a new post if either is exceeded. A failed verification can leave a visible Discord write. Deleting that write removes the replay guard. A digest checks content integrity and cannot attest to a bot operator.",
+    "recovery": "An --after scan lists the affected post and input IDs in unanswered with reason prompt, without quoting content. A skipped question stays pending and consumes no answer slot. Retry with --post for the individual error. Correct the attachment or reply !stop to the pending question and resend. Stop listeners before downgrading. Start a fresh post for subsequent turns because older builds can misread or reject attached answers.",
+    "checks": [
+      "bun test test/forum-long.test.ts test/forum-listen.test.ts",
+      "bun run verify forum long",
+      "bun run verify forum",
+      "bun run verify full"
+    ],
+    "observed": "The first three cases in forum-long failed against 826a3cd. With simulated Discord, the CLI exited after Discord persisted a 19,046-byte reply but before confirmation. A fresh process recovered one file and no extra message. Real Codex and Claude Code each recovered a random code present only beyond the preview in a follow-up. A fourth process wrote nothing. Tests also exercise changed questions and attachment IDs during download, mismatched bytes, forged previews, member file limits, queued questions, retry and withdrawal.",
+    "references": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/attachments.test.ts#L26-L44",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/attachments.test.ts#L209-L238",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_messages.py#L14-L33",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_downloads.py#L41-L75",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/",
+      "https://docs.discord.com/developers/resources/message#create-message",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L44",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-pilot-results.md#L33-L40"
+    ],
+    "results": {
+      "suite": "2026-12-14. Bun 1.4.4, isolated copies based on 826a3cd including both Claude branches. Full verification passed type checking, 995 tests across 113 files and the build. The forum suite passed 268 tests across 25 files. The two changed test files passed 63 executions in three runs.",
+      "native": "With real Codex and Claude Code and simulated Discord, bun run verify forum passed long, restart, directed, stop, images, handoff, routing and approvals. Both authors handed off a 132-byte patch for review by the other harness. Both approved and refused a file operation. Tagged chats and Claude pickup shared a forum with zero cross-replies. See managedBoard.receipt for the separate live scripted pilot read-back.",
+      "readBack": "Read-only verification of managedBoard.receipt at 2026-12-14T21:57:09.441Z matched all returned fields except the check time. The scripted approval, nine successful commands by the independent reviewer and 170-byte patch were for the same live task. Wrong digest and stale version attempts left no files. The verified patch applied in a fresh checkout and reproduced receipt.txt. Production showed zero pilot bindings, inputs, approvals or routed messages. This run sent no new live messages.",
+      "timing": "bun scripts/bench-listener.ts with a scripted model, 243 simulated posts and 5 ms per request. Median across three pairs was 2729.1 ms serial and 180.1 ms concurrent with identical output and one write. bun scripts/bench-followup.ts used one download for four turns with a 4000×2860 PNG. These local comparisons exercise the existing optimizations."
+    }
   },
   "directedChat": {
     "decision": "In a shared forum, answer an explicit address once and keep replies with the worker receiving them. Use the first Discord user mention at the beginning of a trusted message to choose a bot by ID. A reply to a selected input or this worker’s answer continues with that worker. A new leading address takes precedence. Plain follow-ups go to the worker addressed in the starter. With --mentioned, an unaddressed starter starts no conversation by itself. Several bots can therefore work in a single post. A quote can carry the original author in the mentions array, so routing uses the written address and the actual reply reference.",

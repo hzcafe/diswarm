@@ -105,6 +105,12 @@ const makeRequest: typeof DefaultRestOptions.makeRequest = async (url, init) => 
     const file = form.get('files[0]');
     assert(file instanceof File && state.files);
     if (state.scope === 'upload') assert.equal(file.name, 'checks.txt');
+    else if (file.name === 'reply.md') {
+      assert.equal(state.scope, 'post');
+      assert(body.enforce_nonce && body.message_reference.fail_if_not_exists);
+      assert.match(body.nonce, /^[a-f0-9]{24}$/);
+      assert(body.content.length <= 2000);
+    }
     else assert(file.name === 'candidate.patch' && body.content.startsWith('!submit '));
     const key = String(high + 100000n);
     state.files[key] = Buffer.from(await file.arrayBuffer()).toString('base64');

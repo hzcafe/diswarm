@@ -5,6 +5,7 @@ import { ForumAgent } from '../src/forum-agent.js';
 import { listenForum } from '../src/forum-listen.js';
 import { forumCommand } from '../src/forum-cli.js';
 import { codexReply, type Respond } from '../src/forum-native.js';
+import { fileLimit } from '../src/forum-task.js';
 import type { CodexPort, JsonObject } from '../src/types.js';
 import { alice, bob, discord, forum, guild, other, owner } from './fixtures/forum.js';
 
@@ -90,7 +91,7 @@ test('agents skip linked sessions, inaccessible posts, task controls and automat
 });
 
 test('the listener rechecks the post, the prompt and the reply before publishing', async () => {
-  for (const race of ['edit', 'prior edit', 'archive', 'task', 'reply', 'delete', 'webhook', 'wrong forum', 'control', 'long']) {
+  for (const race of ['edit', 'prior edit', 'archive', 'task', 'reply', 'delete', 'webhook', 'wrong forum', 'control', 'oversize']) {
     const d = discord();
     const post = d.create('Chat', 'First question');
     d.send(post, alice, 'First answer', { message_reference: { message_id: post } });
@@ -106,7 +107,7 @@ test('the listener rechecks the post, the prompt and the reply before publishing
       if (race === 'webhook') question.webhook_id = bob;
       if (race === 'wrong forum') thread.parent_id = other;
       if (race === 'control') return '\n!claim';
-      if (race === 'long') return 'x'.repeat(2001);
+      if (race === 'oversize') return 'x'.repeat(fileLimit + 1);
       return 'Stale answer';
     });
     await expect(answer).rejects.toThrow();

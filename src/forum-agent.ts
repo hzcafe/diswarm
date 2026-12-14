@@ -8,6 +8,7 @@ import { compareIds, control, controlText, directReason, discordId, gitCommit, i
 import { sha256Hex } from './digest.js';
 import { checkChange, confirmChange, needsAttention, type ChangeProof } from './forum-claims.js';
 import { answer } from './forum-answer.js';
+import { prepareReply } from './forum-reply.js';
 import { decisions } from './forum-question.js';
 import { readUpload, uploadFile } from './forum-upload.js';
 import { prerequisiteVersion, saveAttachment, type FileTarget } from './forum-evidence.js';
@@ -274,8 +275,9 @@ export class ForumAgent {
       check(view);
       return view.messages;
     };
-    const result = await answer(this.rest, read, { post, guild: this.guild, input: target, me: this.me, version, body: messageBody(text) });
-    return entry(result, { id: post, guild_id: this.guild });
+    const { content, full } = prepareReply(text);
+    const result = await answer(this.rest, read, { post, guild: this.guild, input: target, me: this.me, version, body: messageBody(content), full });
+    return { ...entry(result, { id: post, guild_id: this.guild }), ...full && { sha256: full.hash } };
   }
 
   async download(id: string, message: string, attachment: string, destination: string | FileTarget) {

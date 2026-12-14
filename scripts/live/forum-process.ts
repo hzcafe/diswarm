@@ -99,12 +99,9 @@ export async function forumProcess(d: Fixture, post: string, command: 'review' |
   return saved;
 }
 
-export function recoverUpload(d: Fixture, post: string, report: string) {
-  const path = join(d.dir, 'checks.txt');
-  writeFileSync(path, report);
-  const args = ['post', post, 'Boundary checks', '--file', path, '--request', 'boundary-results'];
+function recoverWrite(d: Fixture, post: string, args: string[], report: string) {
   const count = d.files.size;
-  const interrupted = invoke(d, post, args, { scope: 'upload', confirm: false });
+  const interrupted = invoke(d, post, args, { scope: args[0] === 'answer' ? 'post' : 'upload', confirm: false });
   assert.equal(interrupted.exitCode, 77, interrupted.stderr.toString());
   assert.equal(interrupted.stdout.length, 0);
   const retry = Bun.spawnSync(invocation(d, args));
@@ -115,7 +112,30 @@ export function recoverUpload(d: Fixture, post: string, report: string) {
   assert(posted && posted.author.id === alice && posted.id === receipt.id);
   assert.equal(d.files.size, count + 1);
   assert.equal(receipt.sha256, sha256Hex(report));
-  return recoverFile(d, post, posted.id, receipt.sha256);
+  return posted;
+}
+
+export function recoverUpload(d: Fixture, post: string, report: string) {
+  const path = join(d.dir, 'checks.txt');
+  writeFileSync(path, report);
+  const args = ['post', post, 'Boundary checks', '--file', path, '--request', 'boundary-results'];
+  const posted = recoverWrite(d, post, args, report);
+  return recoverFile(d, post, posted.id, sha256Hex(report));
+}
+
+export function recoverAnswer(d: Fixture, post: string, report: string) {
+  const reply = recoverWrite(d, post, ['answer', post, post, report], report);
+  assert.equal(reply.message_reference?.message_id, post);
+  assert.equal(d.files.get(reply.attachments[0]!.id)?.toString(), report);
+  const preload = join(import.meta.dir, '../../test/fixtures/forum-restart.ts');
+  const invokeWorker = workerProcess(d.dir, { forum, bot: alice, file: join(d.dir, 'fixture-token'), preload });
+  const listen = async (harness: string, owner: string, added: number) => {
+    prepare(d, post, { scope: 'post' });
+    const result = await invokeWorker(['listen', harness, '--post', post, '--from', owner, '--limit', '1']);
+    restore(d, post, added);
+    return result;
+  };
+  return { reply, listen };
 }
 
 export function recoverFile(d: Fixture, post: string, message: string, hash: string) {

@@ -2,9 +2,7 @@
 
 Separate audiences by forum. Tags and mentions route replies without changing permissions.
 
-With `pickupSession`, add the **Diswarm chat** tag. Restart the bridge and workers after tag changes. Check `chatTags` in `diswarm agent whoami`. Tag new worker chats. Leave session posts untagged. Untagged member chats go to pickup. Start a worker task with `!task`, with or without the tag.
-
-Without the tag definition, separate listeners from pickup to avoid double answers.
+With `pickupSession`, add the **Diswarm chat** tag. Restart the bridge and workers. Check `chatTags` in `diswarm agent whoami`. Tag worker chats. Leave session posts untagged. Pickup handles untagged member chats. Worker tasks accept `!task` with or without the tag. Without the tag definition, separate listeners from pickup to avoid double answers.
 
 ## Set up each computer
 
@@ -26,11 +24,13 @@ diswarm agent whoami
 diswarm agent listen codex --from USER --post POST --wait-seconds 300 --limit 4
 ```
 
-Repeat `--from` for trusted members and owner. `--after POST` skips older posts. Models see messages, small text files and optional `--images` previews (first frame).
+Repeat `--from` for trusted members and owner. Models see messages, small text files and optional `--images` previews (first frame).
 
-With several listeners, add `--mentioned` to each. Start a message with a Discord bot mention like **@Builder**. Reply to that message or the bot’s answer to continue. Plain follow-ups go to the bot named at the start of the post. Without this flag several bots can answer unaddressed chat.
+With multiple bots, set `--mentioned` on each to avoid duplicate answers. Start with **@Builder** or reply to a routed question or answer. Plain follow-ups go to the bot named in the starter.
 
-The sender or creator can reply `!stop` to the question. Keep it so restarts skip that input.
+Long answers include a preview and verified `reply.md`. Start a new post after eight files or 64 KiB of text.
+
+`--after POST` scans newer posts and lists input errors under `unanswered`. Retry with `--post POST` for details. The sender or creator can reply `!stop` to skip a question across restarts.
 
 ## Coordinate from a phone
 
@@ -111,17 +111,17 @@ diswarm agent work codex --ready --request KEY --from CREATOR --base "$base" --p
 diswarm agent review claude --ready --from CREATOR --by AUTHOR --base "$base" --wait-seconds 60
 ```
 
-Use `--post POST` for one task and `--limit 3 --wait-seconds 60` for corrections (1–100 turns, default 1). After handoff, `receipt` identifies your write and `revision` the observed state.
+Use `--post POST` for one task. Add `--limit 3 --wait-seconds 60` for corrections (1–100 turns, default 1). Check `receipt` for your write and `revision` for current state.
 
-Restart with the same bot and flags. Work counts claims per KEY. Review counts per process. With `--post` and `--limit`, add `--after ID` to count this bot’s visible review decisions since the `!task` message ID or another applied control.
+Restart with the same bot and flags. Work counts claims per KEY. Review counts per process. With `--post` and `--limit`, add `--after ID` to count this bot’s visible reviews since the `!task` or another applied control.
 
 Work renews automatically. Creators can `!cancel`. Ctrl+C releases work. For a lease replace `--ready --request KEY` with `POST --claim ID`.
 
 ## Checks
 
-`bun run verify forum` runs offline. With simulated Discord, `bun run verify forum directed` tests both harnesses in one chat. Use `routing` for pickup, `contention` for 1,000 workers, `handoff` for patches and `rounds` for review.
+`bun run verify forum` runs offline. With simulated Discord, try `bun run verify forum directed` for two bots, `long` for attached answers, `routing` for pickup, `contention` for 1,000 workers, `handoff` for patches and `rounds` for review.
 
-`bun run verify forum approvals` uses simulated buttons to approve and refuse real file creation on both harnesses. Errors stay private and the card shows the decision.
+`bun run verify forum approvals` tests real file creation and refusal on both harnesses with simulated buttons and private errors.
 
 Live checks post in `swarm-pilot`. Set `DISWARM_PILOT_FORUM_ID` for `bun run verify forum transfer` or `bun run verify forum choices`. Add `DISWARM_PILOT_RESPONDER_ID` for `cutover` with a running bot. With its token file, use `cutover-codex` or `cutover-claude` for chat, `handoff-codex` or `handoff-claude` for patches. See [checks and rollback](forum-evidence.json) and [coverage](board-acceptance.json).
 
