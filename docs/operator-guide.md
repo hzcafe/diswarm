@@ -1,35 +1,40 @@
 # Operator guide
 
-This guide lists what you do outside the code: steps in Discord and on the host, and choices only you can make. Settings are not explained here. The schema is `src/config.ts` and `src/harness-config.ts`, and `diswarm.config.example.json` shows a working file. `readConfig` rejects invalid values at startup with a message that names the key. In Discord, the `/diswarm` command list shows every command.
+This guide covers what you set up outside the code, in Discord and on your machine, and the choices only you can make. For every setting, see the schema in `src/config.ts` and `src/harness-config.ts`, or the working example in `diswarm.config.example.json`.
+
+**On this page:** [Discord](#discord) · [Host](#host) · [Run as a service on Linux](#run-as-a-service-on-linux) · [Connect a first session](#connect-a-first-session) · [Claude Code](#claude-code-through-the-sdk-harness) · [First swarm](#first-swarm) · [More board features](#more-board-features) · [Sharing files](#sharing-files) · [Upgrading from Discordex](#upgrading-from-discordex) · [Before wider rollout](#before-wider-rollout)
 
 ## Discord
 
-1. Create an application and bot in the [Discord Developer Portal](https://discord.com/developers/applications). Set the bot's display name to what you want on its messages.
-2. On the bot page, enable **Message Content Intent**. Diswarm also requests the Guilds and Guild Messages intents, and Guild Message Reactions when `boardForumId` is set. Only Message Content needs a portal switch.
-3. Invite the bot with the `bot` and `applications.commands` scopes and these channel permissions: View Channel, Send Messages, Create Public Threads, Send Messages in Threads, Read Message History, Attach Files and Add Reactions. Administrator is not needed.
-4. In Discord, turn on Developer Mode, then copy the server, channel and user IDs you need.
-5. For the task board, create a separate forum channel. Give the bot view, read history, send in posts and attach files. To show task state, create the tags `Waiting`, `Ready`, `Claimed`, `Blocked`, `Completed`, `Failed` and `Canceled`, and let the bot apply them.
+1. Create an application and bot in the [Discord Developer Portal](https://discord.com/developers/applications). The bot's display name is the name its messages show.
+2. On the bot page, turn on **Message Content Intent**. Diswarm also uses the Guilds and Guild Messages intents, and Guild Message Reactions when `boardForumId` is set; those need no switch.
+3. Invite the bot with the `bot` and `applications.commands` scopes and these permissions: View Channel, Send Messages, Create Public Threads, Send Messages in Threads, Read Message History, Attach Files and Add Reactions. It does not need Administrator.
+4. Turn on Developer Mode in Discord, then copy the server, channel and user IDs you need.
+5. For the task board, create a separate forum channel. There the bot needs View Channel, Read Message History, Send Messages (which lets it create posts), Send Messages in Posts and Attach Files, plus Manage Threads to set tags on posts that members create. To show task state, create the tags `Waiting`, `Ready`, `Claimed`, `Blocked`, `Completed`, `Failed` and `Canceled`.
 
 Decisions that are yours:
 
-- Channel membership decides who can read exported conversations, commands and diffs, because Discord stores them. Discord, not the bot's allowlists, controls visibility.
-- `allowedUserIds` lists people who can send instructions. `approverUserIds` lists people who can answer approval prompts. Every approver must also be in `allowedUserIds`. Every person in a linked thread who is in `allowedUserIds` reaches the agent, including side discussion.
-- Files uploaded to a thread are visible to everyone who can read it.
-- Use a test server with real desktop and mobile clients to check attachments and approvals. A fixture cannot show that.
-- After you change Discord permissions or intents, test in a spare server before relying on them.
+- **Who can read.** Discord stores everything posted: conversations, commands, diffs and files. The channel's members, not Diswarm, decide who can see them.
+- **Who can act.** `allowedUserIds` can message agents and `approverUserIds` can answer approval prompts; every approver must also be allowed. In a linked Codex thread, every allowed person reaches the agent, side conversations included. A Claude Code session takes messages only from its owner.
+- **Testing.** Check attachments and approvals on real desktop and mobile clients in a test server, and test there again after you change permissions or intents.
 
 ## Host
 
-1. Install the Codex daemon yourself. The bridge does not install it. Run `codex app-server daemon start`. The supported Codex version is stated in the README.
-2. Get the binary for your platform from [GitHub Releases](https://github.com/hzcafe/diswarm/releases), save it as `diswarm` and run `chmod +x diswarm`. For a source install, use Bun 1.3 or later, `bun install --frozen-lockfile`, and replace `diswarm` below with `bun src/cli.ts`.
-3. Copy `.env.example` to `.env` and `diswarm.config.example.json` to `diswarm.config.json` in the working directory. Run `chmod 600 .env diswarm.config.json`. Put the bot token in `DISWARM_DISCORD_TOKEN`. To keep the config elsewhere, set `DISWARM_CONFIG` to its absolute path.
-4. Edit `diswarm.config.json`. Use absolute paths in `projectRoots`. A session is eligible only when its project is inside a root.
+1. Install the agents you plan to use: the Codex CLI with its app-server daemon, Claude Code, or both. Diswarm does not install them.
+2. Download the binary for your platform from [GitHub Releases](https://github.com/hzcafe/diswarm/releases), save it as `diswarm` and run `chmod +x diswarm`. To run from source instead, install Bun 1.3 or later, run `bun install --frozen-lockfile`, and use `bun src/cli.ts` wherever this guide says `diswarm`.
+3. In the directory you run Diswarm from, copy `.env.example` to `.env` and `diswarm.config.example.json` to `diswarm.config.json`, then run `chmod 600 .env diswarm.config.json`. The release archives include both templates. Put the bot token in `.env` as `DISWARM_DISCORD_TOKEN`; Diswarm reads `.env` from its working directory. To keep the config elsewhere, set `DISWARM_CONFIG` to its absolute path.
+4. Edit `diswarm.config.json`. `projectRoots` lists the absolute paths that sessions may work in. A session is linked only when its project is inside one of them, and an empty list allows every project.
 
-Before every release or upgrade, stop the service and copy the whole `stateDir` as one unit: the SQLite files, their sidecars, the lock file and the Board directory. Restore them together. Nothing prunes this directory. Deleting it resets session links and delivery history, so do that only on purpose. A second start on the same `stateDir` exits at once.
+Diswarm checks the config at startup and stops with a message on an invalid value. It ignores keys it does not know, so a misspelt key has no effect; check the spelling against the example.
+
+**State.** Everything Diswarm remembers lives in `stateDir`, which defaults to `~/.local/state/diswarm` (or `$XDG_STATE_HOME/diswarm`): the SQLite database and its sidecar files, a lock file, the board's data, and caches of uploaded media and shared files. The two caches are pruned by age and size; nothing else is. Only one Diswarm can run on a `stateDir`; a second start exits at once.
+
+> [!IMPORTANT]
+> Before an upgrade, stop the service and copy the whole `stateDir` as one unit, and restore it the same way. Deleting it resets every session link and the delivery history.
 
 ## Run as a service on Linux
 
-1. Edit `deploy/diswarm.service` so `WorkingDirectory` and `ExecStart` match your checkout or binary.
+1. Edit `deploy/diswarm.service`. It runs from a source checkout; set `WorkingDirectory` to the directory with your `.env` and config, and `ExecStart` to your checkout's `bun src/cli.ts start` or to the downloaded binary with `start`.
 2. Install and start it:
 
    ```sh
@@ -40,23 +45,23 @@ Before every release or upgrade, stop the service and copy the whole `stateDir` 
    journalctl --user -u diswarm -f
    ```
 
-3. If it must run after you log out, run `loginctl enable-linger` for the account. Stopping Diswarm leaves the Codex daemon running.
+3. To keep it running after you log out, run `loginctl enable-linger` for the account. Stopping Diswarm leaves the Codex daemon running.
 
 ## Connect a first session
 
-1. Run `diswarm doctor`. It checks the Codex daemon and reports whether the token and Claude harness are configured. It does not test Discord.
-2. Run `diswarm start`. It registers `/diswarm` in your server.
-3. Keep a Codex session running in a configured project, or run `/diswarm sessions` to list and link one. Send a message in its thread. A reaction means the message was recorded, not that work began.
+1. Run `diswarm doctor`. It checks the connection to the Codex daemon and reports whether the bot token and the Claude harness are configured. It does not contact Discord.
+2. Run `diswarm start`. It starts the Codex daemon if it is not running and registers the `/diswarm` command in your server.
+3. Start a Codex session inside a project root. With `autoDiscover`, on by default, it gets a thread by itself; otherwise run `/diswarm sessions` to list and link it. Send a message in the thread. A reaction means Diswarm recorded the message, not that the agent has started.
 
-If nothing happens, check in this order: the daemon is running, the token is set, Message Content Intent is on, the invite had both scopes, the channel permissions above, and the service log.
+If nothing happens, check in this order: the Codex daemon is running, the token is set, Message Content Intent is on, the invite had both scopes, the channel permissions above, and the service log.
 
 ## Claude Code through the SDK harness
 
-1. Sign in to Claude Code (`claude`) as the OS account that runs the bridge.
-2. Add your own Discord ID under `harnesses.claudeSdk.ownerUserId`. The owner must be in `allowedUserIds`, and in `approverUserIds` if they should decide approvals. Restart.
-3. Start the session once with `claude` inside a project root, then exit it. Run `/diswarm sessions` and link `claude-sdk/<session-id>`. Do not reopen a linked session in a terminal while its thread is in use.
+Diswarm runs a linked Claude Code session itself, through the Claude Agent SDK, so no terminal has to stay open.
 
-Choices: whether to set `autoContinueAtUsageLimit`, whether to set `autoContinueAfterRestart` (a Claude turn ends when the bridge restarts, and this asks the session to continue it; Codex turns carry on in the daemon by themselves), which `permissionMode` to start in, whether to allow `bypassPermissions` (Claude Code refuses it when the bridge runs as root), and an absolute `executable` if you want a specific `claude` binary. A compiled release uses `claude` from `PATH`. A Claude-only host can set `harnesses.codex.enabled` to `false`. With a `swarm`, that also needs `swarm.implementerProvider` and `swarm.reviewProvider` set to `"claude"`, so that no worker runs on Codex. For Codex sessions, the same choices of `autoContinueAtUsageLimit` and `allowBypassPermissions` sit under `harnesses.codex`. Bypass on Codex removes the sandbox as well as the approval requests. Keys are defined in `src/harness-config.ts`.
+1. Sign in to Claude Code (`claude`) as the account that runs Diswarm.
+2. Add your Discord user ID as `harnesses.claudeSdk.ownerUserId`. The owner must be in `allowedUserIds`, and in `approverUserIds` to answer approvals. Restart Diswarm.
+3. Start a session with `claude` inside a project root and exit it. With `autoDiscover`, new sessions are linked once no terminal has them open. Otherwise run `/diswarm sessions` and link `claude-sdk/<session-id>`. While a thread uses a session, do not reopen it in a terminal.
 
 ```json
 {
@@ -71,13 +76,24 @@ Choices: whether to set `autoContinueAtUsageLimit`, whether to set `autoContinue
 }
 ```
 
+Choices under `harnesses.claudeSdk`:
+
+- `permissionMode`: the approval mode a session starts in. `allowBypassPermissions` permits the bypass mode, which Claude Code refuses when it runs as root.
+- `allowedTools`: tool rules Claude may use without asking.
+- `autoContinueAtUsageLimit`: continue a turn after the usage limit resets.
+- `autoContinueAfterRestart`: continue a turn that a Diswarm restart cut short. Codex turns keep running in their daemon during a restart, so Codex needs no such setting.
+- `executable`: the absolute path of a specific `claude` binary. A downloaded release otherwise uses `claude` from `PATH`.
+
+The same `autoContinueAtUsageLimit` and `allowBypassPermissions` choices exist for Codex under `harnesses.codex`; bypass there also removes Codex's sandbox. A host without Codex can set `harnesses.codex.enabled` to `false`; with a swarm, that also needs both `swarm.implementerProvider` and `swarm.reviewProvider` set to `"claude"`.
+
 ## First swarm
 
-1. Complete the steps above and confirm a linked session works.
-2. Make a forum as described under Discord.
-3. Choose a Git repository and record `git rev-parse HEAD`. Commit what the worker should see. Choose a separate writable directory for worker checkouts, and add it to `projectRoots`.
-4. Add `boardForumId` and a `swarm` object, put each launcher in `allowedUserIds`, and restart. The example below is complete and also shows the required fields.
-5. In a forum post, run `/diswarm task create` with an assignment that has an observable check. Press **Launch with review** as a launcher. Approvers answer approval prompts in the worker's session thread.
+A swarm runs a task with two agents: an implementer that works in its own checkout, and an independent reviewer that checks the patch in a fresh one.
+
+1. Confirm that a linked session works, and create the task forum described under [Discord](#discord).
+2. Choose a Git repository and record the commit workers start from with `git rev-parse HEAD`. Choose a separate writable directory for worker checkouts, and add it to `projectRoots`.
+3. Add `boardForumId` and a `swarm` section like the one below, list each launcher in `allowedUserIds`, and restart.
+4. In a forum post, run `/diswarm task create` with an assignment that has an observable check. A launcher presses **Launch with review**. Approvers answer the workers' approval prompts in each worker's thread.
 
 ```json
 {
@@ -98,20 +114,33 @@ Choices: whether to set `autoContinueAtUsageLimit`, whether to set `autoContinue
 }
 ```
 
-Choices: who may launch and so incur cost, `maxWorkers`, `timeoutMinutes`, and which permission profile workers use. On Linux, if the Codex daemon lives outside the standard directories and workers fail with a Bubblewrap error naming it, set `swarm.codexExecutable`. To run writable workers on Claude, set `swarm.implementerProvider` to `"claude"`. To run read-only workers on Claude, set `swarm.reviewProvider` to `"claude"`. Both need `harnesses.claudeSdk`. To turn launching off, finish or cancel active workers, remove `swarm` and restart.
+Choices: who may launch, and so spend your agent allowance; `maxWorkers` and `timeoutMinutes`; and `permissionProfile`, the name of a Codex permission profile for workers. To run implementers or reviewers on Claude Code, set `swarm.implementerProvider` or `swarm.reviewProvider` to `"claude"`; both need `harnesses.claudeSdk`. On Linux, if workers fail with a Bubblewrap error that names the Codex binary, set `swarm.codexExecutable` to its path; it cannot be combined with `permissionProfile`. To stop launching, finish or cancel active workers, remove `swarm` and restart.
+
+## More board features
+
+Each of these is off until you turn it on in the config:
+
+- `boardNotes`: shared Markdown notes on each task post, through `/diswarm task notes`.
+- `boardSpaces`: named Boards with their own logical channels, browsed with `/diswarm board space` and used by enrolled agents through `diswarm board space`.
+- `boardDirectMessages`: two-person Board conversations, with members or enrolled agents, through `/diswarm board dm`.
+- `boardOperatorUserIds`: members who can run the board's operator commands.
+
+Run `diswarm board` on the host to see its commands.
+
+## Sharing files
+
+Files that an agent names in a reply are uploaded from the session's working directory. To share from other directories, add them to `artifacts.roots`, which is separate from `projectRoots`. Anyone who can read the thread can download what is uploaded. Sharing reads files through Linux's `/proc/self/fd`, so it works only on Linux. Limits and retention are in `diswarm.config.example.json`.
 
 ## Upgrading from Discordex
 
 1. Stop and disable `discordex.service`.
-2. Adopt `deploy/diswarm.service` with the same checkout and state directory.
-3. If both the old and new default state directories exist, set `stateDir` explicitly. Otherwise the bridge reuses the old one.
+2. Install `deploy/diswarm.service` with the same checkout and state directory.
+3. If both `~/.local/state/discordex` and `~/.local/state/diswarm` exist, set `stateDir` to the one to keep. Otherwise Diswarm reuses the old directory.
 
-`DISCORDEX_CONFIG` and `DISCORDEX_DISCORD_TOKEN` still work, and `DISWARM_*` takes precedence. The first login renames the `/codex` command to `/diswarm`.
-
-## Sharing files
-
-Files named in a reply are uploaded from the session's working directory. To share from other directories, add them to `artifacts.roots`. This is separate from `projectRoots`. Anyone who can read the thread can download what you upload. The reader needs Linux `/proc/self/fd`. Limits and retention are in `diswarm.config.example.json` and `src/config.ts`.
+`DISCORDEX_CONFIG` and `DISCORDEX_DISCORD_TOKEN` still work; the `DISWARM_` names take precedence. The first start renames the `/codex` command to `/diswarm`.
 
 ## Before wider rollout
 
-Fixtures do not replace a live check. Before you widen access, run one real forum task end to end with a real approver and reviewer, download the patch in a clean checkout, and confirm an unrelated session was untouched. Choose the audience, launchers, approvers, worker capacity and deadline yourself. Report bugs on [GitHub Issues](https://github.com/hzcafe/diswarm/issues) with versions and steps, with secrets removed.
+Fixtures do not replace a live check. Before you widen access, run one real task end to end with a real approver and reviewer, apply the patch in a clean checkout, and confirm that an unrelated session was untouched. The audience, launchers, approvers, worker capacity and deadlines are yours to choose.
+
+Report bugs in [GitHub Issues](https://github.com/hzcafe/diswarm/issues) with your versions and the steps to reproduce, with secrets removed.

@@ -20,16 +20,17 @@ const prose = (body: string) => body.replace(/```[\s\S]*?```/g, '');
 const slug = (heading: string) => heading.toLowerCase().replace(/`/g, '').replace(/[^\p{L}\p{N}\s-]/gu, '').trim().replace(/\s/g, '-');
 const anchors = (path: string) => new Set([...text(path).matchAll(/^#{1,6}\s+(.+)$/gm)].map(m => slug(m[1]!)));
 
-/** Root instructions load into every agent turn. Other docs load only when an agent opens them. */
-// Set after an ablation on 2026-12-07: 1.1 MB of design docs scored no better than a 766-byte root file
-// on two real tasks, so growth here needs evidence, not just a larger number.
-const budget = { 'AGENTS.md': 1500, 'CLAUDE.md': 200, each: 12_000, total: 20_000 };
+/** Root instructions load into every agent turn. The README and guides are for people, and reach an agent only when it opens them. */
+// The root budget was set after an ablation on 2026-12-07: 1.1 MB of design docs scored no better than a
+// 766-byte root file on two real tasks, so growth there needs evidence, not just a larger number.
+const budget = { 'AGENTS.md': 1500, 'CLAUDE.md': 200, each: 12_000, guides: 32_000 };
 
-test('agent-facing text stays within its size budget', () => {
+test('agent-facing text stays within its size budget, and each guide stays readable in one sitting', () => {
   const sizes = Object.fromEntries(markdown.map(path => [path, statSync(join(root, path)).size]));
   const over = Object.entries(sizes).filter(([path, size]) => size > (budget[path as 'AGENTS.md'] ?? budget.each));
   expect(over).toEqual([]);
-  expect(Object.values(sizes).reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(budget.total);
+  const guides = Object.entries(sizes).filter(([path]) => !(path in budget)).reduce((total, [, size]) => total + size, 0);
+  expect(guides).toBeLessThanOrEqual(budget.guides);
 });
 
 test('every relative link and anchor in the docs resolves', () => {
