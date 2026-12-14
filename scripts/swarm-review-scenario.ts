@@ -81,9 +81,9 @@ async function verifierReads(codex: CodexPort, workers: { role: string; id: stri
     const source = turn.items?.find(
       (i) =>
         i.type === 'commandExecution' &&
-        i.exitCode === 0 &&
+        i.exitCode === 0 && typeof i.aggregatedOutput === 'string' &&
         /^\s*(?:2\s+)?export const length = \(start: number, end: number\) => end - start \+ 1;\s*$/m.test(
-          i.aggregatedOutput ?? ''
+          i.aggregatedOutput
         )
     );
     assert(source, 'The verifier turn must show the actual fixture source line.');

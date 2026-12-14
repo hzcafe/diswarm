@@ -224,3 +224,20 @@ test('an enrollment keeps every starting Board locked until it commits, whatever
     await f.close();
   }
 });
+
+test('unavailable starting channels keep their positions when paging an existing invitation', async () => {
+  const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice], allowedUserIds: [alice] });
+  try {
+    const { id } = await f.run('enrollment', 'prepare', alice, '1', 'never', '--invite-file', join(f.dir, 'invite.key'));
+    const spaces = f.board.spaces!, reader = { member: alice };
+    const board = await spaces.create(reader, 'studio');
+    await spaces.channel(reader, board.name, 'c5', false, 'shared-channel');
+    const insert = f.store.db.query('INSERT INTO board_enrollment_channels VALUES(?,?,?,?,?,?)');
+    for (let i = 0; i < 7; i++) insert.run(forum, id, board.id, board.name, 'c' + i, Number(i === 5));
+    const first = await f.board.enrollmentInvites.selected(alice, id, 0);
+    expect(first).toEqual({ items: [], hidden: 5, next: 5 });
+    expect(await f.board.enrollmentInvites.selected(alice, id, first.next!)).toEqual({
+      items: [{ board: board.name, space: board.id, path: 'c5', writing: true }], hidden: 1, next: null
+    });
+  } finally { await f.close(); }
+});

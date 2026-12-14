@@ -93,14 +93,14 @@ export class ChannelMentions {
       CASE WHEN event_type='message.edited' OR (event_type='message.posted' AND json_type(payload,'$.mentionAudience')='text') THEN json_extract(payload,'$.text') END AS text`,
       row => this.apply(space, row));
   }
-  page(space: string, who: string, channel: string | undefined, before: number) {
+  page(space: string, who: string, channel: string | undefined, before: number, limit = 16) {
     return this.store.db
-      .query<Notice, [string, string, number, ...string[]]>(
+      .query<Notice, (string | number)[]>(
         `SELECT n.message,n.reason,n.seen,n.arrival,m.path,m.version,m.excerpt
       FROM board_channel_mentions n JOIN board_channel_mention_messages m ON m.space=n.space AND m.message=n.message
-      WHERE n.space=? AND n.recipient=? AND n.arrival<? ${channel ? 'AND m.path=?' : ''} ORDER BY n.arrival DESC LIMIT 16`
+      WHERE n.space=? AND n.recipient=? AND n.arrival<? ${channel ? 'AND m.path=?' : ''} ORDER BY n.arrival DESC LIMIT ?`
       )
-      .all(space, who, before, ...(channel ? [channel] : []));
+      .all(space, who, before, ...(channel ? [channel] : []), limit);
   }
   read(space: string, who: string, path: string, message: number, version: number) {
     return (

@@ -61,7 +61,22 @@ async function verifyInput(root: string, name: string, expected: Buffer, mismatc
     await file.close();
   }
 }
-interface PrerequisitePatch { task: string; entry: number; hash: string; read: () => Buffer | Promise<Buffer> }
+interface PrerequisitePatch {
+  task: string; entry: number | string; hash: string; read: () => Buffer | Promise<Buffer>;
+  expectedBase?: string;
+}
+const commitSettings = ['-c', 'user.name=Discordex', '-c', 'user.email=board@localhost', '-c', 'commit.gpgSign=false'];
+const commitMessage = (manifest: string[]) => ['-m', 'Reviewed prerequisites', '-m', manifest.join('\n')];
+
+// Each review used a single aggregate commit on the original revision. commit-tree leaves HEAD and the index in place.
+async function checkPrefix(git: (cwd: string, ...args: string[]) => Promise<string>, stage: string,
+  manifest: string[], expected?: string) {
+  if (!expected) return;
+  const tree = await git(stage, 'write-tree');
+  const base = await git(stage, ...commitSettings, 'commit-tree', tree, '-p', 'HEAD', ...commitMessage(manifest));
+  if (base !== expected) throw Error('Prerequisite was reviewed on a different base.');
+}
+
 export async function prepareWorkerCheckout(spec: WorkerSpec, candidate?: { hash: string; data: Buffer }, discussion?: Iterable<string>,
   prerequisites: readonly PrerequisitePatch[] = [], reviewInput?: string): Promise<string> {
   if (candidate && sha256Hex(candidate.data) !== candidate.hash)
@@ -112,6 +127,7 @@ export async function prepareWorkerCheckout(spec: WorkerSpec, candidate?: { hash
       const manifest: string[] = [];
       const patch = join(stage, '.git', 'discordex-prerequisite.patch');
       for (const input of prerequisites) {
+        await checkPrefix(git, stage, manifest, input.expectedBase);
         const data = await input.read();
         if (sha256Hex(data) !== input.hash) throw new Error('Prerequisite patch digest mismatch');
         await writeFile(patch, data, { mode: 0o600 });
@@ -119,8 +135,7 @@ export async function prepareWorkerCheckout(spec: WorkerSpec, candidate?: { hash
         manifest.push(`${input.task} entry ${input.entry} sha256 ${input.hash}`);
       }
       await rm(patch);
-      await git(stage, '-c', 'user.name=Discordex', '-c', 'user.email=board@localhost', '-c', 'commit.gpgSign=false',
-        'commit', '--quiet', '--allow-empty', '-m', 'Reviewed prerequisites', '-m', manifest.join('\n'));
+      await git(stage, ...commitSettings, 'commit', '--quiet', '--allow-empty', ...commitMessage(manifest));
       revision = await git(stage, 'rev-parse', 'HEAD');
     }
     if (existing) return await verifyExisting(revision);

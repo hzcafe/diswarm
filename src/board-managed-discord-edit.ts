@@ -1,47 +1,44 @@
 import type { ReplyReplay } from './board-task-recovery.js';
-import { matchesNativeRevision, type DiscordEdit } from './board-reply-revision.js';
+import { observedReply, matchesNativeRevision, type DiscordEdit } from './board-reply-revision.js';
+import type { Database } from 'bun:sqlite';
 import type { MessageView } from '@vercel/board';
-import {
-  linkRecoveredFiles,
-  matchesRecoveredIncoming,
-  nativeAttachment,
-  restoreReplyUpload,
-  reviseRecoveredCopy,
-  unlinkRecoveredFiles
-} from './board-recovered-files.js';
+import { nativeAttachment } from './board-recovered-files.js';
 import { isDeepStrictEqual } from 'node:util';
 import { acceptedReplyEntry, type JournalChange } from './board-managed-history.js';
-import { discordObservationMatches } from './board-managed-replies.js';
+import { discordObservationMatches, type ReplyHistory } from './board-managed-replies.js';
 import type { Task, TaskBoard } from './board.js';
+
+export function latestDiscordEdit(
+  db: Database, forum: string, ticket: string, { target, before }: { target: string; before?: number }
+) {
+  const row = db.query<{ native_cursor: number | null; files: string }, [string, string, string, number | null]>(
+    `SELECT native_cursor,json_extract(command,'$.files') AS files FROM board_managed_requests
+     WHERE forum=?1 AND ticket=?2 AND json_extract(command,'$.action')='discord-edit' AND json_extract(command,'$.target')=?3
+     AND CASE WHEN ?4 IS NULL THEN response IS NOT NULL ELSE native_cursor<?4 END
+     ORDER BY native_cursor DESC LIMIT 1`
+  ).get(forum, ticket, target, before ?? null);
+  return { revision: row?.native_cursor ?? Number(target), files: row?.files };
+}
 
 export function discordEditFact(
   c: DiscordEdit,
   actor: string,
   task: Task,
-  prior: ReturnType<TaskBoard['source']>,
+  previous: ReturnType<TaskBoard['source']>,
   row: JournalChange,
   m: MessageView,
   forum: string
 ) {
+  const prior = observedReply(c, actor, task, previous);
   const files = c.files.map((f) => f.artifact);
   if (
-    !/^discord:\d{1,20}$/.test(actor) ||
-    !prior ||
-    prior.actor !== actor ||
-    prior.task !== task.id ||
-    prior.type === 'message.deleted' ||
-    prior.seq !== c.previous ||
-    prior.replyTo !== c.source.replyTo ||
+    !prior || prior.replyTo !== c.source.replyTo ||
     !Number.isSafeInteger(c.source.editedAt) ||
     prior.editedAt >= c.source.editedAt! ||
     (c.replacesFiles
       ? files.some((file) => file.discordId && !c.source.attachmentIds?.includes(file.discordId))
       : !isDeepStrictEqual(prior.files, files) ||
         (prior.attachmentIds !== undefined && !isDeepStrictEqual(prior.attachmentIds, c.source.attachmentIds))) ||
-    task.id !== c.id ||
-    task.channel !== c.source.channel ||
-    task.recordAfter !== c.boundary ||
-    BigInt(c.source.message) <= BigInt(c.boundary) ||
     !matchesNativeRevision(c, actor, row, m, forum)
   )
     throw new Error('The native edit differs from the recorded Discord author, revision or evidence.');
@@ -54,44 +51,27 @@ export function discordEditFact(
   };
 }
 
-export function recoveredDiscordEdit(replay: ReplyReplay, ticket: string) {
-  const { store, board, task, actor, origin, row, message: m, add } = replay;
+export function recoveredDiscordEdit(replay: ReplyReplay, c: DiscordEdit, receipt: ReplyHistory) {
+  const { store, board, task, actor, copies, row, message: m, add } = replay;
   const { forum } = board;
-  const receipt = store.db
-    .query<
-      { actor: string; request: string; digest: string; command: string; response: string },
-      string[]
-    >("SELECT actor,request,digest,command,response FROM board_managed_requests WHERE forum=? AND ticket=? AND event=? AND json_extract(command,'$.action')='discord-edit'")
-    .get(forum, ticket, row.event_id);
-  if (!receipt || receipt.actor !== actor) throw new Error('The native edit is missing its Discord observation.');
-  const c: DiscordEdit = JSON.parse(receipt.command);
   if (
-    !matchesRecoveredIncoming(store.db, forum, origin, task.id, m.id, c) ||
+    !copies.matchesIncoming(task.id, m.id, c) ||
     !discordObservationMatches(receipt.request, receipt.digest, task.id, c.source)
   )
     throw new Error('The native edit is outside its original Discord post.');
-  const priorRevision =
-    store.db
-      .query<
-        { n: number | null },
-        [string, string, string, number]
-      >("SELECT MAX(native_cursor) AS n FROM board_managed_requests WHERE forum=? AND ticket=? AND json_extract(command,'$.action')='discord-edit' AND json_extract(command,'$.target')=? AND native_cursor<?")
-      .get(forum, ticket, m.id, row.idx)!.n ?? Number(m.id);
-  if (c.revision !== priorRevision) throw new Error('The previous native message revision changed.');
+  const latest = latestDiscordEdit(store.db, forum, receipt.ticket, { target: m.id, before: row.idx });
+  if (c.revision !== latest.revision) throw new Error('The previous native message revision changed.');
   const fact = discordEditFact(c, actor, task, board.source(c.source.channel, c.source.message), row, m, forum);
   const seq = add(fact);
   if (seq !== acceptedReplyEntry(receipt.response)) throw new Error('The Discord edit lost its accepted history cursor.');
   if (c.replacesFiles) {
-    unlinkRecoveredFiles(store.db, forum, origin, m.id);
+    copies.unlinkFiles(m.id);
     for (const file of c.files) {
-      const saved = restoreReplyUpload(replay, nativeAttachment(file));
-      if (!saved || saved.sha256 !== file.artifact.hash)
+      const saved = copies.restoreUpload(actor, row.created_at, nativeAttachment(file));
+      if (saved?.digest !== file.artifact.hash)
         throw new Error('The revised Discord evidence differs from the verified native upload.');
     }
-    linkRecoveredFiles(
-      store.db,
-      forum,
-      origin,
+    copies.linkFiles(
       task.id,
       m.id,
       seq,
@@ -99,7 +79,7 @@ export function recoveredDiscordEdit(replay: ReplyReplay, ticket: string) {
       c.files.map((f) => f.artifact.discordId)
     );
   }
-  reviseRecoveredCopy(store.db, forum, origin, m.id, seq);
+  copies.revise(m.id, seq);
   board.activity.posted(task, c.original, seq, actor, c.text, true);
   return seq;
 }

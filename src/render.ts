@@ -4,7 +4,7 @@ import { approvalMenu, terminalInputReview } from './approvals.js';
 import { basename } from 'node:path';
 import { fileReferences } from './file-references.js';
 import { fenced, previewNote, toolRequestDetails } from './tool-request.js';
-import { storedApproval, type Binding, type Button, type Delivery, type Item, type SessionResponse, type TurnState } from './types.js';
+import { responseStates, storedApproval, type Binding, type Button, type Delivery, type Item, type SessionResponse, type TurnState } from './types.js';
 
 export function deliveryNonce(key: string): string {
   return sha256Hex(key).slice(0, 24);
@@ -74,10 +74,11 @@ export function sessionCard(binding: Binding, controls: { steer: boolean; stop: 
     title: binding.label, subtitle: `Connected · ${basename(binding.cwd)}${binding.parentThreadId ? ' · Subagent' : ''}`, tone: 'success',
   });
 }
-export const visibleMessage = (item: Item) => item.type === 'agentMessage' && !item.moderation?.moderated && !item.moderation?.display
+type MessageText = Item & { type: 'agentMessage'; text: string };
+export const visibleMessage = (item: Item): item is MessageText => item.type === 'agentMessage' && !item.moderation?.moderated && !item.moderation?.display
   && typeof item.text === 'string' && Boolean(item.text.trim());
 /** The plan Codex proposes in plan mode. It arrives as its own item, not as a message. */
-export const proposedPlan = (item: Item) => item.type === 'plan' && typeof item.text === 'string' && Boolean(item.text.trim());
+export const proposedPlan = (item: Item): item is Item & { type: 'plan'; text: string } => item.type === 'plan' && typeof item.text === 'string' && Boolean(item.text.trim());
 export const inline = (value: string) => `\`${compact(value.replace(/[\r\n]+/g, ' ').replace(/`/g, 'ˋ'), 220)}\``;
 
 function activity(item: Item | undefined, completed: boolean): string {
@@ -86,8 +87,9 @@ function activity(item: Item | undefined, completed: boolean): string {
   if (item.type === 'plan') return completed && proposedPlan(item) ? item.text : 'Writing the plan…';
   if (item.type === 'commandExecution') return `${completed ? (item.status === 'failed' ? 'Command failed:' : 'Finished') : 'Running'} ${inline(item.command ?? 'command')}`;
   if (item.type === 'fileChange') {
-    const paths = (item.changes ?? []).slice(0, 3).map((c: any) => inline(c.path)).join(', ');
-    return `${completed ? 'Finished editing' : 'Editing'} ${paths || 'files'}${item.changes?.length > 3 ? ' …' : ''}`;
+    const changes = item.changes ?? [];
+    const paths = changes.slice(0, 3).map(c => inline(c.path)).join(', ');
+    return `${completed ? 'Finished editing' : 'Editing'} ${paths || 'files'}${changes.length > 3 ? ' …' : ''}`;
   }
   if (item.type === 'mcpToolCall' || item.type === 'dynamicToolCall') {
     return `${completed ? 'Finished' : 'Using'} ${inline([item.server ?? item.namespace, item.tool].filter(Boolean).join('/'))}`;
@@ -110,14 +112,15 @@ export function progressText(said: string | undefined, doing: string | undefined
 }
 
 export function turnResponse(state: TurnState, waiting = false): SessionResponse {
-  const { turn, completedItemIds, lastItemId } = state;
+  const { turn, lastItemId } = state;
+  const completed = new Set(state.completedItemIds);
   if (turn.status === 'inProgress') {
     const item = turn.items?.find(i => i.id === lastItemId);
-    const said = (turn.items ?? []).findLast(i => i !== item && completedItemIds.includes(i.id) && visibleMessage(i));
+    const said = (turn.items ?? []).findLast((i): i is MessageText => i !== item && completed.has(i.id) && visibleMessage(i));
     return { status: waiting ? 'waiting' : 'working', model: state.model,
-      text: waiting ? 'Waiting for your response…' : progressText(said?.text, activity(item, Boolean(item && completedItemIds.includes(item.id)))) };
+      text: waiting ? 'Waiting for your response…' : progressText(said?.text, activity(item, Boolean(item && completed.has(item.id)))) };
   }
-  const text = (turn.items ?? []).filter(i => completedItemIds.includes(i.id) && ((visibleMessage(i) && i.phase !== 'commentary') || proposedPlan(i))).map(i => i.text).join('\n\n');
+  const text = (turn.items ?? []).filter(i => completed.has(i.id) && ((visibleMessage(i) && i.phase !== 'commentary') || proposedPlan(i))).map(i => i.text).join('\n\n');
   return { status: turn.status === 'completed' ? 'complete' : turn.status, text, model: state.model, error: turn.error?.message };
 }
 
@@ -125,13 +128,9 @@ export function turnResponse(state: TurnState, waiting = false): SessionResponse
 export const inputNotice = (messageId: string, content: string): Delivery => ({ content, replyTo: messageId });
 
 export function responseDelivery(binding: Binding, response: SessionResponse): Delivery {
-  const styles = { working: ['Working', 'info'], waiting: ['Waiting for your response', 'warning'],
-    usageLimited: ['Usage limited', 'warning'], paused: ['Paused', 'warning'],
-    complete: ['Complete', 'success'], interrupted: ['Interrupted', 'warning'], failed: ['Failed', 'danger'] } as const;
-  const [status, tone] = styles[response.status];
-  const active = response.status === 'working' || response.status === 'waiting' || response.status === 'usageLimited' || response.status === 'paused';
+  const { label: status, tone, phase } = responseStates[response.status];
   let content = response.text;
-  if (active) {
+  if (phase !== 'ended') {
     content = compact(content, 1500);
     if ((content.match(/^```/gm)?.length ?? 0) % 2) content += '\n```';
   } else if (response.error) content = [content, `Turn failed: ${response.error}`].filter(Boolean).join('\n\n');
@@ -142,7 +141,7 @@ export function responseDelivery(binding: Binding, response: SessionResponse): D
     footer: [provider, model && compact(model.name, 70), model?.effort, status].filter(Boolean).join(' · ') });
   if (response.cancelContinuation)
     delivery.buttons = [{ id: 'dx:cancel-continue:' + response.cancelContinuation, label: 'Cancel', style: 'secondary' }];
-  if (!active) {
+  if (phase === 'ended') {
     const references = fileReferences(response.text);
     if (references.length) delivery.artifactRequest = { cwd: binding.cwd, references };
   }

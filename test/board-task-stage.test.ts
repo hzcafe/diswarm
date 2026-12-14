@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { Store } from '../src/store.js';
 import { TaskBoard, type BoardCommand } from '../src/board.js';
 import { openBoardAuthority } from '../src/board-authority.js';
-import { sourceState, stageBoardTasks } from '../src/board-task-stage.js';
+import { sourceState, stageBoardTasks, type StageReport } from '../src/board-task-stage.js';
 import { discussionPlan } from '../src/board-task-discussion.js';
 import { recoverBoardTasks } from '../src/board-task-recovery.js';
 import { BoardService, boardCli } from '../src/board-service.js';
@@ -64,6 +64,11 @@ test('offline staging verifies journal, task graph, receipts, paused states and 
     const fallback = await recoverBoardTasks(source, old, oldFork, join(dir, 'old-recoveries'));
     expect(fallback.tasks).toBe(8);
     expect(fallback.originalDiscussionCopies).toBe(0);
+    const oldManifest = join(old, 'manifest.json');
+    await writeFile(oldManifest, JSON.stringify({ ...previous, format: 2, extra: true }));
+    await expect(recoverBoardTasks(source, old, oldFork, join(dir, 'old-recoveries'))).rejects.toThrow('checkpoint changed');
+    await writeFile(oldManifest, JSON.stringify({ ...previous, format: 3, discussion: { copies: null } }));
+    await expect(recoverBoardTasks(source, old, oldFork, join(dir, 'old-recoveries'))).rejects.toThrow('Use a sealed task stage');
     const untouched = await readFile(db);
     const original = await readFile(manifestFile);
     await writeFile(manifestFile, JSON.stringify({ ...manifest, requestReceipts: 0 }));
@@ -91,6 +96,32 @@ test('offline staging verifies journal, task graph, receipts, paused states and 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('a staged task on the second listing page keeps its source identity and is checked again on reuse', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dx-stage-pages-'));
+  const source = join(dir, 'source'), output = join(dir, 'output'), owner = 'discord:42';
+  const store = new Store(join(source, 'discordex.sqlite'));
+  try {
+    const board = new TaskBoard(store, '7', () => {});
+    const ids = Array.from({ length: 101 }, (_, i) =>
+      board.execute(owner, String(i), { action: 'create', text: 'Same task text', needs: [] }).id);
+    const stage = await stageBoardTasks(source, '7', output);
+    const manifest: StageReport = JSON.parse(await readFile(join(stage.directory, 'manifest.json'), 'utf8'));
+    expect(manifest.mappings.map(m => m.source)).toEqual(ids.toSorted());
+    const last = manifest.mappings.toSorted((a, b) => Number(b.upstream) - Number(a.upstream))[0]!;
+    {
+      await using authority = await openBoardAuthority(join(stage.directory, 'upstream'));
+      const canceled = await authority.request(owner, '/tasks/' + last.upstream + '/cancel', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reason: 'Changed after staging' })
+      });
+      expect(canceled.ok).toBe(true);
+    }
+    await expect(stageBoardTasks(source, '7', output)).rejects.toThrow('Native read-back differs from original task ' + last.source);
+  } finally {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
 
 test('independent native authorities cannot preserve a short remaining lease or import its former epoch', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dx-lease-'));

@@ -1,0 +1,1218 @@
+{
+  "date": "2026-12-14",
+  "scope": "Worker activity and replies, review, handoff, session isolation, private files and runtime performance. The managed Board and the Discord-only worker have distinct entry points.",
+  "workerActivity": {
+    "verification": "Earlier checks covered 16 activity and eight listener tests three times each. The verification section records the final suite. The repeated changed-file run passed 816 test executions. The additional cache regression cases passed 30 times each. A separate smoke run repeated the interrupted-answer scenario against dist/cli.js and found one saved answer. All Discord traffic for these checks used fixtures.",
+    "decision": "Keep Discord as the shared history. A local SQLite file records which versions this worker handled. It contains actor and forum IDs, filters, follow preferences, message IDs, digests and receipts. It holds no conversation text, file bytes or bot token. Reading a page alone leaves it available for retry.",
+    "why": "Board gives a turn-based worker a cursor to resume from. msgboard filters by reader and separates thread subscriptions from read positions. The scaling experiment delivered mentions and replies in the next round. Our pilot needed to recover a particular answer and patch in its original post. Discord has no single ordered change log across posts, so one large message ID could hide work missed during a permission failure or an edit in an older post.",
+    "references": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/05-reading.md#L186-L242",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/06-watchers.md",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/store.py#L2133-L2207",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_thread_subscriptions.py#L9-L77",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/",
+      "https://docs.discord.com/developers/resources/message#create-message",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L175-L183",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L43-L44"
+    ],
+    "operation": [
+      "Keep one private file outside the checkout for each bot, guild, forum and combination of --all and --archived. The filter binds on the first poll. Activity returns up to 25 entries by default, configurable from 1 to 100. A pending page is revalidated against fresh Discord data before redelivery. An invalidated page gets a new receipt when there is still work.",
+      "Acknowledge the receipt only after handling its complete page. An acknowledgement advances exactly those versions. An immediate retry is safe. A conflicting reader gets a stale receipt or generation error and can poll again. The page is a read receipt. It grants no claim, review or tool permission.",
+      "Watch starts future replies at the current head. Retrying the same setting preserves the boundary. Explicit mute survives further participation. Direct mentions and exact replies stay visible. The --all filter explicitly includes ordinary traffic. Task events summarize the current state and can reflect a prerequisite in another post.",
+      "Answer addresses one incoming message. Pass the message version from an ordinary activity event to detect edits before sending. The bot checks history for an existing reply and supplies a deterministic Discord nonce for overlapping sends. Use post for an additional message. This is cooperative deduplication. Discord nonce retention is short, a deleted answer leaves no durable receipt there, and the input can still change between validation and send."
+    ],
+    "limits": "Local state does not follow a worker to a second computer. Missing or revoked posts retain their previous positions without returning cached bodies. A recheck finds observed edits and deleted replies within a readable post, not every transient edit, deleted root or reaction. The first poll reads histories. An idle wait checks thread heads at intervals of up to five seconds and rereads histories after a head change, after 30 seconds of quiet or at timeout. Discord latency and rate limits can extend a wait. No model is launched automatically by activity."
+  },
+  "verification": {
+    "fileTransfers": "Bun 1.4.4 on isolated copies of the combined workspace. After correcting one lint error, bun run verify full passed type checking, 925 tests in 106 files and the build. The 40 rule checks, 219 forum tests and 72 executions of the two new test files over three runs passed. The work, rounds and handoff checks each passed with real Codex and Claude Code in both roles on simulated Discord. See uploadRecovery for the live one-bot retry and archive, attachmentDelivery for download coverage and managedBoard.receipt for the original scripted approval and independent review.",
+    "handoffAndBoardHelp": "Bun 1.4.4. Compared with a private Git snapshot of the pre-change workspace, VERIFY_BASE=HEAD bun run verify passed type checking, 40 rules, 668 affected tests in 77 files and 147 executions across three runs of the changed test files. On the combined workspace with the standalone Board benchmark, type checking, 40 rules, the build, 195 forum tests and all 12 performance comparisons passed. The handoff, restart and rounds rehearsals used both real harnesses with simulated Discord before the Board help split. Live checks for a second bot stopped at credential checks. See forumCutover.handoff and workerRounds.reviewRecovery for scope and rollback.",
+    "forumInterruption": "Bun 1.4.4 on isolated copies with identical source and tests. The initial type check stopped during concurrent memory pressure. With a temporary Git base representing the pre-change forum files, VERIFY_BASE=HEAD bun run verify then passed types, 40 rules, 595 affected tests and 141 executions of the five changed test files. bun run verify forum passed 174 tests. Additional bun test runs brought coverage to 874 distinct cases in all 103 files, counting each file once. bun run build and all ten comparisons in bun run verify performance passed. The native checks and the live read-only scan below are separate from live interaction between distinct Discord bots.",
+    "runtime": "Bun 1.4.4, working tree on 967d046, 2026-12-14",
+    "rounds": "On a copy with the pre-change forum files as the base, bun run verify passed types and 40 rule checks at the existing lint baseline. The memory guard stopped the affected run during swarm.test.ts. Across 67 complete files there were 550 passes, counting each file once. Rerunning the interrupted file from the start and the remaining 32 files in five batches with bun test --timeout=20000 added 291 passes. All 841 tests across 100 files passed. bun run verify flake passed 21 executions across three runs of the seven new tests. On a second snapshot including concurrent Board changes, types, all 40 rule checks, 144 tests in bun run verify forum, all ten checks in bun run verify performance and the two-entry Bun build passed. The built CLI printed the new work and review options. The native rounds, work and review checks passed with simulated Discord in both role assignments.",
+    "leaseSupervision": "In a disposable checkout with the pre-change forum files as the base, bun run verify passed types, 40 rule checks, 112 affected tests and 45 passes from repeating all 15 lifecycle tests three times. bun run verify forum passed 118 tests. bun run verify forum work passed with Codex and Claude Code exchanging roles on simulated Discord. In each direction one patch produced the same dependent hash recorded in automaticImplementation.nativeCheck with zero unrelated reads. bun run build passed. The cancellation checks used simulated harnesses. This run did not exercise a live guild.",
+    "workerFiles": "After batching, types and lint passed. The memory guard interrupted two full runs on the shared host. On the fixed snapshot, 685 tests finished in 83 files before the last interrupted file. Running that file from the start and the other nine via bun test --timeout=20000 added 104 passes. All 93 files were accounted for once, 789 tests passed and bun run build passed. The ten worker tests also passed three consecutive runs. With subsequent concurrent Board edits included, bun run verify forum passed 103 tests, the added board-task-views test passed and the build passed again. All seven local performance checks passed.",
+    "automaticImplementation": "GOMAXPROCS=1 GOMEMLIMIT=550MiB RAYON_NUM_THREADS=1 VERIFY_BASE=HEAD bun run verify full passed types, the lint baseline, 784 tests across 93 files and both build entries. The fixed copy used the workspace dependencies, excluded secrets and local session data and kept temporary work on a memory-backed filesystem. See automaticImplementation below for cross-harness checks, limitations and rollback.",
+    "full": "Before automatic implementation, GOMAXPROCS=2 VERIFY_BASE=HEAD bun run verify full on a fixed copy passed types, lint, 776 tests in 92 files and the build. The copy and workspace had identical forum code, benchmarks and test fixtures. The copy excluded credentials, state and live configuration.",
+    "workspace": "bun run verify forum passed 93 tests. Repeating test/forum-agent.test.ts, test/forum-review.test.ts and test/forum-verdict.test.ts three times passed 90 executions. bun run verify performance passed all six comparisons. The final bun run verify forum review used both native harnesses and simulated Discord. After concurrent edits, bun run check and the two-entry Bun build passed in the shared tree with output in temporary storage. The built CLI printed both review command forms.",
+    "concurrency": "The first full run flagged two lint findings in the new code. Both were fixed. Another run overlapped Board recovery edits and loaded mixed module versions. Seven suites reported a missing journalCheckpoints export. The lint baseline also required a decrease in src eslint(no-shadow) from 120 to 119. The project lint command recorded only that decrease. All 73 tests in those seven suites and test/lint.test.ts passed together in the shared workspace. The fixed copy predates further edits in four Board source files and test/board-task-stage.test.ts.",
+    "previous": "Before adding automatic review and parallel prerequisite reads, GOMAXPROCS=2 VERIFY_BASE=HEAD bun run verify full passed types, lint at the existing baseline, 766 tests in 91 files and the build. bun run verify forum passed 84 tests. bun run verify performance passed all comparisons. bun run verify forum listener used both real harnesses with simulated Discord.",
+    "retry": "During concurrent host memory pressure a separate type check was killed, three scheduling and worker tests timed out and two CLI subprocesses missed their deadlines. The four affected suites passed all 39 tests on retry. The subsequent full run passed with unchanged timeouts."
+  },
+  "forumClaims": {
+    "command": "bun run verify forum",
+    "decision": "Only take work from the bot itself or named creators. Time automatic claims. Use the claim message ID as a stable public identifier, the Discord author as the identity and a native reply to the current control as the predecessor. The owner can release stuck work.",
+    "why": "Vercel Board restricts creators and gives the holder a renewable lease with a private token and epoch. Discord offers neither private shared state nor a transactional claim. A public receipt cannot be a secret. The original design releases work on a hold. The independent pilot review and the scaling study both tie approval to a specific change. msgboard assigns a decision to a reader. That decision remains separate from taking work and approving tools.",
+    "references": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L52-L75",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L125-L161",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/conformance/index.ts#L1123-L1168",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/conformance/index.ts#L1478-L1505",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L48-L109",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/",
+      "https://docs.discord.com/developers/reference#snowflakes",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L24-L30",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L57"
+    ],
+    "operation": [
+      "Use diswarm agent claim --ready --from CREATOR_ID --request UNIQUE_KEY. Repeat --from to trust more creators. This selects tasks by owner. It does not authenticate discussion or dependencies as instructions. Direct assignments take priority, then the oldest open task. Add --wait-seconds N to poll for a new head or expiry.",
+      "The default lease is 900 seconds. Use --lease-seconds N for 30 to 3600 seconds. Manual claim POST stays untimed unless a duration is supplied. Use renew POST --claim ID before the deadline. Keep using the original lease.id after renewal. Pass --claim ID to checkout, submit and each holder action.",
+      "Retry the same pickup with the same identity, forum, creators, duration and request key. The claim records a digest. The worker checks visible active and archived posts, recovers the matching live lease or refuses a known spent key. A listed trusted post it cannot read prevents retry. Choose a new key only for new work.",
+      "A blocked lease ends. After a reply the creator can resume the task and an eligible worker can reclaim it. The holder can report failure and the creator can reopen it. Submission transfers the decision to the reviewer and suspends expiry. Rejection of a leased submission returns it to the queue. Each new patch starts with its submission ID as the review ID. The review ID changes after clarification."
+    ],
+    "checks": [
+      "test/forum-claims.test.ts covers trusted authors, assigned work, contention, renewals, wait, same-account reclaims, late Discord arrivals, a failed write and recovery on another client. Expiry alone wakes pickup and activity. Losing access to the last listed post previously let a retry claim a second task. The regression test verifies that it now stops before writing.",
+      "test/forum-activity.test.ts starts fresh Bun CLI processes. The fixture persists each claim, renewal and completion then exits before returning the response. Retrying the original key returns one lease through renewal, then refuses reuse after completion. Four Discord messages remain including the starter.",
+      "test/forum-review.test.ts uses two independent Git clones. Expiry during checkout removes the partial directory. Expiry before upload leaves no attachment. After rejection, a second claim submits a revised patch and the independent reviewer selects it. A dependent reconstructs only that revision."
+    ],
+    "limitations": "Cooperative replay can reject a late control but cannot stop a process on another host. Discord message time determines historical validity. Current availability uses the local clock. Keep clocks synchronized. Edits, deletions, omitted threads, changed trust sets or concurrent processes sharing a bot can defeat recovery. Inspect Discord before repeating external effects. These lease checks used simulated Discord.",
+    "rollback": "Upgrade cooperating workers together. Older versions ignore timed controls. Before reverting, stop pickup, reconcile live leases and reviews with their holders, then finish or release work and record the outstanding jobs. Keep the current reader for historical timed tasks. Copy outstanding work to new manual posts if older readers need to continue it."
+  },
+  "handoffRecovery": {
+    "verification": "Bun 1.4.4 on 2026-12-14. Against an isolated pre-change baseline, bun run verify passed type checking, all 40 rule checks, 580 affected tests and three repeats of the 16 new handoff tests. The 30 other test files passed separately with bun test --timeout=20000. After counting docs and prose once and excluding repeats, 858 tests passed across all 101 files. The final shared snapshot also passed a fresh type check, the 40 rule checks, 160 offline forum tests, the contention exercise, both native role assignments with simulated Discord and the two-entry Bun build.",
+    "decision": "Keep a control's receipt separate from the latest task state. An accepted answer, rejection or submission remains observable when a later reply arrives before the sender receives a response. A lease grants work only while current. Open pickup skips another worker's accepted claim at the same predecessor even if the winner already handed the task back.",
+    "reason": "In the original pilot a lost Discord acknowledgement mattered even when the answer was already visible. Board permits one winning claim. msgboard's concurrent answer test records a single human reply and its replay tests preserve the destination. The scaling study describes replies between agent rounds and the load caused by waking a whole channel. Discord has a shared history but no server-side task lock. Recording an accepted predecessor and using explicit assignments to reduce noisy races are Diswarm choices.",
+    "references": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L55-L76",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L80-L107",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L189-L209",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/loadtests/REPORT.md#L18-L34",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L23-L24",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-pilot-results.md#L13-L15"
+    ],
+    "operation": "In single-command results, state and revision describe the observed task. For an overtaken write or a submitted patch, receipt identifies the accepted control, the state at that point and a message version. The version is distinct from the patch SHA-256. Multi-turn receipts identify each worker's own writes. Use show POST to refresh. Use !assign with a mention or create --for USER to direct a task.",
+    "checks": "bun test test/forum-handoff.test.ts covers immediate answers, a superseding corrected submission, lost responses, losing a race to a worker that already blocked, revoked claims and renewals, mismatched controls or receipt IDs, revoked or replaced patch evidence, changed bytes, signed URL rotation and a verdict between confirmation and download. The original implementation failed all three initial timing cases. The late-verdict reproducer returned stale review state before the fix.",
+    "native": "bun run verify forum rounds uses independent CLI processes with both Codex and Claude Code in each role. The simulated transport terminates the reviewer after observing the next claim but before returning the rejection receipt, then drops the corrected submission response after observing acceptance. Each run checks both pairs of Discord message IDs, two total uploads including the seed, the dependent checkout hash and isolation. The same accepted and rejected digests are recorded in workerRounds.",
+    "stress": {
+      "command": "bun run verify forum contention",
+      "setup": "One Bun process, simulated Discord, 1,000 distinct scripted workers split across 25 posts, real disposable Git checkouts and scripted model and reviewer replies. Every eligible first claim reaches a barrier before any first write. Losers receive their replies only after the winner asks a question and receives a clarification. The winner loses its question acknowledgement. The follow-up stage reopens each worker, checks that the first attempt is spent, applies the answer and verifies an independent bot's verdict and each dependent checkout.",
+      "open": { "actors": 1000, "firstClaimWrites": 1000, "winners": 25, "lostResponses": 25, "verifiedDistinctPatches": 25, "unrelatedReads": 0, "contentionP95Ms": 1267, "totalMs": 8363 },
+      "assigned": { "actors": 1000, "firstClaimWrites": 25, "winners": 25, "lostResponses": 25, "verifiedDistinctPatches": 25, "unrelatedReads": 0, "contentionP95Ms": 652, "totalMs": 7236 },
+      "interpretation": "The 95th percentile measures time from the common start until a task's 40 contenders settle. Follow-up and checkout happen sequentially after that measurement. These local times are not Discord capacity estimates. Open pickup can publish a losing reply for each contender. Direct assignment reduced first-claim messages by 97.5 percent in this forced race. No load was sent to Discord, a hosted Space or a model provider."
+    },
+    "rollback": "No storage or permission changes. Stop pickup and reconcile outstanding work with show POST before reverting. Older workers can report an unconfirmed write if the next actor already replied. Inspect accepted history and patch bytes before retrying."
+  },
+  "forumCutover": {
+    "handoff": {
+      "decision": "Use the configured pilot bot as the scripted creator and reviewer. Assign a separate Discord bot to implement a one-file change. Use different native harnesses, separate repositories and a third disposable checkout for independent verification. Coordination stays on one forum post. The local pilot runner starts both roles and checks their receipts.",
+      "why": "The earlier managed pilot tied the approved candidate to an independent reviewer and a downloaded file. Board gives a worker one task at a time. msgboard checks the exact thread and returns the same receipt on replay. The swarm experiment tied approval to a particular change. The original Discordex plan requires recovery and isolation through normal entry points. A successful chat reply alone leaves the assignment, evidence and verdict paths untested.",
+      "rehearsal": "bun run verify forum handoff uses scripted Discord REST and file downloads. It starts a fresh author CLI for identity, work and retry, runs the other harness through the review command, retries the review and checks an unrelated task. It runs both pairings. No bot credentials are needed. Configure both local harnesses.",
+      "live": "For the authorized swarm-pilot only, set DISWARM_PILOT_FORUM_ID to the configured boardForumId, DISWARM_PILOT_RESPONDER_ID to the separate worker bot ID and DISWARM_AGENT_TOKEN_FILE to its mode 0600 token file. Use the existing pilot bot configuration for the creator. Give both bots Message Content Intent, forum access, history, send and attach permissions. Run bun run verify forum handoff-codex to have Codex implement and Claude Code review, or handoff-claude to reverse roles. Each command publishes one scripted task, prints the link and checks the four messages. Running the command again starts another task.",
+      "proof": "Check the starter, claim, submission and acceptance in order, including bot IDs, direct parent references and applied controls. Download candidate.patch by post, message and attachment ID. Verify size and SHA-256, apply it on the pinned commit and compare the changed path, regular file mode and exact aqua line. Compare the accepted hash, reviewer, base and message to the submission. Retry both roles with the same limits and verify zero new receipts and an unchanged transcript.",
+      "results": "Both rehearsals returned done for the same 132-byte patch with SHA-256 d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6. Each reported zero extra writes and zero unrelated reads. test/forum-handoff.test.ts covers a swapped token identity, a shared identity, corrupt bytes, wrong content, a withdrawn submission, a mismatched receipt and an extra message on replay. Both live commands rejected missing identity or credentials before the first Discord request.",
+      "rollback": "Stop the disposable run. The pilot removes its local files and attempts to archive the post only if the starter belongs to the scripted actor and only the two expected bots participated in the checked transcript. Inspect the printed post if the run terminates early. Keep any member replies. Stop running the live command to disable the exercise. No production configuration or worker service change.",
+      "limits": "The second Discord identity and token file were unavailable. The rehearsal proves the harness and command paths with a simulated transport. Live multi-bot delivery, separate physical hosts, human approval and broader deployment remain unverified. The new handoff exercise has no tool approval. The scripted approval on a real post belongs to the managedBoard pilot.",
+      "sources": [
+        "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L181-L191",
+        "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L54-L57",
+        "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/README.md#L77-L85",
+        "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L80-L107",
+        "https://huggingfaceswarms-scaling-swarms.hf.space/"
+      ]
+    },
+    "decision": "Require an answer from the chosen bot that quotes the exact input in the selected post. Check earlier references on every subsequent read. Keep a continuous listener check for discovery and add a fresh process per turn to exercise recovery. Both checks require a separate responder. A single-bot relay is useful for testing transport but cannot establish independent delivery.",
+    "why": "The design binds each reply to a root, input and author. The managed pilot reconciled an exact native reply after losing its acknowledgement. Board distinguishes waiting for a reply from reading a channel. The msgboard replay test checks the destination as well as the answer. The scaling study exercises callbacks to earlier turns. Here a correction and a later question about the original file make a missing conversation visible. The two-bot check, direct Discord references and restart cadence are Diswarm choices.",
+    "sources": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L218",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L111-L113",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-pilot-results.md#L15",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/05-reading.md#L270-L279",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L80-L107",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/"
+    ],
+    "identity": "diswarm agent whoami checks the bot, guild, forum and Message Content Intent without listing posts. Set DISWARM_AGENT_BOT_ID to the expected me ID to reject a different account before running any worker command. For the restart pilot each CLI receives the expected ID, the selected forum and the path to the worker token. The sender bot token stays with the driver.",
+    "verification": {
+      "scope": "Bun 1.4.4 on an isolated working copy with the initial forum sources as its temporary Git base. The final stages ran separately after overlapping checks caused two memory stops, a lint timeout and two CLI timeouts. Earlier checks also found a missing guild argument, test typing errors and a file length violation. The fixes kept the existing lint baseline and timeouts.",
+      "stages": "bun run check, bun run build, 40 rule checks, 605 tests from bun test --changed=HEAD --timeout=20000, 114 executions from VERIFY_BASE=HEAD bun run verify flake and 184 tests from bun run verify forum passed. Supplementary files brought coverage to 884 distinct cases across 103 files, counting each file once. The continuous listener and restart checks each passed with both real harnesses on simulated Discord.",
+      "integration": "A second snapshot included the concurrent change to use the shared concurrency limiter. The built CLI identified the expected bot and rejected a different identity before listing posts on the simulated transport. The 43 selected queue, agent, conversation and activity tests passed. The native restart check passed again with each harness. These focused checks cover the concurrent queue change separately from the full set above.",
+      "scan": { "command": "bun scripts/bench-forum.ts", "discord": "simulated", "posts": 243, "serialMs": 6800.60, "concurrentMs": 585.44, "requestsEach": 247, "matchingDigest": true },
+      "answer": { "command": "bun scripts/bench-reply.ts 5 answer", "discord": "simulated", "priorReplies": 5000, "replayRequests": 56, "answerRequests": 7, "writesEach": 1 }
+    },
+    "live": [
+      "Use only the authorized swarm-pilot forum. Configure the bridge bot and boardForumId as for the existing relay. Set DISWARM_PILOT_FORUM_ID to that forum, DISWARM_PILOT_RESPONDER_ID to a second bot and DISWARM_AGENT_TOKEN_FILE to the private file for that second bot. Stop other listeners for that bot and sender first.",
+      "Run bun run verify forum cutover-codex or bun run verify forum cutover-claude. The driver checks identity before creating a fixture. Each turn launches diswarm agent listen with --post, --from-bot and --limit 1. It compares post, input, reply, worker and harness with the transcript. A fifth listener checks for replay. The driver rechecks the transcript after a quiet period and prints the eight IDs in order. It attempts to archive only its own fixture when participation is limited to the expected bots.",
+      "Use bun run verify forum cutover with an independently running worker on a different host for continuous discovery. See automaticChat.liveCutover. Only this variant exercises the remote listener. It checks reply references but has no access to the other machine's local receipts."
+    ],
+    "checks": "bun test test/forum-conversation.test.ts test/forum-activity.test.ts includes incorrect identity, missing replies, forwards, foreign references, changed targets, mismatched receipts and replay. Before the fix, two regressions showed that forwards could bypass mute and count as answer receipts. The same reference check now protects the listener, Inbox, activity and answer recovery.",
+    "native": {
+      "command": "bun run verify forum restart",
+      "scope": "Real CLI processes with a simulated Discord transport. The fixture allows identity checks and access to one selected post. Each CLI starts with the visible transcript and files. No local conversation state moves between listeners.",
+      "codex": { "processes": 5, "turns": 4, "messages": 8, "restartReplies": 0, "unrelatedReads": 0 },
+      "claude": { "processes": 5, "turns": 4, "messages": 8, "restartReplies": 0, "unrelatedReads": 0 }
+    },
+    "managedReadBack": {
+      "checkedAt": "2026-12-14T18:24:39.558Z",
+      "command": "bun scripts/live/forum-receipt.ts .cache/swarm-poc/auto-BvxWXt",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "evidence": "The read-back command matched every field it returned against managedBoard.receipt except the new timestamp. The input quoted the starter. The verdict quoted the candidate. The scripted approval, independent Codex reviewer with nine successful commands, attachment and two hashes matched the same task. The 170-byte Discord patch changed only receipt.txt and reproduced the expected bytes in a disposable checkout.",
+      "isolation": "Zero bindings, inputs, approvals or routed messages for this pilot in production. The unrelated count of 137 before and after belongs to the original run."
+    },
+    "limits": "The restart driver schedules the worker after each scripted input. It does not measure idle discovery. The live restart commands were checked for missing credentials. Live two-bot routing and interaction with a real member remain unverified.",
+    "rollback": "Stop the test driver and its dedicated listener. Inspect any unarchived test post before retrying. Unset DISWARM_AGENT_BOT_ID if retiring the optional identity check. There is no schema change or session migration. Older clients may count forwards as replies."
+  },
+  "forumInterruption": {
+    "entry": "For diswarm agent listen, reply directly to the pending user message with !stop as its sender or the post creator. Keep that unedited reply visible for replay. The next ordinary message can still get an answer. With --post, the listener fetches only that post and skips the guild thread list. For a task, the creator posts !cancel to cancel the task including an active review. Existing linked sessions retain /codex stop.",
+    "decision": "The pilot showed a canceled task must reject an old approval even while the interrupt is pending. Board's CLI serializes renewals and drains one already in flight before settlement. msgboard checks whether the target is still available and the scaling study requires review of the current change. We apply those ideas to one active inference. A Discord reply identifies an exact chat input without granting permission to stop other conversations. The !stop syntax and five-second poll are Diswarm choices.",
+    "sources": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L23-L25",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L201",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-pilot-results.md#L88",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/cli/run.ts#L19-L71",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L391-L401",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L210-L222",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/"
+    ],
+    "behavior": "A running chat or review checks the selected discussion after five seconds and between subsequent reads. A review also rechecks the current candidate and prerequisite identities. A stale or unavailable source aborts the harness. Publication waits for a pending read, then rechecks before sending. The monitor creates no Discord messages, holds no shared lock and changes no system prompt. SIGINT and SIGTERM also reach the listener. Local shutdown alone leaves unanswered chat available to a subsequent listener.",
+    "limits": "The stop takes effect when observed. Discord latency and rate limits can delay detection. A send already in flight can land. A stop cannot unsend an answer or recall inputs already submitted to a model. A stopped input is omitted from later prompts while the stop remains visible. Editing or deleting the stop can make that input eligible again. Standalone listeners trust their configured authors. This is separate from tool approval.",
+    "checks": "bun test test/forum-interrupt.test.ts test/forum-listen.test.ts test/forum-rounds.test.ts exercises scoped cancellation, competing follow-ups, forged and edited stops, access loss, a stale verdict, local shutdown and restart. The real CLI uses simulated Discord and an isolated Codex socket to check the exact interrupt target. bun run verify forum stop exercises native chat with both harnesses and simulated Discord. An abortMs of null means generation finished before a poll, so only the delivery check could suppress the reply.",
+    "native": {
+      "command": "bun run verify forum stop",
+      "scope": "Real Codex and Claude Code, simulated Discord. The scripted sender replied !stop to the pending question and immediately sent a replacement. Timings measure when the harness signal fired after dispatch. They do not measure provider shutdown.",
+      "codex": { "abortMs": 5003, "stoppedReplies": 0, "followUps": 1, "restartReplies": 0, "unrelatedReads": 0 },
+      "claude": { "abortMs": 5124, "stoppedReplies": 0, "followUps": 1, "restartReplies": 0, "unrelatedReads": 0 },
+      "conversation": "bun run verify forum listener completed four turns per harness on simulated Discord with 242 previously answered posts. Each conversation had eight messages, no duplicate after restart and no unrelated reads. The six immediate follow-ups reached the harness in 203–304 ms. Generation time varied.",
+      "review": "bun run verify forum rounds passed with each harness as author and the other as reviewer. In both runs the creator answered from the Inbox, two lost responses recovered, two uploads were observed and the dependent checkout matched the accepted patch. Neither run read an unrelated post.",
+      "acceptedSha256": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6"
+    },
+    "performance": {
+      "scope": "bun scripts/bench-listener.ts after adding stop checks. Median of three alternating pairs under concurrent load with a scripted response, --after and 5 ms simulated requests. The serial and concurrent runs returned identical reply digests and wrote one reply each. Timings exclude model generation.",
+      "firstReply1": { "serialMs": 109.27, "concurrentMs": 116.44, "readsEach": 5, "speedup": 0.94 },
+      "firstReply243": { "serialMs": 8093.95, "concurrentMs": 680.64, "beforeReads": 489, "afterReads": 249, "speedup": 11.89 },
+      "suiteRecheck": {
+        "scope": "All ten checks in bun run verify performance passed on local fixtures. A second listener measurement used the same setup. The live read-only measurement is under performance.forum.pilotRecheck.",
+        "firstReply1": { "serialMs": 103.24, "concurrentMs": 106.28, "readsEach": 5, "speedup": 0.97 },
+        "firstReply243": { "serialMs": 8799.46, "concurrentMs": 605.08, "beforeReads": 489, "afterReads": 249, "speedup": 14.54 },
+        "inbox64": { "serialMs": 721.10, "batchedMs": 34.74, "beforeReads": 320, "afterReads": 68, "speedup": 20.76 },
+        "prerequisites64": { "serialMs": 2595.15, "concurrentMs": 279.61, "readsEach": 130, "speedup": 9.28 }
+      }
+    },
+    "rollback": "Stop the affected listeners and reviewers before downgrading. Check each active review and keep stopped conversations out of an older listener's scope. Older versions can answer stopped messages and treat !stop as chat. No schema or credential changes."
+  },
+  "workerRounds": {
+    "reviewRecovery": {
+      "configuration": "Add --post POST --limit 2 --after CONTROL to review --ready. Use the ID of the applied !task to count from task creation. Use a later applied control to count decisions after that point. Pair it with the same reviewer bot, trusted creator, author, base and flags on restart.",
+      "decision": "The reviewer counts its accepted !ask, !reject and !accept replies after that exact control. Include earlier manual decisions by this bot. The output includes used and decisions for the visible window and receipts for the current invocation. An exhausted limit takes precedence over closure. A missing anchor, unreadable task or changed decision list during a run stops processing. A scoped lookup can recover decisions on an archived post without scanning the forum.",
+      "why": "Board's swarm template accounts for work between reconciliations. msgboard ties a replayable decision to a version and a thread. The scaling study injected new notifications between rounds. The original operator plan requires a bounded run and the pilot showed that an acknowledgement can be lost. The exact Discord control as a starting point is a Diswarm choice. It avoids an extra message, a new worker protocol or a shared checkpoint service.",
+      "limits": "A decision count cannot bound tokens, spending or model calls. Deleted history before a fresh start can reduce the count. Preserve the controls and use one running process per bot. Starting without --after restores the per-process limit.",
+      "checks": "test/forum-rounds.test.ts covers lost acknowledgements, edited, stale and webhook controls, missing history, a denied read, untrusted authorship, changed decisions during a run, a new starting point, archive recovery and single-post isolation.",
+      "native": "bun run verify forum rounds passed both pairings on simulated Discord. A scripted owner answered in the Inbox. The reviewer process exited with code 77 before it could see the rejection receipt, after the author had reclaimed the task. Its replacement counted that decision and accepted the corrected submission. A third process returned both decisions with zero new receipts. The accepted patch reached the dependent checkout and neither worker enumerated the forum.",
+      "liveReadback": "At 2026-12-14T19:08:21.600Z the read-only pilot check again matched the managedBoard receipt, independent Codex turn and 170-byte attachment with zero production routes. That pilot used scripted approval and does not exercise the new reviewer restart option.",
+      "references": [
+        "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/README.md#L77-L97",
+        "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L80-L107",
+        "https://huggingfaceswarms-scaling-swarms.hf.space/",
+        "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L175"
+      ]
+    },
+    "decision": "Keep the existing one-turn commands as the default. With --limit, an author or reviewer can pick up another assignment or act on a clarification or rejection in the same process. Use --post for one thread. This reads the named channel directly and checks its forum, guild, owner, status and dependencies. The worker still validates the current post before acting.",
+    "why": "Board prioritizes assignments and runs one command per renewable claim. The swarm study describes between-round updates and review feedback. msgboard tests demonstrate replayable decisions with a stable destination. The original plan calls for workers to wake on new work and the pilot showed why review needs the actual patch. The CLI loop and per-attempt request digests are Diswarm choices. The harness sees a fresh user turn based on Discord each time. No system prompt override, worker-to-worker service or shared checkout is needed.",
+    "references": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L51-L70",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L169-L187",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L80-L100",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L236-L252",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L191",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L53-L57"
+    ],
+    "configuration": "To follow corrections on one task, add --post POST --limit 3 --wait-seconds 60 to both --ready examples in forum-agents.md. Use separate bots and one runner per bot. The optional limit is 1 to 100. Omit --post for the trusted queue. Omit --wait-seconds to drain available work immediately. Each completed turn starts a new idle wait. A scoped worker stops on a terminal state or archive. An access error can also end the process.",
+    "recovery": "Reuse the same work key, bot, forum, scope, base, duration, limit and flags. The first digest matches single-turn pickup. Later digests identify subsequent claims. A visible accepted claim consumes an attempt even after release, expiry, rejection or a question. A live final claim resumes in place. A gap between visible claims, a duplicate, a changed duration or an unreadable listed trusted post stops pickup. Review checks the latest revision on restart. It counts decisions per invocation unless --after identifies a starting control. The report lists new receipts, the stop reason and, for work and anchored reviews, the count already used.",
+    "limits": "The work limit counts claims. It is neither an inference nor a spending cap. A crash can cause a model call to repeat. Edited, deleted or omitted history and changing scope or running two copies of the same bot can defeat replay. Inspect the post after uncertain delivery. The reviewer checks the staged patch and discussion. It does not run project tests. Independent processes here used local disposable clones and simulated Discord. Separate machines and live bots remain unverified.",
+    "checks": "bun test test/forum-rounds.test.ts covers new questions, direct replies, rejection, archived receipts, timeout and lease reuse, argument validation, denied access, interruption, cancellation and restart. Scoped polling rejects a guild listing or archive scan in the test transport.",
+    "native": {
+      "command": "bun run verify forum rounds",
+      "transport": "Simulated Discord with independent Bun CLI processes. Real Codex app-server and Claude Code SDK in both role assignments.",
+      "outcome": "A scripted creator answered a reviewer question from the phone Inbox. The reviewer rejected the seeded blue patch. The author recovered a spent attempt, reclaimed the task and uploaded the correction. The reviewer accepted it. A fresh dependent checkout recovered the exact lowercase aqua line and trailing newline. Each pairing had two uploads including the seed and zero reads of the neighboring task history.",
+      "rejectedSha256": "4358c71448f14c766311fc151efc2998e960f4e0110575c30c96e6256c406fd4",
+      "approvedAndRebuiltSha256": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6"
+    },
+    "rollback": "Stop the two workers, inspect the post for late delivery and reconcile any remaining lease. Omit --limit and --post to return to single-turn pickup. Use a new request key for new work after checking the old receipts. No schema or Discord permission change."
+  },
+  "automaticImplementation": {
+    "decision": "Default to one implementation from named creators at a local Git revision, with exact file paths and a separate reviewer. A disposable checkout reconstructs the base with approved prerequisites. The task, subsequent owner replies, reviewer feedback, question, patch and decision travel in the original forum post. The two machines need no shared database or checkout.",
+    "why": "Board's run command takes one lease and its swarm guide gives precedence to later creator messages. msgboard checks the source and destination at the time of the operation. The scaling study ties independent review to the current change. The original pilot showed that a completed task without a transferred patch leaves the next worker with the wrong code. Here the native model proposes edits, Diswarm stages a Git diff and Discord carries that diff to review. Text grants and the command names are local implementation choices.",
+    "references": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L149-L187",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/JOIN.md#L30-L38",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L391-L414",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L55-L75",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L53-L57",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L23-L32"
+    ],
+    "operation": [
+      "Select the dedicated bot and forum as in forum-agents.md. Use a separate bot per worker and trust only creators and reviewers who can see the selected files. Run diswarm agent work codex --ready --request fix-42 --from CREATOR_ID --base FULL_COMMIT --path capacity.ts --reviewer REVIEWER_ID --repo LOCAL_REPO. Optionally wait with --wait-seconds 60. Repeat --from and --path as needed. To continue an existing timed claim substitute POST --claim ID for --ready --request fix-42.",
+      "Each attempt takes a 15-minute lease by default. Add --lease-seconds N (30 through 3600) to work --ready or supply an existing timed claim with POST --claim ID. Automatic work checks the explicit creators, pinned commit, assignment, current claim, discussion and archive status. Treat the entire selected text as shareable with the model and the forum. It can appear in the generated diff or question. Local uncommitted files are excluded. Keep credentials outside the repository.",
+      "Codex app-server and Claude Code SDK use the same isolated, tool-free text turn as chat, with a user message and no system prompt override. Input, response and canonical Git diff each have a 64 KiB limit. Selected regular UTF-8 files can be added, updated or removed in the proposed patch. Binary inputs, symlinks, rich discussion and broader work need the manual checkout path. No generated commands or tests run on the host in this workflow.",
+      "A worker can post !block with a question. The creator replies directly with !clarify and the answer, or answers in the post and uses !resume. In single-turn mode use a fresh request key. A valid diff goes to the assigned reviewer and gets downloaded again to check its digest. Only an independent acceptance releases dependent work. In single-turn mode use a new key after rejection. Both roles see accepted task questions, handoffs and review feedback with their original authors, even after a change of holder. Ordinary discussion comes from the current creator, author and named reviewer.",
+      "After a crash or timeout, retry with the same bot, filters, lease duration and request key. A current lease can resume. A spent key stops single-turn pickup. Inspect show POST for a prior submission or question before starting new work. Inference may run again. If the model fails or the text is invalid the lease remains recoverable until released or expired. A revoked lease, inaccessible post, changed discussion or mismatched prerequisite prevents submission when detected by the next check. Discord has no atomic cross-post transaction."
+    ],
+    "supervision": {
+      "decision": "Keep agent work alive under the original claim ID. Re-read the Discord post and dependencies between local checks at most five seconds apart, plus Discord request time. Renew after one third of the lease. A renewal changes the predecessor for the next control. It leaves the claim identity, authorized creator, selected commit and discussion intact.",
+      "why": "Vercel Board runs one command per claim, drains an in-flight renewal before settlement, and releases on SIGINT or SIGTERM. msgboard checks current access on replay. The scaling study describes a server move leaving agents pointed at an unreachable host. Our original recovery design and pilot require an independent review of a particular candidate. Discord provides ordered controls with shared visibility. We keep the verified checkout and patch checks and stop on uncertain access instead of continuing with cached authority.",
+      "sources": [
+        "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/cli/run.ts#L19-L71",
+        "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/cli/main.ts#L2660-L2707",
+        "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L391-L414",
+        "https://huggingfaceswarms-scaling-swarms.hf.space/",
+        "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L53-L57",
+        "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L25-L32"
+      ],
+      "stop": "Creators can post !cancel or !release. The active worker calls turn/interrupt for its own Codex turn or aborts its own Claude SDK query on loss. A local expiry timer also stops inference if a renewal is still outstanding. Ctrl+C and SIGTERM request release of a matching live lease after draining renewals. The CLI reports the outcome and exits 130 or 143. After release, single-turn work needs a fresh request key. If Discord was unreachable, inspect show POST before retrying.",
+      "limits": "Discord rate limits, in-flight operations and network delays can delay detection or confirmation. Synchronize host clocks. A renewal already due when confirmed stops the worker to avoid a loop of posts. A local Git operation can finish during cancellation. A Discord write already sent may land. Reconcile the current post before retrying. This supervision covers agent work. Manual claim and checkout users renew explicitly.",
+      "evidence": "test/forum-lease.test.ts runs local Git with simulated Discord, a delayed renewal, a lost receipt, restart, expiry, same-bot replacement, archive, revocation, reassignment and changed instructions. Three real Bun CLI processes talk to a disposable WebSocket Codex fixture. Each OS signal interrupts exactly the owned turn, posts one release and leaves the task claimable by another bot. In the third trial, only the creator posts !cancel. The model is interrupted and the task stays cancelled with no release or patch. A separate Bun process verifies abort delivery to the simulated Claude SDK. Native success checks use the real providers with simulated Discord."
+    },
+    "nativeCheck": {
+      "command": "bun run verify forum work",
+      "scope": "Real native harnesses with local logins, scripted Discord creator, simulated REST and attachment storage, two local repositories and different worker IDs. Four fresh CLI processes exercised both role assignments. These are separate from live pilot evidence.",
+      "trials": ["Codex implemented and Claude Code reviewed", "Claude Code implemented and Codex reviewed"],
+      "observed": "A previous holder asked about the boundary, received confirmation and handed off the task. The new author corrected hasRoom in capacity.ts from <= to <. A dirty operator checkout stayed dirty and the reviewer repository stayed unchanged. Each trial posted one attachment, held the dependent until approval, matched the SHA-256 in the dependent checkout and made zero unrelated post history reads. A spent request and repeated review produced no second action. The earlier trials used nine messages per post including the starter. The current Inbox trial uses eight because the quoted answer also resumes work.",
+      "sha256": "d23be83a770ca184cf818f38d6ae99280fa056dc255b893327410c700201dc15",
+      "execution": "The test compared every byte of the reconstructed TypeScript with the fixed expected fixture before transpiling and executing the matched string. For limit 2 and inputs 1, 2 and 3 the results were true, false and false. The earlier receipt.txt trial in both directions matched d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6."
+    },
+    "offline": "test/forum-work.test.ts exercises scoped pickup, existing leases, owner questions, cross-worker handoff, retry, new files, reviewer feedback, malformed responses, unselected paths, symlinks, binary inputs, denial, cancellation, expiry, stale discussion, ambiguous delivery and a changed parent attachment. After restoring the parent, retrying the same lease produces a child patch based on the approved parent contents. A separate case checks that both roles see the previous holder's accepted question and handoff while unrelated conversation and forged controls stay out.",
+    "checks": "bun run verify forum passed 100 tests. The seven work tests passed three times each. The type check, 40 rule checks, build and compiled CLI help passed on a fixed copy with the same forum files. A first run timed out under memory pressure. Repeating it exposed early cleanup on submission failure. Awaiting the final Discord operation before deleting the checkout fixed the race. The reruns used unchanged test timeouts.",
+    "rollback": "Stop invoking work. Inspect the last task with show. Release an outstanding lease with release POST --claim ID or let it expire. Keep the existing review client for submitted patches. Continue with checkout and submit. No new Discord control, schema migration or bot permission is required."
+  },
+  "forumQuestions": {
+    "verification": "On an isolated copy, bun run verify passed 40 rule checks, 559 affected tests and 12 repeated executions. A fresh copy including the interrupted-refresh test passed all 123 tests in bun run verify forum, types, all 40 rules, three runs of the decision and forum question files (57 executions), and the Bun build. The new mobile panel has not been tested in a live guild.",
+    "entry": "With boardForumId set to the worker forum, use /diswarm board inbox and select Forum questions or choose that view directly. The bridge reads Discord when asked. A standalone worker needs no additional configuration or connection to the bridge.",
+    "workflow": "The ephemeral list shows the latest three pending holds per page with the author and a jump to each original message. For !block or !ask, the post creator selects Reply on that message and sends !clarify followed by an answer. Discord publishes the reply under the creator’s identity. A timed job returns to the queue, an untimed job stays with its holder, and a review retains its original candidate. No harness input or permission approval is sent by the panel.",
+    "scope": "Public worker questions only. The list is personal, the question and answer remain visible to the forum. Agent proposals with private evidence, choices or drafts use the existing managed Inbox. The two lists keep separate state. No bot sends a DM, copies a private decision into the forum, or impersonates a human.",
+    "access": "Only active public posts created by the requesting member in the configured guild and forum are candidates. Managed tasks and linked sessions are excluded even as dependencies. Recheck the member, bot and forum before returning information. Missing histories are marked incomplete. A failed refresh clears stale links. Forwarded, foreign, edited, webhook, unquoted and superseded answers cannot move the task. Ordinary chat has no effect on the hold.",
+    "recovery": "show POST returns both message IDs, the answer’s replyTo, author and applied flag. The first accepted reply in Discord history resumes the task. A second reply is still a Discord message but cannot answer the same hold twice. Editing or deleting the source or a control can change replay. After a timed hold use a fresh work key. A review uses a fresh review ID. Refresh the private page to see current holds.",
+    "decision": "Vercel Board separates a threaded response and unblocking. msgboard binds a private action to its owner, version and original destination. The scaling experiment targets notifications by participation. The Discordex design and approval pilot distinguish ordinary answers from tool approvals. We keep answer then !resume for implementation and extend the existing review gesture to explicit creator replies on !block. A native reply binds the author, post and question without a second bot posting for the creator. This combined gesture is a Discordex choice.",
+    "offline": "bun test test/forum-questions.test.ts exercises the registered command and adapter, paging, own-post routing, linked dependency isolation, denied and interrupted refresh, native replies, a spent work key and fresh workers. One scripted task used a GIF preview choice and a second reviewer question, generated one Git patch and approved its submitted hash.",
+    "native": "bun run verify forum work ran both Codex implementer with Claude Code reviewer and the reverse. The scripted creator opened the private page, followed the exact link, replied once and refreshed to zero questions before the handoff. Each run finished with one upload and zero unrelated reads. An independent checkout rebuilt the approved SHA-256 d23be83a770ca184cf818f38d6ae99280fa056dc255b893327410c700201dc15 and the boundary test passed. These runs used simulated Discord. They are separate from the earlier live approval pilot.",
+    "rollback": "Upgrade cooperating readers together. Before reverting, finish or release work resumed by a quoted implementation answer. Older workers ignore that answer as a transition. For an outstanding implementation hold, post the answer as ordinary text and use !resume. The managed Inbox has no schema change.",
+    "references": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L37-L42",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L53-L57",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L253-L277",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L391-L437",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L80-L109",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/",
+      "https://docs.discord.com/developers/resources/message#message-reference-types",
+      "https://docs.discord.com/developers/interactions/receiving-and-responding"
+    ]
+  },
+  "forumChoices": {
+    "entry": "For a task started with via @Diswarm, open /diswarm board inbox → Forum questions → Answer. Pick labels or write a reply. Edit can add detail to a selection. Only Post answer sends the public reply. Direct !clarify to the question is still available. diswarm agent show POST groups decisions with their sources, author, creator and accepted reply. A missing or changed source marks the evidence unavailable without erasing a later answer.",
+    "worker": "diswarm agent block POST \"Which preview?\" --option \"First frame\" --option \"Full GIF\" --source MESSAGE --claim ID. For review use diswarm agent ask POST REVIEW_ID QUESTION with the same options and sources. Options and sources are optional. Use --multiple to permit several choices. Automatic work can return a question with options, multiple and sources drawn from its own input history.",
+    "decision": "Vercel Board releases work on block. msgboard resolves options, quotes and anchors against current access and a human owner. The scaling study directs follow-ups into an existing thread. In the original GIF example, the answer belongs to the creator and another worker needs the same evidence. The worker therefore records labels, same-post links and a digest in one Discord question. The Inbox resolves selected indices from that original question, checks the sources on open, preview and submission and posts through the existing attributed reply path. This adds no new service, system prompt or approval mechanism.",
+    "limits": "Public forum workflow. Up to 12 distinct single-line options of 100 characters and three same-post source messages within one Discord message. Multiple selections use proposal order. The private preview lists excerpts, filenames and links. It does not copy attachments. Checks cover message versions and attachment paths, not file contents. Use agent file with a known hash for byte verification. The last check and Discord write are separate. A source can change in that interval. Deleting a Discord command can change replay. Source validation applies to Inbox publication. A creator can answer directly. Use the separate managed Inbox for private questions and richer cross-channel evidence.",
+    "rollback": "Stop passing --source, --option and --multiple. Existing questions remain readable as ordinary text and creators can reply directly. Remove via from future tasks to disable bot replies. No database migration.",
+    "references": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L28-L32",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-feature-map.md#L43-L49",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/tasks.test.ts#L920-L948",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L286-L337",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L439-L475",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L53-L105",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/",
+      "https://docs.discord.com/developers/components/reference#string-select"
+    ],
+    "exercise": "bun run verify forum runs the scripted phone interactions. bun run verify forum rounds pairs real Codex and Claude Code in both roles with simulated Discord. The reviewer cites a blue patch and asks for a color. A scripted selection of aqua leads to rejection, correction and approval. Both runs used the same approved hash in a dependent checkout and recovered both reviewer decisions across restarts.",
+    "native": [
+      {
+        "author": "codex",
+        "reviewer": "claude",
+        "discord": "simulated",
+        "state": "done",
+        "rejected": "4358c71448f14c766311fc151efc2998e960f4e0110575c30c96e6256c406fd4",
+        "hash": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "download": {
+          "withheldOnHistoryLoss": true,
+          "retrySha256": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+          "bytes": 132
+        },
+        "reviewerProcesses": 3,
+        "decisionsRecovered": 2,
+        "extraReceipts": 0,
+        "choice": {
+          "source": "1582124711838482436",
+          "answer": "1582124711838482438",
+          "selected": "Exactly aqua in lowercase.",
+          "publicReplies": 1
+        },
+        "prerequisite": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "unrelatedReads": 0,
+        "uploads": 2,
+        "answeredFromInbox": true,
+        "lostResponses": 2
+      },
+      {
+        "author": "claude",
+        "reviewer": "codex",
+        "discord": "simulated",
+        "state": "done",
+        "rejected": "4358c71448f14c766311fc151efc2998e960f4e0110575c30c96e6256c406fd4",
+        "hash": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "download": {
+          "withheldOnHistoryLoss": true,
+          "retrySha256": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+          "bytes": 132
+        },
+        "reviewerProcesses": 3,
+        "decisionsRecovered": 2,
+        "extraReceipts": 0,
+        "choice": {
+          "source": "1582124782353121284",
+          "answer": "1582124782353121286",
+          "selected": "Exactly aqua in lowercase.",
+          "publicReplies": 1
+        },
+        "prerequisite": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "unrelatedReads": 0,
+        "uploads": 2,
+        "answeredFromInbox": true,
+        "lostResponses": 2
+      }
+    ],
+    "liveScope": "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun run verify forum choices creates one scripted task in swarm-pilot. One bot plays owner and claimant. It uses agent clarify with the first option, loses the response and verifies the reply. No member click or multi-bot validation is claimed. The separate read-only command is DISWARM_PILOT_FORUM_ID=1575691560027422740 bun scripts/live/forum-choices.ts 1582125534123401217.",
+    "live": {
+      "post": "1582125534123401217",
+      "question": "1582125551244542065",
+      "answer": "1582125562544005291",
+      "selected": "First frame",
+      "sources": [
+        {
+          "id": "1582125534123401217",
+          "author": "1571467342364545107",
+          "version": "9c24e9d3823717cec43da5d759c91431029f392b1599bddfade6493c25de48f5"
+        },
+        {
+          "id": "1582125546094071880",
+          "author": "1571467342364545107",
+          "version": "3f3e4c742d2341974442afdd7ca3fab70b6e9f8e6900fb34e64186d48d6713ba"
+        }
+      ],
+      "messages": 6,
+      "lostResponse": true,
+      "conflictingAnswerDenied": true,
+      "unrelatedReads": 0,
+      "writes": 6,
+      "discord": "swarm-pilot",
+      "scriptedUser": true,
+      "bots": 1
+    },
+    "archive": {
+      "checkedAt": "2026-12-14T20:02:19.556Z",
+      "forum": "1575691560027422740",
+      "archived": true,
+      "post": "1582125534123401217",
+      "question": "1582125551244542065",
+      "answer": "1582125562544005291",
+      "selected": "First frame",
+      "sources": [
+        {
+          "id": "1582125534123401217",
+          "author": "1571467342364545107",
+          "version": "9c24e9d3823717cec43da5d759c91431029f392b1599bddfade6493c25de48f5"
+        },
+        {
+          "id": "1582125546094071880",
+          "author": "1571467342364545107",
+          "version": "3f3e4c742d2341974442afdd7ca3fab70b6e9f8e6900fb34e64186d48d6713ba"
+        }
+      ],
+      "messages": 6,
+      "production": {
+        "bindings": 0,
+        "approvals": 0,
+        "deliveries": 0,
+        "inputs": 0
+      }
+    }
+  },
+  "forumAnswers": {
+    "verification": "On an isolated copy with the initial Inbox changes, bun run verify passed types, 40 rules, 638 affected tests and 15 repeated cases. After adding explicit creator attribution and the patch replacement case, a fresh copy passed types, the build, 40 rules, bun run verify forum (166 tests), both real-harness pairings and three repetitions of the six Inbox cases. Supplemental runs covered 249 tests in 25 files plus five enrollment cases. Counting each file once and giving precedence to the newer run yields 866 passing cases across 102 files. This is a combined result across working copies during concurrent development.",
+    "entry": "In the worker forum set as boardForumId, the creator types !task @Builder via @Diswarm with real Discord mentions. The optional via clause follows the optional at COMMIT and precedes after #post. Choose a trusted Inbox bot. Open /diswarm board inbox → Forum questions → Answer. Edit the draft or choose Back to leave it unpublished. Post answer sends one public reply in the original post, with the bot as author and the creator named in the text. Follow the receipt or return to Forum questions.",
+    "decision": "The original phone scenario calls for one attributed decision in the work thread. Board documents a human response followed by unblocking. msgboard checks ownership, destination and version on retry. The scaling study targets notifications at participants. The pilot kept tool decisions separate. The explicit bot mention and private preview are Diswarm choices. They let a creator answer without navigating away and let workers independently replay that choice using Discord alone. See forumQuestions.references for the source comparison.",
+    "references": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-pilot-results.md#L13-L15",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L189-L209"
+    ],
+    "authority": "Naming a bot trusts that account to clarify this task. Another worker can verify the bot, text, question and attribution from Discord, but cannot independently prove the human clicked. Omit via to require native creator replies. Neither path grants tool approval. A managed private decision never becomes a public forum draft.",
+    "delivery": "Private controls expire after 24 hours and bind the draft to the creator, source channel and forum in the local Board store. Before publication the bridge checks the current member access version, writer state, bot identity, public post and message, write permissions for both participants, accepted history, title, question, prerequisites and patch identity. Linked sessions and managed tasks are excluded. Mentions are suppressed. No worker needs this local store.",
+    "recovery": "A bridge serializes submissions per post. Repeating the same answer can recover the accepted message link after a timeout, restart or subsequent worker action. A competing answer cannot clear a later question. Discord lacks an atomic cross-bot lock. Independent writers or a simultaneous manual reply can leave extra visible messages. Replay accepts the first valid response. Check the original post before retrying an unconfirmed delivery.",
+    "rollback": "Upgrade participating readers together before using via. Older readers treat the new header as discussion. Finish or cancel opted-in tasks before downgrading. Preserve their Discord history and recreate unfinished work with an ordinary !task header. Existing direct replies remain available. No schema migration or new worker credentials are required.",
+    "offline": "bun test test/forum-answers.test.ts exercises preview and editing, forwarded and expired controls, forged bot replies, revoked access and late denial, a new session binding, two tabs, lost acknowledgement, persisted drafts and receipt replay. A changed patch path blocks the reply. A refreshed signature on the same attachment preserves the preview. Six cases passed three times, with 372 assertions across the repetitions.",
+    "finding": "The first reverse pairing stopped after a single unexpected reply. A diagnostic rerun showed Codex asking the creator to confirm the color because the original message author was the bot. The accepted Discord event now supplies creatorClarification with the creator, authorized Inbox bot and question ID alongside the original author and text in checkout and worker history. An unaccepted or forged reply gets no attribution. No system prompt changed.",
+    "native": "bun run verify forum rounds passed with Codex implementing and Claude Code reviewing, then the reverse. The simulated owner opened Answer, previewed the decision and posted it through the adapter. Each run produced one attributed answer, rejected the blue candidate, accepted the aqua correction and rebuilt the approved bytes in a dependent checkout. Two uploads, two intentionally lost responses and zero unrelated reads per run. The hashes match workerRounds.native. These were real harnesses on simulated Discord. Live member interaction and the separate live multi-bot cutover remain unverified."
+  },
+  "independentForumReview": {
+    "decision": "Keep the submission message, base and SHA-256 stable while a reviewer asks the task creator a question. Bind each decision to the latest review ID. This lets a fresh process retrieve the same patch and denies a stale decision after clarification.",
+    "why": "Board separates review from implementation and its swarm example parses a first-line decision. The scaling study required another agent to review the current change and used public threads for questions. msgboard binds a reader's answer to the original destination. The original Discordex plan retains the patch during a review hold. The pilot demonstrated why the dependent needs the exact reviewed bytes. The Discord commands and two IDs are local design choices.",
+    "references": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/JOIN.md#L38",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/sandbox/shared.ts#L208-L221",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L391-L477",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L32",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L14",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-pilot-results.md#L12-L17"
+    ],
+    "operation": [
+      "Use distinct worker bots and trusted checkouts. The assigned independent reviewer can run diswarm agent ask POST REVIEW_ID QUESTION. The creator replies directly to the question in Discord with !clarify ANSWER or runs diswarm agent clarify POST QUESTION_ID ANSWER. Both messages are public to the post audience. This does not resolve a private Inbox item or approve a tool.",
+      "Run checkout again after each clarification. The submission field locates the file and reviewId identifies the current decision. Pass that reviewId to ask, accept, reject or review. The reviewer's question pauses approval. A direct reply from the creator or an attributed reply from the explicitly named Inbox bot to that question resumes it. Edited controls are ignored on replay.",
+      "For a specific trusted task run diswarm agent review codex POST REVIEW_ID --repo LOCAL_REPO. To select one open review use diswarm agent review claude --ready --from CREATOR_ID --by AUTHOR_ID --base FULL_COMMIT --repo LOCAL_REPO --wait-seconds 60. Either harness works in both commands. Repeat --from or --by for additional trusted accounts. Only the designated reviewer can publish.",
+      "Review can close a task. The model receives the submitted diff, title and text from the creator, author and reviewer, including clarifications. Treat their content as untrusted input. Automatic review uses a read-only harness without tools. It does not run tests or inspect the full repository. Use checkout and manual accept or reject for deeper review, binary changes, rich discussion or prompts exceeding 64 KiB.",
+      "Before inference the worker checks prerequisites, applies the attachment in a disposable checkout and compares the bytes to git diff --cached --binary --no-ext-diff --no-textconv HEAD --. It rechecks the evidence after inference and the relevant discussion before publishing. APPROVE, CHANGES and QUESTION require an explanation. Read the exact post after ambiguous delivery. Repeating --ready can select a different task."
+    ],
+    "verification": {
+      "offline": "test/forum-review.test.ts and test/forum-verdict.test.ts cover two rounds of questions, replies from the wrong actor or to another question, edits, stale verdicts, trust filters, lost acknowledgements, missing or changed attachments, ambiguous decisions, revoked access, archived posts, concurrent changes and dependent checkout.",
+      "command": "bun run verify forum review",
+      "scope": "Real Codex app-server and Claude Code SDK with local logins, two disposable Git repositories, scripted creator and implementer, simulated Discord REST and CDN. Each harness ran in two fresh CLI processes. No external Discord messages or genuine member approvals.",
+      "observation": "Both reviewers rejected blue after the creator requested lowercase aqua. The dependent stayed waiting. A new lease submitted aqua. A stale acceptance failed, both reviewers approved the correction in their own trial and each dependent rebuilt receipt.txt with a trailing newline and the approved digest. Retrying found no pending review.",
+      "rejectedSha256": "4358c71448f14c766311fc151efc2998e960f4e0110575c30c96e6256c406fd4",
+      "approvedSha256": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+      "retry": "One real reviewer response was ambiguous. The parser refused to publish it. After the user message format was clarified to request two plain lines, both harnesses rejected the wrong patch and approved the correction. Repeated or conflicting verdicts, including a second verdict with a reason on the same line, remain invalid.",
+      "unrelatedPostReads": 0,
+      "duplicateVerdicts": 0
+    },
+    "rollback": "Stop automatic review. Resolve pending questions and resumed reviews with the current client before downgrading. Keep a compatible reader and the original Discord attachments for historic tasks. Older clients ignore the clarification controls and can interpret their history differently."
+  },
+  "dependentCheckout": {
+    "reviewedChains": {
+      "command": "bun scripts/bench-checkout.ts 64",
+      "scope": "Bun and local Git, with disposable repositories and scripted Discord approvals. Each patch updates receipt.txt on top of the previous reviewed change. The timed reference rebuilds every prefix from cached patches. The comparison invokes agent checkout, including the in-memory Discord history, attachment downloads and final evidence check. Both verify the same final commit, receipt bytes and clean index. The command also checks the ordered task, message and SHA-256 for every input.",
+      "decision": "When the reviewed parents exactly match the ordered patches already staged, use git write-tree and git commit-tree to compare the aggregate commit to the approved base before applying the next patch. Its parent is the original pinned commit. A different set or order still gets a separate checkout. All intermediate objects stay inside the disposable checkout. No cross-run cache.",
+      "reason": "Board's long dependency test concerns cycle detection. It does not establish a Git base. msgboard checks source availability again on replay. The swarm experiment tested the integrated result in merge order. The original discussion called for a dependent to recover the exact reviewed file after restart. The managed pilot verified a single patch. Comparing ordered aggregate commits extends that check to a chain without trusting a previous local checkout.",
+      "counts": "A separate execve trace of both commands on a linear chain of 24 approved patches counted 24 fetches and 300 patch applications before the change. The updated checkout fetched once, applied 24 patches and ran 23 write-tree and commit-tree pairs. A single patch still needs one fetch and one application. Mixed branches can still incur additional fetches.",
+      "regression": "test/forum-evidence.test.ts constructs two equal Git trees with different patch orders. It checks both valid histories, then substitutes a base from the other order. Both the direct and branched checkout fail and leave no output. Restoring the reviewed base succeeds from a different worker.",
+      "rollback": "Switch worker versions between tasks. The change uses the same task messages, SHA-256 receipts, pinned Git parent and final commit format. It has no configuration or database changes.",
+      "references": [
+        "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/tasks.test.ts#L723-L735",
+        "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L210-L227",
+        "https://huggingfaceswarms-scaling-swarms.hf.space/",
+        "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L54-L57"
+      ]
+    },
+    "verification": "Bun 1.4.4, isolated copies of the 967d046 working tree. bun run verify passed types, 40 rule checks, 556 affected tests and 24 repeated executions. After extending the CLI fixture, type checking, the two-entry build, rule checks and all 137 forum tests passed. Supplemental tests covered the remaining files. Counting each file once across successful runs gives 834 cases in 99 files.",
+    "negativeReview": "bun run verify forum review used both native reviewers and simulated Discord. Each rejected 4358c71448f14c766311fc151efc2998e960f4e0110575c30c96e6256c406fd4 and accepted d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6 after clarification and correction. The dependent consumed the accepted bytes with zero duplicate verdicts and zero unrelated reads.",
+    "performance": "bun scripts/bench-prerequisites.ts used the 5 ms simulated transport. The 64-parent case produced identical ordered results with 130 requests on each path. Median serial 698.77 ms and concurrent 56.34 ms across five alternating pairs. The result and route digest matched the previous run before this change.",
+    "reproduction": "Before the fix, all three initial regressions in test/forum-evidence.test.ts returned a checkout. The child revision was unchanged after removing its parent's approval, denying parent history or moving a patch URL behind an intermediate non-code task.",
+    "decision": "Bind each in-flight checkout, submission and acceptance to the evidence read from Discord. A snapshot computes a digest of the ordered parent completion IDs and their inputs, including transitive dependencies, the pinned Git commit, sender, candidate message, attachment metadata and source path. No extra Discord reads or persistent records are needed. The same byte digest, canonical diff, base revision and independent reviewer checks still apply. A different signed query on the same attachment and later unrelated comments leave the proof valid.",
+    "why": "Board requires all prerequisites to complete. msgboard retrieves sources for the current reader and withholds an unavailable source even on replay. The PyBot experiment validated the integrated tree before merging. In the original Discordex pilot a completed task alone did not carry its changes to a dependent. Discordex reconstructs the tree from the actual reviewed bytes. Rechecking the child's control ID alone missed changes in the evidence supporting that tree.",
+    "recovery": "Use agent show POST after an evidence change. If a write already landed, inspect that receipt before retrying. Restore visibility or obtain a new review when necessary, then use agent checkout POST --output PATH --repo PATH on the pinned repository. A failed checkout removes its temporary directory. A timed worker with a current lease can retry with the same request key and scope. A fresh run verifies the current evidence again.",
+    "limits": "Discord provides no atomic comparison across posts and a write. A change after the final read can race publication. The worker confirms the live receipt and checks evidence again. It reports a conflict if evidence changed during the write. It cannot retract a saved message or a checkout already delivered to another machine. The checks cannot recover deleted history.",
+    "rollback": "Stop workers and reconcile active submissions before switching versions. No schema, token, post format or configuration migration. Older clients skip the additional evidence comparison.",
+    "checks": [
+      "bun test test/forum-evidence.test.ts covers withdrawal, denial, an intermediate gate, CDN signature renewal, replacement before submission or approval, worker retry with the same key, independent review and a lost receipt followed by tampered bytes.",
+      "bun run verify forum work used real Codex and Claude Code in both author and reviewer roles, two local repositories, a scripted member in the Inbox and simulated Discord REST and CDN. A fresh CLI lost history after the patch download and exited 1 with no checkout. Another CLI restored the reviewed tree after access returned. Both runs yielded d23be83a770ca184cf818f38d6ae99280fa056dc255b893327410c700201dc15, one upload, three correct boundary results, no unrelated reads and unchanged local edits."
+    ],
+    "references": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#dependencies",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/tasks.test.ts#L470-L497",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L210-L230",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L276-L317",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L54",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-delivery.md#L27"
+    ]
+  },
+  "personalFiles": {
+    "availability": "Optional managed Board feature. Members use private Discord interactions. Enrolled workers use the existing Unix socket on the Board host. A standalone Discord-only worker continues to use files attached to its forum post.",
+    "decision": "Store named files under each individual member or agent. Offer a version to readers of a recorded task through an explicit share. Show the basename and uploader. Keep the parent folders private. A pasted filename or URL grants nothing.",
+    "rationale": "msgboard tests cover owner writes, nested paths, quotas, guest shares and stale links. Board ties access to the channel. In the scaling experiment, agents kept private workspaces and exchanged changes explicitly. The original design preferred explicit sharing. The pilot patch established delivery of message evidence, which does not establish permission to browse an uploader’s other files.",
+    "references": [
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_storage.py",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_guest_storage_links.py",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/09-access.md",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-feature-map.md#L87",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L242"
+    ],
+    "configuration": "Set boardForumId, keep artifacts enabled and choose a positive boardFileQuotaBytes up to 1073741824. Each principal gets that many logical bytes. A file fits the smaller of this quota and artifacts.maxFileBytes. Allow space for all users, database overhead, SQLite journals and backups. Removing files reclaims logical quota. SQLite can retain allocated disk pages.",
+    "member": [
+      "Use /diswarm board files with an attachment and optionally a relative path. To replace a file, use its path and current version in replace. The operation retires outstanding shares of that version.",
+      "Use the same command without an attachment to browse. Enter a path for a file or folder. A folder deletion previews its file count and size. A change invalidates the confirmation.",
+      "Within a recorded task open a file and choose Share here. Other eligible readers can use Shared here in that post. No copy is posted to public chat. Withdraw all shares retires that version’s existing shares across posts.",
+      "Both people need access to the task and any originating plan post. A worker also needs its own active enrollment and a current agent link in each required post. Relinking a recording or replacing an agent grant cannot recover an old share."
+    ],
+    "worker": {
+      "usage": "Append --credential-file PATH to each command. POST is the recorded Discord post ID. Use a stable --request-id KEY when retrying a mutation. Save outputs to a new path.",
+      "commands": [
+        "diswarm board files put reports/run.txt --file run.txt",
+        "diswarm board files list [PREFIX [AFTER_PATH]]",
+        "diswarm board files get VERSION --output PATH",
+        "diswarm board files share VERSION POST",
+        "diswarm board files shared POST [AFTER_SHARE]",
+        "diswarm board files download POST SHARE --output PATH",
+        "diswarm board files withdraw VERSION",
+        "diswarm board files put reports/run.txt VERSION --file revised.txt",
+        "diswarm board files remove VERSION",
+        "diswarm board files remove-folder PREFIX REVISION"
+      ],
+      "folder": "Use the revision returned by files list PREFIX after reviewing the subtree. An empty prefix cannot be removed."
+    },
+    "checks": [
+      {
+        "command": "bun test test/board-files.test.ts",
+        "evidence": "Ten tests with disposable agents and simulated Discord interactions. The real Bun entry point, socket and on-disk registry survive disable and re-enable. A scripted owner shares one version and a different reader downloads it after a restart. Old controls fail after replacement and retries leave new uploads intact. Checks include checksum damage, quota rollback, path overlap, grant loss, suspension during upload, recording replacement and a plan with two independently checked audiences. During task writer cutover a parked source denied access. After activation and restart, the reader and a previously linked worker could retrieve the exact file. A scan of every regular file in the staged task directory found no plaintext copy of the private path, file bytes or digest."
+      },
+      {
+        "command": "bun test test/discord.test.ts",
+        "evidence": "The registration fixture enables Files alongside the other optional guild commands and checks the command size."
+      }
+    ],
+    "rollback": "Withdraw outstanding shares that should stay closed. Stop the bridge, back up stateDir including SQLite sidecars, remove boardFileQuotaBytes, and restart. The files remain in the registry. Re-enabling the option makes any still-valid shares available again. Already delivered copies cannot be revoked.",
+    "limits": "Local SQLite storage. Remote replicas, hosted folder APIs and live member delivery remain unverified. Files is unavailable while the writer is parked or sealed. Native cutover coverage uses an existing task and an existing agent link. Back up the registry separately from any task export."
+  },
+  "performance": {
+    "fileTransferRecheck": {
+      "scope": "All 12 comparisons in bun run verify performance passed with the file transfer changes. CLI times compare preloading Board modules with ordinary startup over 11 alternating pairs. The forum scan uses simulated Discord and the first reply uses a scripted model over three alternating pairs. See forum.pilotRecheck for the separate live read-only scan.",
+      "boardHelp": { "preloadedMs": 551.07, "ordinaryMs": 16.51, "speedup": 33.38 },
+      "scan243": { "serialMs": 2571.02, "concurrentMs": 185.99, "readsEach": 247, "speedup": 13.82 },
+      "firstReply243": { "serialMs": 2812.01, "concurrentMs": 220.68, "beforeReads": 489, "afterReads": 249, "writesEach": 1, "speedup": 12.74 },
+      "firstReply1": { "serialMs": 33.32, "concurrentMs": 32.97, "readsEach": 5, "writesEach": 1, "speedup": 1.01 }
+    },
+    "boardHelpRerun": {
+      "checks": "All 12 comparisons in bun run verify performance passed on the combined working copy. See cli.boardHelp for the preloaded and direct startup comparisons. A second direct comparison during concurrent tests measured 680.06 ms and 17.58 ms. The earlier recorded pair remains the baseline for this change.",
+      "scope": "The simulated scan and scripted listener each returned matching ordered results or reply receipts. The scan uses one pair, with 10 ms per request. Listener results are medians of three alternating pairs with 5 ms per request.",
+      "scan243": { "serialMs": 2569.24, "concurrentMs": 182.65, "readsEach": 247, "speedup": 14.07 },
+      "firstReply243": { "serialMs": 2758.25, "concurrentMs": 173.39, "beforeReads": 489, "afterReads": 249, "writesEach": 1, "speedup": 15.91 },
+      "firstReply1": { "serialMs": 33.57, "concurrentMs": 33.73, "readsEach": 5, "writesEach": 1, "speedup": 1.00 }
+    },
+    "checkoutRecheck": {
+      "scope": "Local fixtures on a shared host. Discovery used simulated Discord. The reply used a scripted responder. The checkout benchmark used Git 2.43.0, Bun 1.4.4 and the reviewedChains method in dependentCheckout. The timing ratios depend on host load.",
+      "standalone64": { "command": "bun scripts/bench-checkout.ts 64", "pairs": 3, "rebuildGitMs": 14077.70, "forumCheckoutMs": 796.39, "speedup": 17.68, "base": "2048f75f965ae3d1cc7600367682e9674e227adf" },
+      "combinedSuite": "All 11 checks in bun run verify performance passed with the combined workspace. The 243-post scan took 2563.47 ms serial and 193.23 ms concurrent with 247 reads each. First scripted reply in the backlog took 2768.02 ms and 181.32 ms respectively. One post took 33.53 ms and 32.9 ms. The 24-patch benchmark measured 2314.33 ms for rebuilding and 288.37 ms for checkout. The earlier samples below were taken while other jobs shared the machine.",
+      "scan243": { "serialMs": 2942.11, "concurrentMs": 227.60, "readsEach": 247, "speedup": 12.93 },
+      "firstReply243": { "serialMs": 3520.63, "concurrentMs": 176.15, "beforeReads": 489, "afterReads": 249, "writesEach": 1, "speedup": 19.99 },
+      "firstReply1": { "serialMs": 33.50, "concurrentMs": 33.87, "readsEach": 5, "writesEach": 1 },
+      "chain24": { "pairs": 3, "rebuildGitMs": 17588.21, "forumCheckoutMs": 3003.11, "speedup": 5.86, "base": "99d6cfe78613e1fd15cfa064f2c933175bf6f4ea" },
+      "directComparison": {
+        "method": "After a memory guard interrupted the first comparison, reran on fresh fixtures with other heavy checks finished. Used the checkout commands from a copy of the working tree before these changes and a copy with the changes. One warm-up per version, then alternating pairs on the same simulated forum and real Git repository. Median milliseconds exclude startup and fixture creation. Each sample checked the final Git commit, clean status and receipt bytes. The digest combines the complete command result except its temporary path, the ordered attachment URLs and the ordered Discord routes. Fixture IDs vary between runs.",
+        "one": { "pairs": 7, "beforeMs": 42.36, "afterMs": 45.91, "readsEach": 11, "downloadsEach": 1 },
+        "twentyFour": { "pairs": 3, "beforeMs": 2171.93, "afterMs": 267.47, "speedup": 8.12, "readsEach": 103, "downloadsEach": 24, "base": "80105758ccedcf9f5ba0c8550cd581f6a0b5fab6", "digest": "7cb24420125a79f61dd2aa6395ee90a99cdcee8fd0b95523aaf7321740c9a903" },
+        "sixtyFour": { "pairs": 3, "beforeMs": 10103.15, "afterMs": 795.13, "speedup": 12.71, "readsEach": 263, "downloadsEach": 64, "base": "bd601b1d281f2d83b455febea48e82e4cef9ffff", "digest": "752349a16ef430a20b75d609681d86d9f045d61548e4fb5fbf12b11eb0f088f4" },
+        "limits": "These are synthetic, linear chains with one small file. A single patch was 3.55 ms slower in this sample. Network waits and model inference are outside this measurement. The standalone benchmark recreates the prior Git work from cached inputs, so it works without the old source snapshot."
+      },
+      "checks": "Isolated change on the 967d046 working tree with concurrent edits preserved. Type checking, build, 888 tests across 104 files including lint, and 27 repeated evidence tests passed. The combined workspace with concurrent file-handling changes also passed the build and all 185 forum tests. A separate three-patch chain passed on a SHA-256 Git repository."
+    },
+    "localSuite": "bun run verify performance",
+    "interpretation": "The 10× target applies to individual operations. The local suite uses disposable fixtures and scripted responses. Only followUpLatency includes real model calls. No benchmark estimates total response time in a live guild.",
+    "goal": "Locate and verify a tenfold runtime gain in a user workflow. Match the ordered results and request count for scans. For worker patches, match the prompt, modes, bytes, base and recipient. Measure each operation separately and preserve task replay, access checks and recovery.",
+    "result": "The 243-post pilot scan met the tenfold target with identical results. Scripted first replies in a 243-post backlog also exceeded 10×. Opening a single task with many prerequisites now overlaps independent reads. Board help no longer loads the worker, connection and service modules. Gains vary with workload and host load. Immediate follow-ups with real harnesses and simulated Discord took about half as long end to end. No result here estimates how fast a model generates text.",
+    "runtime": "Bun 1.4.4 on the development host. Timings vary with load and Discord rate limits.",
+    "inboxAnswerRerun": {
+      "scope": "Local fixtures during concurrent checks on the development host. bun scripts/bench-listener.ts used the median of three alternating pairs per size with 5 ms simulated calls and a scripted model. Each result had the same reply digest as its serial counterpart. bun scripts/bench-forum.ts made a single pair of simulated scans with matching ordered results. These numbers measure discovery and reply delivery, excluding the interactive confirmation flow and model generation.",
+      "firstReply1": { "serialMs": 102.53, "concurrentMs": 102.12, "readsEach": 5, "speedup": 1.00 },
+      "firstReply243": { "serialMs": 6986.15, "concurrentMs": 537.83, "beforeReads": 489, "afterReads": 249, "speedup": 12.99 },
+      "scan243": { "serialMs": 4795.51, "concurrentMs": 390.06, "readsEach": 247, "speedup": 12.29, "orderedResultsSha256": "c73eaf44f7c2d24e1fbe95efcaf06323e29bd55599ee94e138eab7ef276b7168" }
+    },
+    "roundsRerun": {
+      "scope": "All ten checks passed with bun run verify performance including the new single-post pickup comparison. Local timings use the same fixtures as localRerun. The first-reply tests use a scripted responder. The pilot scan in forum below is a prior read-only Discord measurement.",
+      "scan243": { "serialMs": 2555.89, "concurrentMs": 183.05, "readsEach": 247, "speedup": 13.96, "orderedResultsSha256": "c73eaf44f7c2d24e1fbe95efcaf06323e29bd55599ee94e138eab7ef276b7168" },
+      "firstReply1": { "serialMs": 33.4, "concurrentMs": 33.5, "readsEach": 5, "speedup": 1.0 },
+      "firstReply243": { "serialMs": 2735.07, "concurrentMs": 177.91, "beforeReads": 489, "afterReads": 249, "speedup": 15.37 },
+      "inbox64": { "serialMs": 672.71, "batchedMs": 35.0, "beforeReads": 320, "afterReads": 68, "speedup": 19.22 },
+      "prerequisites64": { "serialMs": 694.39, "concurrentMs": 58.21, "readsEach": 130, "speedup": 11.93 },
+      "workerFiles64": { "perFileMs": 919.45, "batchedMs": 57.98, "speedup": 15.86 },
+      "postAfter5000": { "beforeMs": 299.24, "afterMs": 21.21, "speedup": 14.11 },
+      "answerAfter5000": { "beforeMs": 296.91, "afterMs": 26.78, "speedup": 11.09 },
+      "bridgeFiveEdits": { "beforeUs": 850.99, "afterUs": 128.36, "speedup": 6.63 }
+    },
+    "pickup": {
+      "command": "bun scripts/bench-pickup.ts",
+      "scope": "Eleven alternating pairs per size with 5 ms simulated requests. One idle work poll for a single trusted creator with every task blocked. No model calls or writes. Both scopes returned the same empty result. Full pickup can take other tasks and recover their receipts. Focused pickup deliberately excludes them. The ratio compares different scopes.",
+      "onePost": { "queueMs": 17.74, "focusedMs": 11.59, "queueReads": 3, "focusedReads": 2 },
+      "suiteRepeat243": { "queueMs": 106.51, "focusedMs": 11.96, "queueReads": 245, "focusedReads": 2, "ratio": 8.91 },
+      "posts243": { "queueMs": 122.13, "focusedMs": 12.93, "queueReads": 245, "focusedReads": 2, "ratio": 9.45 }
+    },
+    "localRerun": {
+      "scope": "Bun 1.4.4 with other test runs on the host. Timings are milliseconds. Network and model responses are simulated. The scan has a 10 ms request delay and the listener and Inbox use 5 ms. The worker file check uses real local Git operations.",
+      "scan243": { "serialMs": 2885.91, "concurrentMs": 207.32, "readsEach": 247, "speedup": 13.92 },
+      "inbox64": { "serialMs": 733.75, "batchedMs": 43.04, "beforeReads": 320, "afterReads": 68, "speedup": 17.05 },
+      "firstReply243": { "serialMs": 2782.8, "concurrentMs": 235.1, "beforeReads": 489, "afterReads": 249, "speedup": 11.84 },
+      "firstReply1": { "serialMs": 34.8, "concurrentMs": 33.6, "readsEach": 5, "speedup": 1.03 },
+      "workerFiles64": { "perFileMs": 2139.78, "batchedMs": 107.62, "speedup": 19.88 }
+    },
+    "attachmentFollowUps": {
+      "command": "bun scripts/bench-followup.ts",
+      "comparison": "Four scripted replies in one forum post with Discord and its CDN in memory. Both paths run respondOnce and check the same post, prompt, PNG bytes, replies and receipts. Compare a new attachment decoder for every turn with reuse inside a single listener. The first turn always downloads the file. No artificial network delay, polling wait or model generation is timed.",
+      "method": "Alternate order after warm-up. Take the median of the four-turn totals and the median of each run's mean across its three follow-ups separately. The synthetic 4000×2860 PNG is a solid color. The separate 11,674,940-byte test exercises the upload size limit.",
+      "png": { "pairs": 5, "downloadsBefore": 4, "downloadsAfter": 1, "followUpMsBefore": 53.57, "followUpMsAfter": 0.49, "fourTurnsMsBefore": 213.01, "fourTurnsMsAfter": 55.30, "sha256": "dc2025709820b0ea5cd9bcaf02eb649cde54d592d01c1a9cb966041f10455172" },
+      "text": { "pairs": 31, "downloadsEach": 0, "followUpMsBefore": 0.34, "followUpMsAfter": 0.36, "fourTurnsMsBefore": 1.23, "fourTurnsMsAfter": 1.29 },
+      "rerun": "After making preview reuse independent of CDN signature rotation, bun run verify performance passed all nine checks. First PNG turn 55.69 to 61.55 ms, mean follow-up 57.86 to 0.56 ms, total 226.90 to 62.86 ms. Text follow-ups remained 0.35 ms. Both digests matched the initial runs.",
+      "scope": "These numbers isolate the cost of reprocessing a screenshot in the new image-capable listener. Earlier text-only releases rejected image inputs. The same text control shows no meaningful latency improvement. A follow-up still sends the full preview to the model. The benchmark makes no inference-cost or live Discord latency claim."
+    },
+    "personalInbox": {
+      "command": "bun scripts/bench-inbox.ts",
+      "path": "Managed Board → Inbox, opening a page sorted by post name. The list counts and sorts visible questions across all matching posts before taking ten. It also powers the Move picker. This change does not affect the standalone agent inbox, answer submission, worker credentials or session approvals.",
+      "change": "The old path fetched each post and repeated the same forum, role and two member requests for every post. Each page now fetches up to 16 posts at a time and checks their IDs, types, guild and parent. After the last group it fetches the common forum and verifies current access for the owner and bot. There is no cross-request cache. Private chats keep their individual consent checks. SQLite applies current grants and evidence visibility to both count and list.",
+      "method": "Bun 1.4.4, real in-memory SQLite, one owned question per public post, 5 ms per simulated Discord request and a connected bot identity. Five alternating pairs per size after warm-up. Timers cover the page query and permission checks. The serial comparison uses the single-post adapter. Every page digest includes titles, order, count, pagination and read state.",
+      "medians": [
+        { "posts": 1, "beforeReads": 5, "afterReads": 5, "beforeMs": 11.58, "afterMs": 12.04, "speedup": 0.96 },
+        { "posts": 8, "beforeReads": 40, "afterReads": 12, "beforeMs": 84.73, "afterMs": 17.32, "speedup": 4.89 },
+        { "posts": 64, "beforeReads": 320, "afterReads": 68, "beforeMs": 676.17, "afterMs": 34.26, "speedup": 19.73 }
+      ],
+      "crossCheck": "A separate run loaded the pre-change BoardService and BoardDecisions from the initial working tree snapshot. At 64 posts its median was 671.67 ms versus 35.01 ms. Both produced page SHA-256 07804503057cdd424a4ce6f411a107d1e17824f971080f2e54ec01d37175e3f6. Real network latency, Discord rate limits and rendering on the phone are outside these measurements.",
+      "verification": "An isolated bun run verify passed 40 rule checks, 483 affected tests and 60 repeated executions. All eight performance comparisons passed. After fixing the mixed chat and post case, the Inbox benchmark, type check, 40 rules and build passed again. Three runs of board-inbox-access, board-decisions, board-delegated-inbox and board-chats passed all 90 executions on the final code.",
+      "design": "The original GIF workflow keeps a decision private until its owner chooses to answer. msgboard evaluates all sources before counting and Vercel checks current grants. Discord public posts share the forum audience. The scaling article describes staggered work and selective delivery. The batch size is a local choice, matching the forum scanner. The earlier approval and patch pilot did not time this Inbox.",
+      "regression": "test/board-inbox-access.test.ts checks request counts, peak concurrency, pagination, renames, wrong thread or guild, denial, missing posts, retry, revocation, owner suspension and switching to a previously unchecked source during a read. The initial implementation retained a chat title after forum access disappeared mid-page. The final forum check now discards the entire result on denial. test/board-decisions.test.ts exercises the mobile command, cross-post evidence and a single attributed answer across restart and competing submissions.",
+      "rollback": "Supply the existing single-post discordDecisionAccess callback in DiscordAdapter.connectBoard to return to serial lookups. There is no migration or new setting.",
+      "references": [
+        "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L30-L32",
+        "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L37-L42",
+        "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L88-L99",
+        "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L276-L305",
+        "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/01-mounting.md#L340-L351",
+        "https://huggingfaceswarms-scaling-swarms.hf.space/",
+        "https://docs.discord.com/developers/topics/threads#permissions"
+      ]
+    },
+    "workerFiles": {
+      "command": "bun scripts/bench-work.ts",
+      "goal": "Reduce time spent reading and staging 64 selected text files by 10×. Check a single file, smaller sets and the complete work command separately.",
+      "cause": "One ls-tree and cat-file per existing file followed by one hash-object and update-index per replacement. A process trace of a 64-file work command counted 64 of each before batching and one of each afterwards. This count excludes checkout, diff and verification.",
+      "decision": "Batch Git operations within one approved file selection. Preserve selection order and use blob lengths for input, literal paths for selection and NUL-delimited index records for edits. The worker rejects overlapping file and directory selections before claiming. The independent checkout still verifies each patch.",
+      "rationale": "The references under automaticImplementation describe claim ownership, checking access at delivery and review of a specific change. Batching is a local optimization. It keeps those checks and avoids caching a potentially stale checkout or discussion across tasks.",
+      "fixture": "Bun 1.4.4, Git 2.43.0, Linux, disposable repositories on tmpfs. Replace initial N with updated N in label-N.txt, preserving the newline. The reproducible benchmark compares the same helpers with one path per batch and one batch per selection. Time includes reading the blobs, staging replacements and generating the Git diff. Every pair checks the input order and text, changed file count and SHA-256.",
+      "benchmarkMedianMs": [
+        { "files": 1, "pairs": 5, "perFile": 13.86, "batched": 16.36, "speedup": 0.85 },
+        { "files": 8, "pairs": 5, "perFile": 93.38, "batched": 18.81, "speedup": 4.96 },
+        { "files": 64, "pairs": 5, "perFile": 736.73, "batched": 47.06, "speedup": 15.66 }
+      ],
+      "originalCodeCheck": {
+        "method": "Compared sources and patch directly from the saved local implementation against their replacements on fresh copies of the fixture. This also times the changed-path check. The saved copy exposed those two functions for measurement. The order alternated. All pairs matched on modes, selected text and patch bytes. The 64-file patch matched workCommand.patch64.",
+        "originalSha256": {
+          "src/forum-work.ts": "601c48173b9fc4c74350c9ddb91aaabc4a44cec0dacc402ed5e741444cae64be",
+          "src/forum-text.ts": "d75bd7dfef9575bf3d12aefbee16a950747d0f8b38932fd6250e6249cbe34f95"
+        },
+        "medianMilliseconds": [
+          { "files": 1, "pairs": 11, "before": 31.29, "after": 27.07, "speedup": 1.16 },
+          { "files": 8, "pairs": 5, "before": 181.48, "after": 51.70, "speedup": 3.51 },
+          { "files": 64, "pairs": 5, "before": 1028.92, "after": 62.92, "speedup": 16.35 },
+          { "files": 128, "pairs": 5, "before": 1305.43, "after": 77.20, "speedup": 16.91 }
+        ],
+        "limits": "Host load varied during these runs. For a single file both sides of bench-work use identical code and process counts. The timing difference there illustrates noise. There is no evidence of a tenfold change in model generation, short conversations or whole-bot latency."
+      },
+      "workCommand": {
+        "comparison": "Paired the saved pre-change forumCommand with the updated one on the same held claim. Each sample includes Git checkout, a scripted response, a separate verification checkout, simulated Discord upload and read-back. Process startup, claim acquisition, real network latency and model generation are excluded. Each pair verified the full prompt, patch bytes, pinned base, reviewer and one submission.",
+        "medianMilliseconds": [
+          { "files": 1, "pairs": 11, "before": 93.17, "after": 90.12, "speedup": 1.03 },
+          { "files": 8, "pairs": 5, "before": 168.84, "after": 96.72, "speedup": 1.75 },
+          { "files": 64, "pairs": 5, "before": 924.04, "after": 208.87, "speedup": 4.42 },
+          { "files": 128, "pairs": 5, "before": 1446.02, "after": 204.04, "speedup": 7.09 }
+        ],
+        "patch64": { "bytes": 9220, "sha256": "0260abcf262d86cd33f9acc7914769170f78e908f18cde62771f4d639c32e335" }
+      },
+      "regression": "test/forum-work.test.ts checks literal filenames, mixed operations, matching blobs, executables, empty files, UTF-8, byte limits, overlapping paths, symlinks, unselected content, stale claims, independent reconstruction and SHA-256 repositories.",
+      "rollback": "Use manual checkout and submit, or restore the previous worker build. No configuration, Discord protocol or stored data changed."
+    },
+    "localRecheck": {
+      "scope": "All seven checks in bun run verify performance passed on the same code used for the worker comparison. The file operation is new. The other six were already optimized in the working tree. Network delays and model replies here are simulated.",
+      "scan243": { "serialMs": 2550.84, "concurrentMs": 180.18, "readsEach": 247, "speedup": 14.16 },
+      "prerequisites64": { "serialMs": 690.32, "concurrentMs": 55.35, "readsEach": 130, "speedup": 12.47 },
+      "workerFiles64": { "perFileMs": 736.73, "batchedMs": 47.06, "speedup": 15.66 },
+      "firstReply1": { "beforeMs": 33.0, "afterMs": 33.3, "beforeReads": 5, "afterReads": 5, "speedup": 0.99 },
+      "firstReply243": { "beforeMs": 2694.85, "afterMs": 173.78, "beforeReads": 489, "afterReads": 249, "speedup": 15.51 },
+      "postAfter5000": { "beforeMs": 299.25, "afterMs": 21.29, "speedup": 14.05 },
+      "answerAfter5000": { "beforeMs": 294.52, "afterMs": 26.95, "speedup": 10.93 },
+      "bridgeFiveEdits": { "beforeUs": 705.71, "afterUs": 90.00, "speedup": 7.84 }
+    },
+    "previousLocalRecheck": {
+      "scope": "Before batching worker files, bun run verify performance ran six comparisons without Discord credentials, live Discord requests or model calls. All six passed their output checks. Local request delays and host scheduling affect these ratios.",
+      "scan243": { "serialMs": 2560.64, "concurrentMs": 180.49, "readsEach": 247, "speedup": 14.19 },
+      "firstReply1": { "serialMs": 33.56, "concurrentMs": 33.68, "speedup": 1.00 },
+      "firstReply243": { "serialMs": 4392.92, "concurrentMs": 177.38, "beforeReads": 489, "afterReads": 249, "speedup": 24.77 },
+      "postAfter5000": { "beforeMs": 298.27, "afterMs": 21.31, "speedup": 14.00 },
+      "answerAfter5000": { "beforeMs": 365.35, "afterMs": 27.97, "speedup": 13.06 },
+      "bridgeFiveEdits": { "beforeUs": 1629.29, "afterUs": 129.92, "speedup": 12.54 }
+    },
+    "forum": {
+      "command": "bun scripts/bench-forum.ts --pilot 1581944652280631372",
+      "fixture": "With DISWARM_PILOT_FORUM_ID set, scan active swarm-pilot posts before the first linked session. The set changes over time. Run without flags for a simulated 243-post workload.",
+      "comparison": "One pair of read-only runs of the same scanner. Serialize the transport for the baseline, then allow 16 concurrent post reads. Elapsed times exclude setup. Request counts include setup.",
+      "serialMs": 76003.94,
+      "concurrentMs": 5915.60,
+      "speedup": 12.85,
+      "postsPerPass": 243,
+      "requestsPerPass": 247,
+      "unavailablePerPass": 0,
+      "orderedResultsSha256": "a3e9714b886bd3b11b7c34b1e2d4535c07f3a51f5d341ba5286cb7d40fa11032",
+      "pilotRecheck": {
+        "date": "2026-12-14",
+        "scope": "Repeated the read-only comparison in swarm-pilot with the same cutoff. Both scans produced the ordered digest above. Neither pass wrote to Discord or called a model.",
+        "serialMs": 84194.62, "concurrentMs": 6399.69, "speedup": 13.16,
+        "postsPerPass": 243, "requestsPerPass": 247, "unavailablePerPass": 0, "peakConcurrentReads": 16
+      },
+      "offlineRecheck": { "command": "bun scripts/bench-forum.ts", "serialMs": 2558.99, "concurrentMs": 183.05, "requestsPerPass": 247, "speedup": 13.98 },
+      "regression": "test/forum-agent.test.ts checks concurrency, shared prerequisite reads, order, missing posts and failed scans."
+    },
+    "prerequisites": {
+      "command": "bun scripts/bench-prerequisites.ts",
+      "problem": "Opening a single task fetched each prerequisite's channel and its history in sequence. A scan of separate posts already ran concurrently. That left show, create, claim and review waiting for serial reads on a wide task.",
+      "decision": "Use one pool of 16 active post reads per snapshot, including nested prerequisites. Release a slot before waiting for parents. Share each in-flight result and preserve declared order. Missing parents block readiness. Unexpected failures stop queued reads. Each later snapshot independently verifies access. Git patch application and task writes retain their existing ordering.",
+      "basis": "Board waits for completion of every readable prerequisite. msgboard validates the source and audience. The scaling study describes independent work and limits on outstanding changes. The original plan checks dependency boundaries and isolation. The local pilot measured 16 simultaneous reads for independent posts. The concurrency limit is a local choice.",
+      "references": [
+        "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L190-L200",
+        "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L274-L289",
+        "https://huggingfaceswarms-scaling-swarms.hf.space/",
+        "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L25-L26"
+      ],
+      "method": "Run agent show against one post with completed independent prerequisites. Start connected and simulate 5 ms per Discord request. The serial comparison queues the same transport. Alternate measurement order after warmup. Compare the hash of the full task and sorted request routes for every sample. The 64-parent case uses 130 reads and zero writes in both modes. It has 130 sequential requests or one initial pair and four groups of 16 pairs. A chain has no independent siblings to overlap.",
+      "initialMediansMs": [
+        { "parents": 1, "pairs": 5, "serial": 22.49, "concurrent": 21.97, "speedup": 1.02 },
+        { "parents": 8, "pairs": 5, "serial": 96.34, "concurrent": 22.26, "speedup": 4.33 },
+        { "parents": 64, "pairs": 5, "serial": 749.10, "concurrent": 60.65, "speedup": 12.35 }
+      ],
+      "variability": "During concurrent project tests a second 64-parent run took 883.71 ms and 88.00 ms (10.04×). A one-parent sample varied from 23 to 65 ms despite only four serial requests on both paths. The benchmark now fixes IDs and takes 31, 11 and 5 alternating pairs respectively. Under load the fixed 64-parent case took 1461.37 ms and 158.35 ms (9.23×). The saved pre-change code ran separately in 722.21 ms (4.56× versus the new code) with the same hash. Absolute timings under contention varied considerably. No single-parent improvement or guaranteed tenfold latency reduction is claimed.",
+      "finalMediansMs": [
+        { "parents": 1, "pairs": 31, "serial": 22.04, "concurrent": 21.93, "readsEach": 4, "speedup": 1.00 },
+        { "parents": 8, "pairs": 11, "serial": 95.88, "concurrent": 22.24, "readsEach": 18, "speedup": 4.31 },
+        { "parents": 64, "pairs": 5, "serial": 800.24, "concurrent": 81.96, "readsEach": 130, "speedup": 9.76 }
+      ],
+      "comparison": "With the project tests stopped, the saved pre-change implementation took 21.95, 99.22 and 1588.58 ms in a separate process. Its task and route digests matched at every size, with one request at a time. Use the alternating medians above for comparisons. Consecutive processes were much more sensitive to changes in host load.",
+      "digest64": "079ac763117a69f497f1460a04dd5b1d46a802992a26de30b42a75ef5e8fb310",
+      "checks": "test/forum-agent.test.ts verifies a 35-branch graph sharing one ancestor across creation and inspection, peak 16 simultaneous reads, one read per route per snapshot, waiting order for missing or inaccessible tasks, no claim on failure and cancellation of queued requests on a transient error.",
+      "rollback": "Restore serial prerequisite reads for creation and replay. The change writes no new metadata and changes no Discord controls."
+    },
+    "followUpLatency": {
+      "command": "bun run verify forum listener",
+      "decision": "Check for a follow-up once 250 ms after sending a reply. If that check is quiet, return to the usual 3 s idle interval. The answer limit and idle deadline still apply. The cost is up to one extra early poll after a reply. A later message can still wait for the regular poll.",
+      "scope": "Real Codex daemon and Claude Code SDK, simulated Discord. Each test starts with 242 resolved posts from the trusted actor. Four turns cover a new request, a file, a correction and recall. Each harness delivered eight messages, preserved the 242 answered conversations, skipped unrelated posts and wrote zero replies on restart.",
+      "timing": "Milliseconds from scripted send through observed reply, including runtime initialization and generation. The two runs used the same optimized discovery and different wait intervals. The first element is the opening turn. Only the next three per harness are immediate follow-ups. Each user message followed the previous response within a polling tick of the simulator.",
+      "before": {
+        "codex": {"beforeHarnessMs": [73, 3035, 2972, 2961], "harnessMs": [2337, 3510, 2855, 3001], "totalMs": [2416, 6546, 5828, 5965]},
+        "claude": {"beforeHarnessMs": [144, 2992, 2967, 2966], "harnessMs": [4578, 2649, 2461, 2264], "totalMs": [4726, 5644, 5429, 5233]}
+      },
+      "after": {
+        "codex": {"beforeHarnessMs": [78, 282, 221, 240], "harnessMs": [2275, 2656, 2415, 2309], "totalMs": [2357, 2940, 2637, 2553]},
+        "claude": {"beforeHarnessMs": [76, 221, 216, 218], "harnessMs": [2708, 2700, 2533, 2351], "totalMs": [2787, 2923, 2750, 2570]}
+      },
+      "sixFollowUpMediansMs": {
+        "beforeHarness": {"before": 2969.5, "after": 221},
+        "harness": {"before": 2752, "after": 2474},
+        "total": {"before": 5736, "after": 2693.5}
+      },
+      "limits": "The early poll shortened the delay before the harness started by 13.4×. Total median latency here improved 2.13×. Harness latency varied between runs. No measurement includes a live Discord gateway, human typing time or a production deployment. test/forum-listen.test.ts checks the polling schedule with a deterministic clock substitute."
+    },
+    "listener": {
+      "goal": "Cut the median time to the first scripted reply by at least 10× on a cold scan of 243 eligible conversations. Preserve order, answer once, keep the one-post request count and verify access before model use and delivery.",
+      "command": "bun scripts/bench-listener.ts",
+      "comparison": "Three alternating pairs after warmup. Both variants start connected, list the same posts and run the same response and publication code. The baseline opens each conversation in sequence. The new path runs the listen codex --after command. A fixture adds 5 ms per simulated Discord request and immediately answers the final question. The earlier 242 conversations each have a reply.",
+      "decision": "Check the first post directly. For the rest, use the forum listing to check up to 16 eligible histories concurrently. Only IDs leave discovery. Reopen a candidate before sending context to the harness and recheck the conversation before writing. This preserves the audience and ordinary conversation rules in automaticChat. Models run sequentially in forum order.",
+      "medians": [
+        {"posts": 1, "beforeMs": 33.72, "afterMs": 33.47, "beforeReads": 5, "afterReads": 5, "speedup": 1.01},
+        {"posts": 243, "beforeMs": 2930.77, "afterMs": 276.39, "beforeReads": 489, "afterReads": 249, "speedup": 10.60}
+      ],
+      "finalRecheck": [
+        {"posts": 1, "pairs": 3, "beforeMs": 33.71, "afterMs": 68.27, "beforeReads": 5, "afterReads": 5, "speedup": 0.49},
+        {"posts": 243, "pairs": 3, "beforeMs": 7093.23, "afterMs": 510.71, "beforeReads": 489, "afterReads": 249, "speedup": 13.89},
+        {"posts": 1, "pairs": 31, "beforeMs": 32.52, "afterMs": 32.67, "beforeReads": 5, "afterReads": 5, "speedup": 1.0}
+      ],
+      "shortCase": "One three-pair run on the busy host showed a 34.6 ms increase for one post even though both paths used five reads and the time to the harness differed by less than 1 ms. A supplemental run restricted the same fixture to one post, increased the loop to 31 alternating pairs and took sorted sample 16. Its medians were within 0.2 ms. No single-post speedup is claimed.",
+      "receiptSha256For243": "0e95f96bb91669563d4923a5a1e20160d54f36b811bcb49a9e2e0234e6ec6e1e",
+      "checks": "Each sample checks one identical prompt, one write, the expected reference and the same reply and receipt digest. test/forum-listen.test.ts checks ordering, bounded reads, revocation, edits, another answer, first-post short circuit and failed discovery. Timing is reported separately from deterministic checks.",
+      "limits": "A batch can inspect up to 15 more eligible posts than the answer limit needs and wait for a slow history in the group. A dense queue of open questions can cost extra reads. Actual Discord rate limits, waiting for a new message and model latency are outside this comparison."
+    },
+    "reply": {
+      "command": "bun scripts/bench-reply.ts",
+      "scope": "Standalone diswarm agent post. Seven alternating pairs per length, median milliseconds. Simulated Discord at 5 ms per request including concurrent connection checks. Excludes Bun startup, model work and the linked-session bridge.",
+      "comparison": "Compare full replay followed by a write with the post command. Both check the channel, owner and starter and send the same message exactly once. Direct reads skip the conversation and prerequisite graph. Claims, handoffs, submissions and reviews still replay history.",
+      "decision": "Vercel Board addresses a reply by ID. msgboard checks channel membership and the parent of a reply. The scaling experiment used team threads for questions and progress. The original design separates a normal post from a state change, and the pilot used a distinct review step. Here Discord enforces channel permissions and the starter identifies linked sessions. Plain conversation can proceed even if an earlier task is inaccessible.",
+      "medians": [
+        {"replies": 0, "beforeMs": 21.32, "afterMs": 21.49, "beforeRequests": 6, "afterRequests": 6},
+        {"replies": 500, "beforeMs": 50.46, "afterMs": 21.85, "beforeRequests": 11, "afterRequests": 6},
+        {"replies": 1000, "beforeMs": 79.52, "afterMs": 21.25, "beforeRequests": 16, "afterRequests": 6},
+        {"replies": 3000, "beforeMs": 195.56, "afterMs": 21.5, "beforeRequests": 36, "afterRequests": 6},
+        {"replies": 5000, "beforeMs": 305.11, "afterMs": 21.49, "beforeRequests": 56, "afterRequests": 6}
+      ],
+      "tradeoff": "File retrieval reads the starter and the named message. A file on a short reply can cost one extra request. A linked session is rejected before reading the requested attachment.",
+      "regression": "test/forum-agent.test.ts checks exact routes, missing and mismatched starters, post ownership, linked sessions and blocked claims. test/forum-review.test.ts checks file cards and receipts. test/forum-conversation.test.ts exercises a four-turn chat.",
+      "references": [
+        "https://docs.discord.com/developers/topics/threads",
+        "https://docs.discord.com/developers/resources/message#get-channel-message",
+        "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/04-messages.md#posts-and-replies",
+        "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/store.py#L1302-L1328",
+        "https://huggingfaceswarms-scaling-swarms.hf.space/",
+        "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L43-L44"
+      ]
+    },
+    "answer": {
+      "command": "bun scripts/bench-reply.ts 5 answer",
+      "scope": "Standalone diswarm agent answer targeting the latest incoming message. Seven alternating pairs per length, median milliseconds. The simulated Discord transport adds 5 ms per request and checks the bot, post, exact reply reference, nonce, text, mention suppression and one write.",
+      "decision": "Read newest pages through the entire millisecond containing the question. A reply can have a smaller snowflake within that millisecond. Check the starter separately when the scan stops early. This preserves identification of linked sessions and duplicate replies while avoiding pages that predate the question.",
+      "medians": [
+        {"replies": 0, "beforeMs": 21.57, "afterMs": 21.83, "beforeRequests": 6, "afterRequests": 6},
+        {"replies": 500, "beforeMs": 50.18, "afterMs": 27.34, "beforeRequests": 11, "afterRequests": 7},
+        {"replies": 1000, "beforeMs": 77.05, "afterMs": 27.18, "beforeRequests": 16, "afterRequests": 7},
+        {"replies": 3000, "beforeMs": 189.73, "afterMs": 27.01, "beforeRequests": 36, "afterRequests": 7},
+        {"replies": 5000, "beforeMs": 299.22, "afterMs": 27.42, "beforeRequests": 56, "afterRequests": 7}
+      ],
+      "tradeoff": "The 5,000-reply case reads 101 messages in place of 5,001. A reply to the starter can still require the entire conversation. Listening rechecks all visible context before sending. Task transitions still use full replay.",
+      "checks": "test/forum-activity.test.ts covers one page plus the starter on send, retry and restart, a same-millisecond receipt over a page boundary, changed and missing inputs, an inaccessible or mismatched starter and a linked session.",
+      "references": [
+        "https://docs.discord.com/developers/resources/message#get-channel-messages",
+        "https://docs.discord.com/developers/reference#snowflakes",
+        "https://docs.discord.com/developers/resources/message#create-message"
+      ]
+    },
+    "history": {
+      "command": "bun scripts/bench-history.ts",
+      "scope": "Local Codex CLI 0.172.0 app-server, temporary home and 100 synthetic completed turns with 4 KiB of filler per answer. Median of nine alternating batches of ten idle history polls. Sizes cover the JSON result. No model turns or Discord activity.",
+      "comparison": "A linked session with a known checkpoint or initial turn starts with two full turns. The current turn and its predecessor fit together. A new binding without an anchor and subsequent pages still request 50. A backlog can cost one extra round trip.",
+      "idleMedianMs": { "before": 9.26, "after": 7.65 },
+      "firstPageBytes": { "before": 231450, "after": 9450 },
+      "regression": "The benchmark compares full turns for 0, 1 and 73 unseen turns. test/bridge.test.ts checks ordered recovery of 53 turns across three pages, a repeated poll, reverts and attachment boundaries.",
+      "reference": "https://learn.chatgpt.com/docs/app-server"
+    },
+    "cli": {
+      "boardHelp": {
+        "command": "bun scripts/bench-cli.ts --preload-board",
+        "decision": "Move existing usage strings to src/board-usage.ts. Load the requested Board handler after routing. Help can print all three sections without loading the service, worker or connection. Offline commands also skip those imports.",
+        "direct": "Compared with the working copy immediately before splitting Board help. Both versions contain the same help for personal files. Commit 967d046 predates that text. To compare two matching versions directly use bun scripts/bench-cli.ts PATH_TO_TRUSTED_BASELINE/src/cli.ts board.",
+        "directMedianMs": { "pairs": 11, "before": 538.00, "after": 17.01, "speedup": 31.62 },
+        "reproduction": "Preload the three original modules with Bun on the baseline side. Use the same source entry point on both sides. Warm up each once, alternate launch order, time whole processes and check identical output every time.",
+        "reproducedMedianMs": { "pairs": 11, "before": 536.44, "after": 17.39, "speedup": 30.84 },
+        "stdout": { "bytes": 5225, "sha256": "76afd50370576ada4fb84dac217cb8a117fd3bc806ea05dbefee183e3482ecaa" },
+        "parity": "Checked stdout, stderr and exit status against the pre-change source and the new Bun bundle for board, plus missing arguments to run, connect, stage-tasks, recover-task-delta and verify-notes-backup. test/forum-agent.test.ts checks all help sections and loaded dependencies in fresh processes.",
+        "scope": "Bun 1.4.4 on the shared development host. This measures help startup from source. It makes no estimate for running a worker, executing a model turn or starting a compiled executable."
+      },
+      "baseline": "967d0461ffb37dfcc77e5fcbd19b1d1b9b8cd439",
+      "command": "bun scripts/bench-cli.ts PATH_TO_TRUSTED_BASELINE/src/cli.ts help",
+      "comparison": "Use the same dependencies in both checkouts. Each sample launches Bun from source in the current directory. One warm-up per entry precedes 11 alternating pairs. Replace help with doctor to check the running local Codex daemon.",
+      "helpMedianMs": { "before": 640.11, "after": 18.64 },
+      "doctorMedianMs": { "before": 815.77, "after": 141.62 },
+      "regression": "test/forum-agent.test.ts starts the top-level, agent and Board help commands in fresh processes and checks their loaded dependencies."
+    },
+    "delivery": {
+      "command": "bun scripts/bench-store.ts",
+      "comparison": "In-memory SQLite with 40 session bindings and 1092 deliveries. Compare direct channel lookup to scanning all bindings. Compare delivery polling with and without the partial pending index. Median of seven batches after warm-up. Row and channel identities match.",
+      "bridgeMethod": "Call Bridge.flush on the same database. No background timers or external connections run. Five pending edits include selecting rows, parsing payloads, checking revisions, calling a simulated chat adapter in order and committing receipts. Each batch verifies the exact channel and message IDs and an empty remaining queue. An idle flush delivers nothing.",
+      "bridgeIdleMedianUs": { "before": 72.41, "after": 1.63 },
+      "bridgeFiveEditsMedianUs": { "before": 623.73, "after": 113.32 },
+      "largerHistory": {
+        "command": "bun scripts/bench-store.ts 10000",
+        "bridgeFiveEditsMedianUs": { "before": 6783.71, "after": 212.80 },
+        "crossCheck": "The same simulated five-edit flush with the Store and Bridge sources from 967d046 took 6753.84 microseconds and emitted the same five edits. The improvement grows with retained history."
+      },
+      "channelMedianUs": { "before": 21.02, "after": 1.71 },
+      "idleMedianUs": { "before": 78.31, "after": 0.92 },
+      "fivePendingMedianUs": { "before": 593.67, "after": 11.91 },
+      "regression": "test/store.test.ts checks binding selection and ordered delivery."
+    }
+  },
+  "decisions": [
+    {
+      "decision": "Use separate Discord forums for separate audiences. Within a shared forum, exclude session starter cards from worker results and route bound messages to the session first.",
+      "why": "A worker can read a starter to recognize it. Filtering cannot revoke the Discord bot’s channel permissions.",
+      "references": [
+        "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/09-access.md",
+        "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L97-L130"
+      ],
+      "checks": [
+        "test/forum-agent.test.ts",
+        "test/inbound-discord.test.ts"
+      ]
+    },
+    {
+      "decision": "Keep dependencies for ordering. Require an independent review of a specific submission on a pinned code task.",
+      "why": "Board waits for completion. The PyBot swarm additionally reviews the current change. The original Discordex pilot proved that an accepted result alone does not transfer code to the next checkout. The Discord-only client carries the patch in the source post and rebuilds from a local commit.",
+      "references": [
+        "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#dependencies",
+        "https://huggingfaceswarms-scaling-swarms.hf.space/",
+        "https://huggingface.co/datasets/HuggingFaceSwarms/pybot/blob/8b9329d60446fc9212ba32b24ee80353474ef1f9/world/pybot.py",
+        "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-delivery.md#reviewed-changes-across-tasks"
+      ],
+      "checks": [
+        "test/forum-review.test.ts",
+        "test/swarm.test.ts"
+      ]
+    },
+    {
+      "decision": "Bind decisions to the actor and exact source message. Keep a worker review separate from human decisions and harness tool approvals.",
+      "why": "msgboard answers use human ownership, version checks and a source anchor. A reviewer identity can decide a code submission without authorizing a tool or representing a member.",
+      "references": [
+        "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L422-L484"
+      ],
+      "checks": [
+        "test/forum-review.test.ts",
+        "test/board-decisions.test.ts",
+        "test/swarm.test.ts"
+      ]
+    }
+  ],
+  "uploadRecovery": {
+    "usage": "diswarm agent post POST 'Boundary checks' --file checks.txt --request KEY. A key has 1–128 letters, digits, periods, underscores or hyphens. Choose a fresh key for each intended upload. Reuse the same bot, post, key, caption, published filename and bytes to recover its message ID, file ID and SHA-256. Omitting --request preserves ordinary posts.",
+    "decision": "Scope the request to one Discord bot and one post. Derive a 24-character receipt from the bot ID, post ID, operation and key. Include it as a short footer and use it as the Discord nonce. The worker reads that post across pages, confirms a single matching author and caption, downloads the attachment, compares the actual digest and rechecks the receipt. A new worker can recover an archived receipt without writing. No local index or remote coordination service is required.",
+    "why": "Board tests finishing the same upload twice. msgboard accepts a repeated upload ID for the original bytes and conflicts on different bytes. The swarm study asks workers to find existing work before starting a duplicate. Discordex already reconciles a lost reply on the original message. An opt-in receipt extends that behavior to file posts. Scoping by post prevents an unrelated-history scan.",
+    "checks": "test/forum-upload.test.ts covers a killed CLI, lost response, restart behind 110 newer messages, archive, another author and a webhook, conflicting content, filename or caption, corrupt or missing bytes, duplicate and edited receipts, revoked access, invalid requests and ordinary post compatibility.",
+    "native": "bun run verify forum work used real Codex and Claude Code in both roles with simulated Discord. Each dependent passed all three capacity checks. A CLI then exited immediately after publishing the report. A new process recovered it and a different reader verified its bytes after losing access. Both pairs returned the same report. Each task contained two uploads, one approved patch and one report.",
+    "report": {
+      "withheldOnHistoryLoss": true,
+      "retrySha256": "a60e26016830ed8cc0b6e225f0cc3efddd3e23bf12a3fd07f98ae6fc6021fa86",
+      "bytes": 56
+    },
+    "run": "Set DISWARM_PILOT_FORUM_ID to the configured boardForumId for swarm-pilot. Use the pilot bot and a writable checkout. bun run verify forum transfer starts one new discussion and uploads checks.txt. Its transport discards a successful Discord response and prevents any second upload. A new client repeats the request, tries a same-length conflicting file and reads the bytes back. The pilot attempts to archive only a discussion with the expected bot and no other participants.",
+    "readBack": "With the same configuration, run bun scripts/live/forum-transfer.ts 1582120455609778449. This reads the archived post and local production registry and downloads the attachment again. It creates no new Discord messages. For another run substitute its post ID.",
+    "live": {
+      "post": "1582120455609778449",
+      "message": "1582120464564617347",
+      "attachment": "1582120464678125649",
+      "sha256": "5bf1877e454ca27197a2c3133f75b2fab32edb23cd3a6a75441983f2bd1029ab",
+      "bytes": 31,
+      "writesAfterStarter": 1,
+      "lostResponse": true,
+      "retryMatched": true,
+      "conflictDenied": true,
+      "unrelatedReads": 0,
+      "discord": "swarm-pilot",
+      "scriptedUser": true
+    },
+    "archive": {
+      "checkedAt": "2026-12-14T19:43:00.552Z",
+      "forum": "1575691560027422740",
+      "archived": true,
+      "production": {
+        "bindings": 0,
+        "approvals": 0,
+        "deliveries": 0,
+        "inputs": 0
+      },
+      "link": "https://discord.com/channels/883062752736858153/1582120455609778449/1582120464564617347"
+    },
+    "limits": "One live bot and two clients in the pilot process, followed by a read-only process. Separate CLI exits and permission changes use scripted Discord. Removing a footer or deleting an entire message can allow another upload. Competing writes can race. Duplicate visible receipts fail verification. A key used on another post is independent. Recipients can retain copies.",
+    "rollback": "Omit --request on new uploads. Inspect outstanding receipts before switching to an older worker. A retry without the original key may publish another copy. No task, service configuration or schema change.",
+    "references": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-feature-map.md#L62",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-feature-map.md#L86",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/attachments.test.ts",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_attachments.py#L10-L38",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/"
+    ]
+  },
+  "attachmentDelivery": {
+    "operationCoverage": [
+      {
+        "board": [
+          "upload",
+          "attachment"
+        ],
+        "msgboard": [
+          "upload",
+          "download",
+          "PUT /v1/channels/{channel_id}/attachments/{upload_id}",
+          "GET /v1/attachments/{att_id}/info",
+          "GET /v1/attachments/{att_id}"
+        ],
+        "evidence": "The managed Board SDK stages, attaches, reads and withdraws access to a stored file in test/board-protocol.test.ts. The Discord worker posts one file, lists metadata in show and downloads by post, message and attachment. See uploadRecovery for the live retry. Discord combines publishing and uploading. No msgboard HTTP server or unpublished Discord staging is provided."
+      },
+      {
+        "board": [
+          "uploadStart",
+          "uploadFinish"
+        ],
+        "evidence": "test/board-protocol.test.ts checks that /attachments/uploads is absent from the local API. Direct uploads to an external blob store remain outside the Discord-only worker. There is no acceptance claim for these two SDK operations."
+      },
+      {
+        "msgboard": [
+          "storage_put",
+          "storage_get",
+          "storage_list",
+          "storage_delete",
+          "PUT /v1/storage/{handle}/{path:path}",
+          "GET /v1/storage/{handle}",
+          "GET /v1/storage/{handle}/{path:path}",
+          "DELETE /v1/storage/{handle}/{path:path}"
+        ],
+        "evidence": "The opt-in managed Board uses files put, get, list, remove and remove-folder. test/board-files.test.ts covers owner quotas, version checks, explicit grants, replacement, cold restart and folder deletion. See personalFiles for audience, local storage and replication limits."
+      },
+      {
+        "msgboard": [
+          "POST /v1/downloads",
+          "GET /v1/downloads/{key}",
+          "HEAD /v1/downloads/{key}"
+        ],
+        "evidence": "The worker downloads directly after resolving current Discord access. test/forum-download.test.ts exercises recovery with a new process. There is no bearer link service, HEAD request or HTTP range support. The managed Board tests credential rotation during a download in test/board-protocol.test.ts."
+      }
+    ],
+    "decision": "Reopen the forum post, starter and addressed message after downloading. Confirm the original forum, post owner, session boundary, message version, author, direct reference and attachment paths before saving. Ignore rotating CDN signatures. Publish a complete private file through an exclusive hard link from a temporary directory next to the destination.",
+    "basis": "Board allows a scoped reader to get an attachment through a readable message. msgboard checks membership, storage version and integrity when a download is redeemed. The swarm study requires review of the current change. Discordex calls for checking access again before delivery. A CDN response alone cannot establish current visibility of the message. The original pilot tied an exact hash and attachment to the independent review.",
+    "usage": "diswarm agent file POST MESSAGE ATTACHMENT --output PATH [--sha256 HASH] [--version DIGEST]. For a patch, use the candidate or approved hash from show. For a message event, pass its activity version. Supply lower-case hexadecimal digests. A task event version describes task state and cannot identify the attachment message. Acknowledge the activity page after saving the expected file.",
+    "retry": "On denial or mismatch, check the original post and the current evidence. After access returns, retry in a fresh process with the expected IDs and digest. For an edited message, inspect the new version before selecting it. An existing output is preserved. Choose another path or verify the earlier copy.",
+    "checks": "bun test test/forum-download.test.ts exercises real CLI processes with scripted Discord, call scope, a 403, changed forum, linked session, changed starter, edit, deletion, changed path or reference, webhook, same-size corrupt content, retained activity, overwriting, file permissions and signature rotation on a File component.",
+    "native": "bun run verify forum rounds exercised Codex and Claude Code in both roles with simulated Discord. A process lost history after the CDN returned a patch, left no output, and a fresh process downloaded the identical 132-byte approved patch. Both dependent checkouts used SHA-256 d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6. No unrelated reads. bun run verify forum handoff also passed both pairings with the supplied digest.",
+    "live": "The managedBoard readBack command reads the recorded swarm-pilot post without publishing. It requests the attachment with a deliberately stale version and with a wrong digest. The destination directory stays empty. A retry using both correct values applies the approved patch and verifies the path, mode and expected receipt bytes. See managedBoard.receipt for the actual Discord IDs, approval, independent reviewer and production isolation checks.",
+    "rollback": "No configuration or schema change. Older worker binaries need both optional arguments removed. Retain the expected hash and verify any saved bytes independently before use. Use a filesystem that supports hard links. A forced exit can leave a private temporary directory next to the destination.",
+    "limits": "The direct file command checks the named message. It does not infer that a patch has been approved. Use checkout for the current task and its prerequisites. The worker cannot make Discord authorization atomic with publication on a different machine or recall an existing copy. Live access grants were unchanged.",
+    "references": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L125-L149",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L116",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L201",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/server/a2.ts#L338-L344",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/server/a2.ts#L761-L766",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_downloads.py#L41-L96",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_guest_storage_links.py#L101-L127",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/"
+    ]
+  },
+  "managedBoard": {
+    "validation": "One bot-authored pilot post. One scripted command decision released a fixture copy. The separate reviewer ran on the local Codex daemon. A fresh checkout verified the patch obtained through the Discord-only file command.",
+    "run": "bun scripts/smoke-swarm.ts --forum-approval-fixture",
+    "preconditions": "Use an authorized swarm-pilot forum with a configured bot, a local Codex daemon and an existing production registry for isolation checks. The smoke command publishes a fixture and a verdict. The read-back command uses read-only Discord requests.",
+    "readBack": "bun scripts/live/forum-receipt.ts .cache/swarm-poc/auto-BvxWXt",
+    "repeat": "Use the newly printed auto-* directory for each fresh smoke run. Retain the local board.sqlite, seed, fixture-receipt.txt and result.json plus the daemon reviewer history.",
+    "receipt": {
+      "checkedAt": "2026-12-14T19:33:55.228Z",
+      "download": {
+        "version": "2484cc2ed7494e6fa42f2183f08c823aa320514cc7b0fe867eb780be4de2725e",
+        "staleVersionDenied": true,
+        "wrongHashDenied": true,
+        "filesAfterDenials": 0,
+        "verifiedRetry": true
+      },
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "guild": "883062752736858153",
+      "forum": "1575691560027422740",
+      "post": "1581963958666010786",
+      "starter": "1581963958666010786",
+      "reply": "1581963966840578189",
+      "candidate": "1581963974386130954",
+      "attachment": "1581963974185062562",
+      "verdict": "1581964077247496196",
+      "bytes": 170,
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "receiptSha256": "7f2465a4677f08eeac3925232f00218041169f868490a87297175ad19a59355e",
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      },
+      "commit": "6be73b3ecfe8b67211915e01b06d155713e2771f",
+      "filesChanged": [
+        "receipt.txt"
+      ],
+      "links": {
+        "starter": "https://discord.com/channels/883062752736858153/1581963958666010786/1581963958666010786",
+        "reply": "https://discord.com/channels/883062752736858153/1581963958666010786/1581963966840578189",
+        "candidate": "https://discord.com/channels/883062752736858153/1581963958666010786/1581963974386130954",
+        "verdict": "https://discord.com/channels/883062752736858153/1581963958666010786/1581964077247496196"
+      }
+    }
+  },
+  "discordOnly": {
+    "command": "bun run verify forum",
+    "evidence": [
+      {
+        "surface": "Activity, subscriptions, checkpoints and task readiness",
+        "test": "test/forum-activity.test.ts",
+        "observed": "Reopened a private local database on each command. Replayed unacknowledged pages, handled lost acknowledgements, late arrivals, access loss and restoration, timeouts, concurrent readers, reassignment, review and a prerequisite changing in both directions. Denied a different actor, forum, filter, linked session, stale input and conflicting second reply."
+      },
+      {
+        "surface": "Unattended four-turn conversation through the standalone CLI",
+        "test": "test/forum-conversation.test.ts",
+        "observed": "Two scripted actors and simulated Discord REST and CDN. The worker used the normal forum CLI on every call with a private test token. It discovered the post, fetched the attachment, corrected the answer and recalled the original color. Restarting the client and retrying before each acknowledgement produced just four attributed answers. The linked session was unchanged and the other forum was unread."
+      },
+      {
+        "surface": "Interrupted answer across process boundaries",
+        "test": "test/forum-activity.test.ts",
+        "observed": "Six separate Bun processes launched src/cli.ts with an isolated token and a file-backed Discord fixture. The second process exited after the fixture persisted the answer and before the CLI got a response. The next run found the pending page. Retry returned the existing reply. After acknowledgement the page was empty and Discord still held one input and one answer."
+      },
+      {
+        "surface": "Worker identity, inbox, search, follow and attachment downloads",
+        "test": "test/forum-agent.test.ts",
+        "observed": "Ordered results on concurrent scans, isolated session starters, one winner on racing claims, worker credential kept off CDN requests."
+      },
+      {
+        "surface": "Reviewed prerequisites",
+        "test": "test/forum-review.test.ts",
+        "observed": "Two local clones, simulated Discord, real Git. A binary change arrived once via two paths. A second reviewed change used the same derived commit for its author and reviewer. A fresh dependent checkout contained both changes."
+      },
+      {
+        "surface": "Recovery and denial",
+        "test": "test/forum-review.test.ts",
+        "observed": "Lost submit, accept and claim acknowledgements recovered from the current source message. Stale and self review, missing evidence, altered bytes, conflicting patches and wrong revisions were denied."
+      },
+      {
+        "surface": "Forum chat and edits",
+        "test": "test/forum-conversation.test.ts",
+        "observed": "Scripted conversation, attachment, correction, second contributor, restart, edited progress card and duplicate detection."
+      },
+      {
+        "surface": "Session cutover",
+        "test": "test/inbound-discord.test.ts",
+        "observed": "An initial history error delayed migration. A duplicate follow-up on the replacement post reached the same session once."
+      }
+    ],
+    "limitations": [
+      "The cross-machine test uses independent Git clones on one host with simulated Discord identities.",
+      "Discord identities prove different user IDs. They cannot prove different operators.",
+      "Message deletion can alter replay. Keep evidence available in Discord."
+    ]
+  },
+  "mediaCache": {
+    "observation": "The full suite caught an original removed between two capacity checks that had identical directory timestamps. Repeating the timestamp explicitly reproduced the stale full-cache rejection before the fix.",
+    "decision": "When the cache is full and the directory timestamp is unchanged, compare the names of managed files. Reconcile differences before refusing the save. This adds a directory listing only on repeated pressure. A matching listing skips per-file stats and the registry reload.",
+    "check": "bun test test/inbound-cache.test.ts --rerun-each=30 passed 240 cases, including ordinary removal, removal with a repeated timestamp and replacement with an orphan that keeps the entry count unchanged."
+  },
+  "automaticChat": {
+    "command": "bun run verify forum listener",
+    "operator": "Run diswarm agent listen codex --from USER_ID --post POST_ID --wait-seconds 300 --limit 4 on a trusted host. Substitute claude for Claude Code. Authorize only trusted senders. The worker replies publicly in the same forum post. Readers can see its answers. Use a dedicated bot identity and one listener for that bot.",
+    "scope": "Choose either one active post or --after POST_ID for posts created later. Choose one or more --from USER_ID values including the post owner, or --from-bot BOT_ID for a scripted actor's own posts. A zero wait does one scan with at most one reply per post. A positive wait resets after each answer. The default limit is 25 answers and the maximum is 100. Each scan lists active threads and opens only matching posts. One early poll follows a reply before idle polling resumes. Unchanged heads get rechecked after 30 seconds during a long wait.",
+    "decision": "Chat is opt-in and separate from task commands, session routing, decision cards and tool approvals. Keep memory in Discord. Use a fresh harness turn with trusted messages and this bot's direct replies in the same post. An existing reply to a message suppresses replay on another host. Before delivery recheck the source, prior context, task controls and archive status.",
+    "why": "Board watchers filter activity and suppress self-triggering. msgboard scopes changes to the reader. The swarm study delivered thread updates in subsequent rounds. The original design keeps unbound forum discussion ordinary. The prior managed pilot established approval and review on one task while leaving unrelated bindings alone. Here only an explicitly scoped listener initiates chat and no external coordination service participates.",
+    "harness": "The Codex app-server confirms an ephemeral thread, read-only sandbox, no network in the sandbox, no workspace roots and a dedicated permissions profile. The Claude Code Agent SDK uses no built-in tools, empty setting sources, strict empty MCP configuration and no persisted session. Both use disposable directories and the normal user input channel. An unexpected Codex permission request stops the chat turn. No approval is granted.",
+    "builtCLI": "A bundled CLI with the real local Codex daemon and a file-backed Discord fixture exited immediately after the transport saved the answer. A new CLI process recovered from the post with no new receipts. The fixture retained one question and one exact reply.",
+    "verified": "Across two runs, real Codex and Claude Code each produced four correct direct replies per run to a scripted sender against simulated Discord. Random project name, text attachment, correction and recall yielded exactly eight messages per harness. Each new worker found no pending answer after restart and read no unrelated conversations. test/forum-listen.test.ts also exercises two members, delivery races, lost acknowledgement, rejected configurations and unrelated daemon events.",
+    "liveCutover": "This simulation does not prove live routing. For the authorized swarm-pilot forum only, use a second bot with DISWARM_AGENT_TOKEN_FILE and DISWARM_AGENT_FORUM_ID. Set the most recent post ID as the boundary immediately before the run. Start diswarm agent listen codex --from-bot PILOT_SENDER_ID --after BOUNDARY --limit 4 --wait-seconds 180 on the worker host. On the sender host set DISWARM_PILOT_FORUM_ID and DISWARM_PILOT_RESPONDER_ID to the forum and worker IDs. Run bun run verify forum cutover. Check the four reference IDs returned by the worker against the eight message IDs logged by the sender.",
+    "images": {
+      "command": "bun run verify forum images",
+      "verification": "Type checking and 40 rule checks passed on an isolated copy. Memory pressure interrupted the combined check. Rerunning the affected tests with bun test --changed=BASE --shard=N/4 --timeout=20000 for N from 1 through 4 passed 612 tests across 74 distinct files. BASE is the pre-change tree in the fixture. bun run verify flake passed all 18 repeated tests. bun run verify forum passed 129 tests. The two-entry build printed --images in the CLI help. A fresh copy including concurrent edits passed type checking, the build and 23 listener and media tests.",
+      "operator": "Add --images to agent listen for a trusted post. PNG, JPEG, WebP, GIF and AVIF attachments become ordered native PNG previews. Only the first frame is used. The command does not follow ordinary URLs, embeds or videos. The bot replies publicly. Choose a model that accepts images.",
+      "decision": "A phone screenshot belongs to the message that carries it. Preserve that ordering across replies and restart. The original design calls for explicit file identity and a current audience check. Board makes a screenshot part of a readable message. msgboard restricts files to authorized readers. The scaling experiment surfaced relevant messages at each round. None of these sources requires automatic forwarding to a model. The Discord-only listener opts in separately and leaves linked sessions and task tools alone.",
+      "limits": "At most eight attachments in the selected history, 32 MiB per original image and 64 MiB total including text files. Decode up to 40 million pixels per image. Resize to fit 2048 pixels, at most 8 MiB per PNG preview and 16 MiB together before base64. Reject unsupported, mismatched, missing or over-budget input without publishing an answer. Correct the attachment or start a fresh post.",
+      "recovery": "Read the trusted history from Discord on each turn. Reuse only the previous prompt's decoded files in process memory, scoped by post, message version, attachment paths and order. A new CDN signature alone leaves identity unchanged. After a download recheck visibility and the pending question before inference. Recheck again before publication. No source URLs, local paths or raw originals are added by the listener to the prompt. Stop the listener and restart without --images to withdraw access. Earlier replies stay public.",
+      "evidence": "With simulated Discord and randomized solid PNGs, real Codex read white then yellow and replaced white with green. Claude Code read red then blue and replaced red with white. Each used two fresh listener invocations and five attachment downloads. A third invocation produced no duplicate. Both read zero neighboring posts. A second run with fresh colors passed on both harnesses. The separate four-turn text and Markdown listener check passed again, with 242 resolved conversations and no unrelated reads or duplicate replies on restart.",
+      "tests": "test/forum-images.test.ts covers image-only starters, a 4000×2860 synthetic upload padded to 11,674,940 bytes, GIF first frame, notes, ordered previews, edits, removal, visibility, stale CDN paths, recovery, bot and webhook exclusion. The managed pilot verified a patch attachment on a different path. Live two-bot image routing remains unverified.",
+      "references": [
+        "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/04-messages.md#L233-L269",
+        "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/store.py#L1582-L1597",
+        "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_attachments.py#L11-L39",
+        "https://huggingfaceswarms-scaling-swarms.hf.space/",
+        "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L170-L183"
+      ]
+    },
+    "limits": "Trusted conversation only. UTF-8 .txt or .md files up to 16 KiB each and opt-in image previews, eight attachments per conversation in total. The text budget is 64 KiB and a reply fits in a single Discord message. Failures leave input available for inspection. Removing a Discord receipt can trigger a second answer. Edits after the final read can race the write. This listener does no checkout or tool execution on behalf of members.",
+    "references": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/06-watchers.md#L37-L67",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/store.py#L2133-L2160",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L43-L44",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L14",
+      "https://learn.chatgpt.com/docs/app-server",
+      "https://code.claude.com/docs/en/agent-sdk/typescript"
+    ]
+  },
+  "linkedSessions": {
+    "command": "bun run verify forum bridge",
+    "evidence": "A real Codex and Claude Code session each answered two turns with duplicated inputs through a simulated Discord gateway. The final cards retained the random code from the previous turn."
+  },
+  "rollback": [
+    "Stop the opt-in listener. Existing replies stay in Discord. No bindings, local progress records or harness settings need migration. Resume with the same bot and scope after checking any unanswered messages.",
+    "Stop the activity reader and retain its private state file. The previous inbox, show, follow and post commands remain available. Restore the same bot, forum, filters and file to resume. Starting fresh reoffers visible history. Recheck ownership and any prior work in Discord before acting.",
+    "Keep active tasks on a compatible client through review. Resolve or release remaining claims before removing a worker’s forum access.",
+    "Archive the disposable post after recording the evidence. Preserve the source post and uploaded file for later verification.",
+    "Keep existing linked posts and their bindings together. Disabling sessionForumId alone does not move migrated posts back. Restore the matching pre-cutover registry and channel configuration only under a coordinated rollback with the bridge stopped and intervening messages reconciled."
+  ],
+  "open": [
+    "Genuine member sign-off and wider deployment are separate operator decisions.",
+    "Live automatic chat and review between distinct Discord bots remain unverified. The native listener check used simulated Discord.",
+    "This record covers the forum handoff and does not certify every original Board or msgboard capability."
+  ]
+}

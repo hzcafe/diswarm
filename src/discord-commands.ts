@@ -134,7 +134,7 @@ const taskCommands = {
 
 const decisions = {
   inbox: ['Open your decision Inbox',
-    text('view', 'Which questions to show', { choices: { Open: 'open', Unread: 'unread', Archived: 'archived' } })],
+    text('view', 'Which questions to show', { choices: { Open: 'open', Unread: 'unread', Archived: 'archived', 'Forum questions': 'forum' } })],
   'link-agent': ['Allow your agent to ask questions from this post',
     text('agent', 'Agent enrollment ID', { required: true })],
   presence: ['Inspect an agent’s request and polling history',
@@ -153,6 +153,10 @@ const decisions = {
 } satisfies Commands;
 
 const boardCommands = {
+  files: ['Your files and shares in this task',
+    attachment('file', 'Save privately'),
+    text('path', 'Folder filter or upload path', { max: 140 }),
+    integer('replace', 'Current version to replace', { min: 1 })],
   directory: ['Find readable task posts and participants by name or ID',
     text('query', 'Part of a post title, participant name or ID', { max: 100 }),
     text('profile', 'Participant ID or me', { max: 90 })],
@@ -256,6 +260,7 @@ export function diswarmCommand(config: Config, db: Database) {
     command.addSubcommandGroup(runCommands(new SlashCommandSubcommandGroupBuilder()));
   const operators = !!config.boardOperatorUserIds?.length;
   command.addSubcommandGroup(addCommands(decisionCommands(), boardCommands, {
+    files: !!config.boardFileQuotaBytes && (config.artifacts ?? defaultArtifacts).enabled,
     'member-access': operators, operations: operators,
     space: !!config.boardSpaces, guest: !!config.boardSpaces, dm: !!config.boardDirectMessages,
     'recovered-file': (config.artifacts ?? defaultArtifacts).enabled && hasRecoveredMemberFiles(db, config.boardForumId),

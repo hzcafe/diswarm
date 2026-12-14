@@ -4,12 +4,14 @@ import type { BoardService } from './board-service.js';
 import type { Store } from './store.js';
 
 export type StartingChannel = { board: string; space: string; path: string; writing: boolean };
+export type ChannelEdit =
+  | { view: 'edit'; board: string; space: string; path: string; rights: 'read' | 'write' | 'remove' }
+  | { view: 'clear' };
 export type ChannelPicker = { kind: 'enrollmentChannels'; id: string; version: number } & (
   | { view: 'selected'; after: number }
   | { view: 'boards'; after: string; choices?: { name: string; id: string }[] }
   | { view: 'paths'; board: string; space: string; after: string; choices?: string[] }
-  | { view: 'edit'; board: string; space: string; path: string; rights: 'read' | 'write' | 'remove' }
-  | { view: 'clear' }
+  | ChannelEdit
 );
 type Invite = {
   id: string;
@@ -162,22 +164,15 @@ export class BoardEnrollmentInvites {
     return this.visible(member, id);
   }
   private version(id: string) {
-    return (
-      this.store.db
-        .query<
-          { version: number },
-          string[]
-        >('SELECT version FROM board_enrollment_scope_versions WHERE forum=? AND invitation=?')
-        .get(this.forum, id)?.version ?? 0
-    );
+    const row = this.store.db.query<{ version: number }, [string, string]>(
+      'SELECT version FROM board_enrollment_scope_versions WHERE forum=? AND invitation=?'
+    ).get(this.forum, id);
+    return row?.version ?? 0;
   }
-  private channels(id: string): StartingChannel[] {
-    return this.store.db
-      .query<{ board: string; space: string; path: string; writing: number }, string[]>(
-        'SELECT board,space,path,writing FROM board_enrollment_channels WHERE forum=? AND invitation=? ORDER BY board,path'
-      )
-      .all(this.forum, id)
-      .map((c) => ({ ...c, writing: !!c.writing }));
+  private channels(id: string, limit = -1, offset = 0): StartingChannel[] {
+    return this.store.db.query<Omit<StartingChannel, 'writing'> & { writing: number }, [string, string, number, number]>(
+      'SELECT board,space,path,writing FROM board_enrollment_channels WHERE forum=? AND invitation=? ORDER BY board,path LIMIT ? OFFSET ?'
+    ).all(this.forum, id, limit, offset).map(c => ({ ...c, writing: !!c.writing }));
   }
   private assertDraft(member: string, id: string, version: number) {
     const invite = this.get(id);
@@ -185,50 +180,52 @@ export class BoardEnrollmentInvites {
     if (enrollmentInviteStatus(invite) !== 'Awaiting owner' || version !== this.version(id))
       throw Error('This invitation changed. Open it again.');
   }
-  async editChannels(member: string, id: string, version: number, channel?: StartingChannel, remove = false) {
+  async channelsEditable(member: string, id: string, version: number) {
+    await this.access(member, 'read');
+    const invite = this.visible(member, id);
+    if (version !== this.version(id)) throw Error('The selected channels changed. Open the invitation again.');
+    return invite.owner === member && enrollmentInviteStatus(invite) === 'Awaiting owner';
+  }
+  private withChannels<T>(member: string, channels: StartingChannel[], commit: (grant?: (agent: string) => void) => T) {
+    if (!channels.length) return commit();
+    if (!this.board.spaces) throw unavailable();
+    return this.board.spaces.withStartingChannels(member, channels, commit);
+  }
+  async editChannels(member: string, control: Extract<ChannelPicker, ChannelEdit>) {
+    const { id, version } = control, db = this.store.db;
     await this.access(member, 'write');
     this.assertDraft(member, id, version);
-    const commit = () =>
-      this.store.db
-        .transaction(() => {
-          this.assertDraft(member, id, version);
-          if (!channel)
-            this.store.db
-              .query('DELETE FROM board_enrollment_channels WHERE forum=? AND invitation=?')
-              .run(this.forum, id);
-          else if (remove)
-            this.store.db
-              .query('DELETE FROM board_enrollment_channels WHERE forum=? AND invitation=? AND space=? AND path=?')
-              .run(this.forum, id, channel.space, channel.path);
-          else
-            this.store.db
-              .query(
-                'INSERT INTO board_enrollment_channels(forum,invitation,space,board,path,writing) VALUES(?,?,?,?,?,?) ON CONFLICT(forum,invitation,space,path) DO UPDATE SET writing=excluded.writing'
-              )
-              .run(this.forum, id, channel.space, channel.board, channel.path, Number(channel.writing));
-          this.store.db
-            .query(
-              'INSERT INTO board_enrollment_scope_versions VALUES(?,?,1) ON CONFLICT(forum,invitation) DO UPDATE SET version=version+1'
-            )
-            .run(this.forum, id);
-        })
-        .immediate();
-    if (!channel || remove) return commit();
-    if (!this.board.spaces) throw unavailable();
-    return this.board.spaces.withStartingChannels(member, [channel], commit);
+    const grant = control.view === 'edit' && control.rights !== 'remove'
+      ? [{ board: control.board, space: control.space, path: control.path, writing: control.rights === 'write' }] : [];
+    const commit = db.transaction(() => {
+      this.assertDraft(member, id, version);
+      if (control.view === 'clear') {
+        db.query('DELETE FROM board_enrollment_channels WHERE forum=? AND invitation=?').run(this.forum, id);
+      } else if (control.rights === 'remove') {
+        db.query('DELETE FROM board_enrollment_channels WHERE forum=? AND invitation=? AND space=? AND path=?')
+          .run(this.forum, id, control.space, control.path);
+      } else {
+        db.query(`INSERT INTO board_enrollment_channels(forum,invitation,space,board,path,writing) VALUES(?,?,?,?,?,?)
+          ON CONFLICT(forum,invitation,space,path) DO UPDATE SET writing=excluded.writing`)
+          .run(this.forum, id, control.space, control.board, control.path, Number(control.rights === 'write'));
+      }
+      db.query('INSERT INTO board_enrollment_scope_versions VALUES(?,?,1) ON CONFLICT(forum,invitation) DO UPDATE SET version=version+1')
+        .run(this.forum, id);
+      return version + 1;
+    });
+    return this.withChannels(member, grant, () => commit.immediate());
   }
   async selected(member: string, id: string, after: number) {
     await this.inspect(member, id);
-    const version = this.version(id),
-      all = this.channels(id),
-      page = all.slice(after, after + 5);
+    const version = this.version(id);
+    const { items: page, next } = cursorPage(this.channels(id, 6, after), 5, () => after + 5);
     const visible = this.board.spaces ? await this.board.spaces.visibleStartingChannels(member, page) : [];
     await this.access(member, 'read');
     if (this.version(id) !== version) throw Error('This invitation changed. Open it again.');
     return {
       items: visible,
       hidden: page.length - visible.length,
-      next: all.length > after + 5 ? after + 5 : null
+      next
     };
   }
   async history(member: string, id: string, after: number) {
@@ -287,10 +284,7 @@ export class BoardEnrollmentInvites {
     const row = this.visible(member, control.id);
     if (row.owner !== member) throw unavailable();
     if (row.state !== 'pending') return commit();
-    const channels = this.channels(row.id);
-    if (!channels.length) return commit();
-    if (!this.board.spaces) throw unavailable();
-    return this.board.spaces.withStartingChannels(member, channels, commit);
+    return this.withChannels(member, this.channels(row.id), commit);
   }
   async join(secret: string, token: string, suppliedName?: string) {
     const id = this.bySecret(secret);
@@ -334,7 +328,7 @@ export class BoardEnrollmentInvites {
             throw unavailable();
           const agent = this.board.decisions.pair(token, owner, name);
           if (grant) grant(agent.agent);
-          else if (this.channels(id).length) throw unavailable();
+          else if (this.channels(id, 1).length) throw unavailable();
           db.query('INSERT INTO board_invite_enrollments VALUES(?,?,?,?)').run(this.forum, id, name, agent.agent);
           db.query('UPDATE board_enrollment_invites SET used=used+1 WHERE forum=? AND id=?').run(this.forum, id);
           return agent;
@@ -346,9 +340,6 @@ export class BoardEnrollmentInvites {
       .query('SELECT 1 FROM board_invite_enrollments WHERE forum=? AND invitation=? AND name=?')
       .get(this.forum, id, name);
     if (existing) return redeem();
-    const channels = this.channels(id);
-    if (!channels.length) return redeem();
-    if (!this.board.spaces) throw unavailable();
-    return this.board.spaces.withStartingChannels(owner, channels, redeem);
+    return this.withChannels(owner, this.channels(id), redeem);
   }
 }

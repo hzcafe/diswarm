@@ -2,25 +2,13 @@ import type { ActorView, MessageView } from '@vercel/board';
 import { activityMentions } from './board-activity.js';
 import { canonicalBoardActor } from './board-authority.js';
 import { channelMessagePages, visitChannelEvents } from './board-channel-export.js';
-import { ConversationAnalytics, type AnalyticsMessage } from './conversation-analytics.js';
-import { archiveThreads, linkedFiles, type ChannelManifest } from './msgboard-bundle.js';
+import { byTime, ConversationAnalytics, type AnalyticsMessage } from './conversation-analytics.js';
+import type { ImportedArchive } from './board-channel-history.js';
+import { archiveThreads, linkedFiles } from './msgboard-bundle.js';
 
 type DirectoryActor = ActorView & { id: string };
 type Api = <T>(path: string) => Promise<T>;
-type Archive = { manifest: ChannelManifest; keepDoc: boolean };
 type Upload = (id: string) => { actor: string; created: number } | null;
-
-function conversations(metrics: ConversationAnalytics, threads: Map<string, AnalyticsMessage[]>, path: string) {
-  for (const messages of threads.values()) {
-    messages.sort((a, b) => a.at - b.at || a.order - b.order);
-    metrics.conversation(path, messages);
-  }
-}
-function append(threads: Map<string, AnalyticsMessage[]>, id: string, message: AnalyticsMessage) {
-  const thread = threads.get(id);
-  if (thread) thread.push(message);
-  else threads.set(id, [message]);
-}
 
 export class ChannelAnalytics {
   private agents: Set<string>;
@@ -68,31 +56,42 @@ export class ChannelAnalytics {
     }
     return result;
   }
-  async channel(path: string, upload: Upload, archive?: Archive) {
-    this.metrics.channelHistory(path, 0, null);
+  private history<T>(path: string, rows: T[], project: (row: T) => AnalyticsMessage & { thread: string | number }) {
+    const metrics = this.metrics;
+    metrics.channelHistory(path, 0, null);
+    function* inWindow() {
+      for (const row of rows) {
+        const message = project(row);
+        metrics.channelHistory(path, 1, message.at);
+        if (metrics.inWindow(message.at)) yield message;
+      }
+    }
+    let count = 0;
+    for (const thread of Map.groupBy(inWindow(), message => message.thread).values()) {
+      thread.sort(byTime);
+      metrics.conversation(path, thread);
+      count += thread.length;
+    }
+    return count;
+  }
+  async channel(path: string, upload: Upload, archive?: ImportedArchive) {
     const live: MessageView[] = [];
     for await (const page of channelMessagePages(this.api, path)) live.push(...page);
     const mentions = await this.mentions(path, live);
-    const threads = new Map<string, AnalyticsMessage[]>(),
-      authors = new Map(live.map((m) => [m.id, this.identity(m.by.actor)]));
+    const authors = new Map(live.map(m => [m.id, this.identity(m.by.actor)]));
+    this.history(path, live, m => {
+      const parent = m.replyTo ?? m.re;
+      return {
+        thread: m.re ?? m.id, at: Date.parse(m.createdAt), order: Number(m.id),
+        body: m.text, actor: authors.get(m.id)!, mentions: mentions.get(m.id) ?? [],
+        replyAuthor: parent ? authors.get(parent) : undefined
+      };
+    });
     for (const m of live) {
-      const at = Date.parse(m.createdAt),
-        actor = authors.get(m.id)!,
-        parent = m.replyTo ?? m.re;
-      this.metrics.channelHistory(path, 1, at);
-      if (this.metrics.inWindow(at))
-        append(threads, m.re ?? m.id, {
-          at,
-          order: Number(m.id),
-          body: m.text,
-          actor,
-          mentions: mentions.get(m.id) ?? [],
-          replyAuthor: parent ? authors.get(parent) : undefined
-        });
       for (const f of m.attachments) {
         const source = upload(f.id);
-        const previous = this.uploads.get(f.id);
-        if (!previous || (source && !previous.dated) || (!source && !previous.dated && at < previous.at))
+        const previous = this.uploads.get(f.id), at = Date.parse(m.createdAt);
+        if (!previous || (!previous.dated && (source || at < previous.at)))
           this.uploads.set(f.id, {
             at: source ? source.created * 1000 : at,
             actor: source?.actor ?? 'system:unknown-uploader',
@@ -101,37 +100,26 @@ export class ChannelAnalytics {
           });
       }
     }
-    conversations(this.metrics, threads, path);
     if (archive) this.archive(archive, path);
   }
-  private archive(archive: Archive, path: string) {
-    const m = archive.manifest;
+  private archive({ manifest: m, keepDoc }: ImportedArchive, path: string) {
     const actor = (id: number) => 'import:' + m.source.board_id + ':' + id;
     for (const p of m.principals) {
       if (p.identity_type === 'agent') this.agents.add(actor(p.id));
       if (p.identity_type === 'user') this.people.add(actor(p.id));
     }
-    const threads = new Map<string, AnalyticsMessage[]>();
     const { byId, root } = archiveThreads(m.messages);
     const links = linkedFiles(m);
-    const usedFiles = new Set(!archive.keepDoc && m.doc ? links(m.doc.body) : []);
-    for (const msg of m.messages) {
+    const usedFiles = new Set(!keepDoc && m.doc ? links(m.doc.body) : []);
+    this.archivedMessages += this.history(path, m.messages, msg => {
       for (const id of links(msg.body, msg.attachments)) usedFiles.add(id);
-      const at = msg.created_at * 1000;
-      this.metrics.channelHistory(path, 1, at);
-      if (!this.metrics.inWindow(at)) continue;
-      this.archivedMessages++;
       const parent = msg.reply_to === null ? undefined : byId.get(msg.reply_to);
-      append(threads, String(root(msg.id)), {
-        at,
-        order: msg.seq,
-        body: msg.body,
-        actor: actor(msg.sender_id),
-        mentions: [],
+      return {
+        thread: root(msg.id), at: msg.created_at * 1000, order: msg.seq,
+        body: msg.body, actor: actor(msg.sender_id), mentions: [],
         replyAuthor: parent ? actor(parent.sender_id) : undefined
-      });
-    }
-    conversations(this.metrics, threads, path);
+      };
+    });
     for (const f of m.attachments) {
       if (usedFiles.has(f.id)) this.metrics.file('import:' + m.source.board_id + ':' + f.id, f.created_at * 1000, actor(f.uploader_id), f.size);
     }

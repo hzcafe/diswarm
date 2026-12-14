@@ -1,59 +1,49 @@
+import { journalCheckpoints, nativeCheckpoint, openBoardLog, taskJournal, type NativeRow } from './board-journal.js';
+import { temporaryDirectory } from './temporary-directory.js';
 import { z } from 'zod';
+import { checked, matchesFields, wireValue } from './validation.js';
 import { hasTable } from './sqlite-columns.js';
 import { sha256Hex, sha256Json } from './digest.js';
 import { registryPath } from './install.js';
 import { recoverAuthorCorrection } from './board-author-correction.js';
 import { verifiedReview,hasNativeWorkers, workerLauncher } from './board-supervised-claims.js';
-import { recoverManagedReply, nativeReplyTip } from './board-managed-replies.js';
+import { recoverManagedReply, nativeReplyTip, recordedReply } from './board-managed-replies.js';
 import {
   checkRemoval,
   removalFact,
   removalProgress,
   verifyRemovalEvent,
-  type DiscordRemoval,
   type RemovalReceipt
 } from './board-managed-discord-removal.js';
+import { discordRemoval } from './board-reply-revision.js';
 import {recoveredDiscordEdit} from './board-managed-discord-edit.js';
 import { deterministicTask, assignmentIdentity, sourceLeaseEpoch } from './board-task-stage.js';
 import { auxiliaryVerifier } from './board-lease-clock.js';
-import { acceptedReplyEntry, historyPartition, indexedThrough, promoteHistory, retiredClaimProof } from './board-managed-history.js';
+import { latestAdmission, acceptedReplyEntry, historyPartition, indexedThrough, promoteHistory, nativeTransition, type NativeTransition } from './board-managed-history.js';
 import { matchesStage, writerHandoff, releaseWriter } from './board-writer-park.js';
-import { Database } from 'bun:sqlite';
+import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { BoardEventView, EventsPage, MessageView } from '@vercel/board';
 import { canonicalBoardActor, openBoardAuthority, type BoardAuthority } from './board-authority.js';
-import { copyBoardDatabase, copyRegular, outputDirectory, present, publishDirectory } from './board-backup.js';
-import {
-  createRecoveryFileTables,
-  linkRecoveredFiles,
-  matchesRecoveredIncoming,
-  recoverUploads,
-  uploadIds,
-  recordRecoveredCopy,
-  reviseRecoveredCopy,
-  unlinkRecoveredFiles
-} from './board-recovered-files.js';
-import type { Discussion } from './board-task-discussion.js';
+import { copyBoardDatabase, copyRegular, outputDirectory, present } from './board-backup.js';
+import { stagedAttachment, RecoveredDiscussion, recoverUploads, uploadIds } from './board-recovered-files.js';
+import { parkedDiscussion, type Discussion } from './board-task-discussion.js';
 import { planLabels } from './board-labels.js';
 import { readPublicationExport, type PublishedCopy } from './board-publication.js';
 import { publicationEditSteps, recoverPublishedEdit, recoverPublishedReply } from './board-publication-recovery.js';
 import { reactionName } from './board-emoji.js';
 import {
   nativeActor,
-  nativeCheckpoint,
-  taskLog as log,
-  taskJournal,
-  type NativeRow,
   sourceState,
   buildStageReport, matchesTaskContent, readTaskListing,
   type Mapping, type StageReport,
   type Source
 } from './board-task-stage.js';
-import { TaskBoard, assignmentFact, taskEnded, type BoardEventRow, type BoardFact, type Task } from './board.js';
+import { TaskBoard, assignmentFact, reviewCandidate, taskEnded, type BoardEventRow, type BoardFact, type Task } from './board.js';
 import { Store } from './store.js';
 
 async function fileDigest(path: string) {
@@ -70,27 +60,13 @@ function inspectLog(baseline: Database, changed: Database, verifyClock?: (db:Dat
   for (const db of [baseline, changed]) {
     if (db.query<{ quick_check: string }, []>('PRAGMA quick_check').get()?.quick_check !== 'ok')
       throw incompatible('native database integrity check failed');
-    if (db===changed && verifyClock) verifyClock(db);
-    else if (db.query('SELECT 1 FROM a2_events WHERE session_id<>? LIMIT 1').get(log))
-      throw incompatible('there are records outside the task journal');
   }
-  using after = taskJournal(changed);
-  const digest = createHash('sha256');
-  let boundary = 0;
-  for (const row of taskJournal(baseline)) {
-    if (!isDeepStrictEqual(after.next().value, row))
-      throw incompatible('native history diverges from the parked stage');
-    digest.update(JSON.stringify(row) + '\n');
-    boundary = row.idx;
-  }
-  const nativeOrigin = digest.copy().digest('hex');
-  let head = boundary;
-  for (const row of after) {
-    if (row.idx !== head + 1) throw incompatible('native event positions have a gap');
-    digest.update(JSON.stringify(row) + '\n');
-    head = row.idx;
-  }
-  return { boundary, nativeOrigin, head, digest: digest.digest('hex') };
+  const parked = journalCheckpoints(baseline)();
+  const advance = journalCheckpoints(changed, verifyClock);
+  if (!isDeepStrictEqual(advance(parked.cursor), parked))
+    throw incompatible('native history diverges from the parked stage');
+  const head = advance();
+  return { boundary: parked.cursor, nativeOrigin: parked.sha256, head: head.cursor, digest: head.sha256 };
 }
 function actorDecoder(source: Source, store: Store, ticket?: string) {
   const known = new Set(
@@ -143,7 +119,7 @@ async function readNative<T>(authority: BoardAuthority, actor: string, path: str
 export interface ReplyReplay {
   store: Store;
   board: TaskBoard;
-  origin: string;
+  copies: RecoveredDiscussion;
   actor: string;
   task: Task;
   row: NativeRow;
@@ -174,20 +150,37 @@ function managedHistory(db: Database, forum: string) {
   return { partition, ticket, grants, through: indexedThrough(db, partition) ?? 0, replies: hasTable(db, 'board_managed_replies') };
 }
 
+const cardId = z.string().regex(/^\d{1,20}$/);
+const stageHeader = z.object({
+  forum: cardId, authority: z.literal('@vercel/board@0.57.0'), sourceDigest: z.string()
+});
+const parkedStage = z.discriminatedUnion('format', [
+  stageHeader.extend({ format: z.literal(2), discussion: z.undefined().optional() }),
+  stageHeader.extend({ format: z.literal(3), discussion: parkedDiscussion })
+]);
+const workerRequest = z.object({
+  review: wireValue(reviewCandidate).nullish()
+});
+const creationCard = z.object({
+  id: z.string(), channel: cardId, boundary: cardId, message: cardId,
+  owner: z.string().regex(/^discord:\d{1,20}$/), event: z.string().min(1),
+  command: z.string(), request: z.string(), payload: z.string()
+});
+const creationEvidence = z.tuple([
+  z.object({ key: z.string(), channel: z.string(), recordAfter: z.string() }),
+  z.object({ boardTask: z.object({ id: z.string(), forum: z.string() }) })
+]);
+type MessageEntry = { task: string; entry: number; post?: never };
+type PublishedEntry = Pick<Discussion['copies'][number], 'task' | 'post' | 'message' | 'boundary' | 'adoption' | 'entry' | 'textSha256'>;
+
 class ReverseProjection {
-  private readonly newCards = new Map<
-    string,
-    { channel: string; boundary: string; message: string; payload: string; owner: string; event: string }
-  >();
+  private readonly newCards = new Map<string, Omit<z.output<typeof creationCard>, 'command' | 'request'>>();
   readonly board: TaskBoard;
   readonly mappings = new Map<string, Mapping>();
-  private readonly messages = new Map<string, { entry: number; root: string }>();
+  private readonly messages = new Map<string, MessageEntry | PublishedEntry>();
   readonly changedRoots = new Set<string>();
   readonly changedCards = new Set<string>();
-  private readonly publishedCopies = new Map<
-    string,
-    Pick<Discussion['copies'][number], 'task' | 'post' | 'message' | 'boundary' | 'adoption' | 'entry' | 'textSha256'>
-  >();
+  readonly copies: RecoveredDiscussion;
   readonly edits: ReturnType<typeof publicationEditSteps>;
   readonly actor: (native: string) => string;
   constructor(
@@ -201,44 +194,20 @@ class ReverseProjection {
     private readonly history: ReturnType<typeof managedHistory>
   ) {
     if (history && hasTable(store.db, 'board_managed_cards')) {
-      for (const card of store.db
-        .query<
-          {
-            id: string;
-            channel: string;
-            boundary: string;
-            message: string | null;
-            payload: string | null;
-            owner: string | null;
-            event: string | null;
-            command: string | null;
-            request: string | null;
-          },
-          [string, string]
-        >(
-          `SELECT c.*,r.actor AS owner,r.event,r.command,r.request FROM board_managed_cards c
+      const rows = store.db.query(`SELECT c.*,r.actor AS owner,r.event,r.command,r.request FROM board_managed_cards c
         LEFT JOIN board_managed_requests r ON r.forum=c.forum AND r.ticket=c.ticket AND json_extract(r.command,'$.id')=c.id AND json_extract(r.command,'$.action')='create'
-        WHERE c.forum=? AND c.ticket=?`
-        )
-        .iterate(source.forum, history.ticket)) {
-        const { event, owner, message, payload, channel, boundary } = card;
-        const command = JSON.parse(card.command ?? 'null');
-        const received = JSON.parse(payload ?? 'null')?.boardTask;
-        if (
-          !event || owner === null || message === null || payload === null ||
-          !/^discord:\d{1,20}$/.test(owner) ||
-          ![channel, boundary, message].every(id => /^\d{1,20}$/.test(id)) ||
-          BigInt(message) <= BigInt(boundary) ||
-          command?.channel !== channel ||
-          command?.recordAfter !== boundary ||
-          card.request !== boundary ||
-          command?.key !== event ||
-          deterministicTask(source.forum, nativeOrigin, event) !== card.id ||
-          received?.id !== card.id ||
-          received?.forum !== source.forum
-        )
-          throw incompatible('a new native task has no confirmed Discord card binding');
-        this.newCards.set(card.id, { channel, boundary, message, payload, owner, event });
+        WHERE c.forum=? AND c.ticket=?`).iterate(source.forum, history.ticket);
+      const invalid = () => incompatible('a new native task has no confirmed Discord card binding');
+      for (const row of rows) {
+        const decoded = creationCard.safeParse(row);
+        if (!decoded.success) throw invalid();
+        const { command, request, ...card } = decoded.data;
+        const evidence = creationEvidence.safeParse([JSON.parse(command), JSON.parse(card.payload)]);
+        if (!evidence.success || request !== card.boundary || BigInt(card.message) <= BigInt(card.boundary) ||
+            deterministicTask(source.forum, nativeOrigin, card.event) !== card.id ||
+            !matchesFields(evidence.data[0], { channel: card.channel, recordAfter: card.boundary, key: card.event }) ||
+            !matchesFields(evidence.data[1].boardTask, { id: card.id, forum: source.forum })) throw invalid();
+        this.newCards.set(card.id, card);
       }
     }
     this.board = new TaskBoard(
@@ -250,15 +219,12 @@ class ReverseProjection {
     );
     this.edits = publicationEditSteps(publications);
     this.actor = actorDecoder(source, store, history?.ticket);
-    createRecoveryFileTables(store.db);
+    this.copies = new RecoveredDiscussion(store.db, source.forum, nativeOrigin);
     for (const m of mappings) {
       this.mappings.set(m.upstream, m);
-      this.messages.set(m.upstream, { root: m.source, entry: this.board.get(m.source).cursor });
+      this.messages.set(m.upstream, { task: m.source, entry: this.board.get(m.source).cursor });
     }
-    for (const copy of discussion?.copies ?? []) {
-      this.messages.set(copy.native, { root: copy.task, entry: copy.entry });
-      this.publishedCopies.set(copy.native, copy);
-    }
+    for (const copy of discussion?.copies ?? []) this.messages.set(copy.native, copy);
     store.db
       .exec(`CREATE TABLE IF NOT EXISTS board_native_task_receipts(forum TEXT NOT NULL,authority TEXT NOT NULL,cursor INTEGER NOT NULL,
       event_id TEXT NOT NULL,kind TEXT NOT NULL,root TEXT,first_seq INTEGER,last_seq INTEGER,native_at INTEGER NOT NULL,cause TEXT,payload TEXT NOT NULL,
@@ -270,6 +236,10 @@ class ReverseProjection {
     const m = this.mappings.get(id);
     if (!m) throw incompatible('a referenced native task is missing');
     return m;
+  }
+  private published(id: string) {
+    const entry = this.messages.get(id);
+    return entry?.post === undefined ? undefined : entry;
   }
   private assignmentReceipt(receipt: AssignmentReceipt, taskId?: string) {
     const invalid = (reason: string) => incompatible(taskId === undefined ? scopeMismatch : reason);
@@ -288,14 +258,6 @@ class ReverseProjection {
     )
       throw invalid('the assignment receipt differs from its delegation');
     return { prior, fact, seq: response.assignmentRevision };
-  }
-  private managedReply(ticket: string, type: BoardEventView['type'], event: string) {
-    if (type === 'message.posted') return { kind: 'post', ticket } as const;
-    if (type !== 'message.edited' && type !== 'message.deleted') return;
-    if (this.store.db.query(
-      "SELECT 1 FROM board_managed_requests WHERE forum=? AND ticket=? AND event=? AND json_extract(command,'$.action')='correct-reply'"
-    ).get(this.source.forum, ticket, event)) return { kind: 'correction', ticket } as const;
-    return type === 'message.edited' ? { kind: 'edit', ticket } as const : undefined;
   }
   private restore(row: NativeRow, partition: string | undefined, root: string, actor: string, fact: BoardFact, ordinal = 0) {
     const kept = partition
@@ -321,11 +283,11 @@ class ReverseProjection {
       )
       .get(forum, this.history.ticket, row.idx, row.idx);
     if (!receipt) return;
-    const c: DiscordRemoval = JSON.parse(receipt.command);
+    const c = discordRemoval.parse(JSON.parse(receipt.command));
     const task = this.board.get(this.ref(c.root).source);
     const prior = this.board.source(c.source.channel, c.source.message);
     checkRemoval(c, receipt, task, prior);
-    if (!matchesRecoveredIncoming(db, forum, this.nativeOrigin, task.id, c.target, c))
+    if (!this.copies.matchesIncoming(task.id, c.target, c))
       throw incompatible('the removal lost its original Discord delivery');
     const progress = removalProgress(this.journal, forum, c, receipt.boundary, receipt.native_cursor);
     const final = progress.rows.at(-1);
@@ -342,8 +304,8 @@ class ReverseProjection {
     const seq = this.restore(row, this.history.partition, task.id, 'discord', fact);
     if (seq !== acceptedReplyEntry(receipt.response)) throw incompatible('the removal lost its accepted history cursor');
     this.board.activity.removed(task.id, c.original);
-    unlinkRecoveredFiles(db, forum, this.nativeOrigin, c.target);
-    reviseRecoveredCopy(db, forum, this.nativeOrigin, c.target, seq);
+    this.copies.unlinkFiles(c.target);
+    this.copies.revise(c.target, seq);
     this.changedRoots.add(task.id);
     return { root: task.id, first: seq, last: seq };
   }
@@ -406,23 +368,16 @@ class ReverseProjection {
           [string, string, string, string]
         >('SELECT command FROM board_managed_requests WHERE forum=? AND ticket=? AND actor=? AND event=?')
         .get(this.source.forum, replyTicket, actor, row.event_id);
-      const review = request && JSON.parse(request.command).review;
-      if (review)
-        return verifiedReview(
-          this.store.db,
-          this.source.forum,
-          replyTicket,
-          actor,
-          local(),
-          review
-        );
+      const review = request && workerRequest.parse(JSON.parse(request.command)).review;
+      if (review) return verifiedReview(this.store.db, this.source.forum, replyTicket, actor, local(), review);
     };
-    const copy = this.publishedCopies.get(m.id);
+    const copy = this.published(m.id);
     const publication = e.type === 'message.posted' ? this.publications.get(m.id) : undefined;
     const edit = e.type === 'message.edited' ? this.edits.get(row.idx) : undefined;
     const projected = history && row.idx <= history.through ? history : undefined;
     const ticket = projected && replyTicket;
-    const managed = ticket && m.re ? this.managedReply(ticket, e.type, row.event_id) : undefined;
+    const managed = ticket && m.re ? recordedReply(this.store.db, this.source.forum, ticket, row) : undefined;
+    if (managed && managed.receipt.actor !== actor) throw incompatible('the managed evidence differs from its recorded author');
     const publicReaction = Boolean(
       copy &&
         (e.type === 'reaction.added' || e.type === 'reaction.removed') &&
@@ -438,13 +393,13 @@ class ReverseProjection {
       last = seq;
       return seq;
     };
-    const replay = (): ReplyReplay => ({
-      store: this.store, board: this.board, origin: this.nativeOrigin, task: local(), actor, row, message: m, add
+    const replyReplay = (): ReplyReplay => ({
+      store: this.store, board: this.board, copies: this.copies, task: local(), actor, row, message: m, add
     });
     const refs = (values: string[]) => values.map((v) => this.ref(v).source);
     const target = () => {
       const t = this.messages.get(m.id);
-      if (!t || t.root !== root) throw incompatible('a target message is missing');
+      if (t?.task !== root) throw incompatible('a target message is missing');
       return t.entry;
     };
     // Linked replies need the exact audience and the confirmed external message.
@@ -454,11 +409,8 @@ class ReverseProjection {
       if (
         !copy ||
         !publicReaction ||
-        copy.task !== root ||
-        copy.post !== audience.channel ||
-        copy.boundary !== audience.recordAfter ||
-        copy.adoption !== this.board.snapshotDiscussion(audience).after ||
-        copy.textSha256 !== sha256Hex(m.text) ||
+        !matchesFields(audience, { channel: copy.post, recordAfter: copy.boundary }) ||
+        !matchesFields(copy, { task: root, adoption: this.board.snapshotDiscussion(audience).after, textSha256: sha256Hex(m.text) }) ||
         m.deleted ||
         !m.noSync
       )
@@ -475,28 +427,28 @@ class ReverseProjection {
       case 'message.posted': {
         if (!m.noSync) throw incompatible('a message is eligible for external sync');
         let entry: number;
-        if (managed?.kind === 'post') {
-          entry = recoverManagedReply(replay(), managed.ticket, () => nativeReplyTip(this.store, this.source.forum, local(), {
+        let published: PublishedEntry | undefined;
+        if (managed?.command.action === 'post') {
+          entry = recoverManagedReply(replyReplay(), managed.command, managed.receipt, () => nativeReplyTip(this.store, this.source.forum, local(), {
             journal: this.journal,
             root: id,
             before: row.idx,
             entryOf: (native) => {
               const original = this.messages.get(native);
-              return original?.root === root ? original.entry : undefined;
+              return original?.task === root ? original.entry : undefined;
             }
           }).condition);
           this.board.activity.posted(local(), entry, entry, actor, m.text);
         } else if (publication) {
-          const parent = m.replyTo ? this.publishedCopies.get(m.replyTo) : undefined;
+          const parent = m.replyTo ? this.published(m.replyTo) : undefined;
           if (
             !m.re ||
-            (parent &&
-              (parent.task !== root || parent.post !== publication.post || parent.adoption !== publication.adoption))
+            (parent && !matchesFields(parent, { task: root, post: publication.post, adoption: publication.adoption }))
           )
             throw incompatible('native publication reply target differs');
-          entry = recoverPublishedReply(replay(), publication, parent?.message);
+          entry = recoverPublishedReply(replyReplay(), publication, parent?.message);
           first = last = entry;
-          this.publishedCopies.set(m.id, { ...publication, entry, textSha256: sha256Hex(m.text) });
+          published = { ...publication, entry, textSha256: sha256Hex(m.text) };
           this.publications.delete(m.id);
         } else
           entry = add(
@@ -511,9 +463,9 @@ class ReverseProjection {
         const attachments = e.payload.attachments ?? [];
         if (!isDeepStrictEqual(attachments, m.attachments))
           throw incompatible('the journal and message disagree on attachments');
-        linkRecoveredFiles(this.store.db, this.source.forum, this.nativeOrigin, root, m.id, entry, attachments);
-        this.messages.set(m.id, { entry, root });
-        if (managed?.kind !== 'post' && Object.keys(e.payload.labels).length)
+        this.copies.linkFiles(root, m.id, entry, attachments);
+        this.messages.set(m.id, published ?? { entry, task: root });
+        if (managed?.command.action !== 'post' && Object.keys(e.payload.labels).length)
           add({ type: 'message.labeled', entry, changes: planLabels(e.payload.labels) });
         break;
       }
@@ -521,19 +473,19 @@ class ReverseProjection {
       case 'message.deleted':
         if (!m.re) throw incompatible('editing or deleting a task root requires a matching legacy root revision');
         const original = target();
-        if (managed?.kind === 'correction') {
-          recoverAuthorCorrection(replay(), managed.ticket, this.journal);
+        if (managed?.command.action === 'correct-reply') {
+          recoverAuthorCorrection(replyReplay(), managed.command, managed.receipt, this.journal);
           break;
         }
-        if (managed?.kind === 'edit') {
-          recoveredDiscordEdit(replay(), managed.ticket);
+        if (managed?.command.action === 'discord-edit') {
+          recoveredDiscordEdit(replyReplay(), managed.command, managed.receipt);
           break;
         }
         if ('discordObservation' in payload || 'attachments' in payload)
           throw incompatible('an attachment revision requires its recorded Discord observation');
         if (edit) {
           if (!copy) throw incompatible('missing original recipient of a correction');
-          first = last = recoverPublishedEdit(replay(), edit, original);
+          first = last = recoverPublishedEdit(replyReplay(), edit, original);
           this.edits.delete(row.idx);
           if (edit.after) copy.textSha256 = sha256Hex(m.text);
           break;
@@ -546,7 +498,7 @@ class ReverseProjection {
           });
         else {
           add({ type: e.type, source: origin });
-          unlinkRecoveredFiles(this.store.db, this.source.forum, this.nativeOrigin, m.id);
+          this.copies.unlinkFiles(m.id);
         }
         break;
       case 'labels.changed': {
@@ -614,20 +566,6 @@ class ReverseProjection {
         }
         break;
       }
-      case 'task.ready':
-      case 'task.expired':
-      case 'task.released':
-        add({ type: e.type });
-        break;
-      case 'task.claimed': {
-        const epoch = sourceLeaseEpoch(map, e.payload.epoch);
-        if (epoch !== local().epoch + 1) throw incompatible('native claim epoch is discontinuous');
-        add({ type: e.type, proof: retiredClaimProof, epoch, until: Date.parse(e.payload.until) });
-        break;
-      }
-      case 'task.renewed':
-        add({ type: e.type, until: Date.parse(e.payload.until) });
-        break;
       case 'task.assigned': {
         const assignee = e.payload.for ? this.actor(e.payload.for) : null;
         if (projected) {
@@ -668,17 +606,17 @@ class ReverseProjection {
           ownerHold: local().state !== 'claimed' ? true : undefined
         });
         break;
-      case 'task.failed':
-      case 'task.canceled':
-        add({ type: e.type, reason: e.payload.reason });
-        break;
       case 'task.completed':
         add({ type: e.type, result: e.payload.result ?? '', reviewedPatch: reviewed() });
         break;
-      default:
-        e.type satisfies 'thread.synced' | 'message.synced' | 'message.files_synced' | 'message.sync_failed'
-          | 'message.linked' | 'channel.created' | 'actor.seen';
-        throw incompatible('unsupported native event ' + row.event_type + ' at ' + row.idx);
+      default: {
+        e.type satisfies NativeTransition['type'] | 'thread.synced' | 'message.synced' | 'message.files_synced'
+          | 'message.sync_failed' | 'message.linked' | 'channel.created' | 'actor.seen';
+        const fact = nativeTransition(e.type, e.payload, map);
+        if (!fact) throw incompatible('unsupported native event ' + row.event_type + ' at ' + row.idx);
+        if (fact.type === 'task.claimed' && fact.epoch !== local().epoch + 1) throw incompatible('native claim epoch is discontinuous');
+        add(fact);
+      }
     }
     this.changedRoots.add(root);
     if (!publicReaction && !m.re && local().channel) this.changedCards.add(root);
@@ -711,8 +649,7 @@ class ReverseProjection {
         .get(history.partition, seq);
       if (
         !row ||
-        row.root !== prior.id ||
-        row.actor !== prior.owner ||
+        !matchesFields(row, { root: prior.id, actor: prior.owner }) ||
         receipt.event !== 'discord-scope:' + seq ||
         !fact.scope ||
         !prior.assignee ||
@@ -752,17 +689,15 @@ async function replay(
   fork: string,
   receiptFile?: string
 ) {
-  const open = (dir: string) => new Database(join(dir, 'local.db'), { readonly: true, strict: true });
-  using parked = open(anchor);
+  using parked = openBoardLog(anchor);
   if (!discussion && (await uploadIds(anchor)).length)
     throw incompatible('the parked format-2 stage contained unexpected uploads');
-  using raw = open(fork);
+  using raw = openBoardLog(fork);
   const history = managedHistory(store.db, source.forum);
   const verifyClock = history && auxiliaryVerifier(store.db, source.forum, history.ticket);
   const range = inspectLog(parked, raw, verifyClock);
-  let native: BoardAuthority | undefined;
-  try {
-    native = await openBoardAuthority(fork);
+  async function readFork() {
+    await using native = await openBoardAuthority(fork);
     const owner = source.tasks.values().next().value!.owner;
     const publications = await readPublicationExport(receiptFile, store, source.forum, range.nativeOrigin);
     const confirmedPublications = publications.size;
@@ -784,15 +719,12 @@ async function replay(
             .get(source.forum, range.nativeOrigin, f.native, c.actor, f.name, f.size, f.type, f.hash);
           if (!intact) throw incompatible('a parked discussion file or its uploader changed');
         }
-        recordRecoveredCopy(store.db, source.forum, range.nativeOrigin, c);
-        linkRecoveredFiles(
-          store.db,
-          source.forum,
-          range.nativeOrigin,
+        projection.copies.record(c);
+        projection.copies.linkFiles(
           c.task,
           c.native,
           c.revision,
-          c.files.map((f) => ({ id: f.native, name: f.name, type: f.type, size: f.size })),
+          c.files.map(stagedAttachment),
           c.files.map((f) => f.discordId)
         );
       }
@@ -823,56 +755,53 @@ async function replay(
       after = end;
     }
     const remaining = new Set(projection.mappings.keys());
-    const authority = native;
-    await readTaskListing(channel, path => readNative(authority, owner, path), message => {
+    await readTaskListing(channel, path => readNative(native, owner, path), message => {
       if (!remaining.delete(message.id)) throw incompatible('native task listing differs from recorded roots');
       projection.verify(message);
     }, () => incompatible('native task listing did not advance'));
     if (remaining.size) throw incompatible('a recorded root is missing from the native task listing');
-    await native.close();
-    native = undefined;
-    if (!isDeepStrictEqual(inspectLog(parked, raw,verifyClock), range))
-      throw incompatible('native state changed while the recovery copy was open');
-    store.db
-      .transaction(() => {
-        projection.finish();
-        if (history && hasTable(store.db, 'board_managed_views')) {
-          for (const row of store.db.query<{id:string},[string,string]>("SELECT id FROM board_managed_views WHERE forum=? AND ticket=? AND json_extract(view,'$.channel') IS NOT NULL").iterate(source.forum, history.ticket))
-            projection.changedCards.add(row.id);
-        }
-        const linked = [...projection.changedCards];
-        for (const id of linked) {
-          const channel = projection.board.get(id).channel!;
-          if (
-            !store.db
-              .query(
-                'SELECT 1 FROM outbox WHERE key=? AND channel=? AND message IS NOT NULL AND pending=0 AND blocked=0 AND partial=0'
-              )
-              .get('board:' + source.forum + ':' + id + ':' + channel, channel)
-          )
-            throw incompatible('settle the original task card before recovering linked changes');
-        }
-        if (linked.length) store.setMeta('board-recovered-cards:' + source.forum, JSON.stringify(linked));
-      })
-      .immediate();
-    // Re-fold the entire legacy history independently of the imported materialized views.
-    const rebuilt = sourceState(store.db, source.forum);
-    return {
-      ...range,
-      ...uploads,
-      tasks: rebuilt.tasks.size,
-      changedTasks: projection.changedRoots.size,
-      originalDiscussionCopies: discussion?.copies.length ?? 0,
-      ...(confirmedPublications ? { confirmedPublications } : {}),
-      ...(confirmedEdits ? { confirmedEdits, publicationDigest } : {}),
-      events: rebuilt.events - source.events,
-      cursor: rebuilt.cursor,
-      originalReceipts: rebuilt.receipts,
-      deliveryCheckpoints: rebuilt.deliveries.length
-    };
-  } finally {
-    await native?.close();
+    return { projection, uploads, confirmedPublications, confirmedEdits, publicationDigest };
   }
+  const { projection, uploads, confirmedPublications, confirmedEdits, publicationDigest } = await readFork();
+  if (!isDeepStrictEqual(inspectLog(parked, raw,verifyClock), range))
+    throw incompatible('native state changed while the recovery copy was open');
+  store.db
+    .transaction(() => {
+      projection.finish();
+      if (history && hasTable(store.db, 'board_managed_views')) {
+        for (const row of store.db.query<{id:string},[string,string]>("SELECT id FROM board_managed_views WHERE forum=? AND ticket=? AND json_extract(view,'$.channel') IS NOT NULL").iterate(source.forum, history.ticket))
+          projection.changedCards.add(row.id);
+      }
+      const linked = [...projection.changedCards];
+      for (const id of linked) {
+        const channel = projection.board.get(id).channel!;
+        if (
+          !store.db
+            .query(
+              'SELECT 1 FROM outbox WHERE key=? AND channel=? AND message IS NOT NULL AND pending=0 AND blocked=0 AND partial=0'
+            )
+            .get('board:' + source.forum + ':' + id + ':' + channel, channel)
+        )
+          throw incompatible('settle the original task card before recovering linked changes');
+      }
+      if (linked.length) store.setMeta('board-recovered-cards:' + source.forum, JSON.stringify(linked));
+    })
+    .immediate();
+  // Re-fold the entire legacy history independently of the imported materialized views.
+  const rebuilt = sourceState(store.db, source.forum);
+  return {
+    ...range,
+    ...uploads,
+    tasks: rebuilt.tasks.size,
+    changedTasks: projection.changedRoots.size,
+    originalDiscussionCopies: discussion?.copies.length ?? 0,
+    ...(confirmedPublications ? { confirmedPublications } : {}),
+    ...(confirmedEdits ? { confirmedEdits, publicationDigest } : {}),
+    events: rebuilt.events - source.events,
+    cursor: rebuilt.cursor,
+    originalReceipts: rebuilt.receipts,
+    deliveryCheckpoints: rebuilt.deliveries.length
+  };
 }
 
 /** Build a detached rollback registry from copies of stopped snapshots. */
@@ -888,87 +817,71 @@ export async function recoverBoardTasks(
   const original = await realpath(join(stageDir, 'upstream'));
   if (original === changedDir) throw Error('Supply the separate native writer snapshot and its parked original stage.');
   const parent = await outputDirectory(output, inputs, 'Put recovery output outside the input snapshots.');
-  const build = await mkdtemp(join(parent, '.task-recovery-')),
-    work = join(build, 'scratch');
+  await using build = await temporaryDirectory(join(parent, '.task-recovery-'));
+  const work = join(build.path, 'scratch');
+  await mkdir(work, { mode: 0o700 });
+  const manifestPath = join(stageDir, 'manifest.json');
+  if (!(await lstat(manifestPath)).isFile()) throw Error('Invalid parked stage manifest.');
+  const savedManifest: unknown = JSON.parse(await readFile(manifestPath, 'utf8'));
+  const manifest = checked(parkedStage, savedManifest, 'Use a sealed task stage created by board stage-tasks before native writes.');
+  await copyBoardDatabase(sourceDir, build.path);
+  const dbPath = registryPath(build.path),
+    wal = dbPath + '-wal';
+  const baseDigest = sha256Json([await fileDigest(dbPath), (await present(wal)) ? await fileDigest(wal) : null]);
+  const anchor = join(work, 'anchor'),
+    fork = join(work, 'writer');
+  await copyRegular(original, anchor);
+  await copyRegular(changedDir, fork);
+  const store = new Store(dbPath);
+  let report;
   try {
-    await mkdir(work, { mode: 0o700 });
-    const manifestPath = join(stageDir, 'manifest.json');
-    if (!(await lstat(manifestPath)).isFile()) throw Error('Invalid parked stage manifest.');
-    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
-    if (
-      !/^\d{1,20}$/.test(manifest.forum) ||
-      ![2, 3].includes(manifest.format) ||
-      manifest.authority !== '@vercel/board@0.57.0'
-    )
-      throw Error('Use a sealed task stage created by board stage-tasks before native writes.');
-    await copyBoardDatabase(sourceDir, build);
-    const dbPath = registryPath(build),
-      wal = dbPath + '-wal';
-    const baseDigest = sha256Json([await fileDigest(dbPath), (await present(wal)) ? await fileDigest(wal) : null]);
-    const anchor = join(work, 'anchor'),
-      fork = join(work, 'writer');
-    await copyRegular(original, anchor);
-    await copyRegular(changedDir, fork);
-    const store = new Store(dbPath);
-    let report;
-    try {
-      const source = sourceState(store.db, manifest.forum);
-      if (source.sourceDigest !== manifest.sourceDigest)
-        throw incompatible('the task journal, grants, requests or delivery checkpoints differ from the parked stage');
-      const expectedStage = await buildStageReport(anchor, store.db, source, { kind: 'recover', manifest });
-      if (!isDeepStrictEqual(manifest, expectedStage)) throw incompatible('the parked mappings or checkpoint changed');
-      const handoff = writerHandoff(store.db, manifest.forum);
-      if (handoff?.state === 'native') throw incompatible('seal the managed task writer before reverse migration');
-      if (handoff?.state === 'parked' || handoff?.state === 'sealed') {
-        if (!matchesStage(handoff, expectedStage))
-          throw incompatible('the parked task writer identifies a different checkpoint');
-        // Only the disposable destination opens for replay. The original source keeps its ticket.
-        releaseWriter(store.db, manifest.forum, handoff.ticket, handoff.state === 'sealed' ? nativeCheckpoint(fork,undefined,auxiliaryVerifier(store.db,manifest.forum,handoff.ticket)) : undefined);
-        if (handoff.state === 'sealed') {
-          const admission=store.db.query<{response:string},[string,string]>(
-            "SELECT response FROM board_managed_requests WHERE forum=? AND ticket=? AND json_extract(command,'$.action')='admission' ORDER BY json_extract(response,'$.revision') DESC LIMIT 1"
-          ).get(manifest.forum,handoff.ticket);
-          if(admission) store.setMeta('board-admission:'+manifest.forum,admission.response);
-          const pending = store.db.query('SELECT 1 FROM board_managed_requests WHERE forum=? AND ticket=? AND response IS NULL')
-            .get(manifest.forum, handoff.ticket);
-          if (pending) throw incompatible('a managed request is unresolved');
-          store.db.query(`INSERT INTO board_requests(forum,actor,request,digest,response)
-            SELECT forum,actor,request,digest,response FROM board_managed_requests WHERE forum=? AND ticket=? AND json_extract(command,'$.action')<>'expire'`).run(manifest.forum, handoff.ticket);
-        }
+    const source = sourceState(store.db, manifest.forum);
+    if (source.sourceDigest !== manifest.sourceDigest)
+      throw incompatible('the task journal, grants, requests or delivery checkpoints differ from the parked stage');
+    const expectedStage = await buildStageReport(anchor, store.db, source, { kind: 'recover', parked: manifest.discussion });
+    if (!isDeepStrictEqual(savedManifest, expectedStage)) throw incompatible('the parked mappings or checkpoint changed');
+    const handoff = writerHandoff(store.db, manifest.forum);
+    if (handoff?.state === 'native') throw incompatible('seal the managed task writer before reverse migration');
+    if (handoff?.state === 'parked' || handoff?.state === 'sealed') {
+      if (!matchesStage(handoff, expectedStage))
+        throw incompatible('the parked task writer identifies a different checkpoint');
+      // Only the disposable destination opens for replay. The original source keeps its ticket.
+      releaseWriter(store.db, manifest.forum, handoff.ticket, handoff.state === 'sealed' ? nativeCheckpoint(fork,undefined,auxiliaryVerifier(store.db,manifest.forum,handoff.ticket)) : undefined);
+      if (handoff.state === 'sealed') {
+        const admission = latestAdmission(store.db, manifest.forum, handoff.ticket);
+        if (admission) store.setMeta('board-admission:' + manifest.forum, admission.response);
+        const pending = store.db.query('SELECT 1 FROM board_managed_requests WHERE forum=? AND ticket=? AND response IS NULL')
+          .get(manifest.forum, handoff.ticket);
+        if (pending) throw incompatible('a managed request is unresolved');
+        store.db.query(`INSERT INTO board_requests(forum,actor,request,digest,response)
+          SELECT forum,actor,request,digest,response FROM board_managed_requests WHERE forum=? AND ticket=? AND json_extract(command,'$.action')<>'expire'`).run(manifest.forum, handoff.ticket);
       }
-      const restored = await replay(store, source, expectedStage, anchor, fork, receiptFile);
-      report = { format: 3, forum: source.forum, baseDigest, sourceDigest: source.sourceDigest, ...restored };
-      store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-    } finally {
-      store.close();
     }
-    await rm(work, { recursive: true });
-    const registrySha256 = await fileDigest(dbPath);
-    const directory = join(parent, 'recovered-tasks-' + report.forum + '-' + sha256Json(report));
-    await writeFile(join(build, 'recovery.json'), JSON.stringify({ ...report, registrySha256 }, null, 2) + '\n', {
-      mode: 0o600,
-      flag: 'wx'
-    });
-    if (!(await present(directory)) && await publishDirectory(build, directory))
-      return { ...report, directory, registrySha256, reused: false };
-    if (
-      !(await lstat(directory)).isDirectory() ||
-      !(await lstat(join(directory, 'recovery.json'))).isFile() ||
-      !(await lstat(registryPath(directory))).isFile() ||
-      (await present(registryPath(directory) + '-wal'))
-    )
-      throw incompatible('the previously published recovery is open or changed');
-    const { registrySha256: savedHash, ...saved } = JSON.parse(
-      await readFile(join(directory, 'recovery.json'), 'utf8')
-    );
-    if (
-      !isDeepStrictEqual(saved, report) ||
-      savedHash !== registrySha256 ||
-      savedHash !== (await fileDigest(registryPath(directory)))
-    )
-      throw incompatible('the previously published recovery was modified');
-    return { ...report, directory, registrySha256: savedHash, reused: true };
+    const restored = await replay(store, source, expectedStage, anchor, fork, receiptFile);
+    report = { format: 3, forum: source.forum, baseDigest, sourceDigest: source.sourceDigest, ...restored };
+    store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   } finally {
-    await rm(build, { force: true, recursive: true });
+    store.close();
   }
+  await rm(work, { recursive: true });
+  const registrySha256 = await fileDigest(dbPath);
+  const directory = join(parent, 'recovered-tasks-' + report.forum + '-' + sha256Json(report));
+  const receipt = { ...report, registrySha256 };
+  await writeFile(join(build.path, 'recovery.json'), JSON.stringify(receipt, null, 2) + '\n', {
+    mode: 0o600,
+    flag: 'wx'
+  });
+  if (!(await present(directory)) && await build.publish(directory))
+    return { ...report, directory, registrySha256, reused: false };
+  if (
+    !(await lstat(directory)).isDirectory() ||
+    !(await lstat(join(directory, 'recovery.json'))).isFile() ||
+    !(await lstat(registryPath(directory))).isFile() ||
+    (await present(registryPath(directory) + '-wal'))
+  )
+    throw incompatible('the previously published recovery is open or changed');
+  const saved: unknown = JSON.parse(await readFile(join(directory, 'recovery.json'), 'utf8'));
+  if (!isDeepStrictEqual(saved, receipt) || registrySha256 !== await fileDigest(registryPath(directory)))
+    throw incompatible('the previously published recovery was modified');
+  return { ...report, directory, registrySha256, reused: true };
 }

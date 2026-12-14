@@ -1,3 +1,4 @@
+import { matchesFields } from './validation.js';
 import type { BoardService } from './board-service.js';
 import type { RunSteerTarget } from './board-browser.js';
 import type { Store } from './store.js';
@@ -39,14 +40,8 @@ export class RunSteerHistory {
       .query<Receipt, string[]>('SELECT * FROM board_run_steers WHERE forum=? AND id=?')
       .get(this.board.tasks.forum, id);
     if (!row) return;
-    if (
-      row.run !== target.run ||
-      row.worker !== target.worker ||
-      row.thread !== target.thread ||
-      row.turn !== target.turn ||
-      row.actor !== member ||
-      row.digest !== digest
-    )
+    const { run, worker, thread, turn } = target;
+    if (!matchesFields(row, { run, worker, thread, turn, actor: member, digest }))
       throw new Error('This form already submitted a different steer.');
     return row.outcome;
   }

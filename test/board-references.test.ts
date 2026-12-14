@@ -232,7 +232,8 @@ test('archived links resolve under the original board and distinguish copies, re
       mid + 100,
       '#assets and [checked](' + base.source.board_url + '/#msg/' + mid + ')'
     );
-    await put(target, 'assets', 20, mid, 'from original board');
+    const selfLink = 'from original board [self](#msg/' + mid + ')';
+    await put(target, 'assets', 20, mid, selfLink);
     await put(other, 'assets', 20, mid, 'other authority', '0'.repeat(32));
     // Older stopped snapshots have no indexed import source; the original sealed manifest is sufficient.
     f.store.db.query('UPDATE board_channel_imports SET source=NULL WHERE channel=?').run(target);
@@ -243,10 +244,13 @@ test('archived links resolve under the original board and distinguish copies, re
       [target, 'h' + mid]
     ]);
     const open = () => b().openReference(owner, name, source, 'h' + (mid + 100), items[1]!.key);
-    expect((await open()).message?.text).toBe('from original board');
+    expect((await open()).message?.text).toBe(selfLink);
     await put(copy, 'assets', 20, mid, 'a second visible copy');
     expect((await b().references(owner, name, source, 'h' + (mid + 100))).items).toEqual([]);
     await expect(open()).rejects.toThrow('unavailable');
+    const local = (await b().references(owner, name, target, 'h' + mid)).items;
+    expect(local.map(link => [link.path, link.message])).toEqual([[target, 'h' + mid]]);
+    expect((await b().openReference(owner, name, target, 'h' + mid, local[0]!.key)).message?.text).toBe(selfLink);
   } finally {
     await f.close();
   }

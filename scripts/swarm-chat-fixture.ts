@@ -28,6 +28,7 @@ export function chatDevice(
       view?: string;
       body?: string;
       strings?: Record<string, string>;
+      integers?: Record<string, number>;
       fields?: Record<string, string>;
       selectedFields?: Record<string, string[]>;
       upload?: {name:string;url:string;size:number;contentType:string|null};
@@ -51,6 +52,8 @@ export function chatDevice(
       values: options.values ?? [options.agent],
       options: {
         getSubcommandGroup: () => 'board',
+        getAttachment: () => options.upload ?? null,
+        getInteger: (key: string) => options.integers?.[key] ?? null,
         getUser: (key:string) => options.strings?.[key] ? {id:options.strings[key]} : null,
         getSubcommand: () => options.command ?? 'chat',
         getString: (key: string) =>

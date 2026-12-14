@@ -1,13 +1,8 @@
 import type { ReplyReplay } from './board-task-recovery.js';
 import { sha256Hex, sha256Json } from './digest.js';
 import type { Database } from 'bun:sqlite';
-import { taskLog } from './board-task-stage.js';
-import {
-  type ManagedFile,
-  refreshRecoveredCopy,
-  linkRecoveredFiles,
-  reviseRecoveredCopy
-} from './board-recovered-files.js';
+import { taskLog } from './board-journal.js';
+import { refreshRecoveredCopy, type ManagedFile } from './board-recovered-files.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { MessageView } from '@vercel/board';
 import { matchesNativeRevision, type AuthorCorrection, type ReplySelection } from './board-reply-revision.js';
@@ -15,7 +10,9 @@ import { confirmedFiles } from './board-publication.js';
 import type { BoardFact, Task } from './board.js';
 import { replyTip } from './board-reply-tip.js';
 import { acceptedReplyEntry, historyPartition, type JournalChange } from './board-managed-history.js';
-import type { ManagedReply } from './board-managed-replies.js';
+import { z } from 'zod';
+import { matchesFields } from './validation.js';
+import type { ManagedReply, ReplyHistory } from './board-managed-replies.js';
 import type { DiscussionCopy } from './board-task-discussion.js';
 import { authorDelivery, revisedDelivery } from './board-author-delivery.js';
 import { outboxDelivery, type Store } from './store.js';
@@ -44,15 +41,11 @@ export function correctionInput(selection: ReplySelection, revision: number, tex
     text
   };
 }
-export type CorrectionCopy = {
-  entry: number;
-  id: string;
-  event: string;
-  post: string;
-  boundary: string;
-  payload: string;
-  message: string | null;
-};
+const correctionCopy = z.object({
+  entry: z.number(), id: z.string(), event: z.string(), post: z.string(),
+  boundary: z.string(), payload: z.string(), message: z.string().nullable()
+});
+export type CorrectionCopy = z.output<typeof correctionCopy>;
 export function correctionCopyDigest(forum: string, ticket: string, copy: CorrectionCopy) {
   return sha256Json([
     forum,
@@ -117,6 +110,9 @@ export function originalDelivery(
   if (authorDelivery(delivery, forum, selection, member)) return { row: raw, delivery };
 }
 
+function matchesSelection(task: Task, selection: ReplySelection) {
+  return matchesFields(task, { id: selection.task, channel: selection.channel, recordAfter: selection.boundary });
+}
 export function authorBinding(
   store: Store,
   forum: string,
@@ -127,9 +123,7 @@ export function authorBinding(
 ) {
   if (
     !/^discord:\d{1,20}$/.test(actor) ||
-    task.id !== selection.task ||
-    task.channel !== selection.channel ||
-    task.recordAfter !== selection.boundary
+    !matchesSelection(task, selection)
   )
     throw new UnavailableReply();
   const copy = originalDelivery(store, forum, ticket, selection, actor.slice(8));
@@ -137,16 +131,10 @@ export function authorBinding(
   if (!copy.row.delivered || !copy.row.message)
     throw new RetryCorrection('Wait for Discord to confirm the previous version of this reply.');
   const message = copy.row.message;
-  const staged = copies.find(
-    (c) =>
-      c.direction === 'outgoing' &&
-      c.task === selection.task &&
-      c.entry === selection.entry &&
-      c.post === selection.channel &&
-      c.message === message &&
-      c.boundary === selection.boundary &&
-      c.actor === actor
-  );
+  const staged = copies.find(c => matchesFields(c, {
+    direction: 'outgoing', task: selection.task, entry: selection.entry, post: selection.channel,
+    message, boundary: selection.boundary, actor
+  }));
   let files: ManagedFile[], target: string, initial: number;
   if (staged) {
     const frozen = replyTip(store.db, forum, task, forum, selection.entry);
@@ -186,21 +174,16 @@ export function authorBinding(
     if (
       !managed ||
       !row ||
-      managed.origin !== origin ||
-      managed.marker !== copy.delivery.boardTask.contributor.marker ||
-      managed.native !== String(row.native_cursor) ||
-      managed.recordAfter !== selection.boundary
+      !matchesFields(managed, { origin, marker: copy.delivery.boardTask.contributor.marker,
+        native: String(row.native_cursor), recordAfter: selection.boundary })
     )
       throw new UnavailableReply();
     const c: ManagedReply = JSON.parse(row.command);
     if (
-      c.key !== managed.marker ||
       c.incoming ||
       !c.after ||
       c.scope ||
-      c.id !== selection.task ||
-      c.channel !== selection.channel ||
-      c.boundary !== selection.boundary
+      !matchesFields(c, { key: managed.marker, id: selection.task, channel: selection.channel, boundary: selection.boundary })
     )
       throw new UnavailableReply();
     files = c.files;
@@ -276,28 +259,13 @@ export function settledFiles(store: Store, channel: string, message: string, bef
 }
 
 export function recoverAuthorCorrection(
-  { store, board, task, actor, origin, row, message, add }: ReplyReplay, ticket: string, journal: Database
+  { store, board, task, actor, copies, row, message, add }: ReplyReplay,
+  command: AuthorCorrection, receipt: ReplyHistory, journal: Database
 ) {
-  const { forum } = board;
-  const receipt = store.db
-    .query<
-      CorrectionCopy & {
-        actor: string;
-        digest: string;
-        command: string;
-        response: string;
-        delivered: number;
-        native_cursor: number;
-      },
-      string[]
-    >(
-      `SELECT p.*,r.actor,r.digest,r.command,r.response,r.native_cursor FROM board_managed_requests r JOIN board_managed_replies p ON p.forum=r.forum AND p.ticket=r.ticket AND p.event=r.event WHERE r.forum=? AND r.ticket=? AND r.event=? AND json_extract(r.command,'$.action')='correct-reply'`
-    )
-    .get(forum, ticket, row.event_id);
-  if (!receipt || receipt.actor !== actor || !receipt.delivered || receipt.native_cursor !== row.idx) throw invalid();
-  verifyCorrectionCopy(store, forum, ticket, receipt, true);
-  const command: AuthorCorrection = JSON.parse(receipt.command),
-    selection = command.selection;
+  const { forum } = board, { selection } = command, { ticket } = receipt;
+  const delivery = correctionCopy.safeParse(receipt).data;
+  if (!delivery || !receipt.delivered || receipt.native_cursor !== row.idx) throw invalid();
+  verifyCorrectionCopy(store, forum, ticket, delivery, true);
   const key = 'board-entry:' + forum + ':' + selection.entry;
   const copy = store.db
     .query<{ revision: number; payload: string }, (string | number)[]>(
@@ -307,7 +275,7 @@ export function recoverAuthorCorrection(
     .get(
       key,
       forum,
-      origin,
+      copies.origin,
       message.id,
       task.id,
       selection.entry,
@@ -327,18 +295,10 @@ export function recoverAuthorCorrection(
     !copy ||
     copy.revision !== command.previous ||
     command.revision !== previous ||
-    prior.actor !== actor ||
-    prior.removed ||
-    prior.entry !== selection.entry ||
-    prior.revision !== command.previous ||
-    receipt.id !== task.id ||
-    selection.task !== task.id ||
-    task.channel !== selection.channel ||
-    receipt.post !== selection.channel ||
-    task.recordAfter !== selection.boundary ||
-    receipt.boundary !== selection.boundary ||
-    receipt.message !== command.message ||
-    receipt.entry !== acceptedReplyEntry(receipt.response) ||
+    prior.removed || !matchesFields(prior, { actor, entry: selection.entry, revision: command.previous }) ||
+    !matchesSelection(task, selection) ||
+    !matchesFields(delivery, { id: task.id, post: selection.channel, boundary: selection.boundary, message: command.message }) ||
+    delivery.entry !== acceptedReplyEntry(receipt.response) ||
     receipt.digest !==
       sha256Json(correctionInput(selection, command.previous, command.text))
   )
@@ -350,7 +310,7 @@ export function recoverAuthorCorrection(
         `SELECT b.bytes FROM board_native_files b JOIN board_native_file_links l ON l.forum=b.forum AND l.authority=b.authority AND l.id=b.id
       WHERE b.forum=? AND b.authority=? AND b.id=? AND b.type=? AND b.name=? AND b.size=? AND b.sha256=? AND b.owner=? AND l.message=? AND l.task=? AND l.live=1`
       )
-      .get(forum, origin, native, type, artifact.name, artifact.size, artifact.hash, actor, message.id, task.id);
+      .get(forum, copies.origin, native, type, artifact.name, artifact.size, artifact.hash, actor, message.id, task.id);
     if (!file) throw invalid();
     if (command.text !== null)
       store.db
@@ -360,29 +320,26 @@ export function recoverAuthorCorrection(
   const files = settledFiles(store, selection.channel, command.message, before);
   const payload = revisedDelivery(
     before,
-    receipt.entry,
+    delivery.entry,
     command.message,
     command.previous,
     files,
     command.text,
     ticket
   );
-  if (!isDeepStrictEqual(JSON.parse(JSON.stringify(payload)), JSON.parse(receipt.payload))) throw invalid();
+  if (!isDeepStrictEqual(JSON.parse(JSON.stringify(payload)), JSON.parse(delivery.payload))) throw invalid();
   const settled = settledFiles(store, selection.channel, command.message, payload);
   const seq = add(fact);
-  if (seq !== receipt.entry) throw invalid();
+  if (seq !== delivery.entry) throw invalid();
   store.revise(key, revisedDelivery(before, seq, command.message, command.previous, files, command.text));
   store.db.query('UPDATE outbox SET pending=0 WHERE key=?').run(key);
   store.setMeta('attachments:' + selection.channel + ':' + command.message, JSON.stringify(settled));
-  reviseRecoveredCopy(store.db, forum, origin, message.id, seq);
+  copies.revise(message.id, seq);
   if (command.text === null) {
     refreshRecoveredCopy(store.db, forum, selection.channel, command.message, []);
     board.activity.removed(task.id, selection.entry);
   } else {
-    linkRecoveredFiles(
-      store.db,
-      forum,
-      origin,
+    copies.linkFiles(
       task.id,
       message.id,
       seq,

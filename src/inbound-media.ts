@@ -1,8 +1,10 @@
+import { detectMediaFormat } from './media-format.js';
+export { detectMediaFormat } from './media-format.js';
 import { readBoundedStream } from './bounded-stream.js';
 import sharp from 'sharp';
 import type { Attachment } from 'discord.js';
 import { defaultInbound } from './config.js';
-import { InboundMediaCache, type OriginalMedia, type SavedMedia } from './inbound-cache.js';
+import { InboundMediaCache, type SavedMedia } from './inbound-cache.js';
 import type { InputImage } from './types.js';
 
 export type InputAttachment = Pick<Attachment, 'name' | 'url' | 'contentType' | 'size'>;
@@ -40,22 +42,6 @@ const sourceURL = (value: string) => {
     return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password && value.length <= 4096 ? url.href : '';
   } catch { return ''; }
 };
-export function detectMediaFormat(bytes: Buffer): (OriginalMedia & { video: boolean }) | undefined {
-  const image = (extension: string, mimeType: string) => ({ extension, mimeType, video: false });
-  if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return image('png', 'image/png');
-  if (bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255]))) return image('jpg', 'image/jpeg');
-  if (/^GIF8[79]a/.test(bytes.toString('ascii', 0, 6))) return image('gif', 'image/gif');
-  if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return image('webp', 'image/webp');
-  if (bytes.toString('ascii', 4, 8) === 'ftyp') {
-    const brand = bytes.toString('ascii', 8, 32);
-    if (/avif|avis/.test(brand)) return image('avif', 'image/avif');
-    if (/qt  /.test(brand)) return { extension: 'mov', mimeType: 'video/quicktime', video: true };
-    return { extension: 'mp4', mimeType: 'video/mp4', video: true };
-  }
-  if (bytes.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) && bytes.subarray(0, 4096).includes(Buffer.from('webm'))) {
-    return { extension: 'webm', mimeType: 'video/webm', video: true };
-  }
-}
 async function download(url: string, maxBytes: number, fetcher: MediaFetch, spent: (bytes: number) => void): Promise<Buffer> {
   let response: Response;
   try { response = await fetcher(url, { redirect: 'manual', signal: AbortSignal.timeout(downloadTimeoutMs) }); }
@@ -78,6 +64,16 @@ export async function downloadBoardAttachment(file: InputAttachment, maxBytes: n
   const url = discordMediaURL(file.url);
   if (!url || file.size > maxBytes || maxBytes < 0) throw new MediaRejected('Attachment outside the download policy');
   return download(url, maxBytes, fetch, () => {});
+}
+
+export async function imagePreview(original: Buffer) {
+  const decoder = sharp(original, { limitInputPixels: inboundLimits.pixels, pages: 1, failOn: 'error' });
+  const metadata = await decoder.metadata();
+  const animated = (metadata.pages ?? 1) > 1 || metadata.format === 'gif';
+  const resized = Math.max(metadata.width ?? 0, metadata.height ?? 0) > 2048;
+  const output = await decoder.rotate().resize({ width: 2048, height: 2048, fit: 'inside', withoutEnlargement: true }).png().toBuffer();
+  const kind = animated ? 'first frame only; animation has not been viewed' : 'image';
+  return { metadata, kind, resized, output };
 }
 
 /** Save original media before deriving optional native-image previews. */
@@ -142,14 +138,9 @@ export async function prepareIncomingMedia(attachments: MessageAttachments, fetc
       continue;
     }
     try {
-      const decoder = sharp(original, { limitInputPixels: inboundLimits.pixels, pages: 1, failOn: 'error' });
-      const metadata = await decoder.metadata();
-      const animated = (metadata.pages ?? 1) > 1 || metadata.format === 'gif';
-      const resized = Math.max(metadata.width ?? 0, metadata.height ?? 0) > 2048;
-      const output = await decoder.rotate().resize({ width: 2048, height: 2048, fit: 'inside', withoutEnlargement: true }).png().toBuffer();
+      const { metadata, kind, resized, output } = await imagePreview(original);
       if (output.length > inboundLimits.fileBytes || encoded + output.length > inboundLimits.totalBytes) throw new Error('decoded preview exceeds the image byte limit');
       encoded += output.length;
-      const kind = animated ? 'first frame only; animation has not been viewed' : 'image';
       previews.push({
         image: { type: 'image', url: `data:image/png;base64,${output.toString('base64')}` },
         caption: `Image ${previews.length + 1}: ${name} (${kind}${resized ? '; resized to fit 2048 pixels' : ''}).${source}`,

@@ -483,3 +483,28 @@ test('a reverse transfer omits the skipped document and its files and preserves 
     await f.close();
   }
 });
+
+test('native history keeps forward-page cursors distinct from the Board head', async () => {
+  const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] });
+  try {
+    const spaces = f.board.spaces!, reader = { member: alice };
+    const { name } = await spaces.create(reader, 'checkpoints');
+    for (const path of ['updates', 'elsewhere']) await spaces.channel(reader, name, path, false, path);
+    const post = (path: string, text: string) => spaces.post(reader, name, path, text, text);
+    const ids: string[] = [];
+    for (const text of ['one', 'two', 'three']) ids.push((await post('updates', text)).id);
+    await post('elsewhere', 'later event');
+    const history = (after?: string) => spaces.history(reader, name, 'updates', after);
+    const full = await history('0'), latest = await history();
+    expect(full.items.map(item => item.id)).toEqual(ids);
+    expect(full.next).toBeNull();
+    expect(full.checkpoint).toBe(ids[2]!);
+    expect(Number(latest.checkpoint)).toBeGreaterThan(Number(full.checkpoint));
+    expect(await history(full.checkpoint)).toMatchObject({ items: [], next: null, checkpoint: latest.checkpoint });
+    const fourth = (await post('updates', 'four')).id;
+    const first = await history('0');
+    expect(first.next).toBe(full.checkpoint);
+    expect((await history(first.next!)).items.map(item => item.id)).toEqual([fourth]);
+    expect((await history()).items.map(item => item.id)).toEqual([...ids.slice(1), fourth]);
+  } finally { await f.close(); }
+});

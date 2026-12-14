@@ -106,9 +106,8 @@ export class BoardWatchers {
     this.queue = new DueQueue(
       () => this.store.db.query<ManagedWatcher & { due: number }, [string]>(
         "SELECT * FROM board_space_watchers WHERE forum=? AND state!='stopped' ORDER BY due,rowid LIMIT 1"
-      ).iterate(this.forum),
-      watcher => this.tick(watcher),
-      { unref: true }
+      ).get(this.forum),
+      watcher => this.tick(watcher)
     );
   }
   get(gen: string) {

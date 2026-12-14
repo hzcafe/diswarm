@@ -11,7 +11,7 @@ import { prepareUploads } from './uploads.js';
 import { deliveryNonce, message, sessionCard } from './render.js';
 import type { GoalAction, GoalInput, GoalReply } from './goals.js';
 import type { ModelControl } from './models.js';
-import { storedApproval, type Binding, type ChatPort, type CodexPort, type Delivery, type InputImage, type Thread, type ThreadDescriptor } from './types.js';
+import { sentMessage, storedApproval, type Binding, type ChatPort, type CodexPort, type Delivery, type InputImage, type Thread, type ThreadDescriptor } from './types.js';
 
 export class Bridge {
   resumeWorkerBinding?: (binding: Binding) => Promise<Thread | undefined>;
@@ -251,16 +251,10 @@ export class Bridge {
           const nonce = deliveryNonce(nonceKey);
           const firstSendRevision = this.store.beginSend(row);
           if (firstSendRevision === undefined) continue;
-          const sent = await this.chat.send(row.channel, delivery, nonce, firstSendRevision !== row.revision, row.firstSendRevision != null);
-          if (typeof sent !== 'string' && sent.needsEdit) {
-            this.store.rememberMessage(row, sent.id);
-            if (delivery.boardTask) this.chat.boardMessageDelivered?.(row.channel,sent.id);
-            continue;
-          }
-          this.store.delivered(row, typeof sent === 'string' ? sent : sent.id,
-            typeof sent === 'string' ? delivery.approvalReview : sent.approvalReview ?? delivery.approvalReview,
-            typeof sent === 'string' ? false : sent.retryAttachments);
-          if (delivery.boardTask) this.chat.boardMessageDelivered?.(row.channel,typeof sent==='string' ? sent : sent.id);
+          const sent = sentMessage(await this.chat.send(row.channel, delivery, nonce, firstSendRevision !== row.revision, row.firstSendRevision != null));
+          if (sent.needsEdit) this.store.rememberMessage(row, sent.id);
+          else this.store.delivered(row, sent.id, sent.approvalReview ?? delivery.approvalReview, sent.retryAttachments);
+          if (delivery.boardTask) this.chat.boardMessageDelivered?.(row.channel, sent.id);
         }
       } catch (error) {
         if (error instanceof InactiveBoardPost) {

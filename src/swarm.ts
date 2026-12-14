@@ -1,3 +1,4 @@
+import { matchesFields } from './validation.js';
 import { addColumns } from './sqlite-columns.js';
 import { connectedAt } from './types.js';
 import { outputSchema, readWorkerReport, workerReport } from './worker-report.js';
@@ -12,15 +13,15 @@ import { BoardEvidenceFull, type BoardService } from './board-service.js';
 import { checkAdmission, holdsLeaseAtEpoch, type DiscussionSnapshot, type ReviewCandidate, type Task } from './board.js';
 import { readSharedFile } from './artifacts.js';
 import type { Bridge } from './bridge.js';
-import { defaultArtifacts, swarmLaunchVersion } from './config.js';
-import { pagedItems, readThread, unmaterializedThread } from './codex.js';
+import { defaultArtifacts, swarmForLauncher, swarmLaunchVersion } from './config.js';
+import { pagedItems, readThread } from './codex.js';
 import { visibleMessage } from './render.js';
 import { candidateFile, discussionFile, openWorkerSession, ownsWorker, prepareWorkerCheckout, reviewerFile, workerSpec, WorkerSettingsMismatch, type WorkerSpec } from './swarm-provider.js';
 import type { RpcNotification, Thread, Turn } from './types.js';
 import { codexWorkers, type WorkerLauncher } from './worker-launcher.js';
 import { ClaudeWorkers, claudeWorkerSdk, type ClaudeWorkerSdk } from './claude-workers.js';
 
-type JobSession =
+export type WorkerSession =
   | { stage: 'admitting' | 'external'; thread: null; turn: null }
   | { stage: 'reserved' | 'starting'; thread: null; turn: null }
   | { stage: 'bound'; thread: string; turn: string | null }
@@ -42,8 +43,8 @@ export const jobStages = {
   sent: ['bound', 'ended'],
   external: ['ended'],
   ended: [],
-} as const satisfies Record<JobSession['stage'], readonly JobSession['stage'][]>;
-type Job = JobSession & {
+} as const satisfies Record<WorkerSession['stage'], readonly WorkerSession['stage'][]>;
+type Job = WorkerSession & {
   id: string; request: string; forum: string; task: string; epoch: number; actor: string; channel: string; spec: string; deadline: number; renewAt: number;
   stop: string | null; ticket: string | null; retriedDispatch: number;
 };
@@ -234,8 +235,8 @@ export class Swarm {
     runId?: string,
     attachGuest?: (id:string)=>void
   ): void | Promise<void> {
-    const config = this.bridge.config.swarm;
-    if (!config?.launcherUserIds.includes(user) || !this.bridge.config.allowedUserIds.includes(user))
+    const config = swarmForLauncher(this.bridge.config, user);
+    if (!config)
       throw new Error('Only a configured swarm launcher can start a worker');
     if (version !== swarmLaunchVersion(config))
       throw new Error('Worker settings have changed. Use the current task card.');
@@ -251,10 +252,7 @@ export class Swarm {
         const priorSpec: LaunchSpec = JSON.parse(prior.spec);
         const priorMode = priorSpec.candidate ? 'review' : priorSpec.reviewRole ? 'inspect' : priorSpec.planner ? 'plan' : this.review(prior.id) ? 'pair' : 'launch';
         if (
-          prior.actor !== user ||
-          prior.task !== taskId ||
-          prior.channel !== channel ||
-          prior.epoch !== epoch + 1 ||
+          !matchesFields(prior, { actor: user, task: taskId, channel, epoch: epoch + 1 }) ||
           this.runs.ownerOf(prior.id)?.id !== runId ||
           mode !== priorMode
         )
@@ -266,7 +264,7 @@ export class Swarm {
       if (task.review && config.revision !== task.review.revision)
         throw new Error('Review requires the original registered Git revision');
       checkAdmission(draining);
-      if (this.jobs().length >= config.maxWorkers) throw new Error('All configured worker slots are in use');
+      if (this.runs.workerLoad(taskId).total >= config.maxWorkers) throw new Error('All configured worker slots are in use');
       this.board.transaction(() => {
         // Earlier review candidates were produced directly against the registered revision.
         const prerequisites =
@@ -288,7 +286,7 @@ export class Swarm {
           ...(reviewRole ? {reviewRole,reviewFormat:2 as const} : {})
         };
         const deadline = this.runs.admit(task, user, runId, Boolean(reviewRole)) ?? Date.now() + config.timeoutMinutes * 60000;
-        if (this.jobs().length >= config.maxWorkers) throw new Error('All configured worker slots are in use');
+        if (this.runs.workerLoad(taskId).total >= config.maxWorkers) throw new Error('All configured worker slots are in use');
         if (ticket && (task.state !== 'ready' || task.epoch !== epoch || task.assignee))
           throw new Error('This launch control is out of date.');
         this.reserve(spec, { actor: user, task: taskId, channel, epoch, deadline, ticket: ticket ?? null }, request);
@@ -385,15 +383,14 @@ export class Swarm {
     this.board.post(actor, request, input, j.task, { text });
   }
   private stopping(j: Job): string | null {
-    const config = this.bridge.config.swarm,
+    const config = swarmForLauncher(this.bridge.config, j.actor),
       task = this.board.scopedTask(j.task);
     const { discussion, candidate, reviewInMetadata, prerequisites, checkoutRevision, planner, reviewRole, reviewFormat, ...spec }: LaunchSpec = JSON.parse(j.spec);
     if (j.stop) return j.stop;
     const stoppedRun=this.runs.stopping(j.id,task);
     if(stoppedRun) return stoppedRun;
     if (
-      !config?.launcherUserIds.includes(j.actor) ||
-      !this.bridge.config.allowedUserIds.includes(j.actor) ||
+      !config ||
       JSON.stringify(workerSpec(config, j.id, Boolean(reviewRole))) !== JSON.stringify(spec)
     )
       return 'Worker launch permission or repository configuration changed.';
@@ -549,13 +546,7 @@ export class Swarm {
       if (thread.id !== j.thread || !ownsWorker(spec, thread)) return;
       idle = thread.status.type === 'idle' || thread.status.type === 'notLoaded';
     }
-    const history = pagedItems(async cursor => {
-      try { return await launcher.turns(j.thread, cursor); }
-      catch (error) {
-        if (!j.turn && !cursor && unmaterializedThread(error, j.thread)) return { data: [] };
-        throw error;
-      }
-    });
+    const history = pagedItems(cursor => launcher.turns(j.thread, cursor, !j.turn));
     let empty = true;
     for await (const turn of history) {
       empty = false;

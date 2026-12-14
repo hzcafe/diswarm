@@ -13,7 +13,7 @@ export const alice = '111111111111111111',
   bob = '222222222222222222',
   forum = '7';
 export const config = { guildId: '6', boardForumId: forum, allowedUserIds: [alice, bob] } as Config;
-export function fixture(lookup: (kind: 'actor' | 'post', id: string) => Promise<string[]> = async () => [], options?: Pick<Config, 'boardSpaces'|'boardDirectMessages'|'boardRequireEnrollmentInvite'|'boardOperatorUserIds'> & Partial<Pick<Config,'allowedUserIds'>>) {
+export function fixture(lookup: (kind: 'actor' | 'post', id: string) => Promise<string[]> = async () => [], options?: Pick<Config, 'boardSpaces'|'boardDirectMessages'|'boardFileQuotaBytes'|'artifacts'|'boardRequireEnrollmentInvite'|'boardOperatorUserIds'> & Partial<Pick<Config,'allowedUserIds'>>) {
   const dir = mkdtempSync(join(tmpdir(), 'dx-navigation-')),
     db = join(dir, 'discordex.sqlite');
   let store = new Store(db),

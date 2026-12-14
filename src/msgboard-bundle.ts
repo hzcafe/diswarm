@@ -1,7 +1,8 @@
+import { temporaryDirectory } from './temporary-directory.js';
 import { sha256Hex } from './digest.js';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { writeHashedStream } from './bounded-stream.js';
 import { crc32 } from 'node:zlib';
@@ -304,59 +305,50 @@ export async function prepareHistory(dir: string, forum: string, source: string)
   const file = await stat(source);
   requireValid(file.isFile() && file.size <= historyCapacity, 'Use a regular ZIP file of up to 512 MiB.');
   await mkdir(parent, { recursive: true, mode: 0o700 });
-  const scratch = await mkdtemp(join(parent, '.prepare-'));
+  await using scratch = await temporaryDirectory(join(parent, '.prepare-'));
+  const zip = await openPromise(source, { strictFileNames: true, autoClose: false });
+  const actual = new Map<string, number>();
+  let total = 0,
+    manifestBytes: Buffer | undefined;
   try {
-    const zip = await openPromise(source, { strictFileNames: true, autoClose: false });
-    const actual = new Map<string, number>();
-    let total = 0,
-      manifestBytes: Buffer | undefined;
-    try {
-      requireValid(zip.entryCount <= historyLimits.files + 1, 'Too many ZIP members.');
-      for await (const entry of zip.eachEntry()) {
-        const name = entry.fileName;
-        const isManifest = name === 'manifest.json';
-        requireValid(isManifest || /^blobs\/[a-f0-9]{64}$/.test(name), 'Unexpected ZIP member.');
-        requireValid(!actual.has(name), 'Duplicate ZIP member.');
-        total += entry.uncompressedSize;
-        requireValid(
-          total <= historyCapacity && (!isManifest || entry.uncompressedSize <= historyLimits.manifestBytes),
-          'Expanded ZIP is too large.'
-        );
-        actual.set(name, entry.uncompressedSize);
-        const src = await zip.openReadStreamPromise(entry);
-        const chunks: Buffer[] = [];
-        let crc = 0;
-        const target = join(scratch, isManifest ? 'manifest.json' : name.slice(6));
-        const { size, sha } = await writeHashedStream(src, createWriteStream(target, { flags: 'wx', mode: 0o600 }),
-          entry.uncompressedSize, 'ZIP member exceeds its declared size.', chunk => {
-            crc = crc32(chunk, crc);
-            if (isManifest) chunks.push(chunk);
-          });
-        requireValid(size === entry.uncompressedSize && crc === entry.crc32, 'ZIP member integrity check failed.');
-        if (isManifest) manifestBytes = Buffer.concat(chunks, size);
-        else requireValid(sha === name.slice(6), 'File checksum differs from its name.');
-      }
-    } finally {
-      zip.close();
+    requireValid(zip.entryCount <= historyLimits.files + 1, 'Too many ZIP members.');
+    for await (const entry of zip.eachEntry()) {
+      const name = entry.fileName;
+      const isManifest = name === 'manifest.json';
+      requireValid(isManifest || /^blobs\/[a-f0-9]{64}$/.test(name), 'Unexpected ZIP member.');
+      requireValid(!actual.has(name), 'Duplicate ZIP member.');
+      total += entry.uncompressedSize;
+      requireValid(
+        total <= historyCapacity && (!isManifest || entry.uncompressedSize <= historyLimits.manifestBytes),
+        'Expanded ZIP is too large.'
+      );
+      actual.set(name, entry.uncompressedSize);
+      const src = await zip.openReadStreamPromise(entry);
+      const chunks: Buffer[] = [];
+      let crc = 0;
+      const target = join(scratch.path, isManifest ? 'manifest.json' : name.slice(6));
+      const { size, sha } = await writeHashedStream(src, createWriteStream(target, { flags: 'wx', mode: 0o600 }),
+        entry.uncompressedSize, 'ZIP member exceeds its declared size.', chunk => {
+          crc = crc32(chunk, crc);
+          if (isManifest) chunks.push(chunk);
+        });
+      requireValid(size === entry.uncompressedSize && crc === entry.crc32, 'ZIP member integrity check failed.');
+      if (isManifest) manifestBytes = Buffer.concat(chunks, size);
+      else requireValid(sha === name.slice(6), 'File checksum differs from its name.');
     }
-    requireValid(manifestBytes, 'Missing manifest.');
-    const m = channelManifest(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(manifestBytes)));
-    const sizes = fileSizes(m);
-    requireValid(actual.size === sizes.size + 1, 'ZIP contents differ from the manifest.');
-    for (const [sha, size] of sizes)
-      requireValid(actual.get('blobs/' + sha) === size, 'Missing file or incorrect length.');
-    // The schema emits object keys in declaration order, so this ID is independent of ZIP compression, JSON spacing and key order.
-    const json = JSON.stringify(m);
-    const digest = sha256Hex(json);
-    await writeFile(join(scratch, 'manifest.json'), json, { mode: 0o600 });
-    try {
-      await rename(scratch, bundleDirectory(dir, forum, digest));
-    } catch (error) {
-      if (!['EEXIST', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
-      await readBundle(dir, forum, digest);
-    }
-    return { digest, source: m.source, counts: bundleCounts(m) };
   } finally {
-    await rm(scratch, { recursive: true, force: true });
+    zip.close();
   }
+  requireValid(manifestBytes, 'Missing manifest.');
+  const m = channelManifest(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(manifestBytes)));
+  const sizes = fileSizes(m);
+  requireValid(actual.size === sizes.size + 1, 'ZIP contents differ from the manifest.');
+  for (const [sha, size] of sizes)
+    requireValid(actual.get('blobs/' + sha) === size, 'Missing file or incorrect length.');
+  // The schema emits object keys in declaration order, so this ID is independent of ZIP compression, JSON spacing and key order.
+  const json = JSON.stringify(m);
+  const digest = sha256Hex(json);
+  await writeFile(join(scratch.path, 'manifest.json'), json, { mode: 0o600 });
+  if (!await scratch.publish(bundleDirectory(dir, forum, digest))) await readBundle(dir, forum, digest);
+  return { digest, source: m.source, counts: bundleCounts(m) };
 }

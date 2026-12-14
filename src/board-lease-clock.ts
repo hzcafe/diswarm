@@ -1,3 +1,4 @@
+import { logColumns, taskLog, type NativeRow } from './board-journal.js';
 import { hasTable } from './sqlite-columns.js';
 import { sha256Json } from './digest.js';
 import type { Database } from 'bun:sqlite';
@@ -64,21 +65,9 @@ export const auxiliaryVerifier = (registry: Database, forum: string, ticket: str
   verifyObserver(registry, journal, forum, ticket);
   let index = 0;
   for (const row of journal
-    .query<
-      {
-        session_id: string;
-        idx: number;
-        event_type: string;
-        payload: string;
-        event_id: string;
-        created_at: number;
-        cause: string | null;
-      },
-      [string]
-    >(
-      'SELECT session_id,idx,event_type,payload,event_id,created_at,cause FROM a2_events WHERE session_id<>? ORDER BY session_id,idx'
-    )
-    .iterate('board\x1fboard')) {
+    .query<NativeRow & { session_id: string }, [string]>(
+      `SELECT session_id,${logColumns} FROM a2_events WHERE session_id<>? ORDER BY session_id,idx`
+    ).iterate(taskLog)) {
     if (row.session_id === registrySession) continue;
     const fact = expected.get(row.event_id);
     if (

@@ -103,6 +103,12 @@ test('worker discussion uses the recorded post and the latest visible message ve
   } finally { store.close(); }
 });
 
+function workerInputId(turn: Turn | undefined) {
+  const input = turn?.items?.[0];
+  if (input?.type !== 'userMessage' || !input.clientId) throw Error('Missing worker input in the fixture turn.');
+  return input.clientId;
+}
+
 class Daemon extends EventEmitter {
   connected = true; epoch = 'live';
   workers = new Map<string, any>();
@@ -575,7 +581,7 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
       if (!requestsCopy) writeFileSync(join(worker.cwd, 'README'), scenario === 'changes' ? 'wrong revision\n' : reviewedText);
       const candidate = execFileSync('git', ['-C', worker.cwd, 'diff', '--binary', revision]);
       if (paired) {
-        const out = join(worker.cwd, candidateFile(codex.turns[0]!.items![0]!.clientId));
+        const out = join(worker.cwd, candidateFile(workerInputId(codex.turns[0])));
         if (scenario === 'outside') symlinkSync(join(repo, 'README'), out);
         else writeFileSync(out, candidate);
       }
@@ -589,7 +595,7 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
         expect(pair.reviewer).toBeNull();
         expect(accepted.hash).toBe(new Bun.CryptoHasher('sha256').update(candidate).digest('hex'));
         expect(board.tasks.get(task.id).epoch).toBe(1);
-        writeFileSync(join(worker.cwd,candidateFile(codex.turns[0]!.items![0]!.clientId)),'changed after acceptance');
+        writeFileSync(join(worker.cwd,candidateFile(workerInputId(codex.turns[0]))),'changed after acceptance');
         store.db.exec('DROP TRIGGER lose_review_reservation');
         await restart();
       }
@@ -678,7 +684,7 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
           const result = reviewedText + 'Consumed by B\n';
           writeFileSync(join(cwd, 'README'), result);
           const patch = execFileSync('git', ['-C', cwd, 'diff', '--binary', base]);
-          const input = codex.resumedTurns[0]!.items![0]!.clientId;
+          const input = workerInputId(codex.resumedTurns[0]);
           writeFileSync(join(cwd, candidateFile(input)), patch);
           codex.resumedTurns[0]!.status = 'completed';
           codex.resumedTurns[0]!.items!.push(message);
@@ -916,7 +922,7 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
     await (adapter as any).interact(click);
     await codex.live.promise;
     const worker = codex.workers.get('owned'),
-      job = codex.turns[0]!.items![0]!.clientId;
+      job = workerInputId(codex.turns[0]);
     expect((await board.readTask(task.id)).holder).toBe('swarm:' + job);
     writeFileSync(join(worker.cwd, 'receipt.txt'), 'Checked\n');
     const patch = execFileSync('git', ['-C', worker.cwd, 'diff', '--binary', 'HEAD']);
@@ -2445,7 +2451,7 @@ for (const writer of ['source', 'native']) {
           ['reviewer', codex.reviewTurns[0]!],
           ['resumed-reviewer', codex.resumedTurns[0]!]
         ] as const) {
-          const worker = turn.items![0]!.clientId,
+          const worker = workerInputId(turn),
             cwd = codex.workers.get(thread).cwd;
           const task = f.store.db
             .query<{ task: string }, string[]>('SELECT task FROM board_workers WHERE id=?')
@@ -2483,7 +2489,7 @@ for (const writer of ['source', 'native']) {
         expect(
           f.store.db.query('SELECT worker,thread,turn,document FROM board_pipeline_plans WHERE run=?').get(id)
         ).toEqual({
-          worker: codex.turns[0]!.items![0]!.clientId,
+          worker: workerInputId(codex.turns[0]),
           thread: 'owned',
           turn: 'job-turn',
           document: JSON.stringify(tasks)

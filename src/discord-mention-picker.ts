@@ -5,7 +5,7 @@ import type { Config } from './config.js';
 import type { SpacePanel } from './discord-spaces.js';
 import type { BoardSpaces, SpaceReader } from './board-spaces.js';
 import { mentionLabel, type MentionOption } from './board-mention-picker.js';
-import { button, row, choiceMenu } from './discord-space-controls.js';
+import { button, buttonsFor, row, choiceMenu, panelValue, channelButton } from './discord-space-controls.js';
 import { compact } from './render.js';
 
 function pickerOptions(page: { items: MentionOption[]; groups: MentionOption[] }) {
@@ -38,57 +38,40 @@ export async function autocompleteSpaceRecipient(
   });
 }
 
-export async function recipientPanel(
-  spaces: BoardSpaces,
-  reader: SpaceReader,
-  name: string,
-  path: string,
-  action: string,
-  panel: SpacePanel,
-  target: string | undefined,
-  query: string,
-  save: (p: Omit<SpacePanel, 'kind'>) => string
-) {
-  const base = { board: name, identity: panel.identity, path },
-    nav = save(base);
-  if (action === 'pick-recipient') {
-    if (!target) throw Error('Choose a channel recipient.');
-    const recipient = await spaces.mentionRecipient(reader, name, path, target);
-    const profileNames = (await spaces.composerProfiles(reader, name, path)).slice(0,23);
-    const token = save({ ...base, recipient: recipient.target, profileNames });
+type RecipientRequest =
+  | { kind: 'recipient'; target: string }
+  | { kind: 'search'; query: string; after?: never }
+  | { kind: 'more'; query: string; after?: string };
+type PickRequest = (panel: SpacePanel, item: string | undefined, value: (field: string) => string) => RecipientRequest;
+export const recipientActions = new Map(Object.entries<PickRequest>({
+  'pick-recipient': (_, item) => ({ kind: 'recipient', target: panelValue(item, 'Choose a channel recipient.') }),
+  recipients: () => ({ kind: 'search', query: '' }),
+  'submit-find-recipient': (_, __, value) => ({ kind: 'search', query: value('query') }),
+  'more-recipients': panel => ({ kind: 'more', query: panel.search ?? '', after: panel.next })
+}));
+
+export async function recipientPanel(spaces: BoardSpaces, channel: readonly [SpaceReader, string, string],
+  request: RecipientRequest, save: (state: Pick<SpacePanel, 'choices' | 'search' | 'next' | 'recipient' | 'profileNames'>) => string) {
+  const nav = save({}), path = channel[2];
+  if (request.kind === 'recipient') {
+    const recipient = await spaces.mentionRecipient(...channel, request.target);
+    const profileNames = (await spaces.composerProfiles(...channel)).slice(0, 23);
+    const token = save({ recipient: recipient.target, profileNames });
+    const label = escapeMarkdown(compact(mentionLabel(recipient), 160));
     return {
-      content:
-        'To **' +
-        escapeMarkdown(compact(mentionLabel(recipient), 160)) +
-        '** in ' +
-        escapeMarkdown(compact(path, 150)) +
+      content: 'To **' + label + '** in ' + escapeMarkdown(compact(path, 150)) +
         (recipient.kind === 'group' ? '' : '\n`' + recipient.target + '`'),
       rows: [row(button('Write message', 'write-recipient', token), button('Choose another', 'recipients', nav))]
     };
   }
-  const search = action === 'submit-find-recipient' ? query : action === 'more-recipients' ? (panel.search ?? '') : '';
-  const result = await spaces.candidates(
-    reader,
-    name,
-    path,
-    search,
-    action === 'more-recipients' ? panel.next : undefined
-  );
-  const options = pickerOptions(result);
-  const { token, rows } = choiceMenu('Choose a recipient', 'pick-recipient',
-    options.map(m => ({ id: m.target, label: mentionLabel(m) })),
-    { ...base, search }, save, result.next);
-  const buttons = [button('Search recipients', 'find-recipient', token), button('Channel', 'latest', nav)];
-  if (result.next) buttons.push(button('More recipients', 'more-recipients', token));
-  if (search || action === 'more-recipients') buttons.push(button('Start over', 'recipients', nav));
-  rows.push(row(...buttons));
-  return {
-    content: options.length
-      ? 'Mention someone in **' +
-        escapeMarkdown(compact(path, 140)) +
-        '**' +
-        (search ? ' · ' + escapeMarkdown(compact(search, 100)) : '')
-      : 'No matching recipients. Try another name or handle.',
-    rows
-  };
+  const { query, after } = request;
+  const result = await spaces.candidates(...channel, query, after);
+  const options = pickerOptions(result).map(m => ({ id: m.target, label: mentionLabel(m) }));
+  const { token, rows } = choiceMenu('Choose a recipient', 'pick-recipient', options, { search: query }, save, result.next);
+  rows.push(row(button('Search recipients', 'find-recipient', token), channelButton(nav),
+    ...buttonsFor(token, ['More recipients', 'more-recipients', !!result.next]),
+    ...buttonsFor(nav, ['Start over', 'recipients', !!query || request.kind === 'more'])));
+  const title = 'Mention someone in **' + escapeMarkdown(compact(path, 140)) + '**';
+  return { content: options.length ? title + (query ? ' · ' + escapeMarkdown(compact(query, 100)) : '')
+    : 'No matching recipients. Try another name or handle.', rows };
 }

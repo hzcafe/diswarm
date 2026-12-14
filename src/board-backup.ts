@@ -1,7 +1,7 @@
 import { registryPath } from './install.js';
 import { Database } from 'bun:sqlite';
 import { lstatSync, openSync, closeSync } from 'node:fs';
-import { cp, lstat, mkdir, realpath, rename } from 'node:fs/promises';
+import { cp, lstat, mkdir, realpath } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 
 export async function present(path: string) {
@@ -22,17 +22,6 @@ export async function outputDirectory(output: string, inputs: string[], conflict
   if (inputs.some(input => parent === input || parent.startsWith(input + sep))) throw Error(conflict);
   await mkdir(parent, { recursive: true, mode: 0o700 });
   return parent;
-}
-
-export async function publishDirectory(build: string, destination: string) {
-  try {
-    await rename(build, destination);
-    return true;
-  } catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    if (code === 'EEXIST' || code === 'ENOTEMPTY') return false;
-    throw error;
-  }
 }
 
 export async function copyRegular(source: string, destination: string) {

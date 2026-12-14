@@ -13,3 +13,24 @@ export function pageOf<T>(items: readonly T[], size: number, requested: number) 
 export function cursorPage<T, C>(rows: readonly T[], size: number, cursor: (row: T) => C) {
   return { items: rows.slice(0, size), next: rows.length > size ? cursor(rows[size - 1]!) : null };
 }
+
+export function* scanRows<C, T>(after: C, size: number, read: (after: C, limit: number) => T[], cursor: (row: T) => C) {
+  for (;;) {
+    const rows = read(after, size);
+    yield* rows;
+    const last = rows[size - 1];
+    if (last === undefined) return;
+    after = cursor(last);
+  }
+}
+
+export async function collectVisible<T, R>(rows: Iterable<T>, limit: number, select: (row: T) => Promise<R | undefined>) {
+  const found: R[] = [];
+  for (const row of rows) {
+    const item = await select(row);
+    if (item === undefined) continue;
+    found.push(item);
+    if (found.length === limit) break;
+  }
+  return found;
+}

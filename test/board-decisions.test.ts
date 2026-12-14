@@ -21,7 +21,9 @@ function fixture() {
   const path = join(dir, 'alice.key'), db = join(dir, 'board.sqlite');
   const config = { guildId: 'guild', channelId: 'sessions', boardForumId: parent, allowedUserIds: [alice, bob], approverUserIds: [bob], stateDir: dir } as Config;
   let readable = true, writable = true, locked = false, botRead = true;
+  const guild = { members: { fetch: async ({ user }: { user: string }) => ({ id: user, isCommunicationDisabled: () => false }) }, roles: { fetch: async () => [] } };
   const forum = {
+    id: parent, guild, name: 'Reviews',
     type: ChannelType.GuildForum, guildId: 'guild', availableTags: [],
     permissionsFor: (member: { id: string }) => ({ has: (flags: unknown) => flags === PermissionFlagsBits.SendMessagesInThreads ? writable : readable && (member.id !== bob || botRead) })
   };
@@ -37,7 +39,7 @@ function fixture() {
         throw Object.assign(new Error('Unknown message'), { code: 10008, status: 404 });
       }
     },
-    guild: { members: { fetch: async ({ user }: { user: string }) => ({ id: user, isCommunicationDisabled: () => false }) }, roles: { fetch: async () => [] } },
+    guild,
     send: async (payload: unknown) => { sent.push(payload); return { id: '400', attachments: new Map() }; }
   };
   let dm: (owner: string) => Promise<unknown> = async () => { throw new Error('Unexpected private notification'); };
@@ -98,6 +100,10 @@ test('an enrolled agent proposes through the socket, its owner answers on mobile
     const { seq } = await f.cli('post', task.id, 'Shared evidence');
     const question = await propose('--evidence', String(seq));
     expect((await propose('--evidence', String(seq))).id).toBe(question.id);
+    const dismiss = `dx:inbox:${parent}:${alice}:dismissed:${question.id}:${question.version}`;
+    const wrongKind = await f.request('select', alice, { customId: dismiss, values: ['0'] });
+    expect(wrongKind.content).toBe('Reopen the Inbox for current controls.');
+    expect((await f.agent('decision', task.id, key)).state).toBe('open');
     expect((await f.agent('decision', task.id, key)).seen).toBe(false);
     expect(JSON.stringify(await f.cmd('inbox', bob))).not.toContain(title);
     expect(JSON.stringify(await f.cmd('inbox', alice, { view: 'unread' }))).toContain(title);

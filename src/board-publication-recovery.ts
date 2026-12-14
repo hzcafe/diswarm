@@ -1,11 +1,9 @@
 import { matchesFields } from './validation.js';
 import { journalPayload, matchesJournalAuthor } from './board-managed-history.js';
-import { recordRecoveredCopy, restoreReplyUpload, reviseRecoveredCopy } from './board-recovered-files.js';
 import type { ReplyReplay } from './board-task-recovery.js';
 import { isDeepStrictEqual } from 'node:util';
 import { boardAuthor, boardPrincipal } from './board-authority.js';
-import { artifactKind, safeName } from './artifacts.js';
-import { publicationReceipt, publicationDigest, publicationTable, type PublishedCopy } from './board-publication.js';
+import { publishedArtifact, publicationReceipt, publicationDigest, recordPublication, publicationTable, type PublishedCopy } from './board-publication.js';
 import {
   editJournal,
   recordCopyEdit,
@@ -13,9 +11,9 @@ import {
   type CopyEdit,
   type CopySnapshot
 } from './board-publication-edit.js';
-import type { Artifact, Delivery } from './types.js';
+import { sameNamedFile, type Delivery } from './types.js';
 
-function matchesPublication({ task, actor, origin, message }: ReplyReplay, copy: PublishedCopy) {
+function matchesPublication({ task, actor, copies: { origin }, message }: ReplyReplay, copy: PublishedCopy) {
   const principal = boardPrincipal(actor);
   return matchesFields(copy, { origin, native: message.id, task: task.id, actor }) &&
     matchesFields(task, { channel: copy.post, recordAfter: copy.boundary }) &&
@@ -23,7 +21,7 @@ function matchesPublication({ task, actor, origin, message }: ReplyReplay, copy:
 }
 
 export function recoverPublishedReply(replay: ReplyReplay, copy: PublishedCopy, parent?: string) {
-  const { store, board, task, actor, origin, message: m, row: { event_id: event, created_at: at } } = replay;
+  const { store, board, task, actor, copies: { origin }, message: m, row: { event_id: event, created_at: at } } = replay;
   const invalid = () => new Error('Native publication differs from the confirmed Discord copy or original audience.');
   const base = copy.edits?.[0]?.before ?? copy;
   const d = base.delivery,
@@ -44,15 +42,13 @@ export function recoverPublishedReply(replay: ReplyReplay, copy: PublishedCopy, 
   )
     throw invalid();
   const binding = { task: task.id, post: copy.post, boundary: copy.boundary, adoption: copy.adoption };
-  const artifacts: Artifact[] = [];
-  for (const a of m.attachments) {
-    const file = restoreReplyUpload(replay, a);
+  const artifacts = m.attachments.map(attachment => {
+    const file = replay.copies.restoreUpload(actor, at, attachment);
     if (!file) throw invalid();
-    const name = safeName(file.name),
-      kind = artifactKind(name, Buffer.from(file.bytes));
-    if (!base.files.some((f) => f.hash === file.sha256 && f.name === name)) throw invalid();
-    artifacts.push({ name, hash: file.sha256, size: file.size, kind });
-  }
+    const artifact = publishedArtifact(file);
+    if (!base.files.some(f => sameNamedFile(f, artifact))) throw invalid();
+    return artifact;
+  });
   if (
     !isDeepStrictEqual(artifacts, d.artifacts ?? []) ||
     publicationDigest(binding, actor, event, m.text, m.attachments, artifacts, parent) !== copy.digest
@@ -67,19 +63,11 @@ export function recoverPublishedReply(replay: ReplyReplay, copy: PublishedCopy, 
   board.activity.posted(board.get(task.id), entry, entry, actor, m.text, false);
   // A recovered local sequence can differ after interleaved native events. Keep Discord's actual message and footer.
   const key = 'board-entry:' + forum + ':' + entry;
-  store.db
-    .query('INSERT INTO outbox(key,channel,message,payload,pending,firstSendRevision) VALUES(?,?,?,?,0,1)')
-    .run(key, copy.post, copy.message, JSON.stringify({ ...d, boardTask: { ...d.boardTask, entry } }));
-  for (const f of artifacts)
-    store.saveArtifactResult(key + ':' + f.hash, key, JSON.stringify({ name: f.name }), f.hash);
+  store.restoreDelivery(key, copy.post, copy.message, { ...d, boardTask: { ...d.boardTask, entry } });
   store.setMeta('attachments:' + copy.post + ':' + copy.message, JSON.stringify(base.files));
   publicationTable(store);
-  store.db
-    .query(
-      'INSERT INTO board_native_publications(forum,origin,native,task,actor,digest,entry,post,boundary,adoption) VALUES(?,?,?,?,?,?,?,?,?,?)'
-    )
-    .run(forum, origin, m.id, task.id, actor, copy.digest, entry, copy.post, copy.boundary, copy.adoption);
-  recordRecoveredCopy(store.db, forum, origin, {
+  recordPublication(store, forum, { ...copy, origin, native: m.id, task: task.id, actor, entry });
+  replay.copies.record({
     ...copy, native: m.id, task: task.id, entry, revision: entry, direction: 'outgoing'
   });
   return entry;
@@ -107,7 +95,7 @@ export function publicationEditSteps(copies: Map<string, PublishedCopy>) {
   return result;
 }
 export function recoverPublishedEdit(replay: ReplyReplay, step: ConfirmedEdit, entry: number) {
-  const { store, board, task, origin, row, message: m } = replay;
+  const { store, board, task, copies: { origin }, row, message: m } = replay;
   const { copy, edit, after } = step;
   const payload = journalPayload(row);
   const invalid = () => new Error('Native edit differs from the confirmed revision or Discord recipient.');
@@ -155,6 +143,6 @@ export function recoverPublishedEdit(replay: ReplyReplay, step: ConfirmedEdit, e
     store.setMeta('attachments:' + copy.post + ':' + copy.message, JSON.stringify(after.files));
     if (publicationReceipt(store, board.forum, origin, m.id)?.state !== 'delivered') throw invalid();
   }
-  reviseRecoveredCopy(store.db, board.forum, origin, m.id, seq);
+  replay.copies.revise(m.id, seq);
   return seq;
 }

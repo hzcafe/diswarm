@@ -1,10 +1,12 @@
-import { matchesFields } from './validation.js';
+import { z } from 'zod';
+import { authorCorrection, discordEdit } from './board-reply-revision.js';
+import { checked, matchesFields, wireValue } from './validation.js';
 import type { ReplyReplay } from './board-task-recovery.js';
 import { sha256Hex, sha256Json } from './digest.js';
 import type { ManagedCommand } from './board-managed-writer.js';
 import { verifyCorrectionCopy, type CorrectionCopy } from './board-author-correction.js';
 import { replyTip } from './board-reply-tip.js';
-import { taskLog } from './board-task-stage.js';
+import { taskLog } from './board-journal.js';
 import type { Database } from 'bun:sqlite';
 import { artifactKind, retainBoardFile } from './artifacts.js';
 import { confirmedFiles } from './board-publication.js';
@@ -13,33 +15,24 @@ import { isDeepStrictEqual } from 'node:util';
 import type { MessageView } from '@vercel/board';
 import type { Store } from './store.js';
 import type { ArtifactConfig } from './config.js';
-import { assignmentGrant, type BoardEntry, type Task, type TaskScope } from './board.js';
+import { assignmentGrant, boardEntrySource, taskScope, type BoardEntry, type Task } from './board.js';
 import type { Artifact, Delivery } from './types.js';
 import { boardAuthor, boardPrincipal } from './board-authority.js';
-import {
-  nativeAttachment,
-  type ManagedFile,
-  recordRecoveredCopy,
-  restoreReplyUpload
-} from './board-recovered-files.js';
+import { nativeAttachment, storedManagedFiles } from './board-recovered-files.js';
 import { acceptedReplyEntry, historyPartition, isLocalPost, journalPayload, nativeFactWriter, type JournalChange } from './board-managed-history.js';
 import { taskReplyCard } from './render.js';
 
-type DiscordSource = { source: NonNullable<BoardEntry['source']>; notices: string[]; parent?: string };
-export type ReplyDestination = { scope?: TaskScope } & (
-  | { incoming: DiscordSource; channel: string; boundary: string }
-  | { incoming?: undefined; channel: string | null; boundary?: string }
-);
-export type ManagedReply = ReplyDestination & {
-  audit?:true;
-  after?: { entry: number; native: string };
-  action: 'post';
-  id: string;
-  key: string;
-  root: string;
-  text: string;
-  files: ManagedFile[];
-};
+const incoming = z.object({ source: boardEntrySource, notices: z.array(z.string()), parent: z.string().optional() });
+const replyDestination = z.union([
+  z.object({ incoming, scope: taskScope.optional(), channel: z.string(), boundary: z.string() }),
+  z.object({ incoming: z.undefined().optional(), scope: taskScope.optional(), channel: z.string().nullable(), boundary: z.string().optional() })
+]);
+export type ReplyDestination = z.output<typeof replyDestination>;
+const managedPost = replyDestination.and(z.object({
+  action: z.literal('post'), id: z.string(), key: z.string(), root: z.string(), text: z.string(), files: storedManagedFiles,
+  audit: z.literal(true).optional(), after: z.object({ entry: z.number(), native: z.string() }).optional()
+}));
+export type ManagedReply = z.output<typeof managedPost>;
 // The native guard counts original posts, including tombstones. Gateway arrivals can reach the registry
 // out of order, so the tip comes from the journal order and the bridge's delivery map.
 export function nativeReplyTip(
@@ -229,46 +222,48 @@ export function replyDelivery(
   });
 }
 
+const replyCommands = {
+  post: wireValue(managedPost), 'correct-reply': wireValue(authorCorrection), 'discord-edit': wireValue(discordEdit)
+};
+type ReplyCommand = z.output<(typeof replyCommands)[keyof typeof replyCommands]>;
+export type ReplyHistory = { [K in keyof CorrectionCopy]: CorrectionCopy[K] | null } & {
+  ticket: string; action: ReplyCommand['action']; actor: string; request: string; digest: string;
+  command: string; response: string | null;
+  delivered: number | null; native_cursor: number | null;
+};
+
+const replyActions = new Map<string, readonly ReplyCommand['action'][]>([
+  ['message.posted', ['post']],
+  ['message.edited', ['correct-reply', 'discord-edit']],
+  ['message.deleted', ['correct-reply']]
+]);
+
+export function recordedReply(db: Database, forum: string, ticket: string, row: JournalChange) {
+  const actions = replyActions.get(row.event_type);
+  if (!actions) return;
+  const receipt = db.query<ReplyHistory, string[]>(`
+    SELECT p.entry,p.id,p.event,p.post,p.boundary,p.payload,p.message,p.delivered,
+           a.value AS action,r.ticket,r.actor,r.request,r.digest,r.command,r.response,r.native_cursor
+    FROM board_managed_requests r
+    JOIN json_each(?) a ON a.value=json_extract(r.command,'$.action')
+    LEFT JOIN board_managed_replies p ON p.forum=r.forum AND p.ticket=r.ticket AND p.event=r.event
+    WHERE r.forum=? AND r.ticket=? AND r.event=? ORDER BY a.key LIMIT 1`
+  ).get(JSON.stringify(actions), forum, ticket, row.event_id);
+  if (row.event_type === 'message.deleted' && !receipt) return;
+  if (!receipt) throw new Error('The managed evidence differs from its recorded request.');
+  const command = checked<ReplyCommand>(replyCommands[receipt.action], JSON.parse(receipt.command), 'The managed evidence differs from its recorded action.');
+  return { command, receipt };
+}
+
 export function recoverManagedReply(
-  replay: ReplyReplay,
-  ticket: string, previousCondition: () => NonNullable<ManagedReply['after']>
+  replay: ReplyReplay, c: ManagedReply, receipt: ReplyHistory, previousCondition: () => NonNullable<ManagedReply['after']>
 ) {
-  const { store, board: { forum }, task, actor, origin, row, message: m, add } = replay;
-  const receipt = store.db
-    .query<
-      {
-        entry: number;
-        actor: string;
-        request: string;
-        digest: string;
-        command: string;
-        response: string;
-        post: string | null;
-        boundary: string | null;
-        payload: string | null;
-        message: string | null;
-        delivered: number;
-      },
-      [string, string, string]
-    >(
-      `SELECT p.entry,p.post,p.boundary,p.payload,p.message,p.delivered,r.actor,r.command,r.request,r.digest,r.response FROM board_managed_replies p
-    JOIN board_managed_requests r ON r.forum=p.forum AND r.ticket=p.ticket AND r.event=p.event WHERE p.forum=? AND p.ticket=? AND p.event=?`
-    )
-    .get(forum, ticket, row.event_id);
+  const { store, board: { forum }, task, actor, copies: { origin }, row, message: m, add } = replay;
   const invalid = () =>
     new Error('The managed evidence differs from its native message, task grant or Discord receipt.');
+  const principal = boardPrincipal(actor);
   if (
-    !receipt ||
-    !receipt.delivered ||
-    actor !== receipt.actor ||
-    m.by.actor !== boardPrincipal(actor) ||
-    m.by.principal !== m.by.actor ||
-    m.by.profile
-  )
-    throw invalid();
-  const c = JSON.parse(receipt.command) as ManagedCommand;
-  if (
-    c.action !== 'post' ||
+    !receipt.delivered || !matchesFields(m.by, { actor: principal, principal }) || m.by.profile ||
     (c.incoming && !discordObservationMatches(receipt.request, receipt.digest, task.id, c.incoming.source)) ||
     !matchesReply(c, task, row, m) ||
     receipt.post !== task.channel ||
@@ -289,23 +284,18 @@ export function recoverManagedReply(
       .get(forum, origin, m.replyTo, task.id, task.channel!, task.recordAfter!, c.incoming!.source.replyTo!)
   )
     throw invalid();
-  const files: Artifact[] = [];
-  for (const [i, a] of m.attachments.entries()) {
-    const saved = restoreReplyUpload(replay, a);
-    const binding = c.files[i];
-    if (!saved || !binding || a.id !== binding.native || a.type !== binding.type) throw invalid();
-    const discordId = binding.artifact.discordId;
+  const files = c.files.map((binding, i) => {
+    const attachment = m.attachments[i];
+    if (!attachment || !matchesFields(attachment, nativeAttachment(binding))) throw invalid();
+    const saved = replay.copies.restoreUpload(actor, row.created_at, attachment);
+    if (!saved) throw invalid();
+    const { discordId, name, size } = binding.artifact;
     if (discordId && !c.incoming?.source.attachmentIds?.includes(discordId)) throw invalid();
-    const file = {
-      ...(discordId ? { discordId } : {}),
-      name: a.name,
-      size: a.size,
-      hash: saved.sha256,
-      kind: c.incoming ? ('file' as const) : artifactKind(a.name, Buffer.from(saved.bytes))
-    };
+    const kind = c.incoming ? 'file' as const : artifactKind(name, saved.bytes);
+    const file = { ...(discordId ? { discordId } : {}), name, size, hash: saved.digest, kind };
     if (!isDeepStrictEqual(file, binding.artifact)) throw invalid();
-    files.push(file);
-  }
+    return file;
+  });
   const seq = add(replyFact(c, actor, files));
   if (seq !== receipt.entry) throw invalid();
   const payload = replyDelivery(forum, origin, actor, c, task, seq, m.id);
@@ -318,14 +308,10 @@ export function recoverManagedReply(
       !confirmedFiles(store, task.channel, receipt.message, payload)
     )
       throw invalid();
-    const key = 'board-entry:' + forum + ':' + seq;
-    store.db
-      .query('INSERT INTO outbox(key,channel,message,payload,pending,firstSendRevision) VALUES(?,?,?,?,0,1)')
-      .run(key, task.channel, receipt.message, JSON.stringify(payload));
-    for (const f of files) store.saveArtifactResult(key + ':' + f.hash, key, JSON.stringify({ name: f.name }), f.hash);
+    store.restoreDelivery('board-entry:' + forum + ':' + seq, task.channel, receipt.message, payload);
   } else if (receipt.message !== (c.incoming?.source.message ?? null) || receipt.payload) throw invalid();
   if (receipt.message)
-    recordRecoveredCopy(store.db, forum, origin, {
+    replay.copies.record({
       native: m.id, task: task.id, entry: seq, revision: seq, post: task.channel!,
       message: receipt.message, boundary: task.recordAfter!, direction: c.incoming ? 'incoming' : 'outgoing'
     });

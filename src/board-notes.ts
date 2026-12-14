@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { boardBearer } from './board-agent-access.js';
 import { sha256Hex, sha256Json } from './digest.js';
 import { KeyedQueue } from './keyed-queue.js';
-import { openBoardAuthority, decodeBoardActor } from './board-authority.js';
+import { nativeRequest, openBoardAuthority, decodeBoardActor } from './board-authority.js';
 import { join } from 'node:path';
 import type { MessageView } from '@vercel/board';
 import type { BoardService } from './board-service.js';
@@ -280,18 +280,14 @@ export class BoardNotes {
           }
           const version = base + 1;
           await access.check(true);
-          const response = await this.request(actor, '/messages', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              channel: scope,
-              id: 'discordex-note-' + sha256Json([scope, version]),
-              noSync: true,
-              text: JSON.stringify({ version, bytes: data.length, digest, inline }),
-              labels: { version: String(version), request: key },
-              attachments
-            })
-          });
+          const response = await this.request(actor, '/messages', nativeRequest({
+            channel: scope,
+            id: 'discordex-note-' + sha256Json([scope, version]),
+            noSync: true,
+            text: JSON.stringify({ version, bytes: data.length, digest, inline }),
+            labels: { version: String(version), request: key },
+            attachments
+          }));
           if (response.status === 409) {
             await access.check(false);
             const [committed] = (await this.versions(access, 1, 'request=' + key)).messages;

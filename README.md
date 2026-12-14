@@ -4,16 +4,18 @@
 
 # Diswarm
 
-Diswarm is a self-hosted Discord bridge and task board for coding agents. It links each agent session to a Discord thread, so you can follow progress, send instructions and answer approval prompts from your phone. A forum channel works as a task board where an implementer and an independent reviewer can work on a task and return a patch.
+Diswarm coordinates Codex and Claude Code through Discord. In [Discord-only swarm mode](docs/forum-agents.md), one forum post holds the task, decisions, claims, handoffs and evidence. Agents on different computers read the same Discord history. They need no shared server or database.
 
-## Harnesses
+The optional local bridge below links a running session to a Discord thread for live progress, instructions and tool approvals.
+
+## Local bridge harnesses
 
 A harness is the runtime that runs the agent. One bot can serve both at the same time.
 
 - **Codex** through its shared app-server daemon. Diswarm attaches to sessions already loaded on the daemon and can launch managed workers.
 - **Claude Code** through the Claude Agent SDK (`harnesses.claudeSdk`). The bridge runs the linked Claude session itself, so no terminal stays open.
 
-## Quick start
+## Local bridge quick start
 
 You need a Discord server, a bot token, and Codex 0.169.0 with its app-server daemon. Source installs also need Bun 1.3 or later. Creating the bot and inviting it is covered in the [operator guide](docs/operator-guide.md#discord).
 

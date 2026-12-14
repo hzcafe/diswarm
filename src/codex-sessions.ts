@@ -3,10 +3,10 @@ import { publishApprovalCard } from './permission-relay.js';
 import type { Bridge } from './bridge.js';
 import type { Config } from './config.js';
 import { requestedMode, type SessionMode } from './harness-config.js';
-import { loadedThreadIds, pagedItems, readThread, readTurns, RpcError } from './codex.js';
+import { codexInput, loadedThreadIds, threadQueue, readThread, readTurns, readSessionUsage, reconciliationTurns, RpcError } from './codex.js';
 import { Store, type Approval, type ApprovalChange, type SteerStatus } from './store.js';
 import { enrichApproval, offeredChoice, reviewedResponse } from './approvals.js';
-import { approvalDelivery, inputNotice, message } from './render.js';
+import { approvalDelivery, message } from './render.js';
 import { fullTurnItems, TurnCards } from './turns.js';
 import { tokenUsageSnapshot, usageCard } from './usage.js';
 import { CodexPlanReviews } from './codex-plan-review.js';
@@ -14,8 +14,8 @@ import { codexGoals, Goals } from './goals.js';
 import { codexModelCatalog, Models } from './models.js';
 import { isSwarmWorker } from './swarm-provider.js';
 import { turnedOff, maxUsageContinuations, UsageContinuations, type UsageContinuation } from './usage-continuations.js';
-import type { AccountRateLimits, Binding, CodexEvents, CodexPort, Delivery, RpcNotification, ServerRequest, Page, Thread, Turn } from './types.js';
-import { confirmedDelivery, noActiveTurn, uncertainDelivery, type ApprovalResponse, type SessionHarness, type TurnControl } from './session-harness.js';
+import type { AccountRateLimits, Binding, CodexEvents, CodexPort, Delivery, RpcNotification, ServerRequest, Thread, Turn } from './types.js';
+import { noActiveTurn, type ApprovalResponse, type SessionHarness, type TurnControl } from './session-harness.js';
 
 /**
  * The same five modes a Claude session has, in Codex's terms: an approval policy, a collaboration
@@ -63,6 +63,9 @@ export class CodexSessions implements SessionHarness {
   private owns(binding?: Binding): boolean {
     return !!binding && this.host.runtimes.enabled(binding) === this;
   }
+  private inProject(binding?: Binding): Binding | undefined {
+    return binding && this.owns(binding) && this.host.eligible(binding) ? binding : undefined;
+  }
   status() { return this.codex.connected ? 'connected' : 'reconnecting'; }
   list() { return this.codex.connected ? this.sessions() : []; }
   link(id: string) { return this.attach(id); }
@@ -70,13 +73,11 @@ export class CodexSessions implements SessionHarness {
     current: (_binding: Binding, a: Approval) => connectedAt(this.codex, a.epoch),
     decide: (_binding: Binding, a: Approval, response: ApprovalResponse) => this.decide(a, response),
   };
-  steer(binding: Binding, request: TurnControl) { return this.control(binding, 'steer', request); }
-  stopTurn(binding: Binding, request: TurnControl) { return this.control(binding, 'stop', request); }
   /** Switch the session's mode. It applies from the next turn. */
   async permissionMode(binding: Binding, name: string): Promise<string> {
     const selection = requestedMode(name, 'codex', this.config.harnesses?.codex?.allowBypassPermissions);
     const mode = codexModes[selection], bypass = selection === 'bypassPermissions';
-    if (!this.owns(binding) || !this.host.eligible(binding)) throw Error('This project is outside the configured projectRoots');
+    if (!this.inProject(binding)) throw Error('This project is outside the configured projectRoots');
     if (!this.codex.connected) throw Error('Codex is reconnecting. Try again shortly.');
     const epoch = this.codex.epoch;
     let now: ThreadSettings;
@@ -150,7 +151,7 @@ export class CodexSessions implements SessionHarness {
   }
   private invalidateGoals(): void {
     for (const binding of this.store.bindings()) {
-      if (this.owns(binding) && !binding.parentThreadId && this.host.eligible(binding)) this.goals.unavailable(binding);
+      if (!binding.parentThreadId && this.inProject(binding)) this.goals.unavailable(binding);
     }
   }
   async usage(binding?: Binding): Promise<Delivery> {
@@ -176,8 +177,7 @@ export class CodexSessions implements SessionHarness {
   /** What Codex says this session cost. It reports nothing for accounts without a billing route, and older daemons lack the request. */
   private async sessionCost(binding: Binding) {
     try {
-      const { threadUsage } = await this.codex.request<{ threadUsage?: { nativeUsageUsdMicros?: number | null; estimatedUsageUsdMicros?: number | null } | null }>(
-        'account/usage/read', { threadId: binding.threadId });
+      const threadUsage = await readSessionUsage(this.codex, binding.threadId);
       const billed = threadUsage?.nativeUsageUsdMicros, estimated = threadUsage?.estimatedUsageUsdMicros;
       if (typeof billed === 'number') return { usd: billed / 1e6, estimate: false };
       if (typeof estimated === 'number') return { usd: estimated / 1e6, estimate: true, note: 'Estimated by Codex, not a bill' };
@@ -270,7 +270,7 @@ export class CodexSessions implements SessionHarness {
     for (const binding of this.store.bindings()) {
       // A sync cut short by a disconnect or a stop starts again from the next connection. Going on would only fail for every session.
       if (this.stopped || !this.codex.connected) break;
-      if (!this.owns(binding) || !this.host.eligible(binding)) continue;
+      if (!this.inProject(binding)) continue;
       try {
         // Codex refuses to resume a sub-agent whose parent is not loaded. Its history is still readable, so its cards are brought up to date.
         await this.subscribe(binding).catch(error => { if (!binding.parentThreadId) throw error; });
@@ -289,8 +289,7 @@ export class CodexSessions implements SessionHarness {
     if (!this.owns(binding)) throw Error('This session does not belong to the Codex harness.');
     let turns: Turn[] = [];
     let done = false;
-    const history = pagedItems(cursor => readTurns(this.codex, binding.threadId, { cursor, limit: 50, itemsView: 'full', sortDirection: 'desc' }));
-    for await (const turn of history) {
+    for await (const turn of reconciliationTurns(this.codex, binding)) {
       if (turn.id === binding.checkpoint) { done = true; break; }
       turns.push(turn);
       if (turn.id === binding.initialTurnId) { done = true; break; }
@@ -336,8 +335,8 @@ export class CodexSessions implements SessionHarness {
       if (!isSwarmWorker(p.thread) && !this.store.binding(p.thread.id)) await this.attach(p.thread.id);
       return;
     }
-    const binding = this.store.binding(p.threadId);
-    if (!binding || !this.owns(binding) || !this.host.eligible(binding)) return;
+    const binding = this.inProject(this.store.binding(p.threadId));
+    if (!binding) return;
     if (packet.method === 'thread/reverted') {
       await this.reconcile(binding);
     } else if (packet.method === 'thread/goal/updated' || packet.method === 'thread/goal/cleared') {
@@ -353,7 +352,7 @@ export class CodexSessions implements SessionHarness {
       this.turns.item(binding, p.turnId, p.item, packet.method === 'item/completed');
     } else if (packet.method === 'turn/completed') {
       // Terminal evidence takes effect immediately, even when optional history hydration fails.
-      this.turns.complete(binding, p.turn);
+      this.turns.reconcile(binding, p.turn, 'completed');
       await this.afterUsageLimit(binding, p.turn);
       this.resolveTurnApprovals(binding, p.turn.id);
       try { await this.reconcile(binding); }
@@ -373,7 +372,7 @@ export class CodexSessions implements SessionHarness {
         this.saveModelSettings(binding, null, null);
         this.log(`Cannot read model settings for ${binding.threadId}: ${error}`);
       }
-      this.turns.start(binding, p.turn);
+      this.turns.reconcile(binding, p.turn, 'started');
       this.plans.supersede(binding);
       // Someone started other work in this session, here or in another client. The continuation no longer applies.
       const wait = this.waits.get(binding.threadId);
@@ -393,8 +392,8 @@ export class CodexSessions implements SessionHarness {
       ? { ...params, threadId: params.conversationId } : params };
     // These callbacks belong to the client that provides the tool or account credentials.
     if (['account/chatgptAuthTokens/refresh', 'attestation/generate', 'item/tool/call'].includes(method)) return;
-    const binding = this.store.binding(packet.params.threadId);
-    if (!binding || !this.owns(binding) || !this.host.eligible(binding)) return;
+    const binding = this.inProject(this.store.binding(packet.params.threadId));
+    if (!binding) return;
     if (this.host.workerApprovalStopped?.(binding.threadId, packet.params.turnId)) return;
     const request = enrichApproval(packet, this.store.item(binding.threadId, packet.params.itemId));
     const previous = this.store.resolveApproval(this.codex.epoch, packet.id);
@@ -459,19 +458,8 @@ export class CodexSessions implements SessionHarness {
     }
   }
   private confirmInput(binding: Binding, id: string, turnId: string): void {
-    if (!this.store.hasInput(id, binding.threadId)) {
-      this.store.confirmSteer(id, binding, turnId);
-      return;
-    }
-    this.store.db.transaction(() => {
-      this.store.inputState(id, 'delivered');
-      this.store.bindInputMediaTurn(id, turnId);
-      this.store.revise(`uncertain:${id}`, inputNotice(id, confirmedDelivery));
-    })();
-  }
-  private queuedInputs(threadId: string) {
-    return Array.fromAsync(pagedItems(cursor => this.codex.request<Page<{ id: string; clientUserMessageId: string }>>(
-      'thread/queue/list', { threadId, cursor, limit: 100 })));
+    if (this.store.hasInput(id, binding.threadId)) this.store.confirmInput(id, turnId);
+    else this.store.confirmSteer(id, binding, turnId);
   }
   async drain(binding: Binding): Promise<void> {
     const wait = this.waits.get(binding.threadId);
@@ -481,41 +469,37 @@ export class CodexSessions implements SessionHarness {
     if (!pending.length) return;
     const thread = await readThread(this.codex, binding.threadId);
     if (thread.canAcceptDirectInput === false) return;
-    const queuedItems = await this.queuedInputs(binding.threadId);
+    const queue = threadQueue(this.codex, binding.threadId);
+    const queuedItems = Map.groupBy(await queue.entries(), entry => entry.clientUserMessageId);
     for (const input of pending) {
-      const queued = queuedItems.find(q => q.clientUserMessageId === input.id);
+      const queued = queuedItems.get(input.id)?.[0];
       if (queued) this.store.inputState(input.id, 'queued', queued.id);
       else if (input.state === 'submitting' || input.state === 'unknown') {
-        this.store.inputState(input.id, 'unknown');
-        this.store.enqueue(`uncertain:${input.id}`, binding.channelId, inputNotice(input.id, uncertainDelivery('Codex')));
+        this.store.uncertainInput(input.id, binding.channelId, 'Codex');
       } else if (input.state === 'new') {
         this.store.inputState(input.id, 'submitting');
         try {
-          const response = await this.codex.request<{ queuedSubmission: { id: string } }>('thread/queue/add', {
-            threadId: binding.threadId, clientUserMessageId: input.id,
-            input: [{ type: 'text', text: input.text, text_elements: [] }, ...JSON.parse(input.images)] });
-          this.store.inputState(input.id, 'queued', response.queuedSubmission.id);
+          const id = await queue.add(input.id, input.text, JSON.parse(input.images));
+          this.store.inputState(input.id, 'queued', id);
         } catch (error) { this.store.inputState(input.id, 'unknown'); this.log(`Input ${input.id}: ${error}`); }
       }
       // An acknowledged queue entry can disappear before its userMessage arrives.
       // Keep that acceptance; only history or an item event confirms consumption.
     }
     // queue/add can immediately wake another client, so both snapshots are read again before a remaining entry starts.
-    const remaining = await this.queuedInputs(binding.threadId);
+    const remaining = await queue.entries();
     const current = await readThread(this.codex, binding.threadId);
-    if (current.status.type === 'idle') {
-      const first = this.store.readyInputs(binding.threadId).find(i => i.state === 'queued' && remaining.some(q => q.id === i.queueId));
-      if (first) {
-        try {
-          const response = await this.codex.request<{ turn: { id: string } }>('thread/queue/start', { threadId: binding.threadId, queuedSubmissionId: first.queueId });
-          this.confirmInput(binding, first.id, response.turn.id);
-        }
-        catch (error) {
-          // Another client may still win between the fresh snapshots and this RPC.
-          if (this.codex.connected) await this.reconcile(binding);
-          if (this.store.input(first.id)?.state !== 'delivered') this.log(`Queue start ${first.id}: ${error}`);
-        }
-      }
+    if (current.status.type !== 'idle') return;
+    const remainingIds = new Set<string | null>(remaining.map(entry => entry.id));
+    const first = this.store.readyInputs(binding.threadId).find(i => i.state === 'queued' && remainingIds.has(i.queueId));
+    if (first?.queueId == null) return;
+    try {
+      const response = await queue.start(first.queueId);
+      this.confirmInput(binding, first.id, response.turn.id);
+    } catch (error) {
+      // Another client may still win between the fresh snapshots and this RPC.
+      if (this.codex.connected) await this.reconcile(binding);
+      if (this.store.input(first.id)?.state !== 'delivered') this.log(`Queue start ${first.id}: ${error}`);
     }
   }
   private get continues(): boolean { return this.config.harnesses?.codex?.autoContinueAtUsageLimit === true; }
@@ -566,8 +550,8 @@ export class CodexSessions implements SessionHarness {
     if (this.stopped) return;
     await this.host.serial(async () => {
       if (this.stopped || !this.waits.pending(wait.threadId, wait.token)) return;
-      const binding = this.store.binding(wait.threadId);
-      if (!binding || !this.owns(binding) || !this.host.eligible(binding) || binding.channelId !== wait.channelId || binding.cwd !== wait.cwd) return this.waits.forget(wait);
+      const binding = this.inProject(this.store.binding(wait.threadId));
+      if (!binding || binding.channelId !== wait.channelId || binding.cwd !== wait.cwd) return this.waits.forget(wait);
       if (!this.continues) return this.endWait(wait, turnedOff);
       if (!this.codex.connected) return this.endWait(wait, 'Codex was not connected at the reset time. Send a message to continue.');
       if (this.waits.hasNewerInput(wait)) return this.endWait(wait, 'A newer message superseded the automatic continuation.');
@@ -582,15 +566,7 @@ export class CodexSessions implements SessionHarness {
           return this.endWait(wait, 'New work in this session superseded the automatic continuation.');
         if (!this.waits.claim(wait)) return;
         dispatched = true;
-        const id = 'continue-' + wait.token;
-        const queued = await this.codex.request<{ queuedSubmission: { id: string } }>('thread/queue/add', { threadId: wait.threadId, clientUserMessageId: id,
-          input: [{ type: 'text', text: 'Continue the interrupted task from where you left off.', text_elements: [] }] });
-        // Codex starts a queued submission itself when the session is idle. Start it only if it is still waiting.
-        if ((await this.queuedInputs(wait.threadId)).some(q => q.id === queued.queuedSubmission.id)) {
-          try { await this.codex.request('thread/queue/start', { threadId: wait.threadId, queuedSubmissionId: queued.queuedSubmission.id }); }
-          // Accepted into the queue, so it runs either way: Codex or another client started it first.
-          catch (error) { if (!(error instanceof RpcError)) throw error; }
-        }
+        await threadQueue(this.codex, wait.threadId).submit('continue-' + wait.token, 'Continue the interrupted task from where you left off.', 'all');
         this.store.revise(this.continuationKey(wait), message('Reset reached. Continuing the interrupted task.'));
         void this.host.flush();
       } catch (error) {
@@ -601,29 +577,31 @@ export class CodexSessions implements SessionHarness {
       }
     });
   }
-  private async control(binding: Binding, action: 'steer' | 'stop', request: TurnControl): Promise<SteerStatus> {
-    const { actor: userId, text, name, interactionId, responseId } = request;
-    if (action === 'steer') {
-      const prior = this.store.steerStatus(interactionId);
-      if (prior) return prior;
+  private async activeTurn(threadId: string) {
+    return (await this.latestTurns(threadId)).data.find(t => t.status === 'inProgress');
+  }
+  async stopTurn(binding: Binding): Promise<SteerStatus> {
+    const turn = await this.activeTurn(binding.threadId);
+    if (turn) await this.codex.request('turn/interrupt', { threadId: binding.threadId, turnId: turn.id });
+    else {
+      const wait = this.waits.get(binding.threadId);
+      if (wait?.phase !== 'waiting') throw Error(noActiveTurn);
+      this.endWait(wait, 'Automatic continuation cancelled.');
     }
-    const page = await this.latestTurns(binding.threadId);
-    const turn = page.data.find(t => t.status === 'inProgress');
-    // With no turn running, a stop calls off a continuation that is waiting for the allowance, as it does on Claude.
-    const waiting = !turn && action === 'stop' ? this.waits.get(binding.threadId) : undefined;
-    if (waiting?.phase === 'waiting') { this.endWait(waiting, 'Automatic continuation cancelled.'); return 'Accepted'; }
-    if (!turn) throw new Error(noActiveTurn + (action === 'steer' ? ' Send a message instead.' : ''));
-    if (action === 'stop') {
-      await this.codex.request('turn/interrupt', { threadId: binding.threadId, turnId: turn.id });
-      return 'Accepted';
-    }
+    return 'Accepted';
+  }
+  async steer(binding: Binding, { actor, text, name, interactionId, responseId }: TurnControl): Promise<SteerStatus> {
+    const prior = this.store.steerStatus(interactionId);
+    if (prior) return prior;
+    const turn = await this.activeTurn(binding.threadId);
+    if (!turn) throw Error(noActiveTurn + ' Send a message instead.');
     if (!text?.trim()) throw new Error('Steering needs a message.');
     if (!responseId) throw new Error('Missing Discord interaction response');
     if (!this.store.beginSteer(interactionId, binding, turn.id, responseId)) {
       return this.store.steerStatus(interactionId)!;
     }
     try {
-      return await this.sendRecordedSteer(binding, turn.id, text, userId, name, interactionId);
+      return await this.sendRecordedSteer(binding, turn.id, text, actor, name, interactionId);
     } catch (error) {
       if (error instanceof RpcError) this.store.rejectSteer(interactionId);
       throw error;
@@ -634,7 +612,7 @@ export class CodexSessions implements SessionHarness {
     if (!this.owns(binding)) throw Error('This session does not belong to the Codex harness.');
     try {
       const receipt = await this.codex.request<{ turnId: string }>('turn/steer', { threadId: binding.threadId, expectedTurnId: turnId, clientUserMessageId: interactionId,
-        input: [{ type: 'text', text: `[Discord: ${name}; user ID: ${userId}]\n${text}`, text_elements: [] }] });
+        input: codexInput(`[Discord: ${name}; user ID: ${userId}]\n${text}`) });
       if (receipt?.turnId !== turnId) throw new Error('Unexpected steering receipt');
     } catch (error) {
       if (error instanceof RpcError) throw error;

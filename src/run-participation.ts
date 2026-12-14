@@ -1,10 +1,11 @@
+import { matchesFields } from './validation.js';
 import { runWorkArguments } from './board-request.js';
 import { randomUUID } from 'node:crypto';
 import type { LaunchRunWorker, Run } from './swarm-runs.js';
 import type { Bridge } from './bridge.js';
 import type { BoardService } from './board-service.js';
 import { holdsLeaseAtEpoch } from './board.js';
-import { swarmLaunchVersion } from './config.js';
+import { swarmForLauncher, swarmLaunchVersion } from './config.js';
 import { candidateFile, discussionFile } from './swarm-provider.js';
 
 type Invitation = {
@@ -64,15 +65,13 @@ export class RunParticipation {
     return row;
   }
   private active(i: Invitation) {
-    const cfg = this.bridge.config;
+    const cfg = this.bridge.config, swarm = swarmForLauncher(cfg, i.launcher);
     return (
       i.phase === 'active' &&
       i.deadline > Date.now() &&
-      !!cfg.swarm &&
-      i.version === swarmLaunchVersion(cfg.swarm) &&
+      !!swarm &&
+      i.version === swarmLaunchVersion(swarm) &&
       cfg.artifacts?.enabled !== false &&
-      cfg.swarm.launcherUserIds.includes(i.launcher) &&
-      cfg.allowedUserIds.includes(i.launcher) &&
       this.board.writerAvailable()
     );
   }
@@ -82,7 +81,7 @@ export class RunParticipation {
       .query<Invitation, string[]>(inviteQuery + ' AND i.run=? AND i.request=?')
       .get(this.forum, run, request);
     if (existing) {
-      if (existing.task !== task || existing.agent !== agent || existing.launcher !== member) throw unavailable();
+      if (!matchesFields(existing, { task, agent, launcher: member })) throw unavailable();
       return existing.id;
     }
     const identity = this.board.agentAccess.enabledWorker(agent);

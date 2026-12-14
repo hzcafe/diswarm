@@ -45,7 +45,10 @@ class FakeCodex extends EventEmitter implements CodexPort {
     else if (method === 'account/usage/read') { if (this.threadUsage instanceof Error) throw this.threadUsage; result = { summary: {}, threadUsage: this.threadUsage }; }
     else if (method === 'thread/resume') result = { thread: this.thread };
     else if (method === 'thread/loaded/list') result = { data: [this.thread.id] };
-    else if (method === 'thread/turns/list') result = { data: [...this.turns].reverse() };
+    else if (method === 'thread/turns/list') {
+      const start = Number(params.cursor ?? 0), end = start + Number(params.limit ?? 50);
+      result = { data: this.turns.toReversed().slice(start, end), nextCursor: end < this.turns.length ? String(end) : null };
+    }
     else if (method === 'thread/queue/list') result = { data: [...this.queue] };
     else if (method === 'thread/queue/add') {
       const queuedSubmission = { id: `q${this.queue.length}`, clientUserMessageId: params.clientUserMessageId };
@@ -259,6 +262,25 @@ test('an uncertain decision is not retried without fresh daemon evidence, and te
   await bridge.codexSessions.notification({ method: 'serverRequest/resolved', params: { requestId: 9 } });
   await bridge.codexSessions.serverRequest(approval());
   expect(store.approval(prompt.token)!.state).toBe('resolved');
+});
+
+const commandItem = (id: string, command: string, status: string) => ({ id, type: 'commandExecution', command, status });
+
+test('live history replays keep completed items and apply the first completion of each new item in order', async () => {
+  const { bridge, codex, store } = fixture();
+  const linked = store.binding('t1')!;
+  codex.turns = [{ id: 'live', status: 'inProgress', items: [commandItem('first', 'original', 'completed')] }];
+  await bridge.codexSessions.reconcile(linked);
+  codex.turns[0]!.items = [
+    commandItem('first', 'stale', 'inProgress'), commandItem('next', 'starting', 'inProgress'),
+    commandItem('next', 'finished', 'completed'), commandItem('next', 'late', 'inProgress'),
+    { id: 'input', type: 'userMessage' },
+  ];
+  await bridge.codexSessions.reconcile(linked);
+  const saved = store.turnState('t1', 'live')!;
+  expect(saved.turn.items).toEqual([commandItem('first', 'original', 'completed'), commandItem('next', 'finished', 'completed'), { id: 'input', type: 'userMessage' }]);
+  expect(saved.completedItemIds).toEqual(['first', 'next']);
+  expect(saved.lastItemId).toBe('next');
 });
 
 test('terminal history without an item list preserves individual completion evidence', async () => {
@@ -629,6 +651,35 @@ test('reconnect recovers one final card and ignores replayed completed items', a
   expect(chat.sent[0]!.delivery.card?.footer).toBe('Codex · Complete');
   expect(chat.edits).toHaveLength(0);
   expect(store.binding('t1')!.checkpoint).toBe('turn1');
+});
+
+function historyTurn(i: number): Turn {
+  return { id: 'turn-' + i, status: 'completed', itemsView: 'full',
+    items: [{ id: 'item-' + i, type: 'agentMessage', text: 'Reply ' + i }] };
+}
+
+test('linked sessions poll a small page, recover the entire backlog in order and stop at the checkpoint', async () => {
+  const { bridge, codex, store, chat } = fixture();
+  codex.turns = Array.from({ length: 100 }, (_, i) => historyTurn(i));
+  store.saveBinding({ ...binding, checkpoint: 'turn-99' });
+  const poll = async () => {
+    codex.calls.length = 0;
+    await bridge.codexSessions.reconcile(store.binding('t1')!);
+    return codex.calls.map(c => [c.params.cursor, c.params.limit, c.params.itemsView]);
+  };
+  expect(await poll()).toEqual([[null, 2, 'full']]);
+  expect(store.outgoing()).toHaveLength(0);
+  codex.turns.push(historyTurn(100));
+  expect(await poll()).toEqual([[null, 2, 'full']]);
+  expect(store.binding('t1')!.checkpoint).toBe('turn-100');
+  codex.turns.push(...Array.from({ length: 53 }, (_, i) => historyTurn(i + 101)));
+  expect(await poll()).toEqual([[null, 2, 'full'], ['2', 50, 'full'], ['52', 50, 'full']]);
+  expect(store.binding('t1')!.checkpoint).toBe('turn-153');
+  await bridge.flush();
+  await bridge.flush();
+  expect(chat.sent.map(m => m.delivery.content)).toEqual(Array.from({ length: 54 }, (_, i) => 'Reply ' + (100 + i)));
+  expect(await poll()).toEqual([[null, 2, 'full']]);
+  expect(store.outgoing()).toHaveLength(0);
 });
 
 test('history before first attachment is not exported, but an already-active turn is', async () => {

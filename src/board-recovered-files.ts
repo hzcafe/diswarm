@@ -1,6 +1,6 @@
 import { hasTable } from './sqlite-columns.js';
 import type { DiscussionCopy } from './board-task-discussion.js';
-import type { ReplyReplay } from './board-task-recovery.js';
+import { matchesFields, wireValue } from './validation.js';
 import { sha256Hex } from './digest.js';
 import { discordFileId, type BoardEntry } from './board.js';
 import { artifactMetadata, type Artifact } from './types.js';
@@ -20,21 +20,13 @@ type FileRow = Attachment & { owner: string; sha256: string; bytes: Uint8Array }
 
 const managedFile = z.object({ native: z.string(), artifact: artifactMetadata, type: z.string() });
 export type ManagedFile = z.output<typeof managedFile>;
-// Signed revisions hash the original JSON field order, including fields from older writers.
-export const storedManagedFiles = z.array(z.custom<ManagedFile>(value => managedFile.safeParse(value).success));
+export const storedManagedFiles = z.array(wireValue(managedFile));
 export function nativeAttachment({ native, artifact, type }: ManagedFile): Attachment {
   return { id: native, name: artifact.name, type, size: artifact.size };
 }
 
-export function createRecoveryFileTables(db: Database) {
-  db.exec(`CREATE TABLE IF NOT EXISTS board_native_files (
-    forum TEXT NOT NULL, authority TEXT NOT NULL, id TEXT NOT NULL, owner TEXT NOT NULL,
-    name TEXT NOT NULL,type TEXT NOT NULL,size INTEGER NOT NULL,sha256 TEXT NOT NULL,bytes BLOB NOT NULL,
-    PRIMARY KEY(forum,authority,id));
-    CREATE TABLE IF NOT EXISTS board_native_file_links (
-    forum TEXT NOT NULL,authority TEXT NOT NULL,id TEXT NOT NULL,message TEXT NOT NULL,task TEXT NOT NULL,
-    entry INTEGER NOT NULL,live INTEGER NOT NULL,discord_id TEXT,PRIMARY KEY(forum,authority,id,message));`);
-  ensureDiscordFileIds(db);
+export function stagedAttachment({ native: id, name, type, size }: DiscussionCopy['files'][number]): Attachment {
+  return { id, name, type, size };
 }
 
 function ensureDiscordFileIds(db: Database) {
@@ -94,6 +86,10 @@ async function bounded(path: string, max: number) {
   return readFile(path);
 }
 
+export const nativeFileLimit = 4 * 1024 * 1024;
+export function fitsNativeUpload(name: string, size: number) {
+  return nativeFileName(name) && Number.isSafeInteger(size) && size > 0 && size <= nativeFileLimit;
+}
 export function nativeFileName(name: unknown): name is string {
   return (
     typeof name === 'string' &&
@@ -108,7 +104,7 @@ export function nativeFileName(name: unknown): name is string {
 export async function verifiedNativeUpload(dir: string, native: BoardAuthority, id: string, actor: (id: string) => string) {
   if (!fileId.test(id)) throw invalid('invalid native upload ID');
   const path = join(dir, 'local', 'board', 'attachments', id);
-  const bytes = await bounded(path, 4 * 1024 * 1024);
+  const bytes = await bounded(path, nativeFileLimit);
   const meta: Record<string, unknown> | null = JSON.parse((await bounded(path + '.json', 8192)).toString());
   if (
     meta?.id !== id ||
@@ -164,76 +160,75 @@ export async function recoverUploads(
 
 type CopyBinding = Pick<DiscussionCopy, 'native' | 'task' | 'entry' | 'revision' | 'post' | 'message' | 'boundary' | 'direction'>;
 
-export function restoreReplyUpload({ store, board, origin, actor, row }: ReplyReplay, attachment: Attachment) {
-  const file = store.db.query<Pick<FileRow, 'name' | 'type' | 'size' | 'sha256' | 'bytes'>, string[]>(
-    'SELECT name,type,size,sha256,bytes FROM board_native_files WHERE forum=? AND authority=? AND id=? AND owner=?'
-  ).get(board.forum, origin, attachment.id, actor);
-  if (!file || file.name !== attachment.name || file.type !== attachment.type || file.size !== attachment.size) return;
-  store.db.query('INSERT OR IGNORE INTO artifact_blobs(hash,content,touchedAt) VALUES(?,?,?)')
-    .run(file.sha256, file.bytes, row.created_at);
-  return file;
-}
-
-export function matchesRecoveredIncoming(db: Database, forum: string, origin: string, task: string, native: string,
-  edit: { source: { channel: string; message: string }; boundary: string; original: number; previous: number }) {
-  const copy = db.query<{ entry: number; revision: number }, string[]>(
-    `SELECT entry,revision FROM board_native_discussion_copies WHERE forum=? AND authority=? AND task=? AND channel=?
-     AND boundary=? AND message=? AND native=? AND direction='incoming'`
-  ).get(forum, origin, task, edit.source.channel, edit.boundary, edit.source.message, native);
-  return copy !== null && copy.entry === edit.original && copy.revision === edit.previous;
-}
-
-export function recordRecoveredCopy(db: Database, forum: string, origin: string, copy: CopyBinding) {
-  db.query(`INSERT INTO board_native_discussion_copies(forum,authority,native,task,entry,revision,channel,message,boundary,direction)
-    VALUES(?,?,?,?,?,?,?,?,?,?)`).run(forum, origin, copy.native, copy.task, copy.entry, copy.revision,
-      copy.post, copy.message, copy.boundary, copy.direction);
-}
-
-export function reviseRecoveredCopy(db: Database, forum: string, origin: string, native: string, revision: number) {
-  db.query('UPDATE board_native_discussion_copies SET revision=? WHERE forum=? AND authority=? AND native=?')
-    .run(revision, forum, origin, native);
-}
-
-export function unlinkRecoveredFiles(db: Database, forum: string, origin: string, native: string) {
-  db.query('UPDATE board_native_file_links SET live=0 WHERE forum=? AND authority=? AND message=?').run(forum, origin, native);
-}
-
-export function linkRecoveredFiles(
-  db: Database,
-  forum: string,
-  origin: string,
-  task: string,
-  message: string,
-  entry: number,
-  attachments: readonly Attachment[],
-  discordIds?: readonly (string | undefined)[]
-) {
-  if (!attachments.length) return;
-  const row = db
-    .query<
-      { fact: string },
-      [string, string, number]
-    >('SELECT fact FROM board_events WHERE forum=? AND root=? AND seq=?')
-    .get(forum, task, entry);
-  const fact: BoardEntry | undefined = row ? JSON.parse(row.fact) : undefined;
-  const files = fact?.files;
-  for (const [index, a] of attachments.entries()) {
-    const file = files?.[index];
-    const discordId =
-      discordIds?.[index] ??
-      (files && file ? discordFileId(file, index, files, fact?.source?.attachmentIds) : undefined);
-    if (
-      !db
-        .query(
-          'SELECT 1 FROM board_native_files WHERE forum=? AND authority=? AND id=? AND name=? AND type=? AND size=?'
-        )
-        .get(forum, origin, a.id, a.name, a.type, a.size)
-    )
-      throw invalid('journal attachment differs from the upload inventory');
-    db.query(
-      `INSERT INTO board_native_file_links(forum,authority,id,message,task,entry,live,discord_id) VALUES(?,?,?,?,?,?,1,?)
-       ON CONFLICT(forum,authority,id,message) DO UPDATE SET live=1,entry=excluded.entry,discord_id=excluded.discord_id`
-    ).run(forum, origin, a.id, message, task, entry, discordId ?? null);
+export class RecoveredDiscussion {
+  constructor(private readonly db: Database, private readonly forum: string, readonly origin: string) {
+    db.exec(`CREATE TABLE IF NOT EXISTS board_native_files (
+      forum TEXT NOT NULL, authority TEXT NOT NULL, id TEXT NOT NULL, owner TEXT NOT NULL,
+      name TEXT NOT NULL,type TEXT NOT NULL,size INTEGER NOT NULL,sha256 TEXT NOT NULL,bytes BLOB NOT NULL,
+      PRIMARY KEY(forum,authority,id));
+      CREATE TABLE IF NOT EXISTS board_native_file_links (
+      forum TEXT NOT NULL,authority TEXT NOT NULL,id TEXT NOT NULL,message TEXT NOT NULL,task TEXT NOT NULL,
+      entry INTEGER NOT NULL,live INTEGER NOT NULL,discord_id TEXT,PRIMARY KEY(forum,authority,id,message));`);
+    ensureDiscordFileIds(db);
+  }
+  restoreUpload(actor: string, at: number, attachment: Attachment) {
+    const file = this.db.query<Pick<FileRow, 'name' | 'type' | 'size' | 'sha256' | 'bytes'>, string[]>(
+      'SELECT name,type,size,sha256,bytes FROM board_native_files WHERE forum=? AND authority=? AND id=? AND owner=?'
+    ).get(this.forum, this.origin, attachment.id, actor);
+    if (!file || !matchesFields(file, { name: attachment.name, type: attachment.type, size: attachment.size })) return;
+    this.db.query('INSERT OR IGNORE INTO artifact_blobs(hash,content,touchedAt) VALUES(?,?,?)')
+      .run(file.sha256, file.bytes, at);
+    return { name: file.name, bytes: file.bytes, digest: file.sha256 };
+  }
+  matchesIncoming(task: string, native: string,
+    edit: { source: { channel: string; message: string }; boundary: string; original: number; previous: number }) {
+    const copy = this.db.query<{ entry: number; revision: number }, string[]>(
+      `SELECT entry,revision FROM board_native_discussion_copies WHERE forum=? AND authority=? AND task=? AND channel=?
+       AND boundary=? AND message=? AND native=? AND direction='incoming'`
+    ).get(this.forum, this.origin, task, edit.source.channel, edit.boundary, edit.source.message, native);
+    return copy !== null && matchesFields(copy, { entry: edit.original, revision: edit.previous });
+  }
+  record(copy: CopyBinding) {
+    this.db.query(`INSERT INTO board_native_discussion_copies(forum,authority,native,task,entry,revision,channel,message,boundary,direction)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`).run(this.forum, this.origin, copy.native, copy.task, copy.entry, copy.revision,
+        copy.post, copy.message, copy.boundary, copy.direction);
+  }
+  revise(native: string, revision: number) {
+    this.db.query('UPDATE board_native_discussion_copies SET revision=? WHERE forum=? AND authority=? AND native=?')
+      .run(revision, this.forum, this.origin, native);
+  }
+  unlinkFiles(native: string) {
+    this.db.query('UPDATE board_native_file_links SET live=0 WHERE forum=? AND authority=? AND message=?').run(this.forum, this.origin, native);
+  }
+  linkFiles(
+    task: string,
+    message: string,
+    entry: number,
+    attachments: readonly Attachment[],
+    discordIds?: readonly (string | undefined)[]
+  ) {
+    if (!attachments.length) return;
+    const row = this.db
+      .query<
+        { fact: string },
+        [string, string, number]
+      >('SELECT fact FROM board_events WHERE forum=? AND root=? AND seq=?')
+      .get(this.forum, task, entry);
+    const fact: BoardEntry | undefined = row ? JSON.parse(row.fact) : undefined;
+    const files = fact?.files;
+    for (const [index, a] of attachments.entries()) {
+      const file = files?.[index];
+      const discordId =
+        discordIds?.[index] ??
+        (files && file ? discordFileId(file, index, files, fact?.source?.attachmentIds) : undefined);
+      const linked = this.db.query(
+        `INSERT INTO board_native_file_links(forum,authority,id,message,task,entry,live,discord_id)
+         SELECT forum,authority,id,?,?,?,1,? FROM board_native_files
+         WHERE forum=? AND authority=? AND id=? AND name=? AND type=? AND size=?
+         ON CONFLICT(forum,authority,id,message) DO UPDATE SET live=1,entry=excluded.entry,discord_id=excluded.discord_id`
+      ).run(message, task, entry, discordId ?? null, this.forum, this.origin, a.id, a.name, a.type, a.size);
+      if (!linked.changes) throw invalid('journal attachment differs from the upload inventory');
+    }
   }
 }
 

@@ -111,21 +111,10 @@ export class BoardReplyCorrections {
         if (!row.message || row.pending || row.partial)
           throw new RetryCorrection('Wait for Discord to confirm the previous version of this reply.');
         checkCorrectionText(text, delivery.artifacts);
-        const entry =
-          text === null
-            ? this.board.tasks.withdrawPublishedEntry(task, actor, tip.entry)
-            : this.board.tasks.editPublishedEntry(
-                task,
-                actor,
-                Date.now(),
-                tip.entry,
-                {
-                  text,
-                  files: delivery.artifacts,
-                  replyTo: delivery.boardTask.replyTo
-                },
-                true
-              );
+        const edit = text === null ? null : {
+          text, files: delivery.artifacts, replyTo: delivery.boardTask.replyTo, at: Date.now(), selected: true
+        };
+        const entry = this.board.tasks.revisePublishedEntry(task, actor, tip.entry, edit);
         if (text === null)
           refreshRecoveredCopy(this.store.db, this.board.tasks.forum, selection.channel, row.message, []);
         const previousFiles: UploadedFile[] = JSON.parse(

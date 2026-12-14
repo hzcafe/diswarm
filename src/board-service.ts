@@ -1,7 +1,10 @@
+import { temporaryDirectory } from './temporary-directory.js';
 import { hasTable } from './sqlite-columns.js';
 import { boundedBody, readBoundedStream } from './bounded-stream.js';
 import { isLeaseAction, leaseArguments, leaseActions, activityCursor, searchOptions, boardEnvelope, boardOptions, expectedRevision, hostCommands, boardUsage, decisionActions, decisionCommands, enrollmentArguments, pictureArguments, listenerWaitTarget, proposalOptions, type BoardRequest } from './board-request.js';
 import { maxPictureBytes } from './board-pictures.js';
+import { BoardFiles } from './board-files.js';
+import { fileCommand, filesUpload, uploadPersonalFile } from './board-file-commands.js';
 import { BoardProfiles } from './board-profiles.js';
 import { BoardEnrollmentInvites } from './board-enrollment-invites.js';
 import { BoardMemberAccess } from './board-member-access.js';
@@ -20,7 +23,7 @@ import { BoardChats,chatCommands } from './board-chats.js';
 import { ActivityControls,activityCommands } from './board-activity-controls.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { chmodSync, lstatSync, mkdirSync, unlinkSync } from 'node:fs';
-import { link, mkdtemp, open, rm, writeFile } from 'node:fs/promises';
+import { link, open, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -40,6 +43,7 @@ import { BoardSpaces } from './board-spaces.js';
 import { BoardNotes, decodeNote, maxNoteBytes, NotesConflict } from './board-notes.js';
 import { BoardPlans, planBytes } from './board-plans.js';
 import { BoardDecisions, type DecisionAccess } from './board-decisions.js';
+import { memberCheckedAccess } from './decision-access.js';
 import { InactiveBoardPost } from './chat.js';
 
 import { exportPublications, publicationReceipt, publicationTable, publishNativeReply } from './board-publication.js';
@@ -55,7 +59,7 @@ type HostRequest = {
 const optionalNumber = (value?: string) => value === undefined ? undefined : Number(value);
 const managedCommands = new Set([
   'create', 'assign', 'post', 'reply-tip', 'file', 'operations', 'listeners', 'analytics', 'show', 'history', 'wait',
-  'cancel', 'reopen', 'unblock', 'seal-native', 'space', 'dm', 'drain', 'resume', 'list', 'claim-ready', 'run-work',
+  'cancel', 'reopen', 'unblock', 'seal-native', 'space', 'dm', 'files', 'drain', 'resume', 'list', 'claim-ready', 'run-work',
   'presence', 'picture', 'participant-picture', 'participant', 'runtime', 'pair', 'prepare-rotation', 'watch-lease',
   ...leaseActions, ...chatCommands
 ]);
@@ -134,6 +138,7 @@ export class BoardService {
   notes?: BoardNotes;
   spaces?: BoardSpaces;
   readonly chats: BoardChats;
+  readonly files?: BoardFiles;
   readonly directMessages?: BoardDirectMessages;
   readonly activity: ActivityControls;
   readonly plans: BoardPlans;
@@ -170,7 +175,7 @@ export class BoardService {
     private flush: () => void,
     private config?: Pick<
       Config,
-      'artifacts' | 'projectRoots' | 'swarm' | 'boardNotes' | 'boardOperatorUserIds' | 'boardSpaces' | 'boardDirectMessages' | 'boardRequireEnrollmentInvite'
+      'artifacts' | 'projectRoots' | 'swarm' | 'boardNotes' | 'boardOperatorUserIds' | 'boardSpaces' | 'boardDirectMessages' | 'boardFileQuotaBytes' | 'boardRequireEnrollmentInvite'
     > & Partial<Pick<Config,'allowedUserIds'>>,
     discordAccess: DecisionAccess = async () => false,
     sendNotice?: InboxNoticeSender,
@@ -183,12 +188,7 @@ export class BoardService {
       for(const agent of agents)this.decisions.credentialChanged?.(agent);
       if(!suspended)this.onMemberReinstated?.();
     });
-    this.postAccess = async (member,channel,mode,message)=>{
-      const before=this.memberAccess.status(member);
-      if(before.suspended)return false;
-      const allowed=await discordAccess(member,channel,mode,message);
-      return this.memberAccess.status(member).version===before.version ? allowed : false;
-    };
+    this.postAccess = memberCheckedAccess(member => this.memberAccess.status(member), discordAccess);
     this.tasks = new TaskBoard(
       store,
       forum,
@@ -219,6 +219,9 @@ export class BoardService {
     this.profiles = new BoardProfiles(store,this,config?.boardOperatorUserIds ?? []);
     this.presence = new BoardPresence(store, this, config?.boardOperatorUserIds ?? []);
     this.listenerHistory = new BoardListenerHistory(store, this, config?.boardOperatorUserIds ?? []);
+    const artifacts = config?.artifacts ?? defaultArtifacts;
+    if (config?.boardFileQuotaBytes && artifacts.enabled)
+      this.files = new BoardFiles(store, this, config.allowedUserIds ?? [], { quota:config.boardFileQuotaBytes, max:artifacts.maxFileBytes });
     if(config?.boardDirectMessages) this.directMessages=new BoardDirectMessages(store,this,config.allowedUserIds??[],config.boardOperatorUserIds??[],config.artifacts,key=>this.changed.dispatchEvent(new Event(key)));
     this.chats = new BoardChats(store, this, (agent) => this.changed.dispatchEvent(new Event('chat:' + agent)));
     this.analytics = new BoardAnalytics(store,this,config?.boardOperatorUserIds ?? []);
@@ -315,17 +318,18 @@ export class BoardService {
   }
   inThread(channel: string) {
     const park = this.writerHandoff();
-    return transferred(park)
-      ? this.managed.linked(park.ticket, channel)
-      : this.tasks.inThread(channel);
+    return (transferred(park) ? this.managed.views(park.ticket) : this.tasks).inThread(channel);
   }
   boundTask(id: string, channel: string, boundary: string | undefined) {
     const task = this.inThread(channel);
     if (task?.id === id && task.recordAfter === boundary) return task;
   }
-  scopedTask(id: string) {
+  private taskViews() {
     const park = this.writerHandoff();
-    return park?.state === 'native' ? this.managed.current(park.ticket, id) : this.tasks.get(id);
+    return park?.state === 'native' ? this.managed.views(park.ticket) : this.tasks;
+  }
+  scopedTask(id: string) {
+    return this.taskViews().get(id);
   }
   discussionPartition() {
     const park = this.writerHandoff();
@@ -339,8 +343,9 @@ export class BoardService {
     const task = this.scopedTask(id);
     if (task.channel !== channel || seq <= this.snapshotDiscussion(task).after) return;
     const partition = this.discussionPartition();
-    const [entry] = this.tasks.events(seq - 1, id, true, partition, seq + 1, task);
-    if (entry?.seq !== seq || !isBoardReply(entry)) return;
+    const scope = { task, partition, currentDiscussion: true };
+    const entry = this.tasks.historyEntry(id, seq, scope);
+    if (!entry || !isBoardReply(entry)) return;
     let current = seq;
     const original = entry.revises ?? seq;
     if (entry.source) {
@@ -353,8 +358,8 @@ export class BoardService {
       ).get(this.tasks.forum, partition, id, original);
       current = update?.seq ?? original;
     }
-    const latest = current === seq ? entry : this.tasks.events(current - 1, id, true, partition, current + 1, task)[0];
-    if (latest?.seq !== current || !isBoardReply(latest)) return;
+    const latest = current === seq ? entry : this.tasks.historyEntry(id, current, scope);
+    if (!latest || !isBoardReply(latest)) return;
     const message = entry.source?.message ?? this.store.messageId('board-entry:' + this.tasks.forum + ':' + original);
     const files=includeFiles ? (entry.files??[]).filter(f=>
       (latest.files??[]).some(current=>sameNamedFile(current, f) && current.discordId === f.discordId)
@@ -362,8 +367,7 @@ export class BoardService {
     return { seq, message, text: String(latest.text ?? ''), ...(files ? {files} : {}) };
   }
   recordingTasks() {
-    const park = this.writerHandoff();
-    return park?.state === 'native' ? this.managed.recording(park.ticket) : this.tasks.recording();
+    return this.taskViews().recording();
   }
   async recordDiscordReply(
     actor: string,
@@ -1117,16 +1121,19 @@ export class BoardService {
     mkdirSync(dirname(unix), { recursive: true, mode: 0o700 });
     chmodSync(dirname(unix), 0o700);
     if (lstatSync(unix, { throwIfNoEntry: false })?.isSocket()) unlinkSync(unix);
+    const maxRequestBodySize = Math.max(4 * 1024 * 1024, this.directMessages?.fileLimit ?? 0, this.files?.fileLimit ?? 0);
     this.server = Bun.serve({
       // Bun honors the listener timeout on Unix sockets but declares it only for TCP.
       ...({ unix, idleTimeout: 0 } as { unix: string }),
-      maxRequestBodySize: Math.max(4 * 1024 * 1024,this.directMessages?.fileLimit??0),
+      maxRequestBodySize,
       fetch: req => this.health.handle(async () => {
         const path = new URL(req.url).pathname;
         if(path==='/dm/attachment' && this.directMessages)
           return this.health.during('uploads',()=>dmUpload(req,this.directMessages!));
-        // Keep the original limit for command and SDK traffic when the DM upload limit is larger.
-        if((this.directMessages?.fileLimit??0)>4*1024*1024 && req.body) {
+        const files = this.files;
+        if (path === '/files/attachment' && files)
+          return this.health.during('uploads', () => filesUpload(req, files));
+        if (maxRequestBodySize > 4*1024*1024 && req.body) {
           const length=req.headers.get('content-length');
           if(length && Number(length)>4*1024*1024)return new Response(null,{status:413});
           if(!length){
@@ -1183,6 +1190,7 @@ export class BoardService {
           };
           if (this.transferred() && !managedCommands.has(action))
             throw new Error('The managed task writer does not support this task command yet.');
+          if (action === 'files') return fileCommand(this.files, observed ? bearer : undefined, request, args.slice(1));
           if(action==='inbox') {
             if(!bearer || !observed)throw Error('Use an enrolled credential with board inbox.');
             return this.decisions.workerInbox(bearer, args.slice(1), request);
@@ -1334,14 +1342,14 @@ export async function agentCredential(path: string, enroll: boolean) {
     handle = await open(path, flags);
   } catch (error) {
     if (!enroll || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    const dir = await mkdtemp(join(dirname(resolve(path)), '.diswarm-key-'));
-    try {
-      const prepared = join(dir, 'key');
+    {
+      await using dir = await temporaryDirectory(join(dirname(resolve(path)), '.diswarm-key-'));
+      const prepared = join(dir.path, 'key');
       await writeFile(prepared, randomBytes(32).toString('base64url') + '\n', { flag: 'wx', mode: 0o600 });
       // Expose only a complete key. A concurrent creator can win without replacing either credential.
       try { await link(prepared, path); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
-    } finally { await rm(dir, { recursive: true, force: true }); }
+    }
     handle = await open(path, flags);
   }
   try {
@@ -1386,6 +1394,7 @@ const requiredCredential = new Map<string, string>([
   ['presence', 'Use board presence --credential-file PATH for your own agent.'],
   ['run-work', 'Use --credential-file PATH with run-work.'],
   ['space', 'Use --credential-file with named Board commands.'],
+  ['files', 'Use board files with --credential-file PATH.'],
   ['inbox', 'Use board inbox with --credential-file PATH.']
 ]);
 
@@ -1466,7 +1475,10 @@ export async function boardCli(dir: string, args: string[], signal?: AbortSignal
   if ((options.multiple || (options.version !== undefined && action !== 'needs' && action !== 'assign') || options.evidence || options['reply-to']) && action !== 'propose') throw new Error('Use decision options with propose. --version also applies to needs.');
   const document = await cliDocument(action, positionals.length, options.file);
   const credential = path && await agentCredential(path,action === 'pair' || action === 'prepare-rotation');
-  if(action==='dm' && options.file) return uploadDMFile(socketPath(dir),credential!,positionals,options.file,options['request-id']??randomUUID(),signal);
+  if (options.file && credential && (action === 'files' || action === 'dm')) {
+    const upload = action === 'files' ? uploadPersonalFile : uploadDMFile;
+    return upload({ unix:socketPath(dir), token:credential, file:options.file, signal }, positionals, options['request-id'] ?? randomUUID());
+  }
   let pictureUpload: string | undefined;
   if (action === 'picture') {
     if (Boolean(options.file) !== (subcommand === 'set')) throw Error('Supply --file IMAGE with picture set.');

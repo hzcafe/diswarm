@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { sha256Hex } from '../../src/digest.js';
+import { alice, bob, forum, type Result } from '../../test/fixtures/forum.js';
+import type { reviewFixture } from '../../test/fixtures/forum-review.js';
+import { workerProcess } from './forum-cutover.js';
+
+type Fixture = ReturnType<typeof reviewFixture>;
+
+function prepare(d: Fixture, post: string, extra: object) {
+  const token = join(d.dir, 'fixture-token');
+  const remote = join(d.dir, 'discord.json');
+  const neighbors = [...d.posts.values()].map(p => p.thread).filter(t => t.id !== post);
+  const files = Object.fromEntries([...d.files].map(([id, bytes]) => [id, bytes.toString('base64')]));
+  const current = d.posts.get(post);
+  assert(current);
+  writeFileSync(token, 'fixture-worker', { mode: 0o600 });
+  writeFileSync(remote, JSON.stringify({ ...current, bot: alice, neighbors, files, confirm: true, ...extra }));
+}
+
+function invocation(d: Fixture, args: string[]) {
+  const preload = join(import.meta.dir, '../../test/fixtures/forum-restart.ts');
+  const cli = join(import.meta.dir, '../../src/cli.ts');
+  const env = { ...process.env, DISWARM_AGENT_FORUM_ID: forum, DISWARM_AGENT_TOKEN_FILE: join(d.dir, 'fixture-token'),
+    FORUM_FIXTURE_ACTOR: args[0] === 'review' || args[0] === 'file' ? bob : alice };
+  return { cmd: [process.execPath, '--preload', preload, cli, 'agent', ...args], cwd: d.dir, env, timeout: 140000 };
+}
+
+function invoke(d: Fixture, post: string, args: string[], extra: object = {}) {
+  prepare(d, post, extra);
+  return Bun.spawnSync(invocation(d, args));
+}
+
+function restore(d: Fixture, post: string, added: number) {
+  const current = d.posts.get(post);
+  assert(current);
+  const remote = join(d.dir, 'discord.json');
+  const { messages, thread, files: attachments } = JSON.parse(readFileSync(remote, 'utf8'));
+  const controls = messages.slice(current.messages.length).map((m: { content: string }) => m.content.split(/\s+/, 1)[0]);
+  assert.equal(messages.length, current.messages.length + added, 'Expected ' + added + ' new messages, received ' + JSON.stringify(controls));
+  for (const [id, bytes] of Object.entries(attachments)) {
+    assert(typeof bytes === 'string');
+    d.files.set(id, Buffer.from(bytes, 'base64'));
+  }
+  d.posts.set(post, { messages, thread });
+  d.advance(1);
+}
+
+export function simulatedWorker(d: Fixture, neighbor: string, selected: () => string | undefined) {
+  const preload = join(import.meta.dir, '../../test/fixtures/forum-restart.ts');
+  const invokeWorker = workerProcess(d.dir, { forum, bot: alice, file: join(d.dir, 'fixture-token'), preload });
+  let started = false;
+  return async (args: string[]) => {
+    const post = selected();
+    prepare(d, post ?? neighbor, { scope: post ? 'post' : 'identity' });
+    const result = await invokeWorker(args);
+    if (post) {
+      restore(d, post, started ? 0 : 2);
+      started = true;
+    }
+    return result;
+  };
+}
+
+async function run(d: Fixture, args: string[], expected = 0) {
+  const child = Bun.spawn({ ...invocation(d, args), stdout: 'pipe', stderr: 'pipe' });
+  const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  assert.equal(code, expected, stderr);
+  if (expected) {
+    assert.equal(stdout, '');
+    return null;
+  }
+  return JSON.parse(stdout);
+}
+
+async function restartReviewer(d: Fixture, args: string[]) {
+  await run(d, args, 77);
+  const review = await run(d, args);
+  const replay = await run(d, args);
+  return { review, replay };
+}
+
+export async function pair(d: Fixture, post: string, author: string[], reviewer: string[]) {
+  prepare(d, post, { loseHandoffResponses: true, scope: 'post' });
+  const [work, review] = await Promise.allSettled([run(d, ['work', ...author]), restartReviewer(d, ['review', ...reviewer])]);
+  if (work.status === 'rejected') throw work.reason;
+  if (review.status === 'rejected') throw review.reason;
+  restore(d, post, 4);
+  return { work: work.value, ...review.value };
+}
+
+export async function forumProcess(d: Fixture, post: string, command: 'review' | 'work', args: string[]) {
+  const result = invoke(d, post, [command, ...args]);
+  assert.equal(result.exitCode, 0, result.stderr.toString());
+  restore(d, post, command === 'work' ? 2 : 1);
+  const saved = await d.run(alice, 'show', post);
+  assert.equal(JSON.parse(result.stdout.toString()).revision, saved.revision);
+  return saved;
+}
+
+export function recoverUpload(d: Fixture, post: string, report: string) {
+  const path = join(d.dir, 'checks.txt');
+  writeFileSync(path, report);
+  const args = ['post', post, 'Boundary checks', '--file', path, '--request', 'boundary-results'];
+  const count = d.files.size;
+  const interrupted = invoke(d, post, args, { scope: 'upload', confirm: false });
+  assert.equal(interrupted.exitCode, 77, interrupted.stderr.toString());
+  assert.equal(interrupted.stdout.length, 0);
+  const retry = Bun.spawnSync(invocation(d, args));
+  assert.equal(retry.exitCode, 0, retry.stderr.toString());
+  const receipt = JSON.parse(retry.stdout.toString());
+  restore(d, post, 1);
+  const posted = d.posts.get(post)?.messages.at(-1);
+  assert(posted && posted.author.id === alice && posted.id === receipt.id);
+  assert.equal(d.files.size, count + 1);
+  assert.equal(receipt.sha256, sha256Hex(report));
+  return recoverFile(d, post, posted.id, receipt.sha256);
+}
+
+export function recoverFile(d: Fixture, post: string, message: string, hash: string) {
+  const file = d.posts.get(post)?.messages.find(m => m.id === message)?.attachments[0];
+  assert(file);
+  const output = join(d.output, 'reviewed.patch');
+  const args = ['file', post, message, file.id, '--output', output, '--sha256', hash];
+  const before = readdirSync(d.output);
+  const denied = invoke(d, post, args, { fileMessage: message, loseHistoryOnDownload: true });
+  assert.equal(denied.exitCode, 1);
+  assert.match(denied.stderr.toString(), /Unknown message/);
+  assert.equal(denied.stdout.length, 0);
+  assert.deepEqual(readdirSync(d.output), before);
+  const fresh = invoke(d, post, args, { fileMessage: message });
+  assert.equal(fresh.exitCode, 0, fresh.stderr.toString());
+  assert.deepEqual(JSON.parse(fresh.stdout.toString()), { path: output, sha256: hash, bytes: file.size });
+  assert.equal(sha256Hex(readFileSync(output)), hash);
+  return { withheldOnHistoryLoss: true, retrySha256: hash, bytes: file.size };
+}
+
+export function dependentCheckout(d: Fixture, post: string, child: string): Result<'checkout'> {
+  const dependent = d.posts.get(child);
+  assert(dependent);
+  const args = ['checkout', child, '--output', d.output, ...d.repo];
+  const before = readdirSync(d.output);
+  const denied = invoke(d, post, args, { dependent, loseHistoryOnDownload: true });
+  assert.equal(denied.exitCode, 1);
+  assert.match(denied.stderr.toString(), /evidence changed/);
+  assert.equal(denied.stdout.length, 0);
+  assert.deepEqual(readdirSync(d.output), before);
+  const fresh = invoke(d, post, args, { dependent });
+  assert.equal(fresh.exitCode, 0, fresh.stderr.toString());
+  return JSON.parse(fresh.stdout.toString());
+}

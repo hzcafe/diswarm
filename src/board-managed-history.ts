@@ -4,14 +4,15 @@ import type { EventsPage, MessageView } from '@vercel/board';
 import type { BoardAuthority } from './board-authority.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { BoardEventRow, BoardFact, Task } from './board.js';
-import { sourceLeaseEpoch, taskLog, type Mapping, type NativeRow } from './board-task-stage.js';
+import { taskLog, type NativeRow } from './board-journal.js';
+import { sourceLeaseEpoch, type Mapping } from './board-task-stage.js';
 
 // Discord forum IDs are decimal. This private partition uses the existing global rowid allocator,
 // including when a different forum still has an older bridge connected to the same database.
 export const historyPartition = (forum: string, ticket: string) => 'native-history:' + forum + ':' + ticket;
 const replyReceipt = z.object({ seq: z.number() });
 export type ReplyReceipt = z.output<typeof replyReceipt>;
-export const acceptedReplyEntry = (response: string) => replyReceipt.safeParse(JSON.parse(response)).data?.seq;
+export const acceptedReplyEntry = (response: string | null) => replyReceipt.safeParse(JSON.parse(response ?? 'null')).data?.seq;
 const position = "json_extract(fact,'$.nativePosition')";
 export const historyIndex = `CREATE UNIQUE INDEX IF NOT EXISTS board_managed_history_position
   ON board_events(forum,${position}) WHERE ${position} IS NOT NULL;
@@ -20,6 +21,12 @@ export const historyIndex = `CREATE UNIQUE INDEX IF NOT EXISTS board_managed_his
   WHERE json_extract(fact,'$.nativePartOf') IS NOT NULL;
   CREATE INDEX IF NOT EXISTS board_managed_roots ON board_events(forum,root,${position})
   WHERE json_extract(fact,'$.type')='message.posted' AND ${position} IS NOT NULL`;
+export function latestAdmission(db: Database, forum: string, ticket: string) {
+  return db.query<{ response: string }, [string, string]>(
+    "SELECT response FROM board_managed_requests WHERE forum=? AND ticket=? AND json_extract(command,'$.action')='admission' ORDER BY json_extract(response,'$.revision') DESC LIMIT 1"
+  ).get(forum, ticket);
+}
+
 export function indexedThrough(db: Database, partition: string) {
   return db
     .query<
@@ -33,6 +40,7 @@ export type JournalChange = Omit<NativeRow, 'cause'>;
 const journalObject = z.looseObject({});
 export const journalPayload = (row: JournalChange) => journalObject.parse(JSON.parse(row.payload));
 
+const claimAuthor = z.object({ actor: z.string() });
 const journalAuthor = z.object({ actor: z.string(), principal: z.string(), profile: z.string().nullable() });
 export function matchesJournalAuthor(value: unknown, expected: MessageView['by']) {
   return isDeepStrictEqual(journalAuthor.safeParse(value).data, expected);
@@ -70,30 +78,39 @@ export function nativeFactWriter(db: Database, partition: string) {
   };
 }
 
+export function nativeTransition(type: string, payload: Record<string, unknown>, mapping: Mapping) {
+  switch (type) {
+    case 'task.claimed': {
+      const { epoch, until } = claimReceipt.parse(payload);
+      return { type, proof: retiredClaimProof, epoch: sourceLeaseEpoch(mapping, epoch), until: Date.parse(until) } as const;
+    }
+    case 'task.renewed': return { type, until: Date.parse(z.string().parse(payload.until)) } as const;
+    case 'task.failed':
+    case 'task.canceled': return { type, reason: z.string().parse(payload.reason) } as const;
+    case 'task.released':
+    case 'task.expired':
+    case 'task.ready': return { type } as const;
+    default: return undefined;
+  }
+}
+export type NativeTransition = NonNullable<ReturnType<typeof nativeTransition>>;
+
 export function appendLifecycle(
   ctx: { appendFact: ReturnType<typeof nativeFactWriter>; byNative: ReadonlyMap<string, Mapping> },
   actor: string, task: Task, row: JournalChange, nativeAuthor: () => string
 ) {
-  const p = JSON.parse(row.payload), mapping = ctx.byNative.get(String(p.id));
+  const p = journalPayload(row), mapping = ctx.byNative.get(String(p.id));
   if (!mapping || (row.event_type !== 'task.ready' && task.id !== mapping.source))
     throw new Error('Unbound native history event.');
   const system = row.event_type === 'task.ready' || row.event_type === 'task.expired';
-  if (system ? p.by !== undefined : p.by?.actor !== nativeAuthor())
+  if (system ? p.by !== undefined : claimAuthor.safeParse(p.by).data?.actor !== nativeAuthor())
     throw new Error('Native history author differs from its accepted receipt.');
   const add = (fact: BoardFact) => ctx.appendFact(mapping.source, system ? 'board' : actor, row, fact);
+  const transition = nativeTransition(row.event_type, p, mapping);
+  if (transition) return add(transition);
   switch (row.event_type) {
-    case 'task.claimed': {
-      const { epoch, until } = claimReceipt.parse(p);
-      return add({ type: row.event_type, epoch: sourceLeaseEpoch(mapping, epoch), until: Date.parse(until), proof: retiredClaimProof });
-    }
-    case 'task.renewed': return add({ type: row.event_type, until: Date.parse(p.until) });
-    case 'task.released':
-    case 'task.expired':
-    case 'task.ready': return add({ type: row.event_type });
-    case 'task.failed':
-    case 'task.canceled': return add({ type: row.event_type, reason: p.reason });
-    case 'task.completed': return add({ type: row.event_type, result: p.result ?? '', reviewedPatch: task.reviewedPatch });
-    case 'task.blocked': return add({ type: row.event_type, question: p.reason, review: task.review });
+    case 'task.completed': return add({ type: row.event_type, result: z.string().nullish().parse(p.result) ?? '', reviewedPatch: task.reviewedPatch });
+    case 'task.blocked': return add({ type: row.event_type, question: z.string().parse(p.reason), review: task.review });
     case 'task.unblocked': return add({ type: row.event_type, state: task.needs.length ? 'waiting' : 'ready' });
     case 'task.reopened':
       if (task.state === 'ready' || task.state === 'waiting') return add({ type: row.event_type, state: task.state });

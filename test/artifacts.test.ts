@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
+import { artifactKind, detectMediaFormat } from '../src/media-format.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { mkdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -152,4 +153,20 @@ test('directories and unreadable/missing files are reported without blocking val
   expect(result.artifacts).toHaveLength(1);
   expect(result.artifactNotes!.join()).toContain('not a regular file');
   expect(result.artifactNotes!.join()).toContain('unavailable');
+});
+
+test('media detection preserves filename aliases and the extra signatures required for downloaded originals', () => {
+  const ebml = Buffer.from([0x1a, 0x45, 0xdf, 0xa3]);
+  const media = [
+    { bytes: ebml, original: undefined, name: 'clip.webm', kind: 'video' },
+    { bytes: Buffer.concat([ebml, Buffer.from('webm')]), original: 'video/webm', name: 'clip.webm', kind: 'video' },
+    { bytes: Buffer.from('0000ftypavif'), original: 'image/avif', name: 'clip.mp4', kind: 'video' },
+    { bytes: Buffer.from('0000ftypqt  '), original: 'video/quicktime', name: 'clip.avif', kind: 'file' },
+    { bytes: Buffer.from([255, 216, 255]), original: 'image/jpeg', name: 'photo.JPEG', kind: 'image' }
+  ] as const;
+  for (const { bytes, original, name, kind } of media) {
+    const slice = Uint8Array.from([0, ...bytes, 0]).subarray(1, bytes.length + 1);
+    expect(detectMediaFormat(slice)?.mimeType).toBe(original);
+    expect(artifactKind(name, slice)).toBe(kind);
+  }
 });

@@ -497,19 +497,25 @@ test('a signed native reply publication survives replay and refuses changed auth
     profile = 'publisher',
     actor = 'local:' + process.getuid!() + '+' + profile;
   try {
-    const native = await x.use(
-      async (api) =>
-        (
-          await api(
-            '/messages',
-            { re: x.nativeId, noSync: true, text: 'Selected reply', id: 'explicit-publish' },
-            actor
-          )
-        ).message.id
-    );
+    await x.use(async (api) => {
+      for (let i = 0; i < 101; i++)
+        await api('/messages', { re: x.nativeId, noSync: true, text: 'Earlier reply ' + i }, actor);
+    });
+    const other = join(x.dir, 'fork-two');
+    await cp(x.changed, other, { recursive: true });
+    const { native, sibling } = await x.use(async (api) => {
+      const post = async (re: string, text: string, id: string) =>
+        (await api('/messages', { re, noSync: true, text, id }, actor)).message.id as string;
+      const selected = await post(x.nativeId, 'Selected reply', 'explicit-publish');
+      await post(x.nativeId, 'Later reply', 'later');
+      const siblingTask = await api('/tasks', { channel, noSync: true, text: 'A different task' }, actor);
+      return { native: selected, sibling: await post(siblingTask.task.id, 'Different audience', 'sibling') };
+    });
     const args = ['publish-reply', x.root.id, x.stage.directory, x.changed, native];
     board.listen(x.backup);
     const run = async (p: string) => JSON.parse(await boardCli(x.backup, [...args, '--profile', p]));
+    await expect(boardCli(x.backup, ['publish-reply', x.root.id, x.stage.directory, x.changed, sibling, '--profile', profile]))
+      .rejects.toThrow('unavailable');
     await expect(run('another')).rejects.toThrow('unavailable');
     const [one, two] = await Promise.all([run(profile), run(profile)]);
     expect(two.entry).toBe(one.entry);
@@ -522,8 +528,6 @@ test('a signed native reply publication survives replay and refuses changed auth
     expect(store.beginSend(copy)).toBe(copy.revision);
     store.delivered(copy, '903');
     expect(await run(profile)).toMatchObject({ entry: one.entry, message: '903', state: 'delivered' });
-    const other = join(x.dir, 'fork-two');
-    await cp(join(x.stage.directory, 'upstream'), other, { recursive: true });
     const fork = await openBoardAuthority(other);
     try {
       const r = await fork.request(actor, '/messages', {

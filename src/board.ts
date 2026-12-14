@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { scanRows } from './pagination.js';
 import { hasTable } from './sqlite-columns.js';
 import { sha256Hex, sha256Json } from './digest.js';
 import { checkReplyTip } from './board-reply-tip.js';
@@ -15,19 +17,25 @@ export const taskStates = ['waiting', 'ready', 'claimed', 'blocked', ...terminal
 export type TaskStatus = typeof taskStates[number];
 export const taskEnded = (state: TaskStatus) => terminalStates.some(terminal => terminal === state);
 export interface BoardAdmission { draining: boolean; revision: number; actor: string | null; changedAt: number | null }
-export interface TaskScope { task: string; channel: string; recordAfter: string }
+export const taskScope = z.object({ task: z.string(), channel: z.string(), recordAfter: z.string() });
+export type TaskScope = z.output<typeof taskScope>;
 export interface Task {
   labels?: Labels; assignee?: string; assignmentRevision?: number; assignmentScope?: TaskScope; leaseScope?: TaskScope;
   id: string; cursor: number; text: string; owner: string; needs: string[]; state: TaskStatus;
   channel: string | null; recordAfter?: string; holder: string | null; epoch: number; until: number | null; result: string | null;
   holdRevision?: number; holdKind?: string; ownerHold?: boolean; needsRevision?: number; question?: string; reason?: string; review?: ReviewCandidate; reviewedPatch?: ReviewCandidate;
 }
-export interface ReviewCandidate { entry: number; hash: string; revision: string; base?: string }
+export const reviewCandidate = z.object({ entry: z.number(), hash: z.string(), revision: z.string(), base: z.string().optional() });
+export type ReviewCandidate = z.output<typeof reviewCandidate>;
+export const boardEntrySource = z.object({
+  channel: z.string(), message: z.string(), replyTo: z.string().optional(),
+  editedAt: z.number().optional(), attachmentIds: z.array(z.string()).optional()
+});
 export interface BoardEntry {
   text: string;
   after?: number;
   replyTo?: string;
-  source?: { channel: string; message: string; replyTo?: string; editedAt?: number; attachmentIds?: string[] };
+  source?: z.output<typeof boardEntrySource>;
   files?: Artifact[];
   notices?: string[];
 }
@@ -79,6 +87,11 @@ export type BoardHistoryFact<F extends BoardFact = BoardFact> = F extends BoardF
   ? Omit<F, 'proof'> & { [K in Exclude<'text' | 'files' | 'source' | 'revises' | 'replyTo', keyof F>]?: never }
   : never;
 export type BoardHistoryEntry = Omit<BoardEventRow, 'fact'> & BoardHistoryFact;
+type HistoryScope = { currentDiscussion?: boolean; partition?: string; task?: Task };
+type HistorySlice = ['entry' | 'after', number] | ['before', number, number];
+const historyRanges: Record<HistorySlice[0], string> = {
+  entry: 'seq=?', after: 'seq>? ORDER BY seq LIMIT 100', before: 'seq>? AND seq<? ORDER BY seq DESC LIMIT 9'
+};
 export type BoardCommand =
   | { action: 'create'; text: string; needs: string[]; channel?: string; recordAfter?: string; assignee?: string; labels?: Labels }
   | { action: 'assign'; id: string; assignee: string | null; expectedRevision?: number }
@@ -196,7 +209,7 @@ export function foldBoardTask(task: View | undefined, row: Omit<Row, 'fact'>, fa
       throw new Error('Unknown task event');
   }
 }
-function visible({ proof, ...task }: View): Task { return task; }
+function visible({ proof, ...task }: Task & { proof?: string | null }): Task { return task; }
 
 const recoveryRecords = {
   task: { table: 'board_native_task_ids', key: 'native', fields: 'native,local AS task,source_epoch AS sourceEpoch,native_epoch AS nativeEpoch' },
@@ -204,16 +217,111 @@ const recoveryRecords = {
   receipt: { table: 'board_native_task_receipts', key: 'event_id', fields: 'cursor,event_id AS event,kind,root AS task,first_seq AS firstSequence,last_seq AS lastSequence' }
 };
 
-export class TaskBoard {
+type ReadyQueue = { actor: string; owners: string[]; rank: number };
+type TaskRow = { view: string };
+const publicTask = (row: TaskRow) => visible(JSON.parse(row.view));
+
+// A transferred writer stores only the tasks it changes or creates. The ticket identifies that overlay.
+const sourceRecording = "json_extract(view,'$.recordAfter') IS NOT NULL";
+const managedTasks = `(SELECT forum,id,view,
+    json_extract(view,'$.channel')!='' AND json_extract(view,'$.recordAfter')!='' AS recording
+    FROM board_managed_views WHERE ticket=?
+  UNION ALL SELECT b.forum,b.id,b.view,${sourceRecording} FROM board_tasks b WHERE NOT EXISTS
+  (SELECT 1 FROM board_managed_views m WHERE m.forum=b.forum AND m.id=b.id AND m.ticket=?))`;
+
+export class TaskViews {
+  private readonly projection;
+  constructor(private db: Store['db'], readonly forum: string, ticket?: string) {
+    this.projection = ticket === undefined ? {
+      from: 'board_tasks', keys: [forum], recording: sourceRecording,
+      labels: "board_labels l WHERE l.forum=t.forum AND l.root=t.id AND l.entry=json_extract(t.view,'$.cursor') AND l.key=?"
+    } : {
+      from: managedTasks, keys: [ticket, ticket, forum], recording: 't.recording',
+      labels: "json_each(json_extract(t.view,'$.labels')) l WHERE l.key=?"
+    };
+  }
+  private query(condition: string) {
+    return this.db.query<TaskRow, (number | string)[]>(`SELECT t.view FROM ${this.projection.from} t WHERE t.forum=? AND ${condition}`);
+  }
+  protected stored(id: string) {
+    const row = this.query('t.id=?').get(...this.projection.keys, id);
+    if (!row) throw new Error('Unknown board task');
+    return row.view;
+  }
+  get(id: string): Task {
+    return visible(JSON.parse(this.stored(id)));
+  }
+  inThread(channel: string) {
+    const row = this.query("json_extract(view,'$.channel')=?").get(...this.projection.keys, channel);
+    if (row) return publicTask(row);
+  }
+  recording() {
+    return this.query(this.projection.recording).all(...this.projection.keys).map(publicTask);
+  }
+  list(after = 0, limit = 100, filter: TaskFilter = {}): Task[] {
+    return this.page(filter, after, limit);
+  }
+  scan(filter: TaskFilter, after: number, queue?: ReadyQueue) {
+    const selection = queue ? { ...filter, state: 'ready' } : filter;
+    return scanRows({ after, queue }, 100,
+      (pos, limit) => this.page(selection, pos.after, limit, pos.queue),
+      task => ({ after: task.cursor, queue: queue && { ...queue, rank: task.assignee ? 0 : 1 } }));
+  }
+  protected page(
+    filter: TaskFilter,
+    after: number,
+    limit: number,
+    queue?: ReadyQueue,
+    id?: string
+  ): Task[] {
+    if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1)
+      throw new Error('Invalid task list cursor');
+    const clauses: string[] = [], args: (string | number)[] = [];
+    const add = (clause: string, ...values: (string | number)[]) => {
+      clauses.push(clause);
+      args.push(...values);
+    };
+    if (id !== undefined) add('t.id=?', id);
+    for (const [field, value] of [
+      ['state', filter.state],
+      ['owner', filter.by],
+      ['assignee', filter.assignee],
+      ['channel', filter.post]
+    ] as const) {
+      if (value === undefined) continue;
+      if (field === 'state' && !taskStates.some(state => state === value)) throw new Error('Unknown task state');
+      if (field === 'assignee' && value === 'pool') clauses.push("json_extract(view,'$.assignee') IS NULL");
+      else add(`json_extract(view,'$.${field}')=?`, value);
+    }
+    for (const [key, values] of Object.entries(filter.labels ?? {})) {
+      const matches = ' IN (SELECT value FROM json_each(?))';
+      if (key === 'board.task') add("json_extract(view,'$.state')" + matches, JSON.stringify(values));
+      else add('EXISTS (SELECT 1 FROM ' + this.projection.labels + ' AND l.value' + matches + ')', key, JSON.stringify(values));
+    }
+    const cursor = "json_extract(view,'$.cursor')";
+    let order = cursor;
+    if (queue) {
+      add(`(json_extract(view,'$.assignee')=? OR (json_extract(view,'$.assignee') IS NULL AND json_extract(view,'$.owner') IN (SELECT value FROM json_each(?))))`,
+        queue.actor, JSON.stringify(queue.owners));
+      const rank = "(json_extract(view,'$.assignee') IS NULL)";
+      add(`(${rank},${cursor})>(?,?)`, queue.rank, after);
+      order = rank + ',' + cursor;
+    } else add(cursor + '>?', after);
+    return this.query(clauses.join(' AND ') + ' ORDER BY ' + order + ' LIMIT ?').all(...this.projection.keys, ...args, limit).map(publicTask);
+  }
+}
+
+export class TaskBoard extends TaskViews {
   readonly reactions: BoardReactions;
   readonly activity: BoardActivity;
   constructor(
     private store: Store,
-    readonly forum: string,
+    forum: string,
     private publish: (task: Task, detachedPost?: string) => void,
     private now = Date.now,
     private ownsAgent: (owner: string, id: string) => boolean = () => false
   ) {
+    super(store.db, forum);
     store.db.exec(`
       CREATE TABLE IF NOT EXISTS board_events (seq INTEGER PRIMARY KEY, forum TEXT NOT NULL, root TEXT NOT NULL,
         actor TEXT NOT NULL, at INTEGER NOT NULL, fact TEXT NOT NULL);
@@ -253,14 +361,7 @@ export class TaskBoard {
   }
 
   private view(id: string): View {
-    const row = this.store.db
-      .query<{ view: string }, [string, string]>('SELECT view FROM board_tasks WHERE forum=? AND id=?')
-      .get(this.forum, id);
-    if (!row) throw new Error('Unknown board task');
-    return JSON.parse(row.view);
-  }
-  get(id: string): Task {
-    return visible(this.view(id));
+    return JSON.parse(this.stored(id));
   }
   recoveredRecord(kind: keyof typeof recoveryRecords, origin: string, id: string) {
     if (!/^[a-f0-9]{64}$/.test(origin) || !id || id.length > 512)
@@ -323,125 +424,10 @@ export class TaskBoard {
       .all(this.forum, after)
       .map((row) => row.owner);
   }
-  list(after = 0, limit = 100, filter: TaskFilter = {}, managedTicket?: string): Task[] {
-    return this.page(filter, after, limit, undefined, undefined, managedTicket);
-  }
-  *scan(filter: TaskFilter, after: number, queue?: { actor: string; owners: string[]; rank: number }, ticket?: string) {
-    const selection = queue ? { ...filter, state: 'ready' } : filter;
-    for (;;) {
-      const page = this.page(selection, after, 100, queue, undefined, ticket);
-      yield* page;
-      if (page.length < 100) return;
-      const last = page[page.length - 1]!;
-      after = last.cursor;
-      if (queue) queue = { ...queue, rank: last.assignee ? 0 : 1 };
-    }
-  }
-  private page(
-    filter: TaskFilter,
-    after: number,
-    limit: number,
-    queue?: { actor: string; owners: string[]; rank: number },
-    id?: string,
-    managedTicket?: string
-  ): Task[] {
-    if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1)
-      throw new Error('Invalid task list cursor');
-    const clauses = ['t.forum=?'],
-      args: (string | number)[] = [this.forum];
-    if (id !== undefined) {
-      clauses.push('t.id=?');
-      args.push(id);
-    }
-    for (const [field, value] of [
-      ['state', filter.state],
-      ['owner', filter.by],
-      ['assignee', filter.assignee],
-      ['channel', filter.post]
-    ] as const) {
-      if (value === undefined) continue;
-      if (field === 'state' && !taskStates.includes(value as TaskStatus)) throw new Error('Unknown task state');
-      if (field === 'assignee' && value === 'pool') clauses.push("json_extract(view,'$.assignee') IS NULL");
-      else {
-        clauses.push(`json_extract(view,'$.${field}')=?`);
-        args.push(value);
-      }
-    }
-    for (const [key, values] of Object.entries(filter.labels ?? {})) {
-      if (key === 'board.task') {
-        clauses.push("json_extract(view,'$.state') IN (SELECT value FROM json_each(?))");
-        args.push(JSON.stringify(values));
-      } else if (managedTicket) {
-        clauses.push(
-          "EXISTS (SELECT 1 FROM json_each(json_extract(t.view,'$.labels')) l WHERE l.key=? AND l.value IN (SELECT value FROM json_each(?)))"
-        );
-        args.push(key, JSON.stringify(values));
-      } else {
-        clauses.push(`EXISTS (SELECT 1 FROM board_labels l WHERE l.forum=t.forum AND l.root=t.id AND l.entry=json_extract(t.view,'$.cursor')
-          AND l.key=? AND l.value IN (SELECT value FROM json_each(?)))`);
-        args.push(key, JSON.stringify(values));
-      }
-    }
-    const cursor = "json_extract(view,'$.cursor')";
-    let order = cursor;
-    if (queue) {
-      clauses.push(
-        `(json_extract(view,'$.assignee')=? OR (json_extract(view,'$.assignee') IS NULL AND json_extract(view,'$.owner') IN (SELECT value FROM json_each(?))))`
-      );
-      args.push(queue.actor, JSON.stringify(queue.owners));
-      const rank = "(json_extract(view,'$.assignee') IS NULL)";
-      clauses.push(`(${rank},${cursor})>(?,?)`);
-      args.push(queue.rank, after);
-      order = rank + ',' + cursor;
-    } else {
-      clauses.push(cursor + '>?');
-      args.push(after);
-    }
-    // The native writer owns lifecycle state. Labels, assignment scopes and creation cursors still come
-    // from the fenced registry. Use the same predicates and ordering for either source.
-    const source = managedTicket
-      ? `(SELECT b.forum,b.id,COALESCE(m.view,b.view) AS view FROM board_tasks b
-      LEFT JOIN board_managed_views m ON m.forum=b.forum AND m.id=b.id AND m.ticket=?
-      UNION ALL SELECT m.forum,m.id,m.view FROM board_managed_views m WHERE m.ticket=?
-      AND NOT EXISTS (SELECT 1 FROM board_tasks b WHERE b.forum=m.forum AND b.id=m.id))`
-      : 'board_tasks';
-    if (managedTicket) args.unshift(managedTicket, managedTicket);
-    return this.store.db
-      .query<{ view: string }, (string | number)[]>(
-        `SELECT view FROM ${source} t WHERE ${clauses.join(' AND ')} ORDER BY ${order} LIMIT ?`
-      )
-      .all(...args, limit)
-      .map((row) => visible(JSON.parse(row.view)));
-  }
-  inThread(channel: string): Task | undefined {
-    const row = this.store.db
-      .query<
-        { view: string },
-        [string, string]
-      >("SELECT view FROM board_tasks WHERE forum=? AND json_extract(view,'$.channel')=?")
-      .get(this.forum, channel);
-    if (row) return visible(JSON.parse(row.view));
-  }
-  recording(): Task[] {
-    return this.store.db
-      .query<{ view: string }, [string]>(
-        "SELECT view FROM board_tasks WHERE forum=? AND json_extract(view,'$.recordAfter') IS NOT NULL"
-      )
-      .all(this.forum)
-      .map((row) => visible(JSON.parse(row.view)));
-  }
   snapshotDiscussion(task: Task, partition = this.forum): DiscussionSnapshot {
     if (!task.channel || !task.recordAfter) throw new Error('The forum post is not recording a discussion');
-    const row = this.store.db
-      .query<{ seq: number }, [string, string, string, string, string]>(
-        `SELECT seq FROM board_events
-      WHERE forum IN (?,?) AND root=? AND json_extract(fact,'$.type') IN ('task.created','thread.linked')
-      AND json_extract(fact,'$.channel')=? AND json_extract(fact,'$.recordAfter')=? ORDER BY seq DESC LIMIT 1`
-      )
-      .get(this.forum, partition, task.id, task.channel, task.recordAfter);
-    if (!row) throw new Error('Could not verify the start of the recorded discussion');
     return {
-      after: row.seq,
+      after: this.discussionBoundary(task, partition),
       through: this.store.db
         .query<{ n: number }, [string, string]>('SELECT MAX(seq) AS n FROM board_events WHERE forum IN (?,?)')
         .get(this.forum, partition)!.n,
@@ -550,14 +536,20 @@ export class TaskBoard {
       })
       .immediate();
   }
-  discussionBoundary(task: Task) {
-    if (task.channel && task.recordAfter) return this.snapshotDiscussion(task).after;
-    return this.store.db
-      .query<
-        { seq: number },
-        [string, string]
-      >("SELECT COALESCE(MAX(seq),0) AS seq FROM board_events WHERE forum=? AND root=? AND json_extract(fact,'$.type')='thread.unlinked'")
-      .get(this.forum, task.id)!.seq;
+  discussionBoundary(task: Task, partition = this.forum) {
+    if (!task.channel || !task.recordAfter)
+      return this.store.db.query<{ seq: number }, [string, string]>(
+        "SELECT COALESCE(MAX(seq),0) AS seq FROM board_events WHERE forum=? AND root=? AND json_extract(fact,'$.type')='thread.unlinked'"
+      ).get(this.forum, task.id)!.seq;
+    const row = this.store.db
+      .query<{ seq: number }, [string, string, string, string, string]>(
+        `SELECT seq FROM board_events
+      WHERE forum IN (?,?) AND root=? AND json_extract(fact,'$.type') IN ('task.created','thread.linked')
+      AND json_extract(fact,'$.channel')=? AND json_extract(fact,'$.recordAfter')=? ORDER BY seq DESC LIMIT 1`
+      )
+      .get(this.forum, partition, task.id, task.channel, task.recordAfter);
+    if (!row) throw new Error('Could not verify the start of the recorded discussion');
+    return row.seq;
   }
   checkDiscussionEntry(task: Task, entry: number | undefined) {
     const target = this.messageTarget(task, entry);
@@ -576,35 +568,27 @@ export class TaskBoard {
     if (!Number.isSafeInteger(after) || after < 0) throw new Error('Invalid history cursor');
     if (before !== undefined && (!Number.isSafeInteger(before) || before <= 0))
       throw new Error('Invalid history cursor');
-    const forums = nativePartition && nativePartition !== this.forum ? [this.forum, nativePartition] : [this.forum];
-    let sql = `SELECT seq,root,actor,at,fact FROM board_events WHERE forum IN (${forums.map(() => '?').join(',')}) AND seq>?`;
-    const params: (string | number)[] = [...forums, after];
+    const slice: HistorySlice = before === undefined ? ['after', after] : ['before', after, before];
+    return this.readHistory(slice, id, { currentDiscussion, partition: nativePartition, task: managedTask });
+  }
+  historyEntry(id: string, seq: number, scope?: HistoryScope) {
+    return this.readHistory(['entry', seq], id, scope)[0];
+  }
+  private readHistory([range, ...bounds]: HistorySlice, id: string | undefined,
+    { currentDiscussion, partition = this.forum, task }: HistoryScope = {}): BoardHistoryEntry[] {
+    const params: (string | number)[] = [...new Set([this.forum, partition])];
+    let sql = `SELECT seq,root,actor,at,fact FROM board_events WHERE forum IN (${params.map(() => '?').join(',')})`;
     if (id) {
-      const task = managedTask ?? this.get(id);
-      const adoption =
-        nativePartition && currentDiscussion && managedTask?.recordAfter
-          ? this.store.db
-              .query<
-                { seq: number },
-                [string, string, string, string]
-              >("SELECT seq FROM board_events WHERE forum=? AND root=? AND json_extract(fact,'$.type')='task.created' AND json_extract(fact,'$.channel')=? AND json_extract(fact,'$.recordAfter')=?")
-              .get(nativePartition, id, managedTask.channel!, managedTask.recordAfter)
-          : undefined;
-      const boundary = currentDiscussion ? (adoption?.seq ?? this.discussionBoundary(task)) : 0;
+      task ??= this.get(id);
       sql += ' AND root=? AND (seq=? OR seq>=?)';
-      params.push(id, task.cursor, boundary);
+      params.push(id, task.cursor, currentDiscussion ? this.discussionBoundary(task, partition) : 0);
       if (currentDiscussion) sql += " AND COALESCE(json_extract(fact,'$.hostOnly'),0)=0";
     }
-    if (before === undefined) sql += ' ORDER BY seq LIMIT 100';
-    else {
-      sql += ' AND seq<? ORDER BY seq DESC LIMIT 9';
-      params.push(before);
-    }
-    const rows = this.store.db.query<BoardEventRow, (string | number)[]>(sql).all(...params);
+    const rows = this.store.db.query<BoardEventRow, (string | number)[]>(sql + ' AND ' + historyRanges[range]).all(...params, ...bounds);
     return rows.map(({ seq, root, actor, at, fact }) => {
       const event = readHistoryFact(fact);
       if (currentDiscussion && isBoardReply(event) && !event.source &&
-          this.withdrawn(root,event.revises ?? seq,nativePartition))
+          this.withdrawn(root,event.revises ?? seq,partition))
         return { seq, root, actor, at, type: 'message.deleted' as const, revises: event.revises ?? seq };
       return { seq, root, actor, at, ...event };
     });
@@ -613,9 +597,9 @@ export class TaskBoard {
     if (!Number.isSafeInteger(seq) || seq < 1 || !/^[a-f0-9]{64}$/.test(hash))
       throw new Error('Invalid evidence entry.');
     if (scoped && !partition) this.checkDiscussionEntry(task ?? this.get(id), seq);
-    const [entry] = this.events(seq - 1, id, scoped, partition, undefined, task);
+    const entry = this.historyEntry(id, seq, { currentDiscussion: scoped, partition, task });
     if (
-      entry?.seq !== seq ||
+      !entry ||
       !isBoardReply(entry) ||
       !entry.files?.some(file => file.hash === hash)
     )
@@ -814,28 +798,26 @@ export class TaskBoard {
       return { seq };
     });
   }
-  editPublishedEntry(task: Task, actor: string, at: number, original: number, body: BoardEntry, selected: boolean) {
+  revisePublishedEntry(task: Task, actor: string, original: number,
+    edit: (Pick<BoardEntry, 'text' | 'files' | 'replyTo'> & { at: number; selected: boolean }) | null) {
     if (!this.store.db.inTransaction || !task.channel || this.messageTarget(task, original).author !== actor)
-      throw new Error('A published correction needs the original author and a recorded task.');
-    const { seq } = this.insert(
-      task.id,
-      actor,
-      { ...body, type: 'message.edited', revises: original, ...(selected ? {} : { hostOnly: true as const }) },
-      at
-    );
-    if (selected) this.activity.posted(task, original, seq, actor, body.text, true);
+      throw new Error(edit ? 'A published correction needs the original author and a recorded task.'
+        : 'Withdrawal needs the original author and a recorded task.');
+    if (!edit) {
+      this.activity.removed(task.id, original);
+      return this.insert(task.id, actor, { type: 'message.deleted', revises: original }).seq;
+    }
+    const { text, files, replyTo, at, selected } = edit;
+    const { seq } = this.insert(task.id, actor, {
+      text, files, replyTo, type: 'message.edited', revises: original, ...(selected ? {} : { hostOnly: true as const })
+    }, at);
+    if (selected) this.activity.posted(task, original, seq, actor, text, true);
     return seq;
   }
   withdrawn(task: string, original: number, partition = this.forum) {
     return !!this.store.db.query(`SELECT 1 FROM board_events WHERE forum IN (?,?) AND root=?
       AND json_extract(fact,'$.revises')=? AND json_extract(fact,'$.type')='message.deleted' LIMIT 1`)
       .get(this.forum,partition,task,original);
-  }
-  withdrawPublishedEntry(task: Task, actor: string, original: number) {
-    if (!this.store.db.inTransaction || !task.channel || this.messageTarget(task, original).author !== actor)
-      throw new Error('Withdrawal needs the original author and a recorded task.');
-    this.activity.removed(task.id,original);
-    return this.insert(task.id,actor,{type:'message.deleted',revises:original}).seq;
   }
   messageTarget(task: Task, seq = task.cursor) {
     if (seq === task.cursor) return { seq, author: task.owner };

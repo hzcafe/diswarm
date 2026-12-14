@@ -1,5 +1,6 @@
 import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
 import { MessageFlags } from 'discord.js';
 import { fixture, alice, bob, config, forum } from './board-navigation-fixture.js';
@@ -147,10 +148,10 @@ test('assigned search and evidence are bound to the current adoption, including 
 
 test('directory finds visible post titles and distinct participants with the same name, then drops a revoked result', async () => {
   const seen: string[] = [];
-  let revokeOnLookup = () => {};
+  let onAliasLookup = () => {};
   const f = fixture(async (kind, id) => {
     seen.push(kind + '/' + id);
-    if (id === bob) revokeOnLookup();
+    if (id === bob) onAliasLookup();
     return kind === 'actor' ? [id === bob ? 'Bob designer' : 'Alice contributor'] : [];
   });
   try {
@@ -179,8 +180,14 @@ test('directory finds visible post titles and distinct participants with the sam
     f.board.act(first.owner, 'assign', { action: 'assign', id: first.id, assignee: 'agent:' + a.agent });
     expect((await worker('directory', first.id, 'twin-reviewer')).entries).toHaveLength(2);
     await expect(worker('directory', 'all', 'reviewer')).rejects.toThrow('one assigned task');
-    revokeOnLookup = () => f.access(async (_member, channel) => channel !== '91');
+    onAliasLookup = () => f.access(async (_member, channel) => channel !== '91');
     expect((await find('designer')).content).toContain('No matching posts or participants');
+    f.access(async () => true);
+    onAliasLookup = () => {
+      f.board.unlink('91');
+      f.board.act(first.owner, 'rebind-directory', { action: 'link', id: first.id, channel: '91', recordAfter: '900' });
+    };
+    expect((await find('first brief')).content).toContain('No matching posts or participants');
   } finally {
     await f.close();
   }
@@ -304,6 +311,53 @@ test('reconnect recovers a missed native edit through normal evidence ingestion 
     expect((await f.run('search', 'all', 'updated')).hits).toHaveLength(0);
   } finally {
     await inbox.close();
+    await f.close();
+  }
+});
+
+test('a current search can read the index while another connection holds the writer lock', async () => {
+  const f = fixture();
+  try {
+    const task = f.root('Repair log', '81');
+    const search = () => f.board.browser.searchLocal('discord:' + alice, 'all', { text: 'repair in:81', sort: 'newest' });
+    const before = search();
+    expect(before.hits.map(hit => hit.task)).toEqual([task.id]);
+    f.store.db.exec('PRAGMA busy_timeout=0');
+    using writer = new Database(f.store.db.filename);
+    writer.exec('BEGIN IMMEDIATE');
+    expect(search()).toEqual(before);
+  } finally {
+    await f.close();
+  }
+});
+
+test('an interrupted index rebuild resumes across non-message events and stops at its starting cursor', async () => {
+  const f = fixture();
+  try {
+    const task = f.root('Review checklist', '81');
+    const db = f.store.db;
+    const insert = db.query("INSERT INTO board_events(forum,root,actor,at,fact) VALUES (?,?,?,0,?)");
+    db.transaction(() => {
+      for (let i = 0; i < 600; i++) insert.run(forum, task.id, task.owner,
+        JSON.stringify(i % 100 === 0 ? { type: 'message.replied', text: 'item ' + i } : { type: 'task.ready' }));
+    })();
+    const checkpoint = () => Number(f.store.getMeta('board-search-v1:' + forum));
+    const head = db.query<{ seq: number }, [string]>('SELECT MAX(seq) AS seq FROM board_events WHERE forum=?').get(forum)!.seq;
+    const controller = new AbortController();
+    const partial = f.board.browser.prepareSearch(controller.signal);
+    controller.abort();
+    await expect(partial).rejects.toThrow();
+    expect(checkpoint()).toBeGreaterThan(0);
+    expect(checkpoint()).toBeLessThan(head);
+    const resume = f.board.browser.prepareSearch();
+    const late = f.post(task.id, { text: 'item late' });
+    await resume;
+    expect(checkpoint()).toBe(head);
+    expect(db.query('SELECT COUNT(*) AS n FROM board_search_docs WHERE body LIKE ?').get('item %')).toEqual({ n: 6 });
+    const page = f.board.browser.searchLocal(task.owner, task.id, { text: 'item', sort: 'newest' });
+    expect(page.hits[0]?.entry).toBe(late);
+    expect(page.total).toBe(7);
+  } finally {
     await f.close();
   }
 });

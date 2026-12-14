@@ -1,6 +1,8 @@
+import { artifactKind } from './media-format.js';
+export { artifactKind } from './media-format.js';
 import { sha256Hex } from './digest.js';
 import { constants } from 'node:fs';
-import { open, realpath } from 'node:fs/promises';
+import { open, realpath, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, relative, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { defaultArtifacts, type ArtifactConfig } from './config.js';
@@ -27,32 +29,22 @@ export function retainBoardFile(
     throw new BoardEvidenceFull('Board evidence storage is full');
 }
 
-export function artifactKind(path: string, bytes: Buffer): Artifact['kind'] {
-  const ext = extname(path).toLowerCase();
-  const head = bytes.subarray(0, 32);
-  const image = (ext === '.png' && head.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])))
-    || (['.jpg', '.jpeg'].includes(ext) && head[0] === 255 && head[1] === 216 && head[2] === 255)
-    || (ext === '.gif' && /^GIF8[79]a/.test(head.toString('ascii')))
-    || (ext === '.webp' && head.toString('ascii', 0, 4) === 'RIFF' && head.toString('ascii', 8, 12) === 'WEBP')
-    || (ext === '.avif' && head.toString('ascii', 4, 8) === 'ftyp' && /avif|avis/.test(head.toString('ascii', 8)));
-  if (image) return 'image';
-  if ((['.mp4', '.mov'].includes(ext) && head.toString('ascii', 4, 8) === 'ftyp')
-    || (ext === '.webm' && head.subarray(0, 4).equals(Buffer.from([26,69,223,163])))) return 'video';
-  return 'file';
-}
-
-export async function readSharedFile(path: string, roots: string[], limit: number): Promise<{ result: { path: string; artifact: Artifact }; bytes: Buffer }> {
+export async function readSharedFile(path: string, roots: string[], limit: number, extensions = artifactExtensions): Promise<{ result: { path: string; artifact: Artifact }; bytes: Buffer }> {
   if (sensitive(path) || !roots.some(root => inside(root, path))) throw new Error('outside file-sharing permissions');
   const canonical = await realpath(path);
   if (sensitive(canonical) || !roots.some(root => inside(root, canonical))) throw new Error('outside file-sharing permissions');
-  if (!artifactExtensions.has(extname(canonical).toLowerCase())) throw new Error('target is not a supported document or media file');
+  if (!extensions.has(extname(canonical).toLowerCase())) throw new Error('target is not a supported document or media file');
   // Nonblocking keeps a swapped FIFO from hanging the bridge. The opened descriptor is checked as well,
   // which closes the race where a parent directory becomes a symlink.
   const file = await open(canonical, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const before = await file.stat({ bigint: true });
     if (!before.isFile()) throw new Error('not a regular file');
-    const opened = await realpath(`/proc/self/fd/${file.fd}`);
+    const opened = await realpath(process.platform === 'darwin' ? canonical : `/proc/self/fd/${file.fd}`);
+    if (process.platform === 'darwin') {
+      const target = await stat(opened, { bigint: true });
+      if (before.dev !== target.dev || before.ino !== target.ino) throw new Error('changed while being opened');
+    }
     if (sensitive(opened) || !roots.some(root => inside(root, opened))) throw new Error('outside file-sharing permissions');
     if (before.size > BigInt(limit)) throw new Error('exceeds the attachment size limit');
     const data = Buffer.alloc(Number(before.size) + 1);

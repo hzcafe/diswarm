@@ -1,6 +1,8 @@
+import type { WorkerSession } from './swarm.js';
+import { matchesFields } from './validation.js';
 import { connectedAt } from './types.js';
 import type { WorkerModel } from './models.js';
-import { RunBudgets, UnmeteredRun, type RunLimits } from './run-budgets.js';
+import { budgetUsage, RunBudgets, UnmeteredRun, type RunLimits } from './run-budgets.js';
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import type { Bridge } from './bridge.js';
@@ -14,7 +16,7 @@ import { InvalidPipelinePlan } from './pipeline-planner.js';
 import { RunSteerHistory } from './run-steering.js';
 import { codexWorkers, type WorkerLauncher } from './worker-launcher.js';
 import { holdsLeaseAtEpoch, taskEnded, type Task } from './board.js';
-import { swarmLaunchVersion } from './config.js';
+import { swarmForLauncher, swarmLaunchVersion } from './config.js';
 import { card, compact } from './render.js';
 import { pageOf } from './pagination.js';
 import type { Delivery } from './types.js';
@@ -83,7 +85,12 @@ const label = (r: Run) =>
       : r.phase[0]!.toUpperCase() + r.phase.slice(1);
 
 type SessionAccess = (member: string, channel: string, mode?: 'read' | 'write') => Promise<boolean>;
-type VisibleSession = { channel: string; role: string; stage: string; steer?: string };
+type RunWorker = WorkerSession & { id: string; cwd: string; role: string };
+type VisibleSession = Pick<RunWorker, 'role' | 'stage'> & { channel: string; steer?: string };
+const guidanceReceipts = (receipts: 'board_requests' | 'board_managed_requests') => `
+      SELECT CAST(json_extract(r.response,'$.seq') AS INTEGER) AS seq,g.actor,g.request
+      FROM board_run_guidance g JOIN ${receipts} r USING(forum,actor,request) WHERE g.run=?1 AND g.task=?2`;
+
 export class SwarmRuns {
   readonly budgets: RunBudgets;
   readonly participation: RunParticipation;
@@ -154,9 +161,11 @@ export class SwarmRuns {
       .get(id)!.n;
   }
   private allowed(actor: string) {
-    return (
-      !!this.bridge.config.swarm?.launcherUserIds.includes(actor) && this.bridge.config.allowedUserIds.includes(actor)
-    );
+    return !!swarmForLauncher(this.bridge.config, actor);
+  }
+  private settingsMatch(run: Run) {
+    const config = this.bridge.config.swarm;
+    return !!config && swarmLaunchVersion(config) === run.version;
   }
   async modelChoices(member: string, channel: string, field: string, query: string, selected: string | null) {
     const origin = this.board.inThread(channel);
@@ -201,8 +210,8 @@ export class SwarmRuns {
       )
     );
     const models = lists.flatMap((l) => (l.status === 'fulfilled' ? l.value : []));
-    if (!models.length && lists.some((l) => l.status === 'rejected'))
-      throw (lists.find((l) => l.status === 'rejected') as PromiseRejectedResult).reason;
+    const failure = lists.find(list => list.status === 'rejected');
+    if (!models.length && failure) throw failure.reason;
     return models;
   }
   model(run: Run | null): WorkerModel | undefined {
@@ -284,6 +293,11 @@ export class SwarmRuns {
       >(`SELECT r.* FROM board_run_tasks t JOIN board_runs r ON r.id=t.run WHERE r.forum=? AND t.task=? AND r.phase IN ('active','stopping')`)
       .get(this.forum, task);
   }
+  workerLoad(task: string) {
+    return this.db.query<{ total: number; onTask: number }, [string, string]>(
+      "SELECT COUNT(*) total, COUNT(*) FILTER (WHERE task=?) onTask FROM board_workers WHERE forum=? AND stage<>'ended'"
+    ).get(task, this.forum)!;
+  }
   private async selected(actor: string, tasks: string[]) {
     if (!tasks.length || tasks.length > 50 || new Set(tasks).size !== tasks.length)
       throw new Error('Use up to 50 distinct planned task IDs.');
@@ -311,9 +325,7 @@ export class SwarmRuns {
         current.assignee ||
         current.review ||
         this.owning(step.id) ||
-        this.db
-          .query("SELECT 1 FROM board_workers WHERE forum=? AND task=? AND stage<>'ended'")
-          .get(this.forum, step.id)
+        this.workerLoad(step.id).onTask
       )
         throw new InvalidPipelinePlan('A planned task is unavailable, assigned, or already in a run.');
     }
@@ -338,11 +350,11 @@ export class SwarmRuns {
   ) {
     const { agent, mode } = start;
     const { workerModel, limits } = options;
-    const config = this.bridge.config.swarm;
+    const config = swarmForLauncher(this.bridge.config, actor);
     const review = mode === 'review';
     if (workerModel && agent) throw new Error('Model selection applies to managed workers, not to an enrolled external agent.');
     if (limits && agent) throw new Error('Enrolled external workers cannot report usage against a run budget.');
-    if (!config || !this.allowed(actor) || (!review && this.bridge.config.artifacts?.enabled === false))
+    if (!config || (!review && this.bridge.config.artifacts?.enabled === false))
       throw new Error('Pipeline runs require a configured launcher and file sharing.');
     if (!(await this.board.postAccess(actor, channel, 'write'))) throw denied();
     const origin = this.board.inThread(channel);
@@ -462,8 +474,7 @@ export class SwarmRuns {
           !this.allowed(member) ||
           !this.board.boundTask(r.task, channel, r.boundary) ||
           this.board.operations().draining ||
-          !this.bridge.config.swarm ||
-          r.version !== swarmLaunchVersion(this.bridge.config.swarm)
+          !this.settingsMatch(r)
         )
           throw denied();
         this.reviews.addArea(this.get(id)!, path, focus, request);
@@ -494,7 +505,7 @@ export class SwarmRuns {
           string[]
         >('SELECT run,actor,tasks FROM board_run_additions WHERE forum=? AND request=?')
         .get(this.forum, request);
-      if (previous && (previous.run !== id || previous.actor !== member || previous.tasks !== input))
+      if (previous && !matchesFields(previous, { run: id, actor: member, tasks: input }))
         throw new Error('This interaction already added different work.');
       return !!previous;
     };
@@ -510,8 +521,7 @@ export class SwarmRuns {
         if (current?.phase !== 'active' || current.deadline <= Date.now())
           throw new Error('The run is no longer accepting work.');
         if (
-          !this.bridge.config.swarm ||
-          current.version !== swarmLaunchVersion(this.bridge.config.swarm) ||
+          !this.settingsMatch(current) ||
           !this.board.boundTask(current.task, current.channel, current.boundary)
         )
           throw denied();
@@ -544,8 +554,7 @@ export class SwarmRuns {
       !allowFinished &&
       (current.phase !== 'active' ||
         current.deadline <= Date.now() ||
-        !this.bridge.config.swarm ||
-        current.version !== swarmLaunchVersion(this.bridge.config.swarm) ||
+        !this.settingsMatch(current) ||
         step.outcome ||
         taskEnded(task.state))
     )
@@ -615,13 +624,7 @@ export class SwarmRuns {
           >('SELECT * FROM board_run_guidance WHERE forum=? AND interaction=?')
           .get(this.forum, interaction);
         if (existing) {
-          if (
-            existing.run !== id ||
-            existing.task !== task.id ||
-            existing.actor !== actor ||
-            existing.tip !== after ||
-            existing.digest !== digest
-          )
+          if (!matchesFields(existing, { run: id, task: task.id, actor, tip: after, digest }))
             throw new Error('This interaction already submitted different guidance.');
           const committed = this.acceptedGuidance(id, task.id).find((row) => row.request === existing.request);
           if (committed) return { seq: committed.seq } as const;
@@ -702,8 +705,7 @@ export class SwarmRuns {
     if (
       live &&
       (run.phase !== 'active' ||
-        !this.bridge.config.swarm ||
-        run.version !== swarmLaunchVersion(this.bridge.config.swarm) ||
+        !this.settingsMatch(run) ||
         run.deadline <= Date.now() ||
         row.deadline <= Date.now() ||
         row.stage !== 'sent' ||
@@ -766,28 +768,13 @@ export class SwarmRuns {
 
   private acceptedGuidance(run: string, task: string) {
     // Read the writer's accepted receipt. This also works after a crash between the native commit and the modal response.
-    const accepted = this.db
-      .query<{ seq: number; actor: string; request: string }, string[]>(
-        `
-      SELECT CAST(json_extract(r.response,'$.seq') AS INTEGER) AS seq,g.actor,g.request FROM board_run_guidance g
-      JOIN board_requests r ON r.forum=g.forum AND r.actor=g.actor AND r.request=g.request
-      WHERE g.run=? AND g.task=?`
-      )
-      .all(run, task);
+    const sources = [guidanceReceipts('board_requests')], params = [run, task];
     const writer = this.board.writerHandoff();
     if (writer?.state === 'native') {
-      accepted.push(
-        ...this.db
-          .query<{ seq: number; actor: string; request: string }, string[]>(
-            `
-        SELECT CAST(json_extract(r.response,'$.seq') AS INTEGER) AS seq,g.actor,g.request FROM board_run_guidance g
-        JOIN board_managed_requests r ON r.forum=g.forum AND r.actor=g.actor AND r.request=g.request
-        WHERE g.run=? AND g.task=? AND r.ticket=? AND r.response IS NOT NULL`
-          )
-          .all(run, task, writer.ticket)
-      );
+      sources.push(guidanceReceipts('board_managed_requests') + ' AND r.ticket=?3 AND r.response IS NOT NULL');
+      params.push(writer.ticket);
     }
-    return accepted;
+    return this.db.query<{ seq: number; actor: string; request: string }, string[]>(sources.join(' UNION ALL ')).all(...params);
   }
   guidanceEntries(worker: string, task: string): ReadonlyMap<number, string> | undefined {
     const run = this.ownerOf(worker);
@@ -806,8 +793,7 @@ export class SwarmRuns {
       this.budgets.needsRecovery(owner.id) ||
       owner.actor !== actor ||
       owner.deadline <= Date.now() ||
-      !this.bridge.config.swarm ||
-      owner.version !== swarmLaunchVersion(this.bridge.config.swarm) ||
+      !this.settingsMatch(owner) ||
       !this.board.boundTask(owner.task, owner.channel, owner.boundary) ||
       this.planner.prerequisite(owner, task) !== 'ready' ||
       this.reviews.active(owner.id) !== inspect ||
@@ -869,127 +855,67 @@ export class SwarmRuns {
     }
     return (await this.board.postAccess(r.actor, r.channel, 'write')) && !!this.board.boundTask(r.task, r.channel, r.boundary);
   }
-  async view(member: string, channel: string, id?: string, page = 0, sessionAccess: SessionAccess = async () => false) {
-    if (!id)
-      id = this.db
-        .query<
-          { id: string },
-          string[]
-        >('SELECT id FROM board_runs WHERE forum=? AND channel=? AND boundary=? ORDER BY started DESC,rowid DESC LIMIT 1')
-        .get(this.forum, channel, this.board.inThread(channel)?.recordAfter ?? '')?.id;
-    const r = id && this.get(id);
-    if (!r) throw denied();
-    await this.access(r, member, channel);
-    const limits = this.budgets.limits(r.id);
-    const meter = { tokens: 0, usdMicros: 0, tokenWorkers: 0, dollarWorkers: 0, estimated: 0, workers: 0, settled: 0 };
-    let oldest = Infinity,
-      latest = 0;
-    const visible: {
-      task: string;
-      position: number;
-      channel: string;
-      title: string;
-      state: Task['state'];
-      workers: number;
-      tokens: number;
-      measured: number;
-      sessions: (Omit<VisibleSession, 'steer'> & { target?: RunSteerTarget })[];
-    }[] = [];
+  private async *visibleWork(r: Run, member: string, sessionAccess: SessionAccess, metered: boolean) {
     for (const step of this.work(r.id)) {
       if (!(await this.board.postAccess(member, step.channel, 'read'))) continue;
       const t = this.board.boundTask(step.task, step.channel, step.boundary);
       if (!t) continue;
-      const jobs = this.db
-        .query<
-          { id: string; turn: string | null; thread: string | null; stage: string; cwd: string; role: string },
-          string[]
-        >(
-          `SELECT w.id,w.turn,w.thread,w.stage,json_extract(w.spec,'$.cwd') AS cwd,CASE json_extract(w.spec,'$.reviewRole') WHEN 'find' THEN 'Finder' WHEN 'verify' THEN 'Verifier' WHEN 'report' THEN 'Reporter' ELSE CASE WHEN json_extract(w.spec,'$.planner') IS NOT NULL THEN 'Planner' WHEN v.reviewer=w.id OR json_extract(w.spec,'$.candidate') IS NOT NULL THEN 'Reviewer' ELSE 'Implementer' END END AS role
-         FROM board_workers w JOIN board_run_workers l ON l.worker=w.id LEFT JOIN board_worker_reviews v ON v.reviewer=w.id WHERE l.run=? AND w.task=? ORDER BY w.rowid DESC`
-        )
-        .all(r.id, t.id);
-      let tokens = 0,
-        measured = 0;
-      const reported: number[] = [];
-      const meters: ReturnType<RunBudgets['visible']>[] = [];
+      const jobs = this.db.query<RunWorker, [string, string]>(`
+        SELECT w.id, w.turn, w.thread, w.stage, json_extract(w.spec,'$.cwd') AS cwd,
+          CASE json_extract(w.spec,'$.reviewRole')
+            WHEN 'find' THEN 'Finder' WHEN 'verify' THEN 'Verifier' WHEN 'report' THEN 'Reporter'
+            ELSE CASE WHEN json_extract(w.spec,'$.planner') IS NOT NULL THEN 'Planner'
+              WHEN v.reviewer=w.id OR json_extract(w.spec,'$.candidate') IS NOT NULL THEN 'Reviewer'
+              ELSE 'Implementer' END
+          END AS role
+        FROM board_workers w JOIN board_run_workers l ON l.worker=w.id
+        LEFT JOIN board_worker_reviews v ON v.reviewer=w.id WHERE l.run=? AND w.task=? ORDER BY w.rowid DESC
+      `).all(r.id, t.id);
+      const readings: ReturnType<RunBudgets['visible']>[] = [];
+      let tokens = 0, measured = 0, first = Infinity, last = 0;
       const sessions: (Omit<VisibleSession, 'steer'> & { target?: RunSteerTarget })[] = [];
-      for (const j of jobs) {
-        const binding = j.thread && this.bridge.store.binding(j.thread);
-        if (
-          !binding ||
-          binding.parentThreadId ||
-          binding.cwd !== j.cwd ||
-          !(await sessionAccess(member, binding.channelId)) ||
-          this.bridge.store.binding(binding.threadId)?.channelId !== binding.channelId
-        )
-          continue;
-        if (limits && j.turn) meters.push(this.budgets.visible(j.id, j.turn));
+      for (const job of jobs) {
+        const { thread, turn } = job;
+        if (!thread) continue;
+        const binding = this.bridge.store.binding(thread);
+        if (!binding || binding.parentThreadId || binding.cwd !== job.cwd || !(await sessionAccess(member, binding.channelId)) ||
+            this.bridge.store.binding(binding.threadId)?.channelId !== binding.channelId) continue;
+        if (metered && turn) readings.push(this.budgets.visible(job.id, turn));
         const usage = this.bridge.store.tokenUsage(binding.threadId);
         if (usage) {
           tokens += usage.total.totalTokens;
           measured++;
-          if (Number.isSafeInteger(usage.reportedAt) && usage.reportedAt > 0) reported.push(usage.reportedAt);
-        }
-        if (sessions.length < 2) {
-          const target =
-            j.stage === 'sent' &&
-            j.turn &&
-            j.thread &&
-            r.phase === 'active' &&
-            r.actor === member &&
-            this.allowed(member) &&
-            t.state === 'claimed' &&
-            t.holder === 'swarm:' + j.id &&
-            (await sessionAccess(member, binding.channelId, 'write'))
-              ? {
-                  kind: 'runSteer' as const,
-                  run: r.id,
-                  worker: j.id,
-                  task: t.id,
-                  position: step.position,
-                  role: j.role,
-                  thread: j.thread,
-                  turn: j.turn,
-                  session: binding.channelId
-                }
-              : undefined;
-          sessions.push({ channel: binding.channelId, role: j.role, stage: j.stage, target });
-        }
-      }
-      if (
-        this.board.boundTask(step.task, step.channel, step.boundary) &&
-        (await this.board.postAccess(member, step.channel, 'read'))
-      ) {
-        for (const row of meters) {
-          meter.workers++;
-          if (row?.tokens != null) {
-            meter.tokens += row.tokens;
-            meter.tokenWorkers++;
+          if (Number.isSafeInteger(usage.reportedAt) && usage.reportedAt > 0) {
+            first = Math.min(first, usage.reportedAt);
+            last = Math.max(last, usage.reportedAt);
           }
-          if (row?.usdMicros != null) {
-            meter.usdMicros += row.usdMicros;
-            meter.dollarWorkers++;
-            if (row.basis === 'estimated') meter.estimated++;
-          }
-          if (row?.settled) meter.settled++;
         }
-        for (const at of reported) {
-          oldest = Math.min(oldest, at);
-          latest = Math.max(latest, at);
-        }
-        visible.push({
-          task: t.id,
-          position: step.position,
-          channel: step.channel,
-          title: compact(t.text, 96),
-          state: step.outcome ?? t.state,
-          workers: jobs.length,
-          tokens,
-          measured,
-          sessions
-        });
+        if (sessions.length === 2) continue;
+        const canSteer = job.stage === 'sent' && turn && r.phase === 'active' && r.actor === member && this.allowed(member) &&
+          t.state === 'claimed' && t.holder === 'swarm:' + job.id && await sessionAccess(member, binding.channelId, 'write');
+        const target = canSteer ? {
+          kind: 'runSteer' as const, run: r.id, worker: job.id, task: t.id, position: step.position,
+          role: job.role, thread, turn, session: binding.channelId
+        } : undefined;
+        sessions.push({ channel: binding.channelId, role: job.role, stage: job.stage, target });
       }
+      if (!this.board.boundTask(step.task, step.channel, step.boundary) || !(await this.board.postAccess(member, step.channel, 'read'))) continue;
+      yield { readings, first, last, task: {
+        task: t.id, position: step.position, channel: step.channel, title: compact(t.text, 96), state: step.outcome ?? t.state,
+        workers: jobs.length, measured, tokens, sessions
+      } };
     }
+  }
+  async view(member: string, channel: string, id?: string, page = 0, sessionAccess: SessionAccess = async () => false) {
+    const r = id ? this.get(id) : this.db.query<Run, [string, string, string]>(
+      'SELECT * FROM board_runs WHERE forum=? AND channel=? AND boundary=? ORDER BY started DESC,rowid DESC LIMIT 1'
+    ).get(this.forum, channel, this.board.inThread(channel)?.recordAfter ?? '');
+    if (!r) throw denied();
+    await this.access(r, member, channel);
+    const limits = this.budgets.limits(r.id);
+    const work = await Array.fromAsync(this.visibleWork(r, member, sessionAccess, !!limits));
+    const visible = work.map(step => step.task);
+    const lastReport = work.reduce((latest, step) => Math.max(latest, step.last), 0);
     await this.access(r, member, channel);
     const current = this.get(r.id)!;
     const window = pageOf(visible, 5, page);
@@ -999,7 +925,7 @@ export class SwarmRuns {
       repository: r.repository,
       revision: r.revision,
       workerModel: this.model(r),
-      budget: limits ? { limits, ...meter } : undefined,
+      budget: limits ? { limits, ...budgetUsage(work.flatMap(step => step.readings)) } : undefined,
       scenario: this.reviews.active(r.id) ? 'Review' : 'Pipeline',
       slots: r.slots,
       deadline: r.deadline,
@@ -1023,8 +949,8 @@ export class SwarmRuns {
       })),
       tokens: visible.reduce((s, v) => s + v.tokens, 0),
       measured: visible.reduce((s, v) => s + v.measured, 0),
-      firstReport: latest ? oldest : undefined,
-      lastReport: latest || undefined,
+      firstReport: lastReport ? work.reduce((earliest, step) => Math.min(earliest, step.first), Infinity) : undefined,
+      lastReport: lastReport || undefined,
       workers: visible.reduce((s, v) => s + v.workers, 0)
     };
   }
@@ -1170,8 +1096,7 @@ export class SwarmRuns {
           r.deadline <= Date.now() ||
           !root ||
           !this.allowed(r.actor) ||
-          !this.bridge.config.swarm ||
-          r.version !== swarmLaunchVersion(this.bridge.config.swarm) ||
+          !this.settingsMatch(r) ||
           taskEnded(root.state)
         )
           throw new InvalidReview('Review publication lost its original run or post.');
@@ -1241,16 +1166,8 @@ export class SwarmRuns {
       }
       if (t.state !== 'ready' || this.count(r.id) >= r.slots || this.board.operations().draining) continue;
       if (!review && !t.review && this.participation.preferred(r.id, t.id)) continue;
-      if (
-        this.db.query("SELECT 1 FROM board_workers WHERE forum=? AND task=? AND stage<>'ended'").get(this.forum, t.id)
-      )
-        continue;
-      if (
-        this.db
-          .query<{ n: number }, string[]>("SELECT COUNT(*) AS n FROM board_workers WHERE forum=? AND stage<>'ended'")
-          .get(this.forum)!.n >= config.maxWorkers
-      )
-        continue;
+      const load = this.workerLoad(t.id);
+      if (load.onTask || load.total >= config.maxWorkers) continue;
       await this.launch(
         r.actor,
         'run-' + r.id + '-' + t.id + '-' + t.epoch,

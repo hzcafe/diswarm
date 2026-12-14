@@ -1,11 +1,12 @@
+import { z } from 'zod';
 import { ProfileActivity } from './board-profiles.js';
-import { Database } from 'bun:sqlite';
+import { Database, type Statement } from 'bun:sqlite';
 import { parentPort } from 'node:worker_threads';
 import { SnowflakeUtil } from 'discord.js';
 import { activityMentions } from './board-activity.js';
 import { confirmedFiles } from './board-publication.js';
 import { discordFileId, type BoardEntry, type DiscussionSnapshot } from './board.js';
-import { ConversationAnalytics, type AnalyticsMessage } from './conversation-analytics.js';
+import { byTime, ConversationAnalytics, type AnalyticsMessage } from './conversation-analytics.js';
 import { sameNamedFile, type Delivery } from './types.js';
 
 type RecordedTask = {
@@ -24,16 +25,16 @@ type ProfileQuery = AnalyticsScope & { kind: 'profile'; target: string };
 export type AnalyticsQuery = ReportQuery | ProfileQuery;
 export type AnalyticsRead = ReturnType<typeof readAnalytics> | ReturnType<typeof readProfile>;
 
-type Item = {
+type Contribution = { actor: string; at: number; sourceMessage: string | null };
+type Item = Contribution & {
   entry: number;
-  actor: string;
-  at: number;
   fact: string;
   message: string | null;
   payload: string | null;
-  revision: number;
+  recipients: string | null;
 };
-const messageTime = (id: string | undefined, fallback: number) =>
+const recipients = z.array(z.string());
+const messageTime = (id: string | null | undefined, fallback: number) =>
   id && /^\d{15,20}$/.test(id) ? SnowflakeUtil.timestampFrom(id) : fallback;
 
 // Select one current contribution for each original author and creation time. Revisions from either writer
@@ -56,38 +57,38 @@ const liveMessages = `json_extract(last.fact,'$.type')!='message.deleted' AND js
 const currentDiscussion =
   currentVersions +
   `
-  SELECT c.entry,first.actor,first.at,last.fact,c.revision,o.message,o.payload ${currentRows}
+  SELECT c.entry,first.actor,first.at,json_extract(last.fact,'$.source.message') AS sourceMessage,last.fact,o.message,o.payload,
+    CASE WHEN m.entry IS NOT NULL THEN (
+      SELECT json_group_array(i.recipient) FROM board_activity_items i
+      WHERE i.forum=?1 AND i.root=?3 AND i.entry=c.entry AND i.boundary=?4
+        AND i.kind='message' AND i.mentioned=1 AND i.recipient!=''
+    ) END AS recipients ${currentRows}
+    LEFT JOIN board_activity_messages m ON m.forum=?1 AND m.root=?3 AND m.entry=c.entry
     LEFT JOIN outbox o ON o.key='board-entry:'||?1||':'||c.entry AND o.channel=?7
   WHERE ${liveMessages}`;
 
-function readProfile(db: Database, { forum, partition, tasks, target }: ProfileQuery) {
-  const activity = new ProfileActivity(target);
-  const rows = db.query<
-    { actor: string; at: number; message: string | null },
-    [string, string, string, number, number, number, string]
-  >(
-    currentVersions +
-      ` SELECT first.actor,first.at,json_extract(first.fact,'$.source.message') AS message ${currentRows} WHERE ${liveMessages}`
-  );
-  for (const task of tasks) {
-    const { after, through, recordAfter } = task.snapshot;
-    for (const r of rows.iterate(
-      forum,
-      partition,
-      task.id,
-      after,
-      through,
-      task.cursor,
-      task.channel
-    )) {
-      if (r.message && /^\d+$/.test(r.message) && BigInt(r.message) <= BigInt(recordAfter)) continue;
-      activity.add(r.actor, task.channel, messageTime(r.message ?? undefined, r.at));
-    }
+type Recording = [string, string, string, number, number, number, string];
+function* contributions<T extends Contribution>(query: Statement<T, Recording>, scope: AnalyticsScope, task: RecordedTask) {
+  const { after, through, recordAfter } = task.snapshot;
+  const rows = query.iterate(scope.forum, scope.partition, task.id, after, through, task.cursor, task.channel);
+  for (const row of rows) {
+    const id = row.sourceMessage;
+    if (id && /^\d+$/.test(id) && BigInt(id) <= BigInt(recordAfter)) continue;
+    yield { row, at: messageTime(id, row.at) };
+  }
+}
+function readProfile(db: Database, query: ProfileQuery) {
+  const { target } = query, activity = new ProfileActivity(target);
+  const rows = db.query<Contribution, Recording>(currentVersions +
+    ` SELECT first.actor,first.at,json_extract(first.fact,'$.source.message') AS sourceMessage ${currentRows} WHERE ${liveMessages}`);
+  for (const task of query.tasks) {
+    for (const { row, at } of contributions(rows, query, task)) activity.add(row.actor, task.channel, at);
   }
   return { target, authors: [...activity.authors], activity: activity.result() };
 }
 
-function readAnalytics(db: Database, { forum, partition, member, from, to, tasks }: ReportQuery) {
+function readAnalytics(db: Database, query: ReportQuery) {
+  const { forum, member, from, to, tasks } = query;
   const enrolled = new Set(
     db
       .query<{ agent: string }, [string]>('SELECT agent FROM board_agents WHERE forum=?')
@@ -95,7 +96,7 @@ function readAnalytics(db: Database, { forum, partition, member, from, to, tasks
       .map((row) => 'agent:' + row.agent)
   );
   const metrics = new ConversationAnalytics(from, to, enrolled);
-  for (const task of tasks) discussion(db, forum, partition, metrics, task);
+  for (const task of tasks) discussion(db, query, metrics, task);
   const chats = db
     .query<{ agent: string; generation: number }, [string, string]>(
       `SELECT c.agent,c.generation FROM board_chats c JOIN board_agents a
@@ -127,43 +128,18 @@ function readAnalytics(db: Database, { forum, partition, member, from, to, tasks
 
   return { report: metrics.result(), chats };
 }
-function discussion(
-  db: Database,
-  forum: string,
-  partition: string,
-  metrics: ConversationAnalytics,
-  task: RecordedTask
-) {
+function discussion(db: Database, scope: AnalyticsScope, metrics: ConversationAnalytics, task: RecordedTask) {
   const { channel, snapshot } = task;
   const receipts = {
     getMeta: (key: string) =>
       db.query<{ value: string }, [string]>('SELECT value FROM meta WHERE key=?').get(key)?.value ?? null
   };
-  const recipients = new Map<number, string[]>();
-  const activity = db
-    .query<{ entry: number; recipient: string | null }, [string, string, number]>(
-      `SELECT m.entry,i.recipient FROM board_activity_messages m
-      LEFT JOIN board_activity_items i ON i.forum=m.forum AND i.root=m.root AND i.entry=m.entry AND i.boundary=?3 AND i.kind='message' AND i.mentioned=1
-      WHERE m.forum=?1 AND m.root=?2`
-    )
-    .iterate(forum, task.id, snapshot.after);
-  for (const row of activity) {
-    let list = recipients.get(row.entry);
-    if (!list) {
-      list = [];
-      recipients.set(row.entry, list);
-    }
-    if (row.recipient) list.push(row.recipient);
-  }
   const authors = new Map<string, string>();
   const messages: (AnalyticsMessage & { replyTo?: string })[] = [];
-  for (const row of db
-    .query<Item, [string, string, string, number, number, number, string]>(currentDiscussion)
-    .iterate(forum, partition, task.id, snapshot.after, snapshot.through, task.cursor, channel)) {
+  const rows = db.query<Item, Recording>(currentDiscussion);
+  for (const { row, at } of contributions(rows, scope, task)) {
     const current = JSON.parse(row.fact) as BoardEntry;
     const source = current.source;
-    if (source && /^\d+$/.test(source.message) && BigInt(source.message) <= BigInt(snapshot.recordAfter)) continue;
-    const at = messageTime(source?.message, row.at);
     const external =
       source?.message ??
       row.message ??
@@ -171,7 +147,7 @@ function discussion(
     if (external) authors.set(external, row.actor);
     metrics.channelHistory(channel, 1, at);
     if (metrics.inWindow(at)) {
-      const mentions = recipients.get(row.entry) ?? activityMentions(current.text).direct;
+      const mentions = row.recipients === null ? activityMentions(current.text).direct : recipients.parse(JSON.parse(row.recipients));
       messages.push({
         at,
         order: row.entry,
@@ -194,7 +170,7 @@ function discussion(
     }
   }
   for (const message of messages) if (message.replyTo) message.replyAuthor = authors.get(message.replyTo);
-  messages.sort((a, b) => a.at - b.at || a.order - b.order);
+  messages.sort(byTime);
   metrics.conversation(channel, messages);
 }
 

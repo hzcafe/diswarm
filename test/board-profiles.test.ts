@@ -161,3 +161,24 @@ test('a named Board profile keeps private channels out of counts and a withdrawn
     await f.close();
   }
 });
+
+test('a directory profile returns to its original page across a restart', async () => {
+  const f = fixture();
+  try {
+    const task = f.root('Reports', '81');
+    for (let i = 0; i < 6; i++) {
+      const { agent } = await f.run('pair', alice, 'Reviewer', '--credential-file', join(f.dir, i + '.key'));
+      f.post(task.id, { text: 'Reviewed' }, 'agent:' + agent);
+    }
+    const phone = profilePhone(() => f.board, config, forum, alice);
+    const first = await phone({ command: 'directory', strings: { query: 'Reviewer' } });
+    const next = first.control('Next page');
+    await f.restart();
+    const second = await phone({ button: next });
+    const profile = await phone({ button: second.control('Reviewer') });
+    expect(profile.control('Back')).toBe(next);
+    expect((await phone({ button: profile.control('Back') })).content).toBe(second.content);
+  } finally {
+    await f.close();
+  }
+});

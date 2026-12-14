@@ -1,0 +1,263 @@
+import type { ForumMessage, ForumThread } from './forum-api.js';
+
+export function discordId(value: string | undefined) {
+  if (!value || !/^[1-9]\d{16,19}$/.test(value)) throw Error('Supply a Discord ID.');
+  return value;
+}
+
+export const compareIds = (a: string, b: string) => a.length - b.length || a.localeCompare(b);
+const postedAt = (id: string) => 1420070400000 + Number(BigInt(id) >> 22n);
+const mention = /^<@!?([1-9]\d{16,19})>$/;
+const channel = /^<#([1-9]\d{16,19})>$/;
+const firstLine = (text: string) => (text.split('\n', 1)[0] ?? '').trim();
+export function controlText(text: string) {
+  const [word = ''] = firstLine(text).split(/\s+/);
+  return word === '!task' || controls.has(word);
+}
+
+export const gitCommit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+export const patchName = 'candidate.patch';
+export const fileLimit = 10 * 1024 * 1024;
+type Candidate = { reviewer: string; base: string; hash: string; message: string };
+type Review = Candidate & { requeue?: true };
+type Lease = { id: string; seconds: number; expiresAt: number };
+type Status = 'discussion' | 'ready' | 'claimed' | 'blocked' | 'review' | 'done' | 'cancelled' | 'failed';
+export type ForumTask = {
+  state: Status;
+  assignee?: string;
+  inboxBot?: string;
+  holder?: string;
+  lease?: Lease;
+  expired?: { id: string; holder: string; at: number };
+  needs: string[];
+  revision: string;
+  commit?: string;
+  review?: Review;
+  approved?: Candidate;
+  result?: string;
+  question?: string;
+};
+
+function assignment(args: string[]) {
+  const assignee = assigneeId(args);
+  if (assignee) args.shift();
+  let commit: string | undefined;
+  if (args[0] === 'at') {
+    args.shift();
+    commit = args.shift();
+    if (!validBase(commit)) return undefined;
+  }
+  if (args[0] !== 'via') return { assignee, commit };
+  args.shift();
+  const inboxBot = args.shift()?.match(mention)?.[1];
+  return inboxBot ? { assignee, commit, inboxBot } : undefined;
+}
+
+function opening(args: string[], id: string) {
+  const target = assignment(args);
+  if (!target) return undefined;
+  if (args.length && (args.shift() !== 'after' || !args.length)) return undefined;
+  const needs = args.map(value => value.match(channel)?.[1]);
+  if (!needs.every((need): need is string => !!need && compareIds(need, id) < 0)) return undefined;
+  return { ...target, needs: [...new Set(needs)] };
+}
+
+type Destination = Pick<ForumThread, 'id' | 'guild_id'>;
+
+export function replyTo(message: Pick<ForumMessage, 'message_reference'>, thread: Destination) {
+  const parent = message.message_reference;
+  if (!parent || (parent.type ?? 0) !== 0 || (parent.channel_id ?? thread.id) !== thread.id ||
+      (parent.guild_id ?? thread.guild_id) !== thread.guild_id) return undefined;
+  return parent.message_id;
+}
+
+export function references(message: ForumMessage, thread: Destination, revision: string) {
+  return replyTo(message, thread) === revision;
+}
+
+export function addressed(message: ForumMessage, me: string) {
+  return message.mentions.some(user => user.id === me) || message.content.includes('<@' + me + '>') || message.content.includes('<@!' + me + '>');
+}
+
+export function directReason(message: ForumMessage, thread: Destination, me: string, own: Set<string>) {
+  if (message.webhook_id) return undefined;
+  if (addressed(message, me)) return 'mention';
+  const parent = replyTo(message, thread);
+  return parent && own.has(parent) ? 'reply' : undefined;
+}
+
+// Bot commands reply to the transition they observed. Two competing claims can share a parent.
+function current(task: ForumTask, thread: ForumThread, message: ForumMessage) {
+  const directed = /^!(ask|clarify)(?:\s|$)/.test(message.content.trimStart());
+  if (message.id === thread.id || (!directed && !message.author.bot && (!task.lease || task.holder !== message.author.id))) return true;
+  return references(message, thread, task.revision);
+}
+
+function submissionFile(m: ForumMessage) {
+  const [file] = m.attachments;
+  return m.attachments.length === 1 && file?.filename === patchName && file.size > 0 && file.size <= fileLimit;
+}
+
+export function transition(task: ForumTask, thread: ForumThread, message: ForumMessage, readyAfter: string | null) {
+  if (message.webhook_id || message.edited_timestamp || !controlText(message.content)) return undefined;
+  const active = task.lease ? taskAt(task, postedAt(message.id)) : task;
+  if (!current(active, thread, message)) return undefined;
+  if (/^!submit(?:\s|$)/.test(message.content.trimStart()) && !submissionFile(message)) return undefined;
+  const ready = readyAfter !== null && compareIds(message.id, readyAfter) > 0;
+  const next = control(active, thread, { actor: message.author.id, bot: message.author.bot, content: message.content, ready, receipt: message.id });
+  return next && { ...next, revision: message.id };
+}
+
+type Command = { actor: string; bot?: boolean; content: string; ready: boolean; receipt?: string };
+type Context = Command & {
+  task: ForumTask; creator: string; owner: boolean; holder: boolean; args: string[]; target?: string;
+};
+
+export const inboxReply = (owner: string, text: string) => '!clarify <@' + owner + '> via Inbox\n' + text;
+
+function canClarify({ task, owner, creator, actor, bot, content }: Context) {
+  if (owner) return !!content.slice(8).trim();
+  const prefix = inboxReply(creator, '');
+  return bot && actor === task.inboxBot && content.startsWith(prefix) && !!content.slice(prefix.length).trim();
+}
+const validBase = (value?: string): value is string => !!value && gitCommit.test(value);
+const validDigest = (value?: string): value is string => !!value && /^[a-f0-9]{64}$/.test(value);
+const free = (task: ForumTask) => ({
+  ...task, holder: undefined, lease: undefined, expired: undefined, question: undefined, review: undefined
+});
+
+export function taskAt(task: ForumTask, now: number): ForumTask {
+  const { lease, holder } = task;
+  if (!lease || !holder || now < lease.expiresAt) return task;
+  return { ...free(task), state: 'ready', expired: { id: lease.id, holder, at: lease.expiresAt } };
+}
+
+export function leaseLength(value?: string) {
+  if (!value || !/^[1-9]\d{1,3}$/.test(value)) return undefined;
+  const seconds = Number(value);
+  return seconds >= 30 && seconds <= 3600 ? seconds : undefined;
+}
+
+function leased(task: ForumTask, seconds: number, receipt?: string): ForumTask {
+  if (!receipt) return task;
+  const id = task.lease?.id ?? receipt;
+  const expiresAt = postedAt(receipt) + seconds * 1000;
+  return { ...task, lease: { id, seconds, expiresAt } };
+}
+
+function claim({ task, actor, args, ready, receipt }: Context): ForumTask | undefined {
+  if (!ready || task.state !== 'ready' || (task.assignee && task.assignee !== actor)) return undefined;
+  const held: ForumTask = { ...free(task), state: 'claimed', holder: actor };
+  if (!args.length) return held;
+  const seconds = leaseLength(args[0]);
+  if (!seconds || args.length > 2 || (args[1] && !validDigest(args[1]))) return undefined;
+  return leased(held, seconds, receipt);
+}
+
+function submit(task: ForumTask, review: Review): ForumTask {
+  if (task.lease) review.requeue = true;
+  return { ...task, lease: undefined, state: 'review', review };
+}
+
+function resume(task: ForumTask): ForumTask {
+  return { ...task, state: task.holder ? 'claimed' : 'ready', question: undefined };
+}
+
+const controls = new Map<string, (input: Context) => ForumTask | undefined>([
+  ['!claim', claim],
+  ['!renew', ({ task, holder, args, receipt }) => {
+    if (!holder || !task.lease || args.length > 1) return undefined;
+    const seconds = args.length ? leaseLength(args[0]) : task.lease.seconds;
+    return seconds ? leased(task, seconds, receipt) : undefined;
+  }],
+  ['!fail', ({ task, holder, content }) => {
+    const result = content.slice(5).trim();
+    if (!holder || task.state !== 'claimed' || !result) return undefined;
+    return { ...free(task), state: 'failed', result };
+  }],
+  ['!reopen', ({ task, owner, args }) => {
+    if (!owner || task.state !== 'failed' || args.length) return undefined;
+    return { ...task, state: 'ready', result: undefined };
+  }],
+  ['!handoff', ({ task, holder, args, target }) => {
+    if (task.review || !holder || !target || args.length !== 1) return undefined;
+    return { ...free(task), state: 'ready', assignee: target };
+  }],
+  ['!assign', ({ task, owner, args, target }) => {
+    if (!owner || args.length > 1 || (args.length && !target)) return undefined;
+    return { ...free(task), state: 'ready', assignee: target };
+  }],
+  ['!release', ({ task, args, holder, owner }) => {
+    if (args.length || !(holder || owner) || !task.holder) return undefined;
+    return { ...free(task), state: 'ready' };
+  }],
+  ['!block', ({ task, holder, content }) => {
+    const question = content.slice(6).trim();
+    if (!holder || task.state !== 'claimed' || !question) return undefined;
+    return { ...(task.lease ? free(task) : task), state: 'blocked', question };
+  }],
+  ['!resume', ({ task, holder, owner, args }) => {
+    if (args.length || task.review || !(holder || owner) || task.state !== 'blocked') return undefined;
+    return resume(task);
+  }],
+  ['!submit', ({ task, holder, actor, target, args, receipt }) => {
+    const [, base, hash] = args;
+    if (!task.commit || !holder || task.state !== 'claimed') return undefined;
+    if (!target || target === actor) return undefined;
+    if (args.length !== 3 || !validBase(base) || !validDigest(hash)) return undefined;
+    return receipt ? submit(task, { reviewer: target, base, hash, message: receipt }) : task;
+  }],
+  ['!ask', ({ task, actor, content }) => {
+    const question = content.slice(4).trim();
+    if (!question || task.state !== 'review' || task.review?.reviewer !== actor) return undefined;
+    return { ...task, state: 'blocked', question };
+  }],
+  ['!clarify', context => {
+    const { task } = context;
+    if (task.state !== 'blocked' || !canClarify(context)) return undefined;
+    return task.review ? { ...task, state: 'review', question: undefined } : resume(task);
+  }],
+  ['!accept', ({ task, actor, args, content }) => {
+    if (task.state !== 'review' || task.review?.reviewer !== actor) return undefined;
+    if (args.length !== 2 || args[0] !== task.revision || args[1] !== task.review.hash) return undefined;
+    const { reviewer, base, hash, message } = task.review;
+    const approved = { reviewer, base, hash, message };
+    return { ...task, state: 'done', review: undefined, approved, result: content.split('\n').slice(1).join('\n').trim() };
+  }],
+  ['!reject', ({ task, actor, args }) => {
+    if (task.state !== 'review' || task.review?.reviewer !== actor || args[0] !== task.revision || args.length < 2) return undefined;
+    if (task.review.requeue) return { ...free(task), state: 'ready' };
+    return { ...task, state: 'claimed', review: undefined };
+  }],
+  ['!done', ({ task, holder, content }) => {
+    if (task.commit || !holder || task.state !== 'claimed') return undefined;
+    return { ...task, lease: undefined, state: 'done', result: content.slice(5).trim() };
+  }],
+  ['!cancel', ({ task, owner, content }) => {
+    if (!owner) return undefined;
+    return { ...free(task), state: 'cancelled', result: content.slice(7).trim() };
+  }]
+]);
+
+function assigneeId(args: string[]) {
+  return args[0]?.match(mention)?.[1];
+}
+
+export function control(task: ForumTask, thread: ForumThread, input: Command): ForumTask | undefined {
+  if (['done', 'cancelled'].includes(task.state)) return undefined;
+  const owner = input.actor === thread.owner_id;
+  const content = input.content.trimStart();
+  const [command = '', ...args] = firstLine(content).split(/\s+/);
+  if (task.state === 'failed' && !['!reopen', '!cancel'].includes(command)) return undefined;
+  if (task.state === 'discussion') {
+    if (!owner || command !== '!task') return undefined;
+    const start = opening(args, thread.id);
+    return start && { ...task, ...start, state: 'ready' };
+  }
+  return controls.get(command)?.({ ...input, task, content, creator: thread.owner_id, owner, args,
+    holder: task.holder === input.actor, target: assigneeId(args) });
+}
+
+export function initialTask(thread: ForumThread): ForumTask {
+  return { state: 'discussion', revision: thread.id, needs: [] };
+}

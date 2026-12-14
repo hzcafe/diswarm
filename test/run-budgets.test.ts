@@ -1,6 +1,7 @@
+import { readTurns, RpcError } from '../src/codex.js';
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { codexMeter, RunBudgets, UnmeteredRun, runLimits, usd } from '../src/run-budgets.js';
+import { budgetUsage, codexMeter, RunBudgets, UnmeteredRun, runLimits, usd } from '../src/run-budgets.js';
 import type { CodexPort } from '../src/types.js';
 
 function fixture(dollars = true) {
@@ -252,4 +253,23 @@ test('a run with workers on two providers meters each worker through its own pro
   expect(budgets.visible('codex-worker', 'codex-worker-turn')).toMatchObject({ tokens: 300, usdMicros: 2500, basis: 'native', settled: 1 });
   expect(budgets.reached('run')).toBe('Run reached its observed USD budget.');
   expect(budgets.usdLeft('run')).toBe(0);
+});
+
+test('a visible worker without a reading counts toward coverage and a zero reading counts as measured', () => {
+  expect(budgetUsage([
+    null,
+    { tokens: 0, usdMicros: null, basis: 'estimated', settled: 1 },
+    { tokens: null, usdMicros: 0, basis: 'estimated', settled: 0 },
+    { tokens: 15, usdMicros: 10, basis: 'native', settled: 1 }
+  ])).toEqual({ workers: 4, settled: 2, tokens: 15, tokenWorkers: 2, usdMicros: 10, dollarWorkers: 2, estimated: 1 });
+});
+
+test('only the first page before first input can represent an unmaterialized worker as empty', async () => {
+  const error = new RpcError(-32600, 'thread worker is not materialized yet; thread/turns/list is unavailable before first user message');
+  const client = { request: async () => { throw error; } };
+  const page = { limit: 2, sortDirection: 'asc', itemsView: 'full' } as const;
+  expect(await readTurns(client, 'worker', page, true)).toEqual({ data: [] });
+  await expect(readTurns(client, 'worker', page)).rejects.toBe(error);
+  await expect(readTurns(client, 'worker', { ...page, cursor: 'next' }, true)).rejects.toBe(error);
+  await expect(readTurns(client, 'different-worker', page, true)).rejects.toBe(error);
 });

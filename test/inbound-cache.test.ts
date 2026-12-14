@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defaultInbound, type InboundConfig } from '../src/config.js';
@@ -107,11 +107,15 @@ test('reconciliation cleans only managed files and a private cache detects chang
   await expect(cache.lookup('id', 'key')).rejects.toThrow('private directory');
 });
 
-test('capacity reconciliation notices externally removed originals', async () => {
+test.each(['normal', 'repeated', 'replaced'])('capacity reconciliation notices externally removed originals even across identical timestamps %#', async mode => {
   const { cache } = await fixture({ maxCachedFiles: 1 });
   const saved = await cache.save('one', 'original', Buffer.from('one'), gif);
+  const stamp = new Date('2025-01-01T00:00:00Z');
+  if (mode !== 'normal') await utimes(cache.directory, stamp, stamp);
   await expect(cache.save('two', 'original', Buffer.from('two'), gif)).rejects.toThrow(MediaCacheFull);
   await unlink(saved.path);
+  if (mode === 'replaced') await writeFile(join(cache.directory, 'c'.repeat(64) + '.gif'), 'orphan');
+  if (mode !== 'normal') await utimes(cache.directory, stamp, stamp);
   await cache.save('two', 'original', Buffer.from('two'), gif);
   expect(await cache.lookup('one', 'original')).toBeUndefined();
   expect((await cache.lookup('two', 'original'))?.bytes).toEqual(Buffer.from('two'));

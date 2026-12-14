@@ -7,10 +7,12 @@ import type { Task } from './board.js';
 import { defaultArtifacts, defaultInbound, type Config } from './config.js';
 import { downloadBoardAttachment, MediaRetryError } from './inbound-media.js';
 import { safeName } from './artifacts.js';
-import { nativeFileName } from './board-recovered-files.js';
-import { discordNotFound, MissingThreadError } from './chat.js';
+import { nativeFileLimit, nativeFileName } from './board-recovered-files.js';
+import { discordNotFound, messagesAfter, MissingThreadError } from './chat.js';
 import { retryDelay, type Store } from './store.js';
 import type { UploadFile } from './types.js';
+
+type PendingMessage = { message: string; ticket: number | bigint };
 
 export class BoardInbox {
   private lanes = new KeyedQueue();
@@ -50,59 +52,47 @@ export class BoardInbox {
       if(task?.recordAfter===row.boundary) await this.scan(task);
     }
   }
-  private remember(task: Task, message: string) {
-    return this.store.db
+  private remember(channel: string, boundary: string, message: string) {
+    const ticket = this.store.db
       .query('INSERT OR REPLACE INTO board_pending_messages VALUES (?,?,?,?)')
-      .run(this.board.tasks.forum, task.channel, task.recordAfter!, message).lastInsertRowid;
+      .run(this.board.tasks.forum, channel, boundary, message).lastInsertRowid;
+    return { message, ticket };
   }
-  private async fetchExisting(fetch: () => Promise<Message>) {
+  private async settleMessage(
+    task: Task, channel: string, { message, ticket }: PendingMessage, read?: () => Message | Promise<Message>
+  ) {
+    let current: Message | undefined;
     try {
-      return await fetch();
+      current = await read?.();
     } catch (error) {
       if (!discordNotFound(error, 10008)) throw error;
     }
+    const result = current
+      ? await this.record(task, current)
+      : await this.board.recordDiscordRemoval(task, channel, message);
+    if (result !== 'deferred')
+      this.store.db.query('DELETE FROM board_pending_messages WHERE rowid=? AND message=?').run(ticket, message);
   }
   receive(msg: Message | PartialMessage): Promise<void> {
-    const task = this.board.inThread(msg.channelId);
-    if (
-      this.stopped ||
-      !task?.recordAfter ||
-      BigInt(msg.id) <= BigInt(task.recordAfter) ||
-      msg.guildId !== this.config.guildId ||
-      msg.author?.bot ||
-      (msg.author && !this.config.allowedUserIds.includes(msg.author.id)) ||
-      msg.webhookId
-    )
-      return Promise.resolve();
-    const ticket = this.remember(task, msg.id);
-    if (!this.writer()) return Promise.resolve();
-    return this.queue(msg.channelId, async () => {
-      try {
-        const current = msg.partial ? await this.fetchExisting(() => msg.fetch()) : msg;
-        const result = current
-          ? await this.record(task, current)
-          : await this.board.recordDiscordRemoval(task, msg.channelId, msg.id);
-        if (result === 'deferred') return;
-      } catch (error) {
-        this.retry(task);
-        throw error;
-      }
-      this.store.db.query('DELETE FROM board_pending_messages WHERE rowid=? AND message=?').run(ticket, msg.id);
-    });
+    if (msg.guildId !== this.config.guildId || msg.author?.bot || msg.webhookId ||
+        (msg.author && !this.config.allowedUserIds.includes(msg.author.id))) return Promise.resolve();
+    return this.observeMessage(msg.channelId, msg.id, () => msg.partial ? msg.fetch() : msg);
   }
   async observeRemovals(guild: string | undefined, channel: string, messages: readonly string[]) {
     if (guild !== this.config.guildId) return;
     await Promise.all(messages.map((message) => this.remove(channel, message)));
   }
   remove(channel: string, message: string): Promise<void> {
+    return this.observeMessage(channel, message);
+  }
+  private observeMessage(channel: string, message: string, read?: () => Message | Promise<Message>): Promise<void> {
     const task = this.board.inThread(channel);
     if (this.stopped || !task?.recordAfter || BigInt(message) <= BigInt(task.recordAfter)) return Promise.resolve();
-    const ticket = this.remember(task, message);
+    const pending = this.remember(channel, task.recordAfter, message);
     if (!this.writer()) return Promise.resolve();
     return this.queue(channel, async () => {
       try {
-        if ((await this.board.recordDiscordRemoval(task, channel, message)) === 'deferred') return;
-        this.store.db.query('DELETE FROM board_pending_messages WHERE rowid=? AND message=?').run(ticket, message);
+        await this.settleMessage(task, channel, pending, read);
       } catch (error) {
         this.retry(task);
         throw error;
@@ -110,12 +100,12 @@ export class BoardInbox {
     });
   }
   observeReaction(action: ReactionAction, data: ReactionNotice) {
-    if (!this.reactions || this.stopped || this.board.sourceFenced() || data.guild_id !== this.config.guildId)
+    const reactions = this.reactions;
+    if (!reactions || this.stopped || this.board.sourceFenced() || data.guild_id !== this.config.guildId)
       return Promise.resolve();
-    const task = this.board.tasks.inThread(data.channel_id);
-    if (!task?.recordAfter || !/^\d+$/.test(data.message_id) || BigInt(data.message_id) <= BigInt(task.recordAfter))
-      return Promise.resolve();
-    return this.queue(data.channel_id, async () => this.reactions!.notice(action, data, task.recordAfter!));
+    const boundary = this.board.tasks.inThread(data.channel_id)?.recordAfter;
+    if (!boundary || !/^\d+$/.test(data.message_id) || BigInt(data.message_id) <= BigInt(boundary)) return Promise.resolve();
+    return this.queue(data.channel_id, async () => reactions.notice(action, data, boundary));
   }
   async projected(channel: string, message: string) {
     const task = this.board.tasks.inThread(channel);
@@ -128,7 +118,8 @@ export class BoardInbox {
     }
   }
   private recoverTask(task: Task): Promise<void> {
-    if (!task.channel || !task.recordAfter || this.stopped) return Promise.resolve();
+    const channel = task.channel;
+    if (!channel || !task.recordAfter || this.stopped) return Promise.resolve();
     const key = task.id + ':' + task.recordAfter;
     const existing = this.repairs.get(key);
     if (existing) {
@@ -140,12 +131,11 @@ export class BoardInbox {
     scan.work = (async () => {
       do {
         scan.again = false;
-        const current = this.board.inThread(task.channel!);
+        const current = this.board.inThread(channel);
         if (current?.id !== task.id || current.recordAfter !== task.recordAfter) break;
         await this.scan(task);
         if (this.board.sourceFenced()) continue;
         await this.reactions?.recover(task, async (message, at) => {
-          const channel = task.channel!;
           const saved = this.board.tasks.source(channel, message);
           if (saved?.task !== task.id || saved.type === 'message.deleted' || saved.editedAt >= at) return;
           await this.queue(channel, async () => {
@@ -215,32 +205,22 @@ export class BoardInbox {
       try {
         const thread = await this.channel(channel);
         const pending = this.store.db
-          .query<
-            { message: string; ticket: number },
-            [string, string, string]
-          >('SELECT rowid AS ticket,message FROM board_pending_messages WHERE forum=? AND channel=? AND boundary=? ORDER BY length(message),message')
+          .query<PendingMessage, [string, string, string]>('SELECT rowid AS ticket,message FROM board_pending_messages WHERE forum=? AND channel=? AND boundary=? ORDER BY length(message),message')
           .all(this.board.tasks.forum, channel, boundary);
-        for (const { message, ticket } of pending) {
+        for (const observation of pending) {
           if (this.stopped || this.writer() !== writer) return;
-          const current = await this.fetchExisting(() => thread.messages.fetch({ message, force: true, cache: false }));
-          const result = current
-            ? await this.record(task, current)
-            : await this.board.recordDiscordRemoval(task, channel, message);
-          if (result === 'deferred') continue;
-          this.store.db.query('DELETE FROM board_pending_messages WHERE rowid=? AND message=?').run(ticket, message);
+          await this.settleMessage(task, channel, observation, () =>
+            thread.messages.fetch({ message: observation.message, force: true, cache: false }));
         }
-        let cursor = this.store.getMeta(key) ?? this.store.getMeta(sourceKey) ?? boundary;
-        while (!this.stopped && this.writer() === writer && this.board.inThread(channel)?.recordAfter === boundary) {
-          const page = await thread.messages.fetch({ after: cursor, limit: 100, cache: false });
-          const messages = [...page.values()].sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
-          for (const msg of messages) {
-            if (this.stopped || this.writer() !== writer) return;
-            if ((await this.record(task, msg)) === 'deferred') this.remember(task, msg.id);
-            if (this.writer() !== writer) return;
-            cursor = msg.id;
-            this.store.setMeta(key, cursor);
-          }
-          if (page.size < 100) break;
+        const cursor = this.store.getMeta(key) ?? this.store.getMeta(sourceKey) ?? boundary;
+        const active = () => !this.stopped && this.writer() === writer;
+        for await (const msg of messagesAfter(thread, cursor, {
+          active: () => active() && this.board.inThread(channel)?.recordAfter === boundary
+        })) {
+          if (!active()) return;
+          if ((await this.record(task, msg)) === 'deferred') this.remember(channel, boundary, msg.id);
+          if (this.writer() !== writer) return;
+          this.store.setMeta(key, msg.id);
         }
       } catch (error) {
         if (
@@ -321,7 +301,7 @@ export class BoardInbox {
               remaining,
               inbound.maxFileBytes,
               limits.maxFileBytes,
-              writer === 'source' ? Infinity : 4 * 1024 * 1024
+              writer === 'source' ? Infinity : nativeFileLimit
             )
           )
         );
@@ -355,23 +335,16 @@ export class BoardInbox {
       files: files.map(({ data, ...info }) => info)
     };
     if (this.writer() !== writer) return 'deferred';
+    let result;
     try {
-      if ((await this.board.recordDiscordReply(actor, request, input, task, entry, files)) === 'deferred')
-        return 'deferred';
+      result = await this.board.recordDiscordReply(actor, request, input, task, entry, files);
     } catch (error) {
       if (!(error instanceof BoardEvidenceFull)) throw error;
-      if (
-        (await this.board.recordDiscordReply(
-          actor,
-          request,
-          input,
-          task,
-          { ...entry, files: [], notices: [...notices, ...files.map((f) => `${f.name}: evidence storage is full.`)] },
-          []
-        )) === 'deferred'
-      )
-        return 'deferred';
+      const unavailable = files.map((file) => file.name + ': evidence storage is full.');
+      result = await this.board.recordDiscordReply(actor, request, input, task,
+        { ...entry, files: [], notices: [...notices, ...unavailable] }, []);
     }
+    if (result === 'deferred') return result;
   }
   async close(): Promise<void> {
     this.stopped = true;

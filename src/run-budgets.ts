@@ -1,46 +1,25 @@
 import type { Database } from 'bun:sqlite';
-import { readTurns, unmaterializedThread } from './codex.js';
-import type { CodexPort, Page, Turn } from './types.js';
+export { codexMeter } from './codex.js';
+import type { Connection, Page, Turn } from './types.js';
 
 /** A worker session's cumulative usage. Dollar amounts are micro-dollars. `native` is billed usage, `estimated` a list-price estimate. */
 export type SessionUsage = {
   threadId: string;
   nativeUsageUsdMicros?: unknown;
   estimatedUsageUsdMicros?: unknown;
-  groups?: { totalTokens?: unknown }[];
+  groups?: ({ totalTokens?: unknown } | null)[];
 };
 /**
  * Reads what a provider's worker sessions have used. `epoch` changes when earlier readings can no
  * longer be compared with new ones, such as after a reconnect.
  */
-export interface WorkerMeter {
-  readonly connected: boolean;
-  readonly epoch: string;
+export interface WorkerMeter extends Connection {
   /** The session's first two turns, oldest first, with their items. A session with no input yet has none. */
   turns(thread: string): Promise<Page<Turn>>;
   usage(thread: string): Promise<SessionUsage | undefined>;
 }
 
-/** The Codex daemon's turn history and usage reads. */
-export function codexMeter(codex: Pick<CodexPort, 'connected' | 'epoch' | 'request'>): WorkerMeter {
-  return {
-    get connected() { return codex.connected; },
-    get epoch() { return codex.epoch; },
-    async turns(thread) {
-      try {
-        return await readTurns(codex, thread, { limit: 2, itemsView: 'full', sortDirection: 'asc' });
-      } catch (e) {
-        if (unmaterializedThread(e, thread)) return { data: [] };
-        throw e;
-      }
-    },
-    async usage(thread) {
-      return (await codex.request<{ threadUsage?: SessionUsage | null }>('account/usage/read', { threadId: thread })).threadUsage ?? undefined;
-    },
-  };
-}
-
-export type RunLimits = { tokens?: number; usdMicros?: number };
+export type RunLimits = { tokens: number; usdMicros?: number } | { tokens?: never; usdMicros: number };
 type LimitsRow = { tokens: number | null; usdMicros: number | null };
 type Basis = 'native' | 'estimated';
 type Prepared = {
@@ -59,20 +38,34 @@ const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
 export function runLimits(tokens?: number | null, dollars?: string | null): RunLimits | undefined {
-  if (tokens == null && dollars == null) return;
   if (tokens != null && (!count(tokens) || tokens < 1)) throw new Error('Choose a positive whole-token budget.');
-  let usdMicros: number | undefined;
-  if (dollars != null) {
-    const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(dollars.trim());
-    if (match) usdMicros = Number(match[1] + (match[2] ?? '').padEnd(6, '0'));
-    if (!count(usdMicros) || usdMicros < 1)
-      throw new Error('Enter a positive USD amount with up to six decimal places.');
-  }
-  return { ...(tokens != null ? { tokens } : {}), ...(usdMicros !== undefined ? { usdMicros } : {}) };
+  if (dollars == null) return tokens == null ? undefined : { tokens };
+  const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(dollars.trim());
+  const usdMicros = match && Number(match[1] + (match[2] ?? '').padEnd(6, '0'));
+  if (!count(usdMicros) || usdMicros < 1) throw new Error('Enter a positive USD amount with up to six decimal places.');
+  return tokens == null ? { usdMicros } : { tokens, usdMicros };
 }
 
 export function usd(micros: number) {
   return '$' + (micros / 1e6).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+}
+
+export function budgetUsage(readings: ReturnType<RunBudgets['visible']>[]) {
+  const usage = { tokens: 0, usdMicros: 0, tokenWorkers: 0, dollarWorkers: 0, estimated: 0, workers: readings.length, settled: 0 };
+  for (const row of readings) {
+    if (!row) continue;
+    if (row.tokens !== null) {
+      usage.tokens += row.tokens;
+      usage.tokenWorkers++;
+    }
+    if (row.usdMicros !== null) {
+      usage.usdMicros += row.usdMicros;
+      usage.dollarWorkers++;
+      if (row.basis === 'estimated') usage.estimated++;
+    }
+    if (row.settled) usage.settled++;
+  }
+  return usage;
 }
 
 export class RunBudgets {
@@ -127,15 +120,11 @@ export class RunBudgets {
   // A thread total is attributable only inside a fresh worker session containing exactly its one accepted input.
   private async readMeter<T>(thread: string, unavailable: string, read: (meter: WorkerMeter) => Promise<T>): Promise<T> {
     const epoch = this.epochOf(thread);
-    let value: T;
-    try { value = await read(this.meterOf(thread)); }
+    try { return await read(this.meterOf(thread)); }
     catch (error) {
-      this.checkConnection(thread, epoch);
       if (error instanceof UnmeteredRun) throw error;
       throw new UnmeteredRun(unavailable);
-    }
-    this.checkConnection(thread, epoch);
-    return value;
+    } finally { this.checkConnection(thread, epoch); }
   }
   private history(thread: string) {
     return this.readMeter(thread, 'The provider could not verify this worker’s turn history for metering.', async meter => {
@@ -271,8 +260,8 @@ export class RunBudgets {
         if (!count(raw) || raw < m.baseline) throw new UnmeteredRun('The provider lost the worker’s original dollar meter.');
         amount = raw - m.baseline;
       }
-      if (Array.isArray(p?.groups) && p.groups.length && p.groups.every((g) => count(g?.totalTokens))) {
-        const sum = p.groups.reduce((s, g) => s + (g.totalTokens as number), 0);
+      if (Array.isArray(p?.groups) && p.groups.length && p.groups.every((g): g is { totalTokens: number } => count(g?.totalTokens))) {
+        const sum = p.groups.reduce((s, g) => s + g.totalTokens, 0);
         if (count(sum)) tokens = sum;
       }
     } else if (final || recover) await check(false);

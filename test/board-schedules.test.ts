@@ -39,6 +39,32 @@ test('recovered timers with the same deadline deliver serially in insertion orde
   }
 });
 
+test('a timer rereads moved deadlines and shutdown finishes the active delivery before stopping', async () => {
+  const store = new Store(':memory:');
+  store.db.exec("CREATE TABLE board_spaces(forum TEXT,id TEXT,ready INTEGER);" +
+    "INSERT INTO board_spaces VALUES('forum','moved',1),('forum','active',1),('forum','next',1)");
+  const started = Promise.withResolvers<string>(), release = Promise.withResolvers<void>();
+  const timers = new BoardScheduleTimers(store, 'forum', async space => {
+    started.resolve(space);
+    await release.promise;
+  });
+  try {
+    store.db.query("UPDATE board_space_timers SET due=? WHERE space='moved'").run(Date.now() + 60_000);
+    expect(await started.promise).toBe('active');
+    let closed = false;
+    const closing = timers.close().then(() => { closed = true; });
+    await Bun.sleep(1);
+    expect(closed).toBe(false);
+    release.resolve();
+    await closing;
+    expect(store.db.query('SELECT space FROM board_space_timers ORDER BY space').values()).toEqual([['moved'], ['next']]);
+  } finally {
+    release.resolve();
+    await timers.close();
+    store.close();
+  }
+});
+
 async function setup() {
   const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] });
   const owner = { member: alice },

@@ -1,21 +1,18 @@
-import type { ParticipantProfile } from './board-profiles.js';
+import { profileActor, type ParticipantProfile } from './board-profiles.js';
+import { pageOf } from './pagination.js';
+import type { SpacePost } from './board-spaces.js';
 import { z } from 'zod';
 import { checked } from './validation.js';
 import { pageButtons, textModal } from './components.js';
 import { deferPanel, forumPanelLocation, panelError, type PanelInput } from './discord-board-interaction.js';
 import { postModal, submittedProfile } from './discord-display-profile.js';
 import { showProfile } from './discord-profiles.js';
-import { profileActor } from './board-profiles.js';
-import { recipientPanel } from './discord-mention-picker.js';
+import { recipientActions, recipientPanel } from './discord-mention-picker.js';
 import { button, buttonsFor, row, selectRows, choiceMenu, field, on, panelValue, channelButton, channelLabel, type Rows, type ChannelView } from './discord-space-controls.js';
 import { StaleChannelLayout } from './board-channel-groups.js';
 import { personalChannelPanel } from './discord-channel-groups.js';
-import { analyticsContent, analyticsControls, analyticsView } from './discord-analytics.js';
-import {
-  type ButtonBuilder,
-  ButtonStyle,
-  escapeMarkdown
-} from 'discord.js';
+import { analyticsPanel, analyticsView } from './discord-analytics.js';
+import { type ButtonBuilder, escapeMarkdown } from 'discord.js';
 import type { ScheduleDraft } from './board-schedule-form.js';
 import { channelSettings } from './discord-channel-settings.js';
 import { channelAutomations } from './discord-channel-automation.js';
@@ -84,7 +81,6 @@ export type SpacePanel = {
     | { action: 'revoke'; version: string; id: string };
 };
 const unreadActions = new Set(['unread', 'read-channel', 'read-thread', 'mark-read', 'more-unread', 'follow-thread', 'mute-thread']);
-const referenceActions = new Set(['references', 'next-references', 'open-reference', 'pick-reference']);
 const channelViews = new Map<string, ChannelView>([
   ...channelAutomations, ...channelSettings,
   ...on(['submit-prepare-import', 'apply-import'], async ({ spaces, channel, panel, value, nav, save, jsonFile, show }, action) => {
@@ -129,6 +125,17 @@ const channelViews = new Map<string, ChannelView>([
   })
 ]);
 
+type Compose = (path: string, panel: SpacePanel, value: (id: string) => string, input: PanelInput) => SpacePost | undefined;
+type Composer = { title: string; command: Compose };
+const composers = {
+  write: { title: 'Post to this Board channel', command: (path, _, value) => ['post', path, value('body')] },
+  'write-recipient': { title: 'Write to selected recipient', command: (path, panel, value) =>
+    ['mention', path, panelValue(panel.recipient, 'Choose a channel recipient.'), value('body')] },
+  'write-reply': { title: 'Reply to this Board message', command: (path, panel, value, input) =>
+    input.isModalSubmit() && panel.message ? ['reply', path, panel.message, value('body')] : undefined }
+} satisfies Record<string, Composer>;
+const postActions = new Map<string, Composer>(Object.entries(composers).map(([key, composer]) => ['submit-' + key, composer]));
+
 type Navigation = (input: { item?: string; value: (id: string) => string; panel: SpacePanel }) =>
   Partial<Pick<SpacePanel, 'board' | 'path' | 'prefix' | 'after' | 'message'>>;
 const channelList = { path: undefined, after: '' };
@@ -151,7 +158,7 @@ const navigation = new Map(Object.entries<Navigation>({
 type SpaceForm = [title: string, ...fields: Parameters<typeof field>[]];
 const spaceForms = new Map(Object.entries<SpaceForm>({
   'find-recipient': ['Search channel recipients', ['query', 'Name, handle or ID', 100]],
-  'write-recipient': ['Write to selected recipient', ['body', 'Message', 4000, true]],
+  'write-recipient': [composers['write-recipient'].title, ['body', 'Message', 4000, true]],
   'add-member': ['Add a channel member', ['target', 'Discord user ID or paired agent:ID', 100]],
   'nav-create': ['New personal group', ['name', 'Group name', 80]],
   'nav-rename': ['Rename personal group', ['name', 'Group name', 80]],
@@ -180,7 +187,7 @@ const spaceForms = new Map(Object.entries<SpaceForm>({
     ['document', 'Document handling (import or keep)', 6, false, false]
   ],
   'search-archive': ['Find in imported history', ['query', 'Text to find', 300]],
-  write: ['Post to this Board channel', ['body', 'Message', 4000, true]],
+  write: [composers.write.title, ['body', 'Message', 4000, true]],
   rule: [
     'Preview a posting rule',
     ['id', 'Rule ID (existing ID replaces it)', 32],
@@ -246,8 +253,9 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
       throw new Error('This named Board binding changed.');
     const save = (p: Omit<SpacePanel, 'kind'>) => browser.save(actor, channel, { kind: 'space', ...p });
     if (input.isButton()) {
-      if (source.profileNames && (action === 'write' || action === 'write-recipient' || action === 'write-reply')) {
-        await input.showModal(postModal(action, key, source.profileNames));
+      const composer = postActions.get('submit-' + action);
+      if (source.profileNames && composer) {
+        await input.showModal(postModal('dx:space:submit-' + action + ':' + key, composer.title, source.profileNames));
         return;
       }
       const form = spaceForms.get(action);
@@ -370,7 +378,7 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
         ? row(channelButton(token), button('Board unread', 'unread', save(base))) : row(button('Channels', 'channels', token)));
       return await reply(title + `Unread\n${countLabel(view.unread, 'new post')} · ${view.forMe} for me · ${countLabel(view.threads, 'thread')}`, rows);
     }
-    if (action === 'my-mentions' || action === 'older-mentions') {
+    if (['my-mentions', 'older-mentions'].includes(action)) {
       const notices = await spaces.mentions(reader, name, path, cursorFor('older-mentions'));
       const items = notices.items.map(m => {
         const status = m.seen ? 'Read' : 'New';
@@ -396,29 +404,28 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
     const referenceLabel = (r: { path: string; message?: string }) =>
       r.message ? 'Message ' + r.message + ' in #' + r.path : '#' + r.path;
     let opened: (Awaited<ReturnType<typeof spaces.openReference>> & { back: string }) | undefined;
-    if (referenceActions.has(action) && path && panel.message) {
+    if (path && panel.message) {
       const state = { ...base, path, message: panel.message, page: panel.page, filePage: panel.filePage };
       if (action === 'references' || action === 'next-references') {
         const refs = await spaces.references(reader, name, path, panel.message, cursorFor('next-references'));
         const { token, rows } = choiceMenu('Open a linked destination', 'pick-reference',
           refs.items.map(r => ({ id: r.key, label: referenceLabel(r) })), state, save, refs.next);
-        const controls = [button('Source message', 'message-page', save(state))];
-        if (action === 'next-references') controls.push(button('First links', 'references', save(state)));
-        rows.push(row(...controls, ...buttonsFor(token, ['More links', 'next-references', !!refs.next])));
-        const title = refs.items.length ? 'Links in message ' + panel.message : 'No available links in this message.';
-        return await show(title, rows);
+        rows.push(row(...buttonsFor(save(state), ['Source message', 'message-page'], ['First links', 'references', action === 'next-references']),
+          ...buttonsFor(token, ['More links', 'next-references', !!refs.next])));
+        return await show(refs.items.length ? 'Links in message ' + panel.message : 'No available links in this message.', rows);
       }
-      const link = panelValue(action === 'pick-reference' ? item : panel.reference, 'Reopen the source message.');
-      const target = await spaces.openReference(reader, name, path, panel.message, link);
-      opened = { ...target, back: save(state) };
-      path = target.path;
-      after = '';
-      panel.page = 0;
-      panel.filePage = 0;
-      if (target.kind === 'message') {
-        panel.message = target.message.id;
-        action = 'message-page';
-      } else action = 'latest';
+      if (action === 'open-reference' || action === 'pick-reference') {
+        const link = panelValue(action === 'pick-reference' ? item : panel.reference, 'Reopen the source message.');
+        const target = await spaces.openReference(reader, name, path, panel.message, link);
+        opened = { ...target, back: save(state) };
+        path = target.path;
+        after = '';
+        panel.page = panel.filePage = 0;
+        if (target.kind === 'message') {
+          panel.message = target.message.id;
+          action = 'message-page';
+        } else action = 'latest';
+      }
     }
     const sourceButton = (token: string) =>
       opened ? button('Source message', 'message-page', opened.back) : button('Channels', 'channels', token);
@@ -438,7 +445,7 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
       try {
         const view = await personalChannelPanel({
           spaces, member: owner, board: name, heading, action, panel, item, request: input.id,
-          name: input.isModalSubmit() ? value('name') : '', save: data => save({ ...base, ...data })
+          name: value('name'), save: data => save({ ...base, ...data })
         });
         await reply(view.content, view.rows);
       } catch (error) {
@@ -447,15 +454,16 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
       }
       return;
     }
-    if(action.startsWith('analytics-')) {
-      const view=analyticsView(action), report=await spaces.analytics(owner,name,path||undefined,view.from,view.to);
-      const scope=path?'Named channel '+escapeMarkdown(path):'Readable channels on '+escapeMarkdown(name);
-      const content=analyticsContent(report,view,scope)+
-        (report.coverage.archivedMessagesWithoutMentionRecords?' · Imported messages lack recorded mentions.':'')+
-        (report.coverage.uploadsUsingPublicationTime?' · Some upload times use the first visible publication.':'');
-      return await reply(content,analyticsControls(view,
-        (id,label,selected)=>button(label,id,nav).setStyle(selected?ButtonStyle.Primary:ButtonStyle.Secondary),
-        button('Back',path?'latest':'channels',nav)));
+    if (action.startsWith('analytics-')) {
+      const view = analyticsView(action);
+      const report = await spaces.analytics(owner, name, path || undefined, view.from, view.to);
+      const scope = (path ? 'Named channel ' + escapeMarkdown(path) : 'Readable channels on ' + escapeMarkdown(name)) +
+        (report.coverage.archivedMessagesWithoutMentionRecords ? ' · Imported messages lack recorded mentions.' : '') +
+        (report.coverage.uploadsUsingPublicationTime ? ' · Some upload times use the first visible publication.' : '');
+      const { content, components } = analyticsPanel(view, report, {
+        scope, button: (id, label) => button(label, id, nav), back: button('Back', path ? 'latest' : 'channels', nav)
+      });
+      return await reply(content, components);
     }
     if (action === 'submit-channel') {
       const audience = value('audience').trim().toLowerCase();
@@ -464,32 +472,17 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
       path = (await spaces.channel(reader, name, value('path').trim(), audience === 'private', input.id)).channel;
       after = '';
     }
-    if (
-      path &&
-      (recipient || ['recipients', 'more-recipients', 'submit-find-recipient', 'pick-recipient'].includes(action))
-    ) {
-      const view = await recipientPanel(
-        spaces,
-        reader,
-        name,
-        path,
-        recipient ? 'pick-recipient' : action,
-        { ...panel, identity: info.id },
-        recipient ?? item,
-        action === 'submit-find-recipient' ? value('query') : '',
-        save
-      );
+    const pick = recipientActions.get(recipient ? 'pick-recipient' : action);
+    if (pick && path) {
+      const request = pick(panel, recipient ?? item, value);
+      const view = await recipientPanel(spaces, [reader, name, path], request, state => save({ board: name, identity: info.id, path, ...state }));
       return await reply(view.content, view.rows);
     }
-    const parent = action === 'submit-write-reply' && input.isModalSubmit() ? panel.message : undefined;
-    if (path && (parent || action === 'submit-write' || action === 'submit-write-recipient')) {
-      const target = action === 'submit-write-recipient' ? panelValue(panel.recipient, 'Choose a channel recipient.') : undefined;
-      const body = value('body');
+    const command = path ? postActions.get(action)?.command(path, panel, value, input) : undefined;
+    if (command) {
       const profile = input.isModalSubmit() ? submittedProfile(input, panel.profileNames) : undefined;
-      const sent = parent
-        ? await spaces.reply(contextReader, name, path, parent, body, input.id, profile)
-        : await spaces.post(contextReader, name, path, body, input.id, target, profile);
-      if (action === 'submit-write') {
+      const sent = await spaces.postMessage(contextReader, name, input.id, command, profile);
+      if (command[0] === 'post') {
         if (sent.unresolved?.length) {
           const names = compact(sent.unresolved.map(n => escapeMarkdown(n)).join(', '), 200);
           mentionFeedback = '\nNo recipient resolved for ' + names + '. Use **Mention someone** to choose an account.';
@@ -565,15 +558,10 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
       if (!m.blocks.length) throw new Error('This message has no structured data.');
       return await showFile('Message ' + m.id, jsonFile('message-' + m.id + '.json', m.blocks));
     }
-    if ((action === 'thread-page' || action === 'thread-next' || action === 'thread-latest') && panel.message) {
+    if (['thread-page', 'thread-next', 'thread-latest'].includes(action) && panel.message) {
       const focus = panel.message;
-      const thread = await spaces.thread(
-        contextReader,
-        name,
-        path,
-        focus,
-        action === 'thread-latest' ? 'latest' : cursorFor('thread-next')
-      );
+      const thread = await spaces.thread(contextReader, name, path, focus,
+        action === 'thread-latest' ? 'latest' : cursorFor('thread-next'));
       const records = [thread.root, ...thread.items];
       const available = records.filter((m) => !m.deleted);
       const { token: current, rows: controls } = choiceMenu('Open a thread message', 'pick-message',
@@ -582,8 +570,8 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
       const navButtons = [button('Channel', 'latest', nav)];
       if (thread.parent)
         navButtons.push(button('Parent message', 'message-page', saveChannel({ message: thread.parent })));
-      if (action !== 'thread-page') navButtons.push(button('First replies', 'thread-page', current));
-      if (thread.next) navButtons.push(button('More replies', 'thread-next', current), button('Latest replies','thread-latest',current));
+      navButtons.push(...buttonsFor(current, ['First replies', 'thread-page', action !== 'thread-page'],
+        ['More replies', 'thread-next', !!thread.next], ['Latest replies', 'thread-latest', !!thread.next]));
       controls.push(row(...navButtons));
       if (!thread.imported && !thread.removed && canPost) controls.push(row(await composeButton(focus)));
       const selected = focus === thread.root.id ? '' : ' · Selected #' + focus;
@@ -600,19 +588,12 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
       }
       else if (m.replyTo)
         buttons.push(button('Parent message', 'message-page', saveChannel({ message: m.replyTo })));
-      if (m.references.items.length) {
-        const only = m.references.items.length === 1 && !m.references.next ? m.references.items[0] : undefined;
-        const token = saveChannel({
-          message: m.id,
-          page: panel.page,
-          filePage: panel.filePage,
-          reference: only?.key
-        });
-        buttons.push(
-          only
-            ? button(compact('Open ' + referenceLabel(only), 80), 'open-reference', token)
-            : button('Links in message', 'references', token)
-        );
+      const [firstLink, secondLink] = m.references.items;
+      if (firstLink) {
+        const token = saveChannel({ message: m.id, page: panel.page, filePage: panel.filePage,
+          reference: secondLink ? undefined : firstLink.key });
+        buttons.push(secondLink ? button('Links in message', 'references', token)
+          : button(compact('Open ' + referenceLabel(firstLink), 80), 'open-reference', token));
       }
       if (m.id !== 'hdoc') {
         buttons.push(button('Open thread', 'thread-page', messageToken()));
@@ -623,22 +604,19 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
       if (m.blocks.length)
         groups.push([button('Structured data (' + m.blocks.length + ')', 'blocks', messageToken())]);
       if (m.attachments.length) {
-        const page = action === 'message-page' ? (panel.filePage ?? 0) : 0;
-        const files = m.attachments.slice(page * 25, (page + 1) * 25);
-        controls.push(choiceMenu('Download a file', 'file', files.map(f => ({ id: f.id, label: f.name })),
-          { message: m.id }, saveChannel).menu);
-        if (m.attachments.length > 25) {
-          groups.push(pageButtons(page, (page + 1) * 25 < m.attachments.length, (direction, filePage) =>
-            button(direction === 'Previous' ? 'Previous files' : 'More files', 'message-page', messageToken(panel.page, filePage))));
-        }
+        const files = pageOf<{ id: string; name: string }>(m.attachments, 25, action === 'message-page' ? panel.filePage ?? 0 : 0);
+        controls.push(...choiceMenu('Download a file', 'file', files.items.map(f => ({ id: f.id, label: f.name })),
+          { message: m.id }, saveChannel).rows);
+        const browse = pageButtons(files.index, files.more, (direction, filePage) =>
+          button(direction === 'Previous' ? 'Previous files' : 'More files', 'message-page', messageToken(panel.page, filePage)));
+        if (browse.length) groups.push(browse);
       }
       // A native post can contain 10,000 characters. Keep Discord's combined embed text below 6,000.
       const pages = textPages(m.text, 3800);
-      const selected = Math.min(panel.page ?? 0, Math.max(0, pages.length - 1));
-      if (pages.length > 1) {
-        groups.push(pageButtons(selected, selected + 1 < pages.length, (_, page) =>
-          button('Page ' + (page + 1), 'message-page', messageToken(page, panel.filePage))));
-      }
+      const text = pageOf(pages, 1, panel.page ?? 0);
+      const browse = pageButtons(text.index, text.more, (_, page) =>
+        button('Page ' + (page + 1), 'message-page', messageToken(page, panel.filePage)));
+      if (browse.length) groups.push(browse);
       const layout = controls.length + groups.length > 5 ? buttonGroups(groups.flat()) : groups;
       controls.push(...layout.map(group => row(...group)));
       const detail = [m.author, 'Message ' + m.id];
@@ -653,7 +631,7 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
         channelLabel(path) + '\n' + detail.join(' · ') +
           (labels.length ? '\n-# ' + compact(escapeMarkdown(labels.join(' · ')), 480) : ''),
         controls,
-        [{ ...m, text: pages[selected] || '(file attachment)' }]
+        [{ ...m, text: text.items[0] || '(file attachment)' }]
       );
     }
     const history = opened?.kind === 'channel' ? opened.history : await spaces.history(reader, name, path, after);

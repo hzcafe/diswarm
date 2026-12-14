@@ -30,8 +30,8 @@ export function enrichApproval(packet: ApprovalRequest, item?: Item): ApprovalRe
     p.cwd ??= item.cwd;
   }
   if (next.method === 'item/fileChange/requestApproval' && item?.type === 'fileChange' && item.changes?.length
-    && item.changes.every((c: any) => typeof c.diff === 'string')) {
-    p.discordexDiff ??= item.changes.map((c: any) => `${c.path}\n${c.diff}`).join('\n');
+    && item.changes.every(c => typeof c.diff === 'string')) {
+    p.discordexDiff ??= item.changes.map(c => `${c.path}\n${c.diff}`).join('\n');
   }
   return next;
 }

@@ -1,4 +1,5 @@
-import { cursorPage } from './pagination.js';
+import { cachedPermission } from './board-permissions.js';
+import { collectVisible, cursorPage } from './pagination.js';
 import type {SpacePanel} from './discord-spaces.js';
 import type {ReplySelection} from './board-reply-corrections.js';
 import type {ChatPanel} from './board-chats.js';
@@ -8,7 +9,7 @@ import { holdsLeaseAtEpoch, type Task, type TaskScope } from './board.js';
 import type { Labels, TaskFilter } from './board-labels.js';
 import type { BoardService } from './board-service.js';
 import type { Store } from './store.js';
-import { BoardSearch, type DirectoryEntry, type SearchQuery, type SearchScope, type SearchPosition } from './board-search.js';
+import { BoardSearch, compileSearch, type DirectoryEntry, type SearchQuery, type SearchScope, type SearchPosition } from './board-search.js';
 
 interface Binding { channel: string; recordAfter: string }
 interface Position { after: number; rank: number }
@@ -20,7 +21,8 @@ export type ReplyDraft = { kind:'replyDraft'; task:string; boundary:string; afte
 export type CorrectionDraft = ReplySelection & {kind:'correction'; revision:number; text?:string; confirm?:true};
 export type RunGuidanceDraft = {kind:'runGuidance'; run:string; position:number; after:number; text:string};
 export type RunSteerTarget = {kind:'runSteer';run:string;worker:string;thread:string;turn:string;session:string;task:string;position:number;role:string};
-type Control = import('./discord-profiles.js').ProfilePanel | {kind:'guestRoster';name:string;target:string;after:number} | import('./board-guests.js').GuestPanel | {kind:'inboxDelegate';grant:string;enabled:boolean;version:number;accessVersion:number} | import('./board-member-access.js').MemberChange | {kind:'memberAccessList';after:string} | import('./board-enrollment-invites.js').EnrollmentInviteControl | import('./board-agent-access.js').AccessList | import('./board-agent-access.js').AgentAccessPanel | import('./board-direct-messages.js').DMPanel | import('./board-channel-reads.js').ReadCapture | import('./board-mention-picker.js').MentionPageCursor | RunSteerTarget | RunGuidanceDraft | CorrectionDraft | ReplyDraft | Page | Editor | ActivityPanel | ChatPanel | SpacePanel | {kind:'noteHistory';boundary:string;before:string}
+type Control = import('./discord-files.js').FilePanel | import('./discord-profiles.js').ProfilePanel | {kind:'guestRoster';name:string;target:string;after:number} | import('./board-guests.js').GuestPanel | {kind:'inboxDelegate';grant:string;enabled:boolean;version:number;accessVersion:number} | import('./board-member-access.js').MemberChange | {kind:'memberAccessList';after:string} | import('./board-enrollment-invites.js').EnrollmentInviteControl | import('./board-agent-access.js').AccessList | import('./board-agent-access.js').AgentAccessPanel | import('./board-direct-messages.js').DMPanel | import('./board-channel-reads.js').ReadCapture | import('./board-mention-picker.js').MentionPageCursor | RunSteerTarget | RunGuidanceDraft | CorrectionDraft | ReplyDraft | Page | Editor | ActivityPanel | ChatPanel | SpacePanel | {kind:'noteHistory';boundary:string;before:string}
+  | import('./discord-forum-answers.js').ForumAnswer
   | {kind:'search';query:SearchQuery;position:SearchPosition} | {kind:'directory';text:string;after:string};
 
 const unavailable = () => new Error('The displayed task is no longer available. Refresh the queue.');
@@ -58,57 +60,48 @@ export class BoardBrowser {
   private searchScope(task:Task):SearchScope {
     return {id:task.id,channel:task.channel,after:this.board.tasks.discussionBoundary(task)};
   }
-  private searchPosition(actor:string,context:string,query:SearchQuery,token?:string) {
-    if (!token) return;
-    const saved=this.load(actor,context,token);
-    if (saved.kind!=='search' || !Number.isSafeInteger(saved.position.at) || saved.query.text!==query.text || saved.query.sort!==query.sort)
-      throw new Error('Open the original search again.');
-    return saved.position;
+  private searchRequest(actor: string, context: string, query: SearchQuery, token?: string) {
+    const stale = 'Open the original search again.';
+    const saved = token ? this.load(actor, context, token, stale, 'search') : undefined;
+    if (saved && (!Number.isSafeInteger(saved.position.at) || saved.query.text !== query.text || saved.query.sort !== query.sort))
+      throw Error(stale);
+    const search = compileSearch(query, saved?.position);
+    return {
+      candidates: () => this.search.candidates(search),
+      page: (tasks: Task[]) => {
+        const { next, ...page } = this.search.page(search, tasks.map(task => this.searchScope(task)));
+        return { ...page, next: next ? this.save(actor, context, { kind: 'search', query, position: next }) : null };
+      }
+    };
   }
-  private searchResult(actor:string,context:string,query:SearchQuery,scope:SearchScope[],position:SearchPosition|undefined,clock:number) {
-    const {next,...page}=this.search.page(query,scope,position,clock);
-    return {...page,next:next?this.save(actor,context,{kind:'search',query,position:next}):null};
-  }
-  searchLocal(actor:string,id:string,query:SearchQuery,cursor?:string) {
-    const position=this.searchPosition(actor,id,query,cursor),clock=position?.clock??Date.now();
-    const ids=id==='all'?this.search.candidates(query,clock):[id];
-    return this.searchResult(actor,id,query,ids.map(id=>this.searchScope(this.board.tasks.get(id))),position,clock);
+  searchLocal(actor: string, id: string, query: SearchQuery, cursor?: string) {
+    const search = this.searchRequest(actor, id, query, cursor);
+    return search.page((id === 'all' ? search.candidates() : [id]).map(root => this.board.tasks.get(root)));
   }
   prepareSearch(signal?:AbortSignal) {return this.search.catchUp(()=>{this.board.checkOpen();signal?.throwIfAborted();});}
   async directory(actor:string,context:string,text:string,cursor?:string,options:{member?:string;guard?:()=>Promise<void>;signal?:AbortSignal}={}) {
     const {member,guard,signal}=options;
     const needle=text.trim().toLowerCase();
     if(!needle || needle.length>100) throw new Error('Enter 1–100 characters of a post name, participant name or ID.');
-    let after='';
-    if(cursor) {
-      const saved=this.load(actor,context,cursor);
-      if(saved.kind!=='directory' || saved.text!==text) throw new Error('Open the original directory search again.');
-      after=saved.after;
-    }
+    const stale = 'Open the original directory search again.';
+    const saved = cursor ? this.load(actor, context, cursor, stale, 'directory') : undefined;
+    if (saved && saved.text !== text) throw Error(stale);
+    const after = saved?.after ?? '';
     const forum=this.board.tasks.forum;
     const ids=member || context==='all'?this.store.db.query<{id:string},[string]>('SELECT id FROM board_tasks WHERE forum=?').all(forum).map(r=>r.id):[context];
-    const channels=new Map<string,false|{name?:string}>(),checked:{task:Task;binding:Binding[]}[]=[];
+    const channels = new Map<string, boolean | { name?: string }>();
     const access=async(id:string)=>{
       signal?.throwIfAborted();
       if(!channels.has(id)) {
         const info=member?await this.board.postAccess(member,id,'read'):{name:(await this.board.directoryNames('post',id))[0]};
-        channels.set(id,typeof info==='boolean'?(info?{}:false):info);
+        channels.set(id, info);
       }
-      return channels.get(id);
+      return !!channels.get(id);
     };
     if(member && !await access(context)) throw new Error('Open the directory in the task forum.');
     await this.prepareSearch(signal);
-    for(const id of ids) {
-      const task=this.board.tasks.get(id),binding=this.scope(task);
-      if(!binding) continue;
-      let allowed=true;
-      for(const {channel} of binding) if(!await access(channel)) {allowed=false;break;}
-      if(allowed) checked.push({task,binding});
-    }
-    const current=()=>checked.filter(({task,binding})=>{
-      const live=this.scope(this.board.tasks.get(task.id));
-      return live && JSON.stringify(live)===JSON.stringify(binding) && live.every(item=>channels.get(item.channel));
-    });
+    const selection = await this.readableSelection(ids, access);
+    const current = () => selection().filter(({ binding }) => binding.every(({ channel }) => channels.get(channel)));
     const participants=()=>this.search.participants(current().map(({task})=>this.searchScope(task)));
     const aliases=new Map<string,string[]>();
     for(const {actor:id} of participants()) {
@@ -121,46 +114,48 @@ export class BoardBrowser {
       if(!await access(context)) throw new Error('The directory is unavailable here.');
       for(const channel of posts) await access(channel);
     }
-    if(guard) await guard();
+    await guard?.();
     signal?.throwIfAborted();
     this.board.checkOpen();
     const entries:DirectoryEntry[]=[];
     for(const {task} of current()) if(task.channel) {
       const info=channels.get(task.channel);
-      const name=(info && info.name)||task.text;
+      const name = (typeof info === 'object' && info.name) || task.text;
       if([name,task.channel].some(v=>v.toLowerCase().includes(needle))) entries.push({kind:'post',id:task.channel,name});
     }
     for(const {actor:id,name} of participants()) {
-      const names=[...(name?[name]:[]),...aliases.get(id)??[],id];
-      if(names.some(v=>v.toLowerCase().includes(needle))) entries.push({kind:'actor',id,name:names[0]!});
+      const aliasesForActor = aliases.get(id) ?? [];
+      const names = [name, ...aliasesForActor, id];
+      if (names.some(value => value?.toLowerCase().includes(needle)))
+        entries.push({ kind: 'actor', id, name: name || (aliasesForActor[0] ?? id) });
     }
     const key=(item:DirectoryEntry)=>item.kind+'/'+item.id;
     const page=entries.filter(item=>key(item)>after).sort((a,b)=>key(a)<key(b)?-1:1);
     const { items, next } = cursorPage(page, 5, last => this.save(actor, context, { kind: 'directory', text, after: key(last) }));
     return { entries: items, next };
   }
-  private async withReadableTasks<T>(member: string, ids: Iterable<string>, read: (tasks: Task[]) => T) {
-    const checked = new Map<string, string>(), cache = new Map<string, boolean>();
+  private async readableSelection(ids: Iterable<string>, access: (channel: string) => Promise<boolean>) {
+    const checked: { id: string; binding: Binding[] }[] = [];
     for (const id of ids) {
       const binding = this.scope(this.board.tasks.get(id));
-      if (binding && await this.allowed(member, binding, 'read', cache)) checked.set(id, JSON.stringify(binding));
+      if (binding && await this.allowed(binding, access)) checked.push({ id, binding });
     }
-    this.board.checkOpen();
-    const tasks: Task[] = [];
-    for (const [id, binding] of checked) {
-      const task = this.board.tasks.get(id);
-      if (JSON.stringify(this.scope(task)) === binding) tasks.push(task);
-    }
-    return read(tasks);
+    return () => {
+      this.board.checkOpen();
+      return checked.flatMap(({ id, binding }) => {
+        const task = this.board.tasks.get(id);
+        return JSON.stringify(this.scope(task)) === JSON.stringify(binding) ? [{ task, binding }] : [];
+      });
+    };
   }
   async withActivityScopes<T>(member:string,channel:string,target:string,apply:(scopes:ActivityScope[])=>T) {
     if(!await this.board.postAccess(member,channel,'read')) throw new Error('Open Activity in a readable task forum.');
     const actor='discord:'+member,local=this.board.tasks.inThread(channel);
     const ids=target==='all'?new Set([...this.board.tasks.activity.roots(actor),...(local?[local.id]:[])]):[target];
-    return this.withReadableTasks(member, ids, tasks => {
-      if (target !== 'all' && !tasks.length) throw new Error('This task post is unavailable.');
-      return apply(tasks.map(task => this.board.tasks.activity.scope(task)));
-    });
+    const selection = await this.readableSelection(ids, this.channelPermission(member, 'read'));
+    const scopes = selection().map(({ task }) => this.board.tasks.activity.scope(task));
+    if (target !== 'all' && !scopes.length) throw Error('This task post is unavailable.');
+    return apply(scopes);
   }
   async withRecordedTasks<T>(member:string, read:(tasks:Task[])=>Promise<()=>T>, signal?:AbortSignal) {
     const forum=this.board.tasks.forum, writer=this.board.discussionPartition();
@@ -171,12 +166,13 @@ export class BoardBrowser {
       if(this.board.discussionPartition()!==writer || this.board.writerHandoff()?.state==='sealed') throw Error('The task writer changed. Reopen analytics.');
     };
     await forumAccess();
-    const checked:{channel:string;id:string;binding:Binding[]}[]=[],cache=new Map<string,boolean>();
+    const checked: { channel: string; id: string; binding: Binding[] }[] = [];
+    const initial = this.channelPermission(member, 'read');
     for(const task of this.board.recordingTasks()) {
       signal?.throwIfAborted();
       if(!task.channel || !task.recordAfter) continue;
       const binding=this.scope(task);
-      if(binding && await this.allowed(member,binding,'read',cache)) checked.push({channel:task.channel,id:task.id,binding});
+      if(binding && await this.allowed(binding, initial)) checked.push({channel:task.channel,id:task.id,binding});
     }
     await forumAccess();
     const visible=()=>checked.flatMap(({channel,id,binding})=>{
@@ -185,8 +181,8 @@ export class BoardBrowser {
     });
     const tasks=visible(), included=new Set(tasks.map(t=>t.id));
     const result=await read(tasks);
-    cache.clear();
-    for(const entry of checked) if(included.has(entry.id) && !await this.allowed(member,entry.binding,'read',cache))
+    const recheck = this.channelPermission(member, 'read');
+    for(const entry of checked) if(included.has(entry.id) && !await this.allowed(entry.binding, recheck))
       throw Error('Board access changed. Reopen analytics.');
     await forumAccess();
     if(visible().filter(t=>included.has(t.id)).length!==tasks.length) throw Error('The task binding changed. Reopen analytics.');
@@ -196,10 +192,9 @@ export class BoardBrowser {
   async searchMember(member:string,channel:string,query:SearchQuery,cursor?:string) {
     if(!await this.board.postAccess(member,channel,'read')) throw new Error('Open Board search in the task forum.');
     await this.prepareSearch();
-    const actor='discord:'+member;
-    const position=this.searchPosition(actor,channel,query,cursor),clock=position?.clock??Date.now();
-    return this.withReadableTasks(member, this.search.candidates(query, clock), tasks =>
-      this.searchResult(actor, channel, query, tasks.map(task => this.searchScope(task)), position, clock));
+    const search = this.searchRequest('discord:' + member, channel, query, cursor);
+    const selection = await this.readableSelection(search.candidates(), this.channelPermission(member, 'read'));
+    return search.page(selection().map(({ task }) => task));
   }
   load<K extends Control['kind']>(member: string, channel: string, token: string, stale: string, ...kinds: [K, ...K[]]): Extract<Control, { kind: K }>;
   load(member: string, channel: string, token: string): Control;
@@ -214,7 +209,7 @@ export class BoardBrowser {
     return control;
   }
   // A plan child can have a second, independent post, so a task has up to two audiences.
-  private scope(task: Task): Binding[] | undefined {
+  scope(task: Task): Binding[] | undefined {
     const channels = new Map<string,string>();
     const origin = this.store.db.query<{origin:string|null},[string,string]>(`SELECT p.origin FROM board_plan_items i
       JOIN board_plans p USING(forum,actor,name) WHERE i.forum=? AND i.id=?`).get(this.board.tasks.forum,task.id);
@@ -231,11 +226,11 @@ export class BoardBrowser {
     if (!channels.size) channels.set(this.board.tasks.forum,'');
     return [...channels].map(([channel,recordAfter])=>({channel,recordAfter}));
   }
-  private async allowed(member: string, scope: Binding[], mode: 'read'|'write', cache = new Map<string,boolean>()) {
-    for (const {channel:id} of scope) {
-      if (!cache.has(id)) cache.set(id,Boolean(await this.board.postAccess(member,id,mode)));
-      if (!cache.get(id)) return false;
-    }
+  private channelPermission(member: string, mode: 'read' | 'write') {
+    return cachedPermission(channel => this.board.postAccess(member, channel, mode).then(Boolean));
+  }
+  private async allowed(scope: Binding[], access: (channel: string) => Promise<boolean>) {
+    for (const { channel } of scope) if (!await access(channel)) return false;
     this.board.checkOpen();
     return true;
   }
@@ -243,16 +238,14 @@ export class BoardBrowser {
     if (!await this.board.postAccess(member,channel,'read')) throw new Error('The task browser is unavailable here.');
     const actor = 'discord:'+member;
     const mode = query.ready ? 'write' : 'read';
-    const cache = new Map<string,boolean>();
+    const access = this.channelPermission(member, mode);
     this.board.transaction(()=>this.board.tasks.expire());
-    const items: {task:Task;scope:string}[] = [];
     const queue = query.ready ? { actor, owners: query.owners, rank: query.rank } : undefined;
-    for (const task of this.board.tasks.scan(query.filter, query.after, queue)) {
+    const tasks = this.board.tasks.scan(query.filter, query.after, queue);
+    const items = await collectVisible(tasks, 11, async task => {
       const scope = this.scope(task);
-      if (!scope || !await this.allowed(member, scope, mode, cache)) continue;
-      items.push({task, scope: JSON.stringify(scope)});
-      if (items.length === 11) break;
-    }
+      return scope && await this.allowed(scope, access) ? { task, scope: JSON.stringify(scope) } : undefined;
+    });
     // Permission lookups may yield to a detach or re-adoption. Discard changed rows before showing text.
     const visible = items.filter(({task,scope})=>JSON.stringify(this.scope(this.board.tasks.get(task.id)))===scope);
     const page = cursorPage(visible, 10, ({ task }) => ({ after: task.cursor, rank: task.assignee ? 0 : 1 }));
@@ -268,7 +261,7 @@ export class BoardBrowser {
     const {first,query} = view;
     const scope = this.scope(this.board.tasks.get(first.id));
     if (!scope || JSON.stringify(scope)!==first.scope || !await this.board.postAccess(member,channel,'read') ||
-        !await this.allowed(member,scope,'write')) throw unavailable();
+        !await this.allowed(scope, this.channelPermission(member, 'write'))) throw unavailable();
     return this.board.transaction(()=>{
       const current = this.board.tasks.get(first.id);
       if (JSON.stringify(this.scope(current))!==first.scope) throw unavailable();
@@ -299,7 +292,7 @@ export class BoardBrowser {
   private async readablePost<T>(member:string,channel:string,read:(task:Task,scope:Binding[])=>T) {
     const task = this.board.tasks.inThread(channel);
     const scope = task && this.scope(task);
-    if (!task || !scope || !await this.allowed(member,scope,'read') ||
+    if (!task || !scope || !await this.allowed(scope, this.channelPermission(member, 'read')) ||
         JSON.stringify(this.scope(this.board.tasks.get(task.id)))!==JSON.stringify(scope)) throw new Error('Open an adopted task post.');
     return read(task,scope);
   }
@@ -320,7 +313,7 @@ export class BoardBrowser {
   async edit(member:string,channel:string,token:string,request:string,key:string,value:string|null) {
     const view = this.load(member,channel,token, 'Open the label editor again.', 'editor');
     const scope = this.scope(this.board.tasks.get(view.id));
-    if (!scope || JSON.stringify(scope)!==view.scope || !await this.allowed(member,scope,'write')) throw new Error('The original post is unavailable.');
+    if (!scope || JSON.stringify(scope)!==view.scope || !await this.allowed(scope, this.channelPermission(member, 'write'))) throw new Error('The original post is unavailable.');
     return this.board.transaction(()=>{
       if (JSON.stringify(this.scope(this.board.tasks.get(view.id)))!==view.scope) throw new Error('The original post is unavailable.');
       return this.board.tasks.label('discord:'+member,request,view.id,view.entry,{[key]:value},{[key]:view.before[key] ?? null});

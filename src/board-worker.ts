@@ -4,8 +4,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { boardCli } from './board-service.js';
 import { taskResult, type Task } from './board.js';
+import { boardRunUsage } from './board-usage.js';
 
-export const boardRunUsage = 'diswarm board run (ID | --ready [--label KEY=VALUE ...] [--from OWNER ...] [--wait | --wait-seconds N]) [--profile NAME | --credential-file PATH] [--result TEXT] -- PROGRAM [ARG ...]';
+export { boardRunUsage };
 
 export async function runBoardWorker(dir: string, args: string[]): Promise<number> {
   const separator = args.indexOf('--');

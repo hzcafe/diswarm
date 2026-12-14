@@ -1,32 +1,23 @@
+import { z } from 'zod';
 import { matchesFields } from './validation.js';
 import { hasTable } from './sqlite-columns.js';
 import { sha256Hex, sha256Json } from './digest.js';
 import type { Database } from 'bun:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import type { BoardEventView, MessageView } from '@vercel/board';
-import { boardAuthor, boardPrincipal, gatewayObserver, type BoardAuthority } from './board-authority.js';
+import { nativeRequest, boardAuthor, boardPrincipal, gatewayObserver, type BoardAuthority } from './board-authority.js';
 import { readTaskEvent } from './board-managed-history.js';
-import { logColumns, taskJournal, taskLog, type NativeRow } from './board-task-stage.js';
+import { journalPost, logColumns, taskJournal, taskLog, type NativeRow } from './board-journal.js';
 import type { Task, TaskBoard } from './board.js';
+import { observedReply, type DiscordRemoval } from './board-reply-revision.js';
 
-export type DiscordRemoval = {
-  action: 'discord-remove';
-  id: string;
-  root: string;
-  thread: string;
-  target: string;
-  original: number;
-  previous: number;
-  revision: number;
-  author: string;
-  boundary: string;
-  source: { channel: string; message: string };
-};
+export type { DiscordRemoval } from './board-reply-revision.js';
 export type RemovalReceipt = { actor: string; request: string; digest: string; command: string; boundary: number };
 export const registrySession = 'board-registry\x1fregistry';
 const by = boardAuthor(gatewayObserver);
 const principal = by.principal;
 const author = { id: 'discordex:event:gateway', handle: 'gateway', name: 'Discord Gateway', avatar: null, isBot: true };
+const importReceipt = z.object({ message: z.string() });
 const registration = { watch: {}, sync: [{ key: 'discordex', platform: 'discord' }] };
 const registryPayload = {
   owner: principal,
@@ -80,11 +71,8 @@ export function checkRemoval(
   if (
     !matchesFields(receipt, { actor: 'discord', request: 'discord-delete:' + c.source.message }) ||
     sha256Hex(receipt.command) !== receipt.digest ||
-    !/^discord:\d{1,20}$/.test(c.author) ||
     !/^\d{1,20}$/.test(c.source.message) ||
-    !matchesFields(task, { id: c.id, channel: c.source.channel, recordAfter: c.boundary }) ||
-    BigInt(c.source.message) <= BigInt(c.boundary) ||
-    !prior || prior.type === 'message.deleted' || !matchesFields(prior, { task: c.id, actor: c.author, seq: c.previous })
+    !observedReply(c, c.author, task, prior)
   )
     throw new Error('The removal is outside its observed Discord reply.');
 }
@@ -144,12 +132,7 @@ export function removalProgress(
   boundary: number,
   through = Number.MAX_SAFE_INTEGER
 ) {
-  const root = journal
-    .query<
-      { event_id: string },
-      [string, string]
-    >("SELECT event_id FROM a2_events WHERE session_id=? AND idx=? AND event_type='message.posted'")
-    .get(taskLog, c.root);
+  const root = journalPost(journal, c.root);
   if (root?.event_id !== c.thread) throw new Error('The native removal lost its task root.');
   const { target } = binding(forum, c);
   const previousBinding = journal
@@ -175,12 +158,8 @@ export async function importRemoval(
   boundary: number
 ) {
   const { target, external } = binding(forum, c);
-  async function post(path: string, body: unknown) {
-    const r = await native.request(gatewayObserver, path, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body)
-    });
+  async function post(path: string, body: unknown): Promise<unknown> {
+    const r = await native.request(gatewayObserver, path, nativeRequest(body));
     if (!r.ok) throw new Error('Native Discord removal ' + path + ' returned HTTP ' + r.status);
     return r.json();
   }
@@ -203,7 +182,7 @@ export async function importRemoval(
       revision: c.revision,
       origin: external
     });
-    if (result.message !== c.target) throw new Error('The native Board did not remove the observed Discord message.');
+    if (importReceipt.safeParse(result).data?.message !== c.target) throw new Error('The native Board did not remove the observed Discord message.');
     current = progress();
   }
   const deleted = current.rows.at(-1);

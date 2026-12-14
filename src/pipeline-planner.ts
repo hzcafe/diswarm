@@ -1,3 +1,5 @@
+import { sha256Json } from './digest.js';
+import { matchesFields } from './validation.js';
 import { addColumns, hasTable } from './sqlite-columns.js';
 import { writerAvailable } from './board-writer-park.js';
 import { z } from 'zod';
@@ -32,8 +34,10 @@ function createChild(post: string, needs: string[], step: Step) {
   };
 }
 export type StepPost = { task: null; post: string | null } | { task: string; post: string };
-type StepRow = Step & StepPost & { dependency: number | null; position: number; attempted: number };
-type Plan = { worker: string | null; thread: string | null; turn: string | null; document: string | null };
+type StepRow = Step & StepPost & { dependency: number | null; position: number };
+type PlanResult<T> = { worker: T; thread: T; turn: T; document: T };
+type Plan = PlanResult<null> | PlanResult<string>;
+const adopted = (child: Task, post: string, needs: string[]) => matchesFields(child, { channel: post, recordAfter: post, needs });
 export class InvalidPipelinePlan extends Error {}
 export class RejectedForumPost extends InvalidPipelinePlan {}
 export class UnconfirmedPlanPost extends Error {}
@@ -115,11 +119,7 @@ export class PipelinePlanner {
     if (!writerAvailable(park)) return;
     const native = park?.state === 'native';
     const receiptTable = native ? 'board_managed_requests' : 'board_requests';
-    if (
-      native &&
-      !hasTable(this.db, 'board_managed_requests')
-    )
-      return;
+    if (native && !hasTable(this.db, receiptTable)) return;
     const pending = this.db
       .query<
         Step & { run: string; position: number; dependency: number | null; post: string; root: string; digest: string; response: string },
@@ -134,15 +134,9 @@ export class PipelinePlanner {
       .all(this.board.tasks.forum, ...(native ? [park.ticket] : []));
     for (const row of pending) {
       const needs = this.needs(row.run,row.root,row.dependency);
-      if (row.digest !== Bun.SHA256.hash(JSON.stringify(createChild(row.post, needs, row)), 'hex')) continue;
+      if (row.digest !== sha256Json(createChild(row.post, needs, row))) continue;
       const child = JSON.parse(row.response) as Task;
-      if (
-        child.channel !== row.post ||
-        child.recordAfter !== row.post ||
-        JSON.stringify(child.needs) !== JSON.stringify(needs)
-      )
-        continue;
-      this.bind(row.run, row.position, child, (t) => attach(row.run, t));
+      if (adopted(child, row.post, needs)) this.bind(row.run, row.position, child, t => attach(row.run, t));
     }
   }
   private bind(run: string, position: number, child: Task, attach: (child: Task) => void) {
@@ -181,19 +175,19 @@ export class PipelinePlanner {
   }
   private record(r: Run, worker: string, thread: string, turn: string, tasks: unknown) {
     const steps = stepsFrom(tasks, r.slots);
-    const doc = JSON.stringify(steps);
+    const result = { document: JSON.stringify(steps), worker, thread, turn };
     this.db
       .transaction(() => {
         const saved = this.plan(r.id);
         if (!saved) throw new Error('Planner run is unavailable.');
         if (saved.document !== null) {
-          if (saved.document !== doc || saved.worker !== worker || saved.thread !== thread || saved.turn !== turn)
+          if (!matchesFields(saved, result))
             throw new InvalidPipelinePlan('The planner result differs from the accepted turn.');
           return;
         }
         this.db
           .query('UPDATE board_pipeline_plans SET worker=?,thread=?,turn=?,document=? WHERE run=?')
-          .run(worker, thread, turn, doc, r.id);
+          .run(worker, thread, turn, result.document, r.id);
         const insert = this.db.query('INSERT INTO board_pipeline_steps(run,position,title,brief) VALUES(?,?,?,?)');
         steps.forEach((s, i) => insert.run(r.id, i, s.title, s.brief));
       })
@@ -254,31 +248,15 @@ export class PipelinePlanner {
         check();
       };
       await checkDestination();
+      const owner = 'discord:' + r.actor, command = createChild(post, needs, s);
       const linked = this.board.inThread(post);
-      if (
-        linked &&
-        (linked.recordAfter !== post ||
-          linked.owner !== 'discord:' + r.actor ||
-          linked.text !== s.title + '\n\n' + s.brief ||
-          JSON.stringify(linked.needs) !== JSON.stringify(needs))
-      )
+      if (linked && !matchesFields(linked, { recordAfter: post, owner, text: command.text, needs }))
         throw new InvalidPipelinePlan('Another task has adopted the planned forum post.');
-      const child = await this.board.createTask(
-        'discord:' + r.actor,
-        post,
-        createChild(post, needs, s),
-        false,
-        checkDestination
-      );
+      const child = await this.board.createTask(owner, post, command, false, checkDestination);
       this.db
         .transaction(() => {
           check();
-          if (
-            child.channel !== post ||
-            child.recordAfter !== post ||
-            JSON.stringify(child.needs) !== JSON.stringify(needs) ||
-            this.board.inThread(post)?.id !== child.id
-          )
+          if (!adopted(child, post, needs) || this.board.inThread(post)?.id !== child.id)
             throw new InvalidPipelinePlan('Generated task adoption changed.');
           this.bind(r.id, s.position, child, attach);
         })

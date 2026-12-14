@@ -899,9 +899,12 @@ test('an uncertain message that Claude’s saved history holds is confirmed afte
   await h.submit(b.channelId, '811', 'Start');
   await h.submit(b.channelId, '812', 'Read before the crash');
   // Claude wrote the second message to its history, but the process ended before it acknowledged it.
+  let reads = 0;
+  h.sdk.port.received = async () => { reads++; return h.sdk.history; };
   h.sdk.history.add(messageUuid('812'));
   h.sdk.queries[0]!.fail(Error('process exited'));
   await until(() => h.store.input('812')?.state === 'delivered');
+  expect(reads).toBe(1);
   expect(h.payload('uncertain:812')).toMatchObject({ replyTo: '812', content: 'Delivery of this message is confirmed. No need to resend it.' });
   // The first message is not in the history, so it stays uncertain.
   expect(h.store.input('811')?.state).toBe('unknown');

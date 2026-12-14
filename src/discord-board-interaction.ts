@@ -80,9 +80,9 @@ export async function deferPanel(input: PanelInput, newReply = false) {
 type ForumInput = Exclude<PanelInput, ModalSubmitInteraction>;
 export type BoardButtonHandler = (input: ChatInputCommandInteraction | ButtonInteraction, board: BoardService | undefined) => Promise<void>;
 type Control = ReturnType<BoardService['browser']['load']>;
-type PanelSource<C> =
+type PanelSource<C> = { channel: string; request: string } & (
   | { kind: 'command'; options: ChatInputCommandInteraction['options'] }
-  | { kind: 'control'; control: C; token: string; input: ButtonInteraction | StringSelectMenuInteraction };
+  | { kind: 'control'; control: C; token: string; input: ButtonInteraction | StringSelectMenuInteraction });
 
 export function savedForumPanel<K extends Control['kind'], S>(
   spec: {
@@ -104,11 +104,11 @@ export function savedForumPanel<K extends Control['kind'], S>(
       const { actor, member, channel } = location;
       const save = (control: Extract<Control, { kind: K }>) => spec.prefix + board.browser.save(actor, channel, control);
       let source: PanelSource<Extract<Control, { kind: K }>>;
-      if (input.isChatInputCommand()) source = { kind: 'command', options: input.options };
+      if (input.isChatInputCommand()) source = { kind: 'command', options: input.options, channel, request: input.id };
       else {
         const token = input.customId.slice(spec.prefix.length);
         const control = board.browser.load(actor, channel, token, spec.stale, ...spec.kinds);
-        source = { kind: 'control', control, token, input };
+        source = { kind: 'control', control, token, input, channel, request:input.id };
       }
       await input.editReply({ ...defaults, ...await render(service, member, source, save) });
     } catch (error) {

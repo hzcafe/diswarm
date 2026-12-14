@@ -60,6 +60,24 @@ test('forward references and existing prerequisites import atomically and a lost
     expect(f.store.outgoing()).toHaveLength(0);
   } finally { await f.close(); }
 });
+test('plan receipts keep declared positions and distinguish a local key from an existing task with the same ID', async () => {
+  const f = fixture();
+  try {
+    const existing = f.service.act('local:1+owner', 'seed', { action: 'create', text: 'Existing', needs: [] });
+    const actor = 'local:1+owner', name = 'ties';
+    const receipt = await f.service.plans.apply(actor, name, [
+      { text: ' Both ', needs: [existing.id, { key: existing.id }, { id: existing.id }] },
+      { text: 'Sibling', needs: [existing.id] }, { key: existing.id, text: 'First ready' }, { text: 'Second ready' }
+    ]);
+    const saved = f.store.db.query<{ position: number; spec: string }, string[]>(
+      'SELECT position,spec FROM board_plan_items WHERE actor=? AND name=? ORDER BY rowid'
+    ).all(actor, name);
+    expect(saved.map(row => row.position)).toEqual([2, 3, 0, 1]);
+    expect(receipt.tasks.map(task => task.position)).toEqual([1, 2, 3, 4]);
+    expect(saved[2]!.spec).toBe(JSON.stringify({ text: 'Both', needs: [{ key: existing.id }, { key: existing.id }, { id: existing.id }] }));
+    expect(f.service.tasks.get(receipt.tasks[0]!.id).needs).toEqual([receipt.tasks[2]!.id, existing.id]);
+  } finally { await f.close(); }
+});
 test('resuming a failed second batch preserves claimed work and rejects changes to committed tasks or a finished plan', async () => {
   const f = fixture();
   try {

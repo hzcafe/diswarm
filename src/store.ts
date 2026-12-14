@@ -3,7 +3,7 @@ import { sha256Json } from './digest.js';
 import { Database } from 'bun:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { storedApproval, type Binding, type Delivery, type GoalCardState, type InputImage, type Item, type ApprovalRequest, type SessionResponse, type TokenUsageSnapshot, type TurnState } from './types.js';
+import { responseStates, storedApproval, type Binding, type Delivery, type GoalCardState, type InputImage, type Item, type ApprovalRequest, type SessionResponse, type TokenUsageSnapshot, type TurnState } from './types.js';
 import { inputNotice, responseDelivery } from './render.js';
 
 export interface Outgoing { key: string; channel: string; payload: string; message: string | null; attempts: number; revision: number; generation: number; partial: number; firstSendRevision: number | null }
@@ -14,6 +14,9 @@ export interface OutboxRow extends Outgoing {
   blocked: number;
   failure: string | null;
 }
+const deliveryVersion = 'key = ? AND channel = ? AND generation = ? AND revision = ?';
+const pendingDelivery = deliveryVersion + ' AND pending = 1 AND blocked = 0';
+const versionOf = ({ key, channel, generation, revision }: Outgoing) => [key, channel, generation, revision] as const;
 export function outboxDelivery(db: Database, key: string, channel: string) {
   return db.query<OutboxRow & { delivered: number }, [string, string]>(`
     SELECT *, (pending=0 AND partial=0 AND blocked=0 AND failure IS NULL) AS delivered
@@ -24,6 +27,8 @@ export type ApprovalState = 'pending' | 'submitted' | 'uncertain' | 'resolved' |
 const openApprovalStates = "state IN ('pending', 'submitted', 'uncertain')";
 export interface DiscordDecision { interaction: string; actor: string; action: string }
 export type ApprovalChange = [state: Exclude<ApprovalState, 'pending'>] | [state: 'submitted', decision: DiscordDecision | undefined];
+const endedResponseStates = Object.entries(responseStates).filter(([, state]) => state.phase === 'ended').map(([status]) => status);
+const endedResponseReceipt = 'SELECT 1 FROM response_receipts WHERE responseKey = ? AND status IN (' + endedResponseStates.map(() => '?').join(',') + ')';
 export type InputState = 'preparing' | 'new' | 'submitting' | 'unknown' | 'queued' | 'delivered';
 /**
  * Where an approval may go from each state. `resolved` and `expired` are final. An uncertain
@@ -93,6 +98,7 @@ export class Store {
   private migrate(): void {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS bindings (threadId TEXT PRIMARY KEY, channelId TEXT NOT NULL, json TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS bindings_channel ON bindings(channelId);
       CREATE TABLE IF NOT EXISTS outbox (
         key TEXT PRIMARY KEY, channel TEXT NOT NULL, payload TEXT NOT NULL, message TEXT,
         pending INTEGER NOT NULL DEFAULT 1, attempts INTEGER NOT NULL DEFAULT 0,
@@ -144,6 +150,8 @@ export class Store {
       generation: 'INTEGER NOT NULL DEFAULT 0', blocked: 'INTEGER NOT NULL DEFAULT 0', failure: 'TEXT',
       partial: 'INTEGER NOT NULL DEFAULT 0', firstSendRevision: 'INTEGER',
     });
+    // The pending slice stays in rowid order for delivery and the earlier-message check.
+    this.db.exec('CREATE INDEX IF NOT EXISTS outbox_pending ON outbox(pending) WHERE pending = 1 AND blocked = 0');
     // A legacy row without a delivery receipt could have used its nonce as early as revision 1.
     if (outbox.includes('firstSendRevision')) this.db.exec('UPDATE outbox SET firstSendRevision = 1 WHERE message IS NULL');
     addColumns(this.db, 'approvals', { reviewDelivery: "TEXT NOT NULL DEFAULT 'pending'" });
@@ -243,7 +251,14 @@ export class Store {
     const row = this.db.query<{ json: string }, [string]>('SELECT json FROM bindings WHERE threadId = ?').get(id);
     return row ? JSON.parse(row.json) : undefined;
   }
-  byChannel(channelId: string): Binding | undefined { return this.bindings().find(b => b.channelId === channelId && !b.parentThreadId); }
+  byChannel(channelId: string): Binding | undefined {
+    const rows = this.db.query<{ json: string }, [string]>('SELECT json FROM bindings WHERE channelId = ? ORDER BY rowid');
+    for (const row of rows.iterate(channelId)) {
+      const binding: Binding = JSON.parse(row.json);
+      if (binding.channelId === channelId && !binding.parentThreadId) return binding;
+    }
+    return undefined;
+  }
   saveBinding(binding: Binding): void {
     this.db.query('INSERT OR REPLACE INTO bindings VALUES (?, ?, ?)').run(binding.threadId, binding.channelId, JSON.stringify(binding));
   }
@@ -336,38 +351,43 @@ export class Store {
   beginSend(row: Outgoing): number | undefined {
     return this.db.query<{ firstSendRevision: number }, [string, string, number, number]>(`UPDATE outbox
       SET firstSendRevision = COALESCE(firstSendRevision, revision)
-      WHERE key = ? AND channel = ? AND generation = ? AND revision = ? AND message IS NULL
-      RETURNING firstSendRevision`).get(row.key, row.channel, row.generation, row.revision)?.firstSendRevision;
+      WHERE ${deliveryVersion} AND message IS NULL
+      RETURNING firstSendRevision`).get(...versionOf(row))?.firstSendRevision;
   }
   rememberMessage(row: Outgoing, id: string): void {
     this.db.query('UPDATE outbox SET message = ? WHERE key = ? AND channel = ? AND generation = ?')
       .run(id, row.key, row.channel, row.generation);
   }
+  restoreDelivery(key: string, channel: string, message: string, payload: Delivery): void {
+    this.db.transaction(() => {
+      this.db.query('INSERT INTO outbox(key,channel,message,payload,pending,firstSendRevision) VALUES(?,?,?,?,0,1)')
+        .run(key, channel, message, JSON.stringify(payload));
+      for (const { hash, name } of payload.artifacts ?? [])
+        this.saveArtifactResult(key + ':' + hash, key, JSON.stringify({ name }), hash);
+    })();
+  }
   delivered(row: Outgoing, message: string, review?: Delivery['approvalReview'], retryAttachments = false): void {
     // A resolution may revise an approval while Discord's send is in flight.
     this.db.transaction(() => {
-      this.rememberMessage(row, message);
-      if (!this.currentDelivery(row)) return;
-      if (review && row.key === `approval:${review.token}`) {
-        this.db.query("UPDATE approvals SET reviewDelivery = ? WHERE token = ? AND channel = ? AND state = 'pending'")
-          .run(review.state, review.token, row.channel);
-      }
-      // Text is already visible: retry only the attachments, without holding up
-      // later messages in this channel. Keep the original desired payload.
-      this.db.query('UPDATE outbox SET pending = ?, partial = ?, attempts = ?, nextAttempt = ? WHERE key = ?')
-        .run(retryAttachments ? 1 : 0, retryAttachments ? 1 : 0, retryAttachments ? row.attempts + 1 : 0,
-          retryAttachments ? this.retryAt(row) : /^(turn|goal|harness-reply):/.test(row.key) ? Date.now() + 1000 : 0, row.key);
+      const nextAttempt = retryAttachments ? this.retryAt(row) : /^(turn|goal|harness-reply):/.test(row.key) ? Date.now() + 1000 : 0;
+      const saved = this.db.query(`UPDATE outbox SET pending=?1, partial=?1, attempts=?, nextAttempt=?, message=? WHERE ${pendingDelivery}`)
+        .run(Number(retryAttachments), retryAttachments ? row.attempts + 1 : 0, nextAttempt, message, ...versionOf(row));
+      if (!saved.changes) return this.rememberMessage(row, message);
+      if (review && row.key === `approval:${review.token}`) this.db.query(
+        "UPDATE approvals SET reviewDelivery = ? WHERE token = ? AND channel = ? AND state = 'pending'"
+      ).run(review.state, review.token, row.channel);
     })();
   }
   private retryAt(row: Outgoing): number { return Date.now() + retryDelay(row.attempts); }
   retry(row: Outgoing): void {
-    this.db.query('UPDATE outbox SET attempts = attempts + 1, nextAttempt = ? WHERE key = ? AND channel = ? AND generation = ? AND revision = ?')
-      .run(this.retryAt(row), row.key, row.channel, row.generation, row.revision);
+    this.db.query(`UPDATE outbox SET attempts = attempts + 1, nextAttempt = ? WHERE ${deliveryVersion}`)
+      .run(this.retryAt(row), ...versionOf(row));
   }
   blockDelivery(row: Outgoing, reason: string): boolean {
     return this.db.transaction(() => {
-      if (!this.currentDelivery(row)) return false;
-      this.db.query('UPDATE outbox SET blocked = 1, partial = 0, failure = ? WHERE key = ?').run(reason.slice(0, 1000), row.key);
+      const blocked = this.db.query(`UPDATE outbox SET blocked = 1, partial = 0, failure = ? WHERE ${pendingDelivery}`)
+        .run(reason.slice(0, 1000), ...versionOf(row));
+      if (!blocked.changes) return false;
       if (row.key.startsWith('approval:')) this.db.query("UPDATE approvals SET reviewDelivery = 'unavailable' WHERE token = ? AND state = 'pending'").run(row.key.slice('approval:'.length));
       return true;
     })();
@@ -377,8 +397,7 @@ export class Store {
       : this.db.query<Outgoing, []>('SELECT * FROM outbox WHERE blocked = 1').all();
   }
   currentDelivery(row: Outgoing): boolean {
-    return Boolean(this.db.query('SELECT 1 FROM outbox WHERE key = ? AND channel = ? AND generation = ? AND revision = ? AND pending = 1 AND blocked = 0')
-      .get(row.key, row.channel, row.generation, row.revision));
+    return Boolean(this.db.query(`SELECT 1 FROM outbox WHERE ${pendingDelivery}`).get(...versionOf(row)));
   }
   private canRecreateDelivery(key: string): boolean {
     // An interaction response belongs to its original Discord thread.
@@ -534,6 +553,19 @@ export class Store {
         .run(state, queueId, state === 'delivered' && !retainPreviews, id, ...from).changes > 0;
     })();
   }
+  uncertainInput(id: string, channel: string, agent: string): void {
+    this.db.transaction(() => {
+      this.inputState(id, 'unknown');
+      this.enqueue('uncertain:' + id, channel, inputNotice(id, `Could not confirm that ${agent} received this message. It may already have acted on it. Check its latest reply before sending it again.`));
+    })();
+  }
+  confirmInput(id: string, turnId?: string): void {
+    this.db.transaction(() => {
+      this.inputState(id, 'delivered');
+      if (turnId !== undefined) this.bindInputMediaTurn(id, turnId);
+      this.revise('uncertain:' + id, inputNotice(id, 'Delivery of this message is confirmed. No need to resend it.'));
+    })();
+  }
   bindInputMediaTurn(id: string, turnId: string): void {
     this.db.query('UPDATE inbound_media_refs SET turnId = COALESCE(turnId, ?) WHERE inputId = ?').run(turnId, id);
   }
@@ -560,17 +592,17 @@ export class Store {
    */
   publishResponse(binding: Binding, source: { turnId: string } | { messageId: string }, response: SessionResponse, repeatProgress = false): void {
     const key = 'turnId' in source ? `turn:${binding.threadId}:${source.turnId}` : 'harness-reply:' + source.messageId;
-    const active = response.status === 'working' || response.status === 'waiting' || response.status === 'usageLimited' || response.status === 'paused';
+    const { phase } = responseStates[response.status];
     this.db.transaction(() => {
       if ('messageId' in source) this.requireOfferedInput(source.messageId, binding.threadId);
-      if (active && this.db.query("SELECT 1 FROM response_receipts WHERE responseKey = ? AND status IN ('complete','interrupted','failed')").get(key)) return;
+      if (phase !== 'ended' && this.db.query(endedResponseReceipt).get(key, ...endedResponseStates)) return;
       if ('messageId' in source) {
         const digest = sha256Json([response.text, response.model?.name, response.model?.effort, response.error]);
-        if (!(repeatProgress && active) && !this.recordResponse(key, response.status, digest)) return;
+        if (!(repeatProgress && phase !== 'ended') && !this.recordResponse(key, response.status, digest)) return;
         const id = source.messageId;
-        this.inputState(id, 'delivered', null, response.status === 'working' || response.status === 'waiting');
+        this.inputState(id, 'delivered', null, phase === 'running');
         this.revise('uncertain:' + id, inputNotice(id, 'The session replied to this message.'));
-      } else if (!active) {
+      } else if (phase === 'ended') {
         this.recordResponse(key, response.status, '');
       }
       this.publishLatest(key, binding.channelId, responseDelivery(binding, response));

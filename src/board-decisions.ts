@@ -11,9 +11,10 @@ import type { Delivery } from './types.js';
 import type { Store } from './store.js';
 import { BoardNotices, type InboxNoticeSender } from './board-notices.js';
 import type { BoardService } from './board-service.js';
+import { inboxAudience, type DecisionAccess } from './decision-access.js';
 
 type Access = 'read' | 'write';
-export type DecisionAccess = (owner: string, channel: string, access: Access, message?: string) => Promise<boolean | { name: string }>;
+export type { DecisionAccess } from './decision-access.js';
 interface Grant { grantId: string; owner: string; agent: string; name: string; task: string; channel: string; boundary: string }
 interface Answer { text: string; entry: number; destination?:'chat' }
 export const inboxFilters = ['open', 'unread', 'archived'] as const;
@@ -269,8 +270,11 @@ export class BoardDecisions {
       channel: await this.permitted(owner, grant.channel, 'read') ? grant.channel : null
     })));
   }
+  activeGrant(agent: string, task: string) {
+    return this.store.db.query<Grant, [string, string, string]>(`SELECT ${fields} ${joined} WHERE g.forum=? AND g.agent=? AND g.task=? AND g.revoked IS NULL`).get(this.forum, agent, task);
+  }
   private grant(agent: string, task: string) {
-    const g = this.store.db.query<Grant, [string, string, string]>(`SELECT ${fields} ${joined} WHERE g.forum=? AND g.agent=? AND g.task=? AND g.revoked IS NULL`).get(this.forum, agent, task);
+    const g = this.activeGrant(agent, task);
     if (!g) throw unavailable();
     return g;
   }
@@ -437,14 +441,9 @@ export class BoardDecisions {
     const params = [this.forum, owner, except, location.afterId ?? 0, Number(filter === 'archived'), Number(filter === 'unread')] as const;
     const channels = this.store.db.query<{ channel: string }, [...typeof params]>(
       'WITH candidates AS (SELECT d.id,g.channel ' + scope + ') SELECT channel FROM candidates UNION SELECT s.channel FROM board_decision_audiences s JOIN candidates c ON c.id=s.item').all(...params);
-    const readable: Record<string, string> = Object.create(null);
-    for (const { channel } of channels) {
-      const allowed = await this.permitted(owner, channel, 'read');
-      if (allowed) readable[channel] = (allowed === true ? channel : allowed.name).normalize('NFKC').toLowerCase();
-    }
+    const acl = await inboxAudience(owner, channels, this.postAccess, this.permitted.bind(this));
     const visible = scope + ` AND g.channel IN (SELECT key FROM json_each(?)) AND NOT EXISTS (
       SELECT 1 FROM board_decision_audiences s WHERE s.item=d.id AND s.channel NOT IN (SELECT key FROM json_each(?)))`;
-    const acl = JSON.stringify(readable);
     const rank = 'COALESCE(d.rank,d.id)';
     const keys = {
       manual: [rank, 'd.id'], latest: ['d.id'], agent: ['a.name COLLATE NOCASE', rank, 'd.id'],

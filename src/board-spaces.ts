@@ -1,8 +1,9 @@
-import { cursorPage } from './pagination.js';
+import { cachedPermission } from './board-permissions.js';
+import { collectVisible, cursorPage, scanRows } from './pagination.js';
 import { addColumns } from './sqlite-columns.js';
 import { KeyedQueue } from './keyed-queue.js';
 import { z } from 'zod';
-import { commandRoute } from './validation.js';
+import { checked, commandRoute, matchesFields } from './validation.js';
 import { sha256Hex, sha256Json } from './digest.js';
 import { displayHeader, displayProfile, type DisplayProfile } from './board-display-profile.js';
 import { ProfileActivity, profileActor } from './board-profiles.js';
@@ -10,7 +11,7 @@ import type { EnrollmentRole } from './board-agent-access.js';
 import type { StartingChannel } from './board-enrollment-invites.js';
 import { groupChoices, mentionCandidates, mentionGroups, pickerQuery, visibleRecipients, type ChannelDirectory, type MentionOption } from './board-mention-picker.js';
 import { settleTypedMentions, unresolvedTypedNames } from './board-typed-mentions.js';
-import { channelReferences, resolveReferences, uniqueDestination, type Destination } from './board-references.js';
+import { channelReferences, messageLinks, type ReferenceLookup } from './board-references.js';
 import { ChannelReads, type ReadCapture, type ReadScope } from './board-channel-reads.js';
 import { ChannelMentions } from './board-channel-mentions.js';
 import { activityMentions } from './board-activity.js';
@@ -26,11 +27,12 @@ import { channelMessagePages, exportChannel, exportMessages, exportReactionTimes
 import { HttpError } from '@vercel/board';
 import type { ChannelView, GrantView, Mentioned, MessageView, ScheduleView, SchemaView } from '@vercel/board';
 import { BoardGuests, type GuestAction, type GuestPanel } from './board-guests.js';
-import { openBoardAuthority, boardPrincipal, boardUserId, decodeBoardActor, type BoardAuthority } from './board-authority.js';
+import { nativeRequest, openBoardAuthority, boardPrincipal, boardUserId, decodeBoardActor, type BoardAuthority } from './board-authority.js';
+import type { WorkerCall, WorkerConnection } from './board-protocol.js';
 import type { BoardService } from './board-service.js';
 import {
   BoardInstallations,
-  checkInstallation,
+  checkInstallation, grantUser, installationGrants,
   integrationPolicy,
   integrationRights,
   serviceGrant,
@@ -38,8 +40,8 @@ import {
   type Installation
 } from './board-installations.js';
 import type { Store } from './store.js';
-import { BoardChannelHistory } from './board-channel-history.js';
-import { bundleCounts, bundleDirectory, readBundle, readBundleManifest } from './msgboard-bundle.js';
+import { BoardChannelHistory, historyDocumentChoice } from './board-channel-history.js';
+import { bundleCounts, readBundle } from './msgboard-bundle.js';
 import type { ScheduleDraft } from './board-schedule-form.js';
 import {
   BoardWatchers,
@@ -65,14 +67,15 @@ type Mode = 'read' | 'write';
 type PickerInteraction = {signal:AbortSignal; member:string; forum:string; verifiedRead:boolean};
 type Rights = 'read' | 'post' | 'react' | 'label' | 'manage' | 'sync';
 type GrantRequest = ['grant', pattern: string, target: string, ...Rights[]];
-type PostRequest = ['post', path: string, text: string, ...profile: string[]] |
-  ['mention' | 'reply', path: string, target: string, text: string, ...profile: string[]];
+export type SpacePost = ['post', path: string, text: string] | ['mention' | 'reply', path: string, target: string, text: string];
+type PostRequest = [...SpacePost, ...profile: string[]];
 type SpaceWrite = PostRequest | GrantRequest | ['channel', string, 'true' | 'false'] | ['revoke', string] |
   ['schedule', channel: string, replyTo: string, draft: string];
 type Prepared<R extends SpaceWrite> = R extends PostRequest ? ['post', id: string] :
   R extends ['schedule', ...string[]] ? ['schedule', channel: string, after: string] : R;
 type Explain = { channel: string; pattern: string | null; can: Rights[] };
 type Me = { actor: string; can: Record<string, Rights[]> };
+const canReadBoard = (me: Me) => Object.values(me.can).some(rights => rights.includes('read'));
 type NativeRequest = <T>(path: string, body?: unknown) => Promise<T>;
 type Scoped = {
   authority: BoardAuthority;
@@ -129,13 +132,6 @@ function digestRequest(request: string) {
   if (!request || request.length > 200) throw new Error('Supply a request ID of up to 200 characters.');
   return sha256Hex(request);
 }
-function nativeRequest(body?: unknown, profile?: string): RequestInit {
-  const headers = new Headers();
-  if (profile) headers.set('x-board-profile', profile);
-  if (body === undefined) return { method: 'GET', headers };
-  headers.set('content-type', 'application/json');
-  return { method: 'POST', headers, body: JSON.stringify(body) };
-}
 async function native<T>(mount: BoardAuthority, actor: string, path: string, body?: unknown, profile?: DisplayProfile): Promise<T> {
   const response = await mount.request(actor, path, nativeRequest(body, profile && displayHeader(profile)));
   const result = await response.json();
@@ -148,14 +144,7 @@ async function native<T>(mount: BoardAuthority, actor: string, path: string, bod
 }
 const nativeGrants = (api: NativeRequest) => api<{ grants: GrantView[] }>('/grants').then((r) => r.grants);
 function sameGrant(grant: GrantView, actor: string, pattern: string, can: readonly Rights[] | 'all') {
-  const principal = grant.principals[0];
-  if (
-    grant.principals.length !== 1 ||
-    principal?.kind !== 'user' ||
-    principal.userId !== boardUserId(actor) ||
-    Object.keys(grant.can).length !== 1
-  )
-    return false;
+  if (grantUser(grant) !== boardUserId(actor) || Object.keys(grant.can).length !== 1) return false;
   const saved = grant.can[pattern];
   return can === 'all'
     ? saved === 'all'
@@ -188,16 +177,6 @@ const watcherRights = ['read', 'post', 'label'] as const;
 function hasChannelRights(granted: readonly Rights[], additional: readonly Rights[]) {
   return granted.includes('read') && additional.every(right => granted.includes(right));
 }
-function cachedPermission(check: (key: string) => Promise<boolean>) {
-  const results = new Map<string, Promise<boolean>>();
-  return (key: string) => {
-    const saved = results.get(key);
-    if (saved) return saved;
-    const pending = check(key);
-    results.set(key, pending);
-    return pending;
-  };
-}
 async function readable(check: () => Promise<boolean>) {
   try { return await check(); }
   catch (error) {
@@ -227,6 +206,16 @@ async function exactMessage(api: NativeRequest, path: string | undefined, id: st
   }
   if (message?.id !== id || message.channel !== path || (message.deleted && !includeRemoved)) throw denied();
   return message;
+}
+
+async function publishedAttachment({ api, authority, who }: Scoped, path: string, message: string, id: string) {
+  const parent = await exactMessage(api, path, message);
+  const file = parent.attachments.find(f => f.id === id);
+  if (!file) throw denied();
+  const response = await authority.request(who.actor, '/attachments/' + encodeURIComponent(id), {
+    headers: { 'x-board-can': path + '=read' }
+  });
+  return { file, response };
 }
 async function* channelPages(api: NativeRequest, options: { prefix?: string; limit?: string; signal?: AbortSignal } = {}) {
   const query = new URLSearchParams();
@@ -282,6 +271,9 @@ export class BoardSpaces {
   }
   private closed = false;
   private policyEpoch = new Map<string, number>();
+  private advancePolicy(space: string) {
+    this.policyEpoch.set(space, (this.policyEpoch.get(space) ?? 0) + 1);
+  }
   constructor(
     private store: Store,
     private board: BoardService,
@@ -394,7 +386,7 @@ export class BoardSpaces {
   }
   private async mount<T>(space: Space, work: (authority: BoardAuthority) => Promise<T>, recoverSchedules = false, readerActor?: string) {
     const guestCan = this.guests.policy(space.id);
-    const authority: BoardAuthority = await openBoardAuthority(
+    await using authority: BoardAuthority = await openBoardAuthority(
       this.nativeDir(space.id),
       {
         recoverSchedules, readerActor, guestCan,
@@ -434,11 +426,7 @@ export class BoardSpaces {
       },
       [...this.archives.middleware(space.id), ...this.postingRules.middleware(space.id)]
     );
-    try {
-      return await work(authority);
-    } finally {
-      await authority.close();
-    }
+    return await work(authority);
   }
   private async sealed(space: Space, authority: BoardAuthority) {
     const { grants } = await native<{ grants: GrantView[] }>(authority, space.owner, '/grants');
@@ -463,13 +451,13 @@ export class BoardSpaces {
     return this.use({ member }, name, 'read', (scope) => this.startingRights(scope, path));
   }
   async visibleStartingChannels(member: string, channels: StartingChannel[]) {
-    const seen: { channel: StartingChannel; epoch: number }[] = [];
+    const seen: { channel: StartingChannel; epoch?: number }[] = [];
     for (const channel of channels) {
       try {
         const found = await this.use({ member }, channel.board, 'read', async (scope) => {
           if (scope.space.id !== channel.space) throw denied();
           await existingChannel(scope.api, channel.path);
-          return { channel, epoch: this.policyEpoch.get(channel.space) ?? 0 };
+          return { channel, epoch: this.policyEpoch.get(channel.space) };
         });
         seen.push(found);
       } catch (error) {
@@ -477,7 +465,7 @@ export class BoardSpaces {
       }
     }
     await this.check({ member }, 'read');
-    if (seen.some(({ channel, epoch }) => (this.policyEpoch.get(channel.space) ?? 0) !== epoch)) throw denied();
+    if (seen.some(({ channel, epoch }) => this.policyEpoch.get(channel.space) !== epoch)) throw denied();
     return seen.map((s) => s.channel);
   }
   async withStartingChannels<T>(
@@ -489,7 +477,7 @@ export class BoardSpaces {
     // guest grants and use receipt. Name order keeps two enrollments from waiting on each other.
     const groups = Map.groupBy(channels, channel => boardName(channel.board));
     const names = [...groups.keys()].sort();
-    const checked: {
+    const authorized: {
       name: string;
       space: string;
       channels: { path: string; writing: boolean; manager: boolean }[];
@@ -500,12 +488,12 @@ export class BoardSpaces {
         await this.check({ member }, 'write');
         let applied = false;
         const result = commit((agent) => {
-          for (const group of checked) this.guests.enroll(group.space, group.name, member, agent, group.channels);
+          for (const group of authorized) this.guests.enroll(group.space, group.name, member, agent, group.channels);
           applied = true;
         });
         if (applied)
-          for (const group of checked) {
-            this.policyEpoch.set(group.space, (this.policyEpoch.get(group.space) ?? 0) + 1);
+          for (const group of authorized) {
+            this.advancePolicy(group.space);
             this.board.spaceChanged(group.space);
           }
         return result;
@@ -518,7 +506,7 @@ export class BoardSpaces {
           if (!current.canInvite || (channel.writing && !current.canWrite)) throw denied();
           rights.push({ path: channel.path, writing: channel.writing, manager: current.manager });
         }
-        checked.push({ name, space: scope.space.id, channels: rights });
+        authorized.push({ name, space: scope.space.id, channels: rights });
         return lock(index + 1);
       });
     };
@@ -547,7 +535,7 @@ export class BoardSpaces {
         const p=confirmation.panel;
         if(p.space!==space.id || p.name!==name || p.target!==target || p.action!==action || p.path!==path)throw denied();
         this.guests.apply(p,who.actor,confirmation.request,manager);
-        this.policyEpoch.set(space.id,(this.policyEpoch.get(space.id)??0)+1);
+        this.advancePolicy(space.id);
         this.board.spaceChanged(space.id);
         return {view:this.guests.view(space.id,target)};
       }
@@ -596,18 +584,10 @@ export class BoardSpaces {
     const spec = this.installations.get(space.id, binding.key);
     if (!spec || spec.channel !== binding.channel) throw denied();
     const { grants } = await native<{ grants: GrantView[] }>(authority, 'space:' + space.id, '/grants');
-    const matching = grants.filter((g) => serviceGrant(g)?.key === spec.key);
-    const g = matching[0],
-      actor = g && serviceGrant(g)?.actor;
-    if (
-      matching.length !== 1 ||
-      !g ||
-      !actor ||
-      (binding.grant !== undefined && binding.grant !== g.id) ||
-      !sameGrant(g, actor, spec.channel, integrationRights)
-    )
-      throw denied();
-    return { actor, installation: spec, grant: g.id };
+    const [current, duplicate] = installationGrants(grants).get(spec.key) ?? [];
+    if (!current || duplicate || (binding.grant !== undefined && binding.grant !== current.grant.id) ||
+        !sameGrant(current.grant, current.actor, spec.channel, integrationRights)) throw denied();
+    return { actor: current.actor, installation: spec, grant: current.grant.id };
   }
   private useChannel<T>(
     reader: SpaceReader, name: string, path: string, mode: Mode,
@@ -662,7 +642,7 @@ export class BoardSpaces {
           }
         };
         const me = await api<Me>('/me');
-        if (!Object.values(me.can).some((perms) => perms.includes('read'))) throw denied();
+        if (!canReadBoard(me)) throw denied();
         if (who.role !== 'reader') this.readPositions.enroll(space.id, actor, this.nativeDir(space.id));
         return work({ space, who: { ...who, actor }, api, me, authority, service });
       }, false, who.role === 'reader' ? who.actor : undefined);
@@ -673,22 +653,14 @@ export class BoardSpaces {
   integrationDeadline(id: string, grant: string) {
     return this.installations.deadline(id, grant);
   }
-  async protocol(
-    reader: SpaceReader,
-    id: string,
-    channel: string,
-    path: string,
-    init: RequestInit,
-    files: string[],
-    binding?: IntegrationBinding,
-    data?: Record<string, unknown>
-  ) {
+  async protocol(reader: WorkerConnection, init: Pick<Request, 'method' | 'headers' | 'signal'>, call: WorkerCall) {
+    const { id, channel, route, operation, binding } = reader;
+    const { query, body, files = [], data } = call;
     const row = this.store.db
       .query<{ name: string }, [string, string]>('SELECT name FROM board_spaces WHERE forum=? AND id=? AND ready=1')
       .get(this.forum, id);
     if (!row) throw denied();
-    const route = path.split('?')[0]!;
-    const write = init.method === 'POST' || route === '/watchers/matches' || /^\/inbox\/[^/]+\/next$/.test(route);
+    const write = operation !== 'read';
     return this.use(
       reader,
       row.name,
@@ -697,17 +669,13 @@ export class BoardSpaces {
         if (scope.space.id !== id) throw denied();
         await channelAccess(scope.api, channel);
         if (route === '/schedules') {
-          const query = new URL(path, 'http://board.local').searchParams;
-          if (query.has('channel') && query.get('channel') !== channel) throw denied();
+          if (query?.has('channel') && query.get('channel') !== channel) throw denied();
           if (data?.channel !== undefined && data.channel !== channel) throw denied();
-          const re = data?.re ?? query.get('re');
+          const re = data?.re ?? query?.get('re');
           if (typeof re === 'string' && re) await exactMessage(scope.api, channel, re);
-          if (init.method === 'GET') {
-            query.set('channel', channel);
-            path = route + '?' + query;
-          }
+          query?.set('channel', channel);
         }
-        if (/^\/schedules\/[^/]+\/cancel$/.test(route)) {
+        if (operation === 'cancel') {
           const scheduleId = route.split('/')[2];
           if (!(await scheduleList(scope.api, channel, undefined, true)).some((s) => s.id === scheduleId))
             throw denied();
@@ -720,19 +688,19 @@ export class BoardSpaces {
         for (const file of files) if (!staged.get(id, channel, file)) throw denied();
         // Receipts, acknowledgements and schedule cancellation can settle work already delivered.
         // A repeated message with a stable ID is resolved by the native idempotency check before middleware.
-        if (init.method === 'POST' && this.archives.state(id, channel).archived &&
-            !(route === '/messages' && typeof data?.id === 'string') &&
-            !/^\/(schedules\/[^/]+\/cancel|watchers\/matches\/[^/]+\/ack|inbox\/[^/]+\/[^/]+\/ack|sync\/receipts)$/.test(route))
+        const needsOpen = operation === 'write' || (operation === 'publish' && typeof data?.id !== 'string');
+        if (needsOpen && this.archives.state(id, channel).archived)
           return Response.json({error:{code:'channel_archived',message:archivedMessage}}, {status:409});
         if (write) {
           await this.settle(scope, '');
           await this.check(reader, 'write');
         }
-        init.signal?.throwIfAborted();
-        const response = await scope.authority.request(scope.who.actor, path, init);
+        init.signal.throwIfAborted();
+        const path = query?.size ? route + '?' + query : route;
+        const response = await scope.authority.request(scope.who.actor, path, { ...init, body });
         // Materialize bytes while the authority is open. use() rechecks the member and key before release.
         const bytes = await response.arrayBuffer();
-        if (scope.service && response.ok) this.installations.observe(id, scope.service.grant, init.method!, route, data, bytes);
+        if (scope.service && response.ok) this.installations.observe(id, scope.service.grant, operation, route, data, bytes);
         if (
           init.method === 'POST' &&
           response.ok &&
@@ -755,37 +723,23 @@ export class BoardSpaces {
   // Filter by the caller's actual native grants, including callers with only a subtree grant.
   async list(reader: SpaceReader, after = '') {
     const who = await this.check(reader, 'read');
-    let cursor = after ? boardName(after) : '';
-    const found: { name: string; id: string; epoch: number }[] = [],
-      unavailableOwned: string[] = [];
-    // A single discovery operation checks the Discord audience at its boundaries. Each native Board
-    // still verifies its own identity and grants. A policy change invalidates the captured result.
-    while (found.length < 13) {
-      const rows = this.store.db
-        .query<
-          Space,
-          [string, string]
-        >('SELECT id,name,owner,ready FROM board_spaces WHERE forum=? AND name>? AND ready=1 ORDER BY name LIMIT 32')
-        .all(this.forum, cursor);
-      for (const space of rows) {
-        await this.serial(space.name, async () => {
-          const visible = await this.mount(space, async (authority) => {
-            await this.sealed(space, authority);
-            const me = await native<Me>(authority, who.actor, '/me');
-            return Object.values(me.can).some((p) => p.includes('read'));
-          }, false, who.role === 'reader' ? who.actor : undefined).catch(() => {
-            if (who.actor === space.owner && unavailableOwned.length < 12) unavailableOwned.push(space.name);
-            return false;
-          });
-          if (visible) found.push({ name: space.name, id: space.id, epoch: this.policyEpoch.get(space.id) ?? 0 });
-        });
-        if (found.length === 13) break;
-      }
-      if (rows.length < 32) break;
-      cursor = rows.at(-1)!.name;
-    }
+    const unavailableOwned: string[] = [];
+    const query = this.store.db.query<Space, [string, string, number]>(
+      'SELECT id,name,owner,ready FROM board_spaces WHERE forum=? AND name>? AND ready=1 ORDER BY name LIMIT ?');
+    const rows = scanRows(after ? boardName(after) : '', 32, (cursor, limit) => query.all(this.forum, cursor, limit), space => space.name);
+    const found = await collectVisible(rows, 13, space => this.serial(space.name, async () => {
+      const visible = await this.mount(space, async authority => {
+        await this.sealed(space, authority);
+        const me = await native<Me>(authority, who.actor, '/me');
+        return canReadBoard(me);
+      }, false, who.role === 'reader' ? who.actor : undefined).catch(() => {
+        if (who.actor === space.owner && unavailableOwned.length < 12) unavailableOwned.push(space.name);
+        return false;
+      });
+      return visible ? { name: space.name, id: space.id, epoch: this.policyEpoch.get(space.id) } : undefined;
+    }));
     requireSameReader(who, await this.check(reader, 'read'));
-    if (found.some((s) => s.epoch !== (this.policyEpoch.get(s.id) ?? 0)))
+    if (found.some((s) => s.epoch !== this.policyEpoch.get(s.id)))
       throw new Error('Board access changed during discovery. Refresh the list.');
     const { items, next } = cursorPage(found, 12, row => row.name);
     return {
@@ -822,6 +776,12 @@ export class BoardSpaces {
       if (homePage !== undefined) this.store.setMeta(key, String(homePage));
       return { ...layout, homePage: homePage ?? (Number(this.store.getMeta(key)) || 0) };
     });
+  }
+  private uploads(space: string, channel: string) {
+    const uploads = this.store.db.query<{ actor: string; created: number }, [string, string, string]>(
+      'SELECT actor,created FROM board_space_uploads WHERE space=? AND channel=? AND id=? AND actor IS NOT NULL'
+    );
+    return (id: string) => uploads.get(space, channel, id);
   }
   private async transferTarget(scope: Scoped, path: string) {
     const { who, api, me } = scope;
@@ -875,21 +835,12 @@ export class BoardSpaces {
         board_url: 'https://diswarm.invalid/boards/' + space.id
       };
       const times = await exportReactionTimes(scope.api, path, current.live);
-      const uploads = this.store.db.query<{ actor: string; created: number }, [string, string, string]>(
-        'SELECT actor,created FROM board_space_uploads WHERE space=? AND channel=? AND id=? AND actor IS NOT NULL'
-      );
+      const upload = this.uploads(space.id, path);
       const published = new Set(current.live.flatMap((m) => m.attachments.map((f) => f.id)));
-      const provenance = new Map([...published].map((id) => [id, uploads.get(space.id, path, id)]));
+      const provenance = new Map([...published].map((id) => [id, upload(id)]));
       return { ...current, source, times, provenance, id: space.id, actor: who.actor };
     });
-    const receipt = state.receipt;
-    const archive = receipt
-      ? {
-          manifest: await readBundleManifest(this.dir, this.forum, receipt.digest),
-          directory: bundleDirectory(this.dir, this.forum, receipt.digest),
-          keepDoc: receipt.document === 'keep target document'
-        }
-      : undefined;
+    const archive = await this.imported.archive(state.receipt);
     // Hashing and ZIP compression run outside the Board writer. Only published bytes from this channel are read.
     const result = await exportChannel(
       {
@@ -902,10 +853,7 @@ export class BoardSpaces {
           this.use(reader, name, 'read', async (scope) => {
             await this.transferTarget(scope, path);
             if (scope.space.id !== state.id || scope.who.actor !== state.actor) throw denied();
-            if (!(await exactMessage(scope.api, path, message)).attachments.some((f) => f.id === id)) throw denied();
-            return scope.authority.request(scope.who.actor, '/attachments/' + encodeURIComponent(id), {
-              headers: { 'x-board-can': path + '=read' }
-            });
+            return (await publishedAttachment(scope, path, message, id)).response;
           })
       },
       archive,
@@ -994,13 +942,7 @@ export class BoardSpaces {
           ...m.attachments.map((f) => ({ name: f.filename || f.id, size: f.size, sha256: f.sha256 })),
           ...m.storage_files.map((f) => ({ name: f.path, ownerId: f.owner_id, size: f.size, sha256: f.sha256 }))
         ],
-        document: alreadyImported
-          ? stored!.document
-          : keepDoc
-            ? 'keep target document'
-            : m.doc
-              ? 'import current source document'
-              : 'no source document'
+        document: alreadyImported ? stored.document : historyDocumentChoice(m, keepDoc)
       };
     });
   }
@@ -1050,13 +992,10 @@ export class BoardSpaces {
       const enrolled=this.store.db.query<{agent:string},[string]>('SELECT agent FROM board_agents WHERE forum=?').all(this.forum).map(a=>'agent:'+a.agent);
       const analytics = new ChannelAnalytics(from, to, enrolled, api);
       const paths = path === undefined ? await readableChannels(api) : new Set([path]);
-      const uploaded=this.store.db.query<{actor:string;created:number},[string,string,string]>(
-        'SELECT actor,created FROM board_space_uploads WHERE space=? AND channel=? AND id=? AND actor IS NOT NULL');
       for(const channel of paths) {
         await channelAccess(api,channel);
-        const receipt=this.imported.receipt(space.id,channel);
-        const archive=receipt?{manifest:await readBundleManifest(this.dir,this.forum,receipt.digest),keepDoc:receipt.document==='keep target document'}:undefined;
-        await analytics.channel(channel,id=>uploaded.get(space.id,channel,id),archive);
+        const archive = await this.imported.archive(this.imported.receipt(space.id, channel));
+        await analytics.channel(channel, this.uploads(space.id, channel), archive);
       }
       for(const channel of paths)await channelAccess(api,channel);
       scoped.throwIfAborted();
@@ -1068,8 +1007,8 @@ export class BoardSpaces {
       throw Error('Supply up to 300 search characters and a returned archive cursor.');
     return this.useChannel(reader, name, path, 'read', [], async ({ api, space }) => {
       const rows = this.imported.page(space.id, path, Number(after.slice(2)) || 0, 4, query.trim());
-      const { items, next } = cursorPage(rows, 3, row => 'h:' + row.pos);
-      return { items: items.map(({ item }) => ({ id: item.id, author: item.author, text: item.text, channel: path })), next };
+      const { items, next } = cursorPage(rows, 3, row => row.cursor);
+      return { items: items.map(({ value: { id, author, text, channel } }) => ({ id, author, text, channel })), next };
     });
   }
   history(reader: SpaceReader, name: string, path: string, after = '') {
@@ -1115,12 +1054,10 @@ export class BoardSpaces {
         replyTo: m.replyTo ?? m.re,
         deleted: !!m.deleted
       });
-      const items = page.replies.slice(0, 3).map(overview);
+      const { items, next } = cursorPage(page.replies, 3, reply => reply.id);
       await this.readPositions.sync(space.id, this.nativeDir(space.id));
       return {
-        root: overview(page.message),
-        items,
-        next: page.replies.length === 4 ? items[2]!.id : null,
+        root: overview(page.message), items: items.map(overview), next,
         ...this.readPositions.threadCounts(space.id, path, root),
         parent: focus.replyTo ?? focus.re,
         removed: !!focus.deleted,
@@ -1143,53 +1080,24 @@ export class BoardSpaces {
     const archive = this.imported.receipt(space.id, path);
     const archiveCursor = /^h:([0-9]{1,5})$/.exec(after);
     if (archive ? after.startsWith('h') && !archiveCursor : after.startsWith('h:')) throw Error('Invalid history cursor.');
-    const query = new URLSearchParams({
-      channel: path,
-      limit: archive && after ? '4' : '3',
-      ...(after ? { after: archiveCursor ? '0' : after } : {})
-    });
-    const page = await api<{ messages: MessageView[]; cursor: string }>('/messages?' + query);
-    const nativeItems = page.messages.map((m) => ({
-      id: m.id,
-      ...this.messageAuthor(m),
-      text: m.text,
-      channel: m.channel,
-      replyTo: m.replyTo
-    }));
-    if (!archive) {
-      let next: string | null = null;
-      if (nativeItems.length === 3) {
-        query.set('after', page.cursor);
-        query.set('limit', '1');
-        if ((await api<{ messages: MessageView[] }>('/messages?' + query)).messages.length) next = page.cursor;
-      }
-      return { items: nativeItems, next, checkpoint: page.cursor };
-    }
-    const older =
-      !after || after === '0' || archiveCursor
-        ? this.imported.page(
-            space.id,
-            path,
-            after ? Number(archiveCursor?.[1] ?? 0) : null,
-            after ? 4 : Math.max(0, 3 - nativeItems.length)
-          )
-        : [];
-    const combined = [
-      ...older.map(({ item, pos }) => ({
-        cursor: 'h:' + pos,
-        value: { id: item.id, author: item.author, text: item.text, channel: path, replyTo: item.replyTo }
-      })),
-      ...nativeItems.map((value) => ({ cursor: value.id, value }))
+    const query = new URLSearchParams({ channel: path, limit: after ? '4' : '3' });
+    if (after) query.set('after', archiveCursor ? '0' : after);
+    const { messages, cursor } = await api<{ messages: MessageView[]; cursor: string }>('/messages?' + query);
+    const older = archive && (!after || after === '0' || archiveCursor)
+      ? this.imported.page(space.id, path, after ? Number(archiveCursor?.[1] ?? 0) : null, after ? 4 : 3 - messages.length)
+      : [];
+    const rows = [
+      ...older,
+      ...messages.map(m => ({ cursor: m.id, value: {
+        id: m.id, ...this.messageAuthor(m), channel: m.channel, text: m.text, replyTo: m.replyTo
+      } }))
     ];
-    const { items, next } = cursorPage(combined, 3, row => row.cursor);
-    const checkpoint = items.at(-1)?.cursor ?? (archiveCursor ? after : page.cursor);
-    return {
-      items: items.map((i) => i.value),
-      next,
-      checkpoint,
-      archive: true,
-      document: archive.document === 'import current source document'
-    };
+    const { items, next } = cursorPage(rows, 3, row => row.cursor);
+    // The native head can include later events from other channels.
+    const atHead = !archive && (!after || items.length < 3);
+    const checkpoint = atHead ? cursor : items.at(-1)?.cursor ?? (archiveCursor ? after : cursor);
+    return { items: items.map(row => row.value), next, checkpoint,
+      ...(archive && { archive: true, document: archive.document === 'import current source document' }) };
   }
   private async messageIn({ api, space }: Scoped, path: string, id: string) {
     if (id.startsWith('h')) {
@@ -1213,44 +1121,22 @@ export class BoardSpaces {
     };
   }
 
-  private async referencePage(
-    scope: Scoped,
-    src: Awaited<ReturnType<BoardSpaces['messageIn']>>,
-    after?: string,
-    selected?: string
-  ) {
+  private links(scope: Scoped, src: Awaited<ReturnType<BoardSpaces['messageIn']>>) {
     const origin = 'source' in src ? src.source : undefined;
     const refs = channelReferences(src.text, origin?.board_url);
-    let paths: Promise<Set<string>> | undefined;
-    let archives: ReturnType<BoardChannelHistory['related']> | undefined;
-    const readable = () => (paths ??= readableChannels(scope.api));
-    const related = () => (archives ??= readable().then((p) => this.imported.related(scope.space.id, origin!, p)));
-    return resolveReferences({
-      refs,
-      source: src.channel,
-      context: [scope.space.id, scope.who.actor, src.channel, src.id, sha256Hex(src.text)],
-      after,
-      selected,
-      channels: async () => {
-        if (!origin) return new Map([...(await readable())].map((path) => [path, [path]]));
-        const names = new Map<string, string[]>();
-        for (const [path, record] of await related()) {
-          const alias = record.channel_name.toLowerCase();
-          const group = names.get(alias) ?? [];
-          group.push(path);
-          names.set(alias, group);
-        }
-        return names;
-      },
-      message: async (id): Promise<Destination | undefined> => {
-        if (origin) {
-          const imported = 'h' + id;
-          const matches = [...(await related()).keys()].filter((path) =>
-            this.imported.message(scope.space.id, path, imported)
-          );
-          const path = uniqueDestination(matches, src.channel);
-          return path ? { path, message: imported } : undefined;
-        }
+    const links = (lookup: ReferenceLookup) => messageLinks(refs,
+      [scope.space.id, scope.who.actor, src.channel, src.id, sha256Hex(src.text)], src.channel, lookup);
+    if (origin) {
+      let archive: ReturnType<BoardChannelHistory['related']> | undefined;
+      const related = () => archive ??= readableChannels(scope.api).then(paths => this.imported.related(scope.space.id, origin, paths));
+      return links({
+        channels: async () => (await related()).channels,
+        message: async id => (await related()).message(id, src.channel)
+      });
+    }
+    return links({
+      channels: async () => new Map([...(await readableChannels(scope.api))].map(path => [path, [path]])),
+      message: async id => {
         try {
           const message = await exactMessage(scope.api, undefined, id);
           return { path: message.channel, message: message.id };
@@ -1261,41 +1147,26 @@ export class BoardSpaces {
       }
     });
   }
-
+  private async messageWithLinks(scope: Scoped, path: string, id: string) {
+    const message = await this.messageIn(scope, path, id);
+    return { ...message, references: await this.links(scope, message).page() };
+  }
   message(reader: SpaceReader, name: string, path: string, id: string) {
-    return this.use(reader, name, 'read', async (scope) => {
-      const m = await this.messageIn(scope, path, id);
-      const references = await this.referencePage(scope, m);
-      return { ...m, references };
-    });
+    return this.use(reader, name, 'read', scope => this.messageWithLinks(scope, path, id));
   }
   references(reader: SpaceReader, name: string, path: string, id: string, after?: string) {
-    return this.use(reader, name, 'read', async (scope) =>
-      this.referencePage(scope, await this.messageIn(scope, path, id), after)
-    );
+    return this.use(reader, name, 'read', async scope =>
+      this.links(scope, await this.messageIn(scope, path, id)).page(after));
   }
   openReference(reader: SpaceReader, name: string, path: string, id: string, key: string) {
     if (!key) throw Error('This reference is unavailable. Reopen the source message.');
-    return this.use(reader, name, 'read', async (scope) => {
+    return this.use(reader, name, 'read', async scope => {
       const source = await this.messageIn(scope, path, id);
-      const { items } = await this.referencePage(scope, source, undefined, key);
-      const target = items[0]!;
+      const target = await this.links(scope, source).open(key);
       const rights = await this.channelRights(scope, target.path);
-      if (target.message) {
-        const m = await this.messageIn(scope, target.path, target.message);
-        return {
-          kind: 'message' as const,
-          path: target.path,
-          rights,
-          message: { ...m, references: await this.referencePage(scope, m) }
-        };
-      }
-      return {
-        kind: 'channel' as const,
-        path: target.path,
-        rights,
-        history: await this.historyIn(scope, target.path)
-      };
+      return target.message
+        ? { kind: 'message' as const, path: target.path, rights, message: await this.messageWithLinks(scope, target.path, target.message) }
+        : { kind: 'channel' as const, path: target.path, rights, history: await this.historyIn(scope, target.path) };
     });
   }
   async fileResponse(reader: SpaceReader, name: string, path: string, messageId: string, fileId: string) {
@@ -1321,19 +1192,15 @@ export class BoardSpaces {
     post?: string,
     limit = Infinity
   ) {
-    return this.use(reader, name, 'read', async ({ api, authority, who, space }) => {
+    return this.use(reader, name, 'read', async (scope) => {
+      const { api, who, space } = scope;
       if (messageId.startsWith('h')) {
         await channelAccess(api, path);
         const file = await this.imported.download(space.id, path, messageId, fileId, limit);
         await this.requirePostRead(who.member, post);
         return file;
       }
-      const message = await exactMessage(api, path, messageId);
-      const file = message.attachments.find((f) => f.id === fileId);
-      if (!file) throw denied();
-      const response = await authority.request(who.actor, '/attachments/' + encodeURIComponent(file.id), {
-        headers: { 'x-board-can': path + '=read' }
-      });
+      const { file, response } = await publishedAttachment(scope, path, messageId, fileId);
       if (!response.ok) throw denied();
       const bytes = Buffer.from(await response.arrayBuffer());
       if (bytes.length !== file.size) throw new Error('The stored file size differs from its message.');
@@ -1517,30 +1384,18 @@ export class BoardSpaces {
     return this.use(reader, name, 'read', async (scope) => {
       if (path) await channelAccess(scope.api, path);
       await this.mentionRecords.sync(scope.space.id, this.nativeDir(scope.space.id));
-      let before = cursor ? Number(cursor) : Number.MAX_SAFE_INTEGER;
+      const rows = scanRows(cursor ? Number(cursor) : Number.MAX_SAFE_INTEGER, 16,
+        (before, limit) => this.mentionRecords.page(scope.space.id, scope.who.actor, path, before, limit), row => row.arrival);
       const visible = cachedPermission(path => readable(async () => {
         await channelAccess(scope.api, path);
         return true;
       }));
-      const items = [];
-      for (;;) {
-        const rows = this.mentionRecords.page(scope.space.id, scope.who.actor, path, before);
-        for (const r of rows) {
-          if (!(await visible(r.path))) continue;
-          if (items.length === 12) return { items, next: String(items.at(-1)!.arrival) };
-          items.push({
-            message: String(r.message),
-            path: r.path,
-            version: r.version,
-            reason: r.reason,
-            seen: !!r.seen,
-            arrival: r.arrival,
-            excerpt: r.excerpt
-          });
-        }
-        if (rows.length < 16) return { items, next: null };
-        before = rows.at(-1)!.arrival;
-      }
+      const notices = await collectVisible(rows, 13, async row => await visible(row.path) ? row : undefined);
+      const { items, next } = cursorPage(notices, 12, row => String(row.arrival));
+      return { items: items.map(row => ({
+        message: String(row.message), path: row.path, version: row.version, reason: row.reason,
+        seen: !!row.seen, arrival: row.arrival, excerpt: row.excerpt
+      })), next };
     });
   }
   private async readScope(scope: Scoped, path?: string, message?: string): Promise<ReadScope> {
@@ -1768,7 +1623,7 @@ export class BoardSpaces {
     const keys: [string, string, string] = [scope.space.id, scope.who.actor, digestRequest(request)],
       digest = sha256Json(args);
     if (args[0] === 'grant' || args[0] === 'revoke' || (args[0] === 'channel' && args[2] === 'true'))
-      this.policyEpoch.set(scope.space.id, (this.policyEpoch.get(scope.space.id) ?? 0) + 1);
+      this.advancePolicy(scope.space.id);
     await this.settle(scope, keys[2]);
     const initialPhase = args[0] === 'post' || args[0] === 'mention' ? JSON.stringify(['post', 'dx-' + randomUUID()]) : 'new';
     this.store.db
@@ -1806,38 +1661,16 @@ export class BoardSpaces {
       return [...new Set([...own, 'claude', 'codex', 'grok'])];
     });
   }
-  post(
-    reader: SpaceReader,
-    name: string,
-    path: string,
-    text: string,
-    request: string,
-    target?: string,
-    as?: DisplayProfile
-  ) {
-    return this.writeMessage(reader, name, path, text, request, { target }, as);
+  post(reader: SpaceReader, name: string, path: string, text: string, request: string, target?: string, as?: DisplayProfile) {
+    return this.postMessage(reader, name, request, target === undefined ? ['post', path, text] : ['mention', path, target, text], as);
   }
-  reply(
-    reader: SpaceReader,
-    name: string,
-    path: string,
-    parent: string,
-    text: string,
-    request: string,
-    as?: DisplayProfile
-  ) {
-    return this.writeMessage(reader, name, path, text, request, { replyTo: parent }, as);
+  reply(reader: SpaceReader, name: string, path: string, parent: string, text: string, request: string, as?: DisplayProfile) {
+    return this.postMessage(reader, name, request, ['reply', path, parent, text], as);
   }
-  private writeMessage(
-    reader: SpaceReader,
-    name: string,
-    path: string,
-    text: string,
-    request: string,
-    destination: { target?: string; replyTo?: never } | { replyTo: string; target?: never },
-    as?: DisplayProfile
-  ) {
-    const { target, replyTo } = destination;
+  postMessage(reader: SpaceReader, name: string, request: string, command: SpacePost, as?: DisplayProfile) {
+    const [verb, path, value] = command;
+    const target = verb === 'mention' ? value : undefined;
+    const text = verb === 'post' ? value : command[3];
     const profile = as && displayProfile(as.name, as.avatar);
     if (
       target !== undefined &&
@@ -1850,80 +1683,59 @@ export class BoardSpaces {
       const body = target
         ? (target.startsWith('@') ? target : '@[' + boardPrincipal(target) + ']') + ' ' + text
         : text;
-      const parent = replyTo !== undefined ? await exactMessage(scope.api, path, replyTo) : undefined;
-      const original: PostRequest = parent
-        ? ['reply', path, parent.id, text]
-        : target
-          ? ['mention', path, target, text]
-          : ['post', path, text];
-      if (profile)
-        original.push(
-          'as',
-          profile.name,
-          JSON.stringify(profile.avatar ?? null),
-          profile.avatar === undefined ? 'remember' : 'explicit'
-        );
+      const parent = verb === 'reply' ? await exactMessage(scope.api, path, value) : undefined;
+      const original: PostRequest = profile
+        ? [...command, 'as', profile.name, JSON.stringify(profile.avatar ?? null), profile.avatar === undefined ? 'remember' : 'explicit']
+        : command;
       return this.mutation(scope, request, original, async (saved, prepare) => {
-        let id = saved?.[1],
-          previous: MessageView | undefined;
+        const lookup = async (id: string): Promise<MessageView | undefined> => {
+          const found = await scope.authority.request(scope.who.actor, '/posts/' + id);
+          if (found.status === 404) return undefined;
+          if (!found.ok) throw Error('The original post could not be checked.');
+          const { message } = await found.json();
+          if (!message) throw Error('The original post could not be checked.');
+          return message;
+        };
+        let id = saved?.[1], previous: MessageView | undefined;
         if (!saved) {
           // Pre-rule versions used a predictable client ID and left the phase at 'new'.
-          const legacyId = 'dx-' + sha256Json([scope.space.id, scope.who.actor, request]);
-          const found = await scope.authority.request(scope.who.actor, '/posts/' + legacyId);
-          if (found.ok) {
-            previous = (await found.json()).message as MessageView;
-            if (previous.text !== body) throw Error('The original post differs from this request.');
-          } else if (found.status === 404) {
+          previous = await lookup('dx-' + sha256Json([scope.space.id, scope.who.actor, request]));
+          if (previous && previous.text !== body) throw Error('The original post differs from this request.');
+          if (!previous) {
             id = 'dx-' + randomUUID();
             prepare(['post', id]);
-          } else throw Error('The original post could not be checked.');
+          }
         }
+        if (!previous && id && (profile || parent)) previous = await lookup(id);
         const principal = boardPrincipal(scope.who.actor);
         const actorId = profile ? principal + '+' + profile.name.toLowerCase() : principal;
         let postingAs = profile;
-        if ((profile || parent) && id && !previous) {
-          // Recover the acknowledged write before presenting this alias again: its current avatar may have changed.
-          const found = await scope.authority.request(scope.who.actor, '/posts/' + id);
-          if (found.ok) previous = (await found.json()).message as MessageView;
-          else if (found.status !== 404) throw Error('The original post could not be checked.');
-          if (!previous && profile && profile.avatar === undefined) {
-            const { actors } = await scope.api<{ actors: { id: string; avatar: string | null }[] }>(
-              '/actors?' + new URLSearchParams({ id: actorId })
-            );
-            const avatar = actors.find((a) => a.id === actorId)?.avatar;
-            if (avatar?.startsWith('https://')) postingAs = displayProfile(profile.name, avatar);
-          }
+        if (!previous && profile && profile.avatar === undefined) {
+          const { actors } = await scope.api<{ actors: { id: string; avatar: string | null }[] }>(
+            '/actors?' + new URLSearchParams({ id: actorId })
+          );
+          const avatar = actors.find(a => a.id === actorId)?.avatar;
+          if (avatar?.startsWith('https://')) postingAs = displayProfile(profile.name, avatar);
         }
-        const pick = target ? { path, actor: scope.who.actor, target } : undefined;
-        if (pick) this.pickedWrites.set(scope.authority, pick);
-        let message = previous;
-        let unresolved: string[] = [];
-        try {
-          if (!message) {
-            const result = await scope.api<{ message: MessageView; mentions?: Mentioned[] }>(
-              '/messages',
-              {
-                ...(parent ? { re: parent.id } : { channel: path }),
-                text: body,
-                noSync: true,
-                id
-              },
-              postingAs
-            );
+        let message = previous, unresolved: string[] = [];
+        if (!message) {
+          if (target) this.pickedWrites.set(scope.authority, { path, actor: scope.who.actor, target });
+          try {
+            const result = await scope.api<{ message: MessageView; mentions?: Mentioned[] }>('/messages', {
+              ...(parent ? { re: parent.id } : { channel: path }), text: body, noSync: true, id
+            }, postingAs);
             message = result.message;
             unresolved = unresolvedTypedNames(body, result.mentions);
+          } finally {
+            if (target) this.pickedWrites.delete(scope.authority);
           }
-        } finally {
-          if (pick) this.pickedWrites.delete(scope.authority);
         }
         // The persisted private ID identifies normalized posts on retry, even after a rule change.
         if (
           !message.noSync ||
           message.re !== (parent ? (parent.re ?? parent.id) : null) ||
           (parent && (message.replyTo ?? message.re) !== parent.id) ||
-          message.channel !== path ||
-          message.by.principal !== principal ||
-          message.by.actor !== actorId
+          message.channel !== path || !matchesFields(message.by, { principal, actor: actorId })
         )
           throw new Error('The original post differs from this request.');
         return {
@@ -2026,7 +1838,7 @@ export class BoardSpaces {
       const receipt = await this.mutation(scope, request, change, async (saved, prepare) => {
         checkGrantPreview(saved, expected, grants);
         this.installations.reserve(scope.space.id, spec);
-        const active = grants.find(g => serviceGrant(g)?.key === spec.key);
+        const active = installationGrants(grants).get(spec.key)?.[0]?.grant;
         if (active && !sameGrant(active, actor, spec.channel, integrationRights))
           throw new Error('This installation already has an active grant. Review it in Manage grants.');
         prepare(change);
@@ -2039,19 +1851,18 @@ export class BoardSpaces {
   }
   integrationStatus(reader: SpaceReader, name: string, channel: string) {
     return this.useChannel(reader, name, channel, 'read', [], async (scope) => {
-      const grants = await nativeGrants(scope.api);
+      const grants = installationGrants(await nativeGrants(scope.api));
       const { watchers } = await scope.api<{
         watchers: { owner: string; watch: Record<string, unknown>; sync: { key: string; platform: string }[] }[];
       }>('/watchers');
       return this.installations.list(scope.space.id, channel).map((spec) => {
-        const current = grants.find((g) => serviceGrant(g)?.key === spec.key);
-        const actor = current && serviceGrant(current)!.actor;
-        const reg = actor && watchers.find((w) => w.owner === boardPrincipal(actor));
+        const current = grants.get(spec.key)?.[0];
+        const reg = current && watchers.find(w => w.owner === boardPrincipal(current.actor));
         return {
           ...spec,
-          grant: current?.id ?? null,
-          watch: reg ? reg.watch : {},
-          sync: reg ? reg.sync : [],
+          grant: current?.grant.id ?? null,
+          watch: reg?.watch ?? {},
+          sync: reg?.sync ?? [],
           history: this.installations.history(scope.space.id, spec.key)
         };
       });
@@ -2098,10 +1909,7 @@ export class BoardSpaces {
           if (target.principals.some((p) => p.kind === 'everyone') || foundingGrant(target, scope.space))
             throw new Error('This grant protects the private audience or the founding manager.');
           prepare(change);
-          const principal =
-            target.principals.length === 1 && target.principals[0]?.kind === 'user'
-              ? target.principals[0].userId
-              : undefined;
+          const principal = grantUser(target);
           const gen = principal && managedGeneration('vercel:user:' + principal);
           const watcher = gen ? this.watchers.get(gen) : null;
           if (
@@ -2501,16 +2309,16 @@ function archive(archived: boolean) {
   return worker(z.tuple([...scope, revision]), ({ spaces, reader, request }, args) =>
     spaces.changeArchive(reader, ...args, archived, request));
 }
-function compose(verb: 'post' | 'mention' | 'reply') {
+const composeUsage = 'Use space post BOARD CHANNEL TEXT, space mention BOARD CHANNEL TARGET TEXT or space reply BOARD CHANNEL PARENT TEXT, optionally with --as NAME.';
+const messageBody = z.union([z.tuple([text]), z.tuple([text, z.literal('--as'), text, text.optional()])]);
+function compose(verb: SpacePost[0]) {
   return worker(channel.rest(text), ({ spaces, reader, request }, [board, path, ...content]) => {
-    const [target, ...remainder] = content;
-    const args = verb === 'post' ? content : remainder;
-    const [body, flag, name, avatar] = args;
-    if (target === undefined || body === undefined || (args.length > 1 && (flag !== '--as' || name === undefined || args.length > 4)))
-      throw Error('Use space post BOARD CHANNEL TEXT, space mention BOARD CHANNEL TARGET TEXT or space reply BOARD CHANNEL PARENT TEXT, optionally with --as NAME.');
-    const as = name === undefined ? undefined : displayProfile(name, avatar === 'remove' ? null : avatar);
-    if (verb === 'reply') return spaces.reply(reader, board, path, target, body, request, as);
-    return spaces.post(reader, board, path, body, request, verb === 'mention' ? target : undefined, as);
+    const [first, ...rest] = content;
+    if (first === undefined) throw Error(composeUsage);
+    const [body, , name, avatar] = checked(messageBody, verb === 'post' ? content : rest, composeUsage);
+    const command: SpacePost = verb === 'post' ? [verb, path, body] : [verb, path, first, body];
+    const profile = name === undefined ? undefined : { name, avatar: avatar === 'remove' ? null : avatar };
+    return spaces.postMessage(reader, board, request, command, profile);
   });
 }
 const spaceCommands = new Map(Object.entries({

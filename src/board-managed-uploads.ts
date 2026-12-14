@@ -1,13 +1,14 @@
+import { wireValue } from './validation.js';
 import { createHmac } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { sha256Hex } from './digest.js';
-import { boardPrincipal, type BoardAuthority } from './board-authority.js';
+import { boardPrincipal, nativeUpload, type BoardAuthority } from './board-authority.js';
 import type { BoardEntry, TaskScope } from './board.js';
-import { nativeFileName, verifiedNativeUpload, matchesNativeUpload, uploadIds } from './board-recovered-files.js';
-import { detectMediaFormat } from './inbound-media.js';
+import { fitsNativeUpload, nativeFileName, verifiedNativeUpload, matchesNativeUpload, uploadIds } from './board-recovered-files.js';
+import { nativeMimeType } from './media-format.js';
 import { retainBoardFile } from './artifacts.js';
 import type { ArtifactConfig } from './config.js';
 import type { Store } from './store.js';
@@ -16,7 +17,7 @@ import { z } from 'zod';
 
 const uploadReceipt = z.object({ attachment: z.object({ id: z.string() }) });
 const nativeMetadata = z.record(z.string(), z.unknown());
-const frozenArtifacts = z.array(z.custom<Artifact>(value => artifactMetadata.safeParse(value).success));
+const frozenArtifacts = z.array(wireValue(artifactMetadata));
 
 type Source = NonNullable<BoardEntry['source']>;
 type Pending = {
@@ -43,10 +44,9 @@ function validateUpload(file: UploadFile, limits: ArtifactConfig) {
   const { data, name, hash, size } = file;
   if (
     !limits.enabled ||
-    !nativeFileName(name) ||
+    !fitsNativeUpload(name, size) ||
     size !== data.length ||
-    !size ||
-    size > Math.min(4 * 1024 * 1024, limits.maxFileBytes, limits.maxTotalBytes) ||
+    size > Math.min(limits.maxFileBytes, limits.maxTotalBytes) ||
     sha256Hex(data) !== hash
   )
     throw new Error('The evidence exceeds the native upload limit or has invalid metadata.');
@@ -67,14 +67,8 @@ export async function openManagedUploads(
     bytes[0] = bytes[0]! & 127; // A hyphen is not a valid first character of an A2 attachment ID. A clear top bit yields a letter there.
     return bytes.toString('base64url');
   }
-  const upload = (actor: string, name: string, data: Uint8Array, id?: string) => {
-    const bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-    const type = detectMediaFormat(bytes)?.mimeType ?? 'application/octet-stream';
-    return native.upload(actor, {
-      method: 'POST', headers: { 'x-board-filename': encodeURIComponent(name), 'content-type': type },
-      body: new Uint8Array(data)
-    }, id);
-  };
+  const upload = (actor: string, name: string, data: Uint8Array, id?: string) =>
+    native.upload(actor, nativeUpload(name, nativeMimeType(data), data), id);
   async function read(actor: string, id: string, expected: Pick<Artifact, 'name' | 'hash' | 'size'>, mismatch: string) {
     const file = await verifiedNativeUpload(writer, native, id, () => actor);
     if (!matchesNativeUpload(file, expected)) throw new Error(mismatch);

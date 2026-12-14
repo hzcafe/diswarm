@@ -100,6 +100,14 @@ Choices: whether to set `autoContinueAtUsageLimit`, whether to set `autoContinue
 
 Choices: who may launch and so incur cost, `maxWorkers`, `timeoutMinutes`, and which permission profile workers use. On Linux, if the Codex daemon lives outside the standard directories and workers fail with a Bubblewrap error naming it, set `swarm.codexExecutable`. To run writable workers on Claude, set `swarm.implementerProvider` to `"claude"`. To run read-only workers on Claude, set `swarm.reviewProvider` to `"claude"`. Both need `harnesses.claudeSdk`. To turn launching off, finish or cancel active workers, remove `swarm` and restart.
 
+## Private Board files
+
+With `boardForumId` and artifacts enabled, set `boardFileQuotaBytes` to a per-member and per-agent allowance, for example `33554432`. Each file also fits `artifacts.maxFileBytes`. Data lives in the local registry.
+
+Open `/diswarm board files`. Supply a file and optional path such as `logs/run.txt`. To overwrite, specify its current version in `replace`. In a recorded task use **Share here** and **Shared here**. Replacement closes shares. Linked workers use `diswarm board files` with `--credential-file`. See [commands, access and rollback](forum-evidence.json).
+
+To disable, remove the quota and restart. Files and shares persist. Withdraw shares first to prevent reuse.
+
 ## Upgrading from Discordex
 
 1. Stop and disable `discordex.service`.

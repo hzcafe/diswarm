@@ -145,6 +145,25 @@ test('operator analytics measures the original author and clock, resolved addres
   }
 });
 
+test('an empty recorded audience and a legacy message without an audience count differently', async () => {
+  const f = fixture(undefined, cfg);
+  try {
+    const { agent } = await f.run('pair', alice, 'Reader', '--credential-file', join(f.dir, 'reader.key'));
+    const task = f.root('Unassigned task', '81');
+    const text = 'Question for @[agent:' + agent + ']';
+    const earlier = f.post(task.id, { text });
+    f.post(task.id, { text });
+    const responses = async () => (await f.run('analytics', operator)).responses;
+    expect(await responses()).toMatchObject({ requests: 0, answered: 0 });
+    const removed = f.store.db.query('DELETE FROM board_activity_messages WHERE forum=? AND root=? AND entry=?')
+      .run(forum, task.id, earlier);
+    expect(removed.changes).toBe(1);
+    expect(await responses()).toMatchObject({ requests: 1, unanswered: 1 });
+  } finally {
+    await f.close();
+  }
+});
+
 test('DMs use current owner consent, preserve Unicode metrics and pair each addressed message once across reopen', async () => {
   let now = base;
   const clock = spyOn(Date, 'now').mockImplementation(() => now),

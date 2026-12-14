@@ -294,7 +294,7 @@ export class BoardActivity {
         .query('SELECT 1 FROM board_activity_messages WHERE forum=? AND root=? AND entry=?')
         .get(this.tasks.forum, task.id, target.seq)
     ) {
-      const original = this.tasks.events(target.seq - 1, task.id)[0];
+      const original = this.tasks.historyEntry(task.id, target.seq);
       const revision = original?.source
         ? this.tasks.source(original.source.channel, original.source.message)?.seq
         : target.seq;

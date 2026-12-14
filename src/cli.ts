@@ -1,25 +1,19 @@
 #!/usr/bin/env bun
 import { existsSync } from 'node:fs';
 import { configPath, discordToken, registryPath } from './install.js';
-import { readConfig, defaultSocket } from './config.js';
 import type { Page } from './types.js';
 import { withDeadline } from './deadline.js';
-import { CodexClient } from './codex.js';
-import { Store } from './store.js';
-import { Bridge } from './bridge.js';
-import { DiscordAdapter } from './discord.js';
 import { bridgeRunner } from './runner.js';
-import { connectUsage, runBoardConnection } from './board-connect.js';
-import { boardCli, boardUsage } from './board-service.js';
-import { boardRunUsage, runBoardWorker } from './board-worker.js';
 
 async function doctor(): Promise<void> {
+  const { readConfig, defaultSocket } = await import('./config.js');
   const path = configPath();
   const config = existsSync(path) ? await readConfig(path) : undefined;
   const claude = config?.harnesses?.claudeSdk ? 'enabled' : 'disabled';
   if (config?.harnesses?.codex?.enabled === false) {
     console.log(JSON.stringify({ codex: 'disabled', claude, discordTokenConfigured: Boolean(discordToken()) }, null, 2)); return;
   }
+  const { CodexClient } = await import('./codex.js');
   const codex = new CodexClient(config?.socketPath ?? defaultSocket(), 5000);
   const ready = new Promise<void>(resolve => codex.once('ready', resolve));
   try {
@@ -36,9 +30,14 @@ async function doctor(): Promise<void> {
 }
 
 async function start(): Promise<void> {
+  const { readConfig, defaultSocket } = await import('./config.js');
   const config = await readConfig();
   const token = discordToken();
   if (!token) throw new Error('Set DISWARM_DISCORD_TOKEN in .env or the environment');
+  const { CodexClient } = await import('./codex.js');
+  const { Store } = await import('./store.js');
+  const { Bridge } = await import('./bridge.js');
+  const { DiscordAdapter } = await import('./discord.js');
   const store = new Store(registryPath(config.stateDir), JSON.stringify([config.guildId, config.channelId, config.socketPath]));
   const codex = new CodexClient(config.socketPath);
   const discord = new DiscordAdapter(config, store);
@@ -67,9 +66,15 @@ const command = Bun.argv[2] ?? 'help';
 try {
   if (command === 'doctor') await doctor();
   else if (command === 'start') await start();
+  else if (command === 'agent') {
+    const { forumCli } = await import('./forum-cli.js');
+    console.log(await forumCli(Bun.argv.slice(3)));
+  }
   else if (command === 'board') {
-    if (Bun.argv.length === 3) console.log(boardUsage + '\n' + boardRunUsage + '\n' + connectUsage);
-    else if (Bun.argv[3]==='stage-tasks') {
+    if (Bun.argv.length === 3) {
+      const { boardUsage, boardRunUsage, connectUsage } = await import('./board-usage.js');
+      console.log(boardUsage + '\n' + boardRunUsage + '\n' + connectUsage);
+    } else if (Bun.argv[3]==='stage-tasks') {
       if (Bun.argv.length!==7) throw new Error('Use diswarm board stage-tasks BACKUP_STATE_DIRECTORY FORUM_ID OUTPUT_DIRECTORY.');
       const {stageBoardTasks}=await import('./board-task-stage.js');
       console.log(JSON.stringify(await stageBoardTasks(Bun.argv[4]!,Bun.argv[5]!,Bun.argv[6]!),null,2));
@@ -82,6 +87,7 @@ try {
       const {verifyNotesBackup}=await import('./board-notes-backup.js');
       console.log(JSON.stringify(await verifyNotesBackup(Bun.argv[4]!),null,2));
     } else {
+      const { readConfig } = await import('./config.js');
       const config = await readConfig();
       if (!config.boardForumId) throw new Error('Configure boardForumId to enable the task board');
       if (Bun.argv[3] === 'prepare-history') {
@@ -115,11 +121,18 @@ try {
           console.log(JSON.stringify(result, null, 2));
           if (action === 'park-source' ? !result.parked : !result.ready) process.exitCode = 2;
         }
-      } else if (Bun.argv[3] === 'run') process.exitCode = await runBoardWorker(config.stateDir, Bun.argv.slice(4));
-      else if (Bun.argv[3] === 'connect') process.exitCode = await runBoardConnection(config.stateDir, Bun.argv.slice(4));
-      else console.log(await boardCli(config.stateDir, Bun.argv.slice(3)));
+      } else if (Bun.argv[3] === 'run') {
+        const { runBoardWorker } = await import('./board-worker.js');
+        process.exitCode = await runBoardWorker(config.stateDir, Bun.argv.slice(4));
+      } else if (Bun.argv[3] === 'connect') {
+        const { runBoardConnection } = await import('./board-connect.js');
+        process.exitCode = await runBoardConnection(config.stateDir, Bun.argv.slice(4));
+      } else {
+        const { boardCli } = await import('./board-service.js');
+        console.log(await boardCli(config.stateDir, Bun.argv.slice(3)));
+      }
     }
-  } else console.log('Diswarm · run coding agent swarms on Discord\n\ndiswarm start   Run the Discord bridge\ndiswarm doctor  Check the local Codex connection without sending messages\ndiswarm board   Work with board tasks\n\nCopy diswarm.config.example.json and .env.example to configure. See README.md.');
+  } else console.log('Diswarm · run coding agent swarms on Discord\n\ndiswarm agent   Coordinate directly through a Discord forum\ndiswarm start   Run the Discord bridge\ndiswarm doctor  Check the local Codex connection without sending messages\ndiswarm board   Work with local board tasks\n\nCopy diswarm.config.example.json and .env.example to configure. See README.md.');
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1;
 }

@@ -27,7 +27,10 @@ function host(enabled = true, store = new Store(':memory:')) {
       if (method === 'thread/read' || method === 'thread/resume') return { thread: { id: 't1', cwd: '/work/app', status: { type: state.status }, threadSource: state.threadSource, canAcceptDirectInput: true } };
       if (method === 'thread/turns/list') return { data: [...state.turns].reverse().slice(0, params.limit ?? 50) };
       // An idle live daemon starts a queued submission at once, so the queue is empty again and a start call is refused.
-      if (method === 'thread/queue/list') return { data: state.autoStart ? [] : state.queue };
+      if (method === 'thread/queue/list') {
+        const start = Number(params.cursor), end = start + params.limit;
+        return { data: state.autoStart ? [] : state.queue.slice(start, end), nextCursor: end < state.queue.length ? String(end) : null };
+      }
       if (method === 'thread/queue/add') { const q = { id: 'queued-' + params.clientUserMessageId, clientUserMessageId: params.clientUserMessageId }; state.queue.push(q); return { queuedSubmission: q }; }
       if (method === 'thread/queue/start' && state.autoStart) throw new RpcError(-32600, 'queued submission not found: ' + params.queuedSubmissionId);
       if (method === 'account/rateLimits/read') return { rateLimits: state.windows() };
@@ -62,6 +65,7 @@ test('when both allowance windows are used up, the continuation waits for the la
 
 test('a Codex turn that fails on the usage limit is continued once when the exhausted allowance resets', async () => {
   const h = host();
+  h.state.queue.push(...Array.from({ length: 100 }, (_, i) => ({ id: 'queued-' + i, clientUserMessageId: String(i) })));
   await h.fail('turn-1');
   const scheduled = h.wait()!;
   expect(scheduled).toMatchObject({ phase: 'waiting', attempt: 1, inputId: 'turn-1' });

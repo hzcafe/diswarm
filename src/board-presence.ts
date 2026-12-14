@@ -1,12 +1,14 @@
+import { cachedPermission } from './board-permissions.js';
 import { cursorPage } from './pagination.js';
 import type { ActivityView } from './board-activity.js';
 import type { AssignmentAudience } from './board-assigned-work.js';
 import type { BoardService } from './board-service.js';
 import type { Store } from './store.js';
 
-type Scope =
-  | { kind: 'chat'; generation: number }
-  | { kind: 'activity'; task: string; filter: ActivityView; audience: AssignmentAudience };
+type ChatScope = { kind: 'chat'; generation: number };
+type ActivityScope = { kind: 'activity'; task: string; audience: AssignmentAudience };
+type Scope = ChatScope | (ActivityScope & { filter: ActivityView });
+export type Listener = { agent: string; owner: string; scope: ChatScope | ActivityScope };
 interface Poll {
   scope: Scope;
   cursor: number | null;
@@ -123,16 +125,30 @@ export class BoardPresence {
   endWait(agent: string, ticket: number) {
     if (this.held.get(agent) === ticket) this.held.delete(agent);
   }
-  async visibleHeld(member:string) {
-    const observed=new Map(this.held);
-    const scopes=new Map<string,{agent:string;owner:string;scope:Scope}>();
-    const ownerFor=this.store.db.query<{owner:string},[string,string]>('SELECT owner FROM board_agents WHERE forum=? AND agent=?');
-    for(const agent of observed.keys()) {
-      const enrollment=ownerFor.get(this.forum,agent),poll=this.read(agent).poll;
-      if(enrollment && poll) scopes.set(agent,{agent,owner:enrollment.owner,scope:poll.scope});
+  async visibleHeld(member: string) {
+    const ownerFor = this.store.db.query<{ owner: string }, [string, string]>('SELECT owner FROM board_agents WHERE forum=? AND agent=?');
+    const observed = [];
+    for (const [agent, ticket] of this.held) {
+      const enrollment = ownerFor.get(this.forum, agent), poll = this.read(agent).poll;
+      if (enrollment && poll) observed.push({ agent, owner: enrollment.owner, scope: poll.scope, ticket });
     }
-    const visible=await this.board.listenerHistory.visibleScopes(member,scopes);
-    return [...visible].filter(agent=>this.held.get(agent)===observed.get(agent)).length;
+    const visible = await this.visibleScopes(member, observed);
+    return visible.filter(({ agent, ticket }) => this.held.get(agent) === ticket).length;
+  }
+  async visibleScopes<T extends Listener>(member: string, listeners: Iterable<T>) {
+    const canRead = cachedPermission(async (viewer: string, channel: string) => !!await this.board.postAccess(viewer, channel, 'read'));
+    const visible: T[] = [];
+    for (const listener of listeners) {
+      const { agent, owner, scope } = listener;
+      if (scope.kind === 'chat' ? member === owner :
+          await this.board.assigned.canSeePresence(agent, scope.task, scope.audience, member, canRead)) visible.push(listener);
+    }
+    if (!(await this.board.postAccess(member, this.forum, 'read'))) throw Error('Board access changed.');
+    this.board.checkOpen();
+    // A local grant or consent can change while another scope awaits Discord.
+    return visible.filter(({ agent, owner, scope }) => this.board.decisions.ownsAgent(owner, agent) &&
+      (scope.kind === 'chat' ? this.board.chats.hasConsent(owner, agent, scope.generation) :
+        this.board.assigned.presenceBindingCurrent(agent, scope.task, scope.audience)));
   }
   private async forumAccess(member: string) {
     if (!(await this.board.postAccess(member, this.forum, 'read'))) throw unavailable();

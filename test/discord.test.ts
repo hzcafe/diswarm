@@ -295,6 +295,7 @@ test('the full guild slash command fits Discord’s registration limit', async (
       boardNotes: true,
       boardSpaces: true,
       boardDirectMessages: true,
+      boardFileQuotaBytes: 1024,
       boardOperatorUserIds: ['operator'],
       swarm: {}
     } as Config,
@@ -341,7 +342,7 @@ test('the full guild slash command fits Discord’s registration limit', async (
     expect(payload?.name).toBe('diswarm');
     const board = payload?.options?.find((group) => group.name === 'board');
     expect(board?.options?.map((sub) => sub.name)).toEqual(
-      expect.arrayContaining(['guest', 'invitations', 'recovered-file', 'operations'])
+      expect.arrayContaining(['files', 'guest', 'invitations', 'recovered-file', 'operations'])
     );
     expect(payload?.options?.map((group) => group.name)).toEqual(
       expect.arrayContaining(['run', 'task'])
@@ -413,17 +414,21 @@ test('the continuation history check pages past bot replies and finds an attachm
     author: { id: i === 102 ? 'other' : 'owner', bot: i < 100 }, webhookId: i === 101 ? 'webhook' : null,
     attachments: new Map(i === 100 ? [] : [['file', {}]]) }));
   const cursors: string[] = [];
-  let permitted = true;
+  let permitted = true, repeatFirstPage = false;
   adapter.client.channels.fetch = (async () => ({ isThread: () => true, guildId: 'guild', parentId: 'parent',
     guild: { members: { me: {} } }, permissionsFor: () => ({ has: () => permitted }), messages: {
     fetch: async ({ after }: { after: string }) => {
+      if (repeatFirstPage && after === cursors.at(-1)) throw Error('Duplicate history request');
       cursors.push(after);
-      return new Map(records.filter(m => BigInt(m.id) > BigInt(after)).slice(0, 100).reverse().map(m => [m.id, m]));
+      return new Map(records.filter(m => repeatFirstPage || BigInt(m.id) > BigInt(after)).slice(0, 100).reverse().map(m => [m.id, m]));
     } } })) as any;
   try {
     expect(await adapter.hasUserInputAfter('100', '100', 'owner')).toBe(true);
     expect(cursors).toEqual(['100', '200']);
     expect(await adapter.hasUserInputAfter('100', '205', 'owner')).toBe(false);
+    repeatFirstPage = true;
+    await expect(adapter.hasUserInputAfter('100', '100', 'owner')).rejects.toThrow('history did not advance');
+    expect(cursors.slice(-2)).toEqual(['100', '200']);
     permitted = false;
     await expect(adapter.hasUserInputAfter('100', '205', 'owner')).rejects.toThrow('history is unavailable');
     expect(store.inputs()).toHaveLength(0);

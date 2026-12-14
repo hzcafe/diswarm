@@ -1,7 +1,7 @@
 import { withDeadline } from './deadline.js';
 import { addColumns } from './sqlite-columns.js';
 import { progressText } from './render.js';
-import { claudeSdkModule, Inbox, liveUsage, recordResponse, responseTokens, restartSettledMs, resultFailure, saidText, seededUuid, toolActivity, toolCalls, totalResponseTokens, validCost } from './claude-query.js';
+import { claudeSdkModule, Inbox, liveUsage, recordResponse, responseTokens, restartSettledMs, resultFailure, assistantContent, seededUuid, toolActivity, type ToolCall, totalResponseTokens, validCost } from './claude-query.js';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -84,7 +84,8 @@ type WorkerOutcome =
   | { status: 'interrupted'; error?: string; text?: never };
 type Running = WorkerState & { query: Query };
 interface WorkerState {
-  thread: string; turn: string; inbox: Inbox; interrupting: boolean; model?: string; readOnly: boolean;
+  thread: string; turn: string; inbox: Inbox; interrupting: boolean; model?: string;
+  access: { tools: readonly string[]; permissionMode: 'dontAsk' | 'acceptEdits' };
   approvals: PermissionRelay;
   /** Message uuids of steers Claude has not answered yet. */
   steers: Set<string>;
@@ -93,12 +94,11 @@ interface WorkerState {
   /** Tokens of the turns this run has finished, and of each response in the turn now running. */
   settledTokens: number;
   responses: Map<string, number>;
-  cwd: string;
   /** What the turn had cost before a bridge restart, when this process picked it up again. */
   baseUsdMicros: number;
   /** What the worker last said, and the step its card names, shown as on a session's card. */
   said?: string;
-  step?: { id: string; name: string; input: Record<string, unknown> };
+  step?: ToolCall;
 }
 const efforts = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 /** Swarm workers on Claude Code through the Agent SDK. Each worker is a persisted Claude session with a deterministic ID; a turn runs one `query()`. */
@@ -178,7 +178,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
         await this.launch(row, turn.turn, request, user, saved ? resumePrompt : request.text, { tokens: turn.tokens, usdMicros: turn.usdMicros });
       } catch (error) {
         this.log('Claude worker resume ' + turn.turn + ': ' + error);
-        this.finishTurn(turn.thread, turn.turn, 'interrupted', [user], 'The bridge restarted during the turn and Claude could not continue it.');
+        this.finishTurn(turn.thread, turn.turn, user, { status: 'interrupted', error: 'The bridge restarted during the turn and Claude could not continue it.' });
       }
     }
   }
@@ -193,7 +193,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
     return { id: row.thread, sessionId: row.session, cwd: row.cwd, threadSource: owned ? workerMarker(spec) : null, ephemeral: false,
       parentThreadId: null, name: spec && !spec.readOnly ? 'Claude worker' : 'Claude Review worker', status: { type: live ? 'active' : 'idle' },
       // The requested settings. Claude confirms the model when the turn starts, and the turn fails if it differs.
-      ...(row.model ? { model: row.model, reasoningEffort: row.effort } : {}) } as Thread;
+      ...(row.model ? { model: row.model, reasoningEffort: row.effort } : {}) };
   }
   private check(spec: WorkerSpec, selection?: WorkerModel): void {
     if (spec.provider !== 'claude') throw new WorkerSettingsMismatch('This worker is not configured for Claude.');
@@ -250,7 +250,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
     if (!added.changes) throw new WorkerRejected('This worker input was already sent.');
     try { await this.launch(row, id, r, user, r.text, { tokens: 0, usdMicros: 0 }); }
     catch (error) {
-      this.finishTurn(thread.id, id, 'failed', [user], 'Claude could not start: ' + (error instanceof Error ? error.message : String(error)));
+      this.finishTurn(thread.id, id, user, { status: 'failed', error: 'Claude could not start: ' + (error instanceof Error ? error.message : String(error)) });
       throw new WorkerRejected('Claude could not start the worker turn.');
     }
     return { id, status: 'inProgress', items: [user] };
@@ -258,17 +258,16 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
   /** Start Claude on a turn, or on the rest of one, with the worker's tools, permissions and output contract. */
   private async launch(row: WorkerRow, id: string, r: WorkerTurnRequest, user: Item, prompt: string, used: { tokens: number; usdMicros: number }): Promise<void> {
     const inbox = new Inbox();
-    const readOnly = Boolean(r.spec.readOnly);
-    const state: WorkerState = { thread: row.thread, turn: id, inbox, interrupting: false, readOnly, approvals: new PermissionRelay(this.host.store, this.epoch),
-      steers: new Set(), settledTokens: used.tokens, responses: new Map(), cwd: row.cwd, baseUsdMicros: used.usdMicros };
-    const access: Options = readOnly
+    const access = (r.spec.readOnly
       ? { tools: [...reviewerTools], disallowedTools: deniedTools, permissionMode: 'dontAsk',
-          canUseTool: async (): Promise<PermissionResult> => ({ behavior: 'deny', message: 'Review workers are read-only and cannot request permissions.' }) }
+          canUseTool: async () => denyPermission('Review workers are read-only and cannot request permissions.') }
       : { tools: [...implementerTools], disallowedTools: deniedTools.filter(t => !(implementerTools as readonly string[]).includes(t)),
           permissionMode: 'acceptEdits', settings: implementerSettings(row.cwd) as Options['settings'],
           // Every shell command starts in the checkout root, so a `cd` in one command does not carry the worker out of it.
           env: { ...process.env, CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1' },
-          canUseTool: (tool, input, options) => this.permission(state, tool, input, options) };
+          canUseTool: (tool, input, options) => this.permission(state, tool, input, options) }) satisfies Options;
+    const state: WorkerState = { thread: row.thread, turn: id, inbox, interrupting: false, access, approvals: new PermissionRelay(this.host.store, this.epoch),
+      steers: new Set(), settledTokens: used.tokens, responses: new Map(), baseUsdMicros: used.usdMicros };
     if (r.selection) {
       const listed = (await this.listed()).find(m => m.value === r.selection!.model);
       if (!listed) throw Error('Claude does not offer the run model.');
@@ -276,7 +275,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
     }
     const resume = await this.sdk.saved(row.session, row.cwd);
     const query = await this.sdk.query(inbox, {
-      cwd: row.cwd, ...(resume ? { resume: row.session } : { sessionId: row.session }), ...access, allowedTools: [],
+      cwd: row.cwd, ...(resume ? { resume: row.session } : { sessionId: row.session }), ...access, tools: [...access.tools], allowedTools: [],
       ...(r.selection ? { model: r.selection.model, ...(r.selection.effort ? { effort: r.selection.effort as (typeof efforts)[number] } : {}) } : {}),
       // Claude enforces what is left of the run's USD budget itself, as a cap on this query's spend.
       ...(r.usdLeftMicros !== undefined ? { maxBudgetUsd: Math.max(r.usdLeftMicros - used.usdMicros, 1) / 1e6 } : {}),
@@ -325,8 +324,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
     this.endApprovals(run, 'The worker turn ended.');
     // After shutdown, the next start reports this turn as interrupted.
     if (this.closed) return;
-    const items: Item[] = [user, ...(outcome.text !== undefined ? [{ id: run.turn + '-result', type: 'agentMessage', phase: 'final_answer', text: outcome.text }] : [])];
-    this.finishTurn(run.thread, run.turn, outcome.status, items, outcome.error);
+    this.finishTurn(run.thread, run.turn, user, outcome);
     let summary = '';
     try { summary = outcome.text ? String(JSON.parse(outcome.text).summary ?? '') : ''; } catch { /* Not JSON. */ }
     this.show(run, outcome.status === 'completed' ? 'complete' : outcome.status, summary || outcome.text || '', outcome.error);
@@ -337,41 +335,41 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
     if (message.type === 'system' && message.subtype === 'init') {
       run.model = message.model;
       // Confirm the tool set Claude actually loaded, like Codex's permission profile echo.
-      const allowed: readonly string[] = run.readOnly ? reviewerTools : implementerTools;
-      const mode = run.readOnly ? 'dontAsk' : 'acceptEdits';
-      const extra = message.tools.filter(t => !allowed.includes(t) && t !== outputTool);
-      if (extra.length || message.mcp_servers.length || message.permissionMode !== mode) {
+      const { tools, permissionMode } = run.access;
+      const extra = [...message.tools.filter(t => !tools.includes(t) && t !== outputTool), ...message.mcp_servers.map(s => 'mcp:' + s.name)];
+      if (message.permissionMode !== permissionMode) extra.push('mode ' + message.permissionMode);
+      if (extra.length) {
         void run.query.interrupt().catch(() => {});
-        return { status: 'failed', error: `Claude did not confirm the ${run.readOnly ? 'read-only Review' : 'worker'} tools and permissions: ` +
-          [...extra, ...message.mcp_servers.map(s => 'mcp:' + s.name), ...(message.permissionMode !== mode ? ['mode ' + message.permissionMode] : [])].join(', ') };
+        return { status: 'failed', error: `Claude did not confirm the ${permissionMode === 'dontAsk' ? 'read-only Review' : 'worker'} tools and permissions: ` + extra.join(', ') };
       }
       if (run.expectedModels && !run.expectedModels.includes(message.model)) {
         void run.query.interrupt().catch(() => {});
         return { status: 'failed', error: 'Claude did not confirm the run’s model selection: it started ' + message.model + '.' };
       }
       this.show(run, 'working', 'Working…');
-      return;
+      return undefined;
     }
-    if (message.type === 'assistant' && recordResponse(run.responses, message.message)) this.meterTurn(run);
-    if (message.type === 'assistant' && message.parent_tool_use_id === null) {
-      const calls = toolCalls(message);
+    if (message.type === 'assistant') {
+      if (recordResponse(run.responses, message.message)) this.meterTurn(run);
+      if (message.parent_tool_use_id !== null) return undefined;
+      const { calls, text } = assistantContent(message);
       const tool = calls.findLast(b => b.name !== outputTool);
       // What the worker says between steps stays on its card above the step it is on, as on a session's card.
-      run.said = saidText(message) || run.said;
-      run.step = tool?.id ? { id: tool.id, name: tool.name ?? 'tool', input: tool.input } : undefined;
-      if (tool || run.said) this.show(run, 'working', progressText(run.said, tool && toolActivity(tool.name ?? 'tool', tool.input)));
-      return;
+      run.said = text || run.said;
+      run.step = tool?.id ? tool : undefined;
+      if (tool || run.said) this.show(run, 'working', progressText(run.said, tool && toolActivity(tool)));
+      return undefined;
     }
     if (message.type === 'user' && message.parent_tool_use_id === null && Array.isArray(message.message?.content)) {
       for (const block of message.message.content) {
         if (block.type !== 'tool_result') continue;
         if (run.step?.id === block.tool_use_id && !run.approvals.size && !run.interrupting) {
           // A step a steer cut short is the steer taking over, not a failure.
-          this.show(run, 'working', progressText(run.said, run.steers.size ? 'Steering…' : toolActivity(run.step.name, run.step.input, block.is_error ? 'failed' : 'finished')));
+          this.show(run, 'working', progressText(run.said, run.steers.size ? 'Steering…' : toolActivity(run.step, block.is_error ? 'failed' : 'finished')));
           run.step = undefined;
         }
       }
-      return;
+      return undefined;
     }
     if (message.type === 'result') {
       // The result's totals replace the running count for the turn that just ended. The cost is the query's total so far.
@@ -384,7 +382,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
         const answered = message.user_message_uuids ?? (message.user_message_uuid ? [message.user_message_uuid] : []);
         const last = [...run.steers].at(-1)!;
         for (const uuid of answered) run.steers.delete(uuid);
-        if (!answered.includes(last)) { this.show(run, 'working', 'Steering…'); return; }
+        if (!answered.includes(last)) { this.show(run, 'working', 'Steering…'); return undefined; }
       }
       if (message.subtype === 'error_max_budget_usd') return { status: 'failed', error: 'The run’s USD budget ran out during this turn.' };
       if (message.subtype !== 'success' || message.is_error)
@@ -417,7 +415,9 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
     this.db.query('UPDATE claude_worker_turns SET tokens=MAX(tokens,?), usdMicros=MAX(usdMicros,COALESCE(?,0)) WHERE turn=?').run(tokens, usdMicros ?? null, run.turn);
     this.emitPacket('thread/tokenUsage/updated', { threadId: run.thread, turnId: run.turn, tokenUsage: { total: { totalTokens: tokens } } });
   }
-  private finishTurn(thread: string, turn: string, status: WorkerOutcome['status'], items: Item[], error?: string): void {
+  private finishTurn(thread: string, turn: string, user: Item, outcome: WorkerOutcome): void {
+    const { status, error } = outcome, items = [user];
+    if (status === 'completed') items.push({ id: turn + '-result', type: 'agentMessage', phase: 'final_answer', text: outcome.text });
     this.db.query("UPDATE claude_worker_turns SET status=?, items=?, error=? WHERE turn=? AND status='inProgress'").run(status, JSON.stringify(items), error ?? null, turn);
     this.emitPacket('turn/completed', { threadId: thread, turn: { id: turn, status } });
     this.emitPacket('thread/status/changed', { threadId: thread, status: { type: 'idle' } });
@@ -428,7 +428,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
     if (!run) {
       // A turn waiting to be picked up after a restart has no process to interrupt. Ending its record stops the pickup.
       const waiting = this.db.query<TurnRow, [string]>("SELECT * FROM claude_worker_turns WHERE turn=? AND status='inProgress'").get(turn);
-      if (waiting) this.finishTurn(waiting.thread, turn, 'interrupted', [(JSON.parse(waiting.items) as Item[])[0]!], 'The swarm stopped this task.');
+      if (waiting) this.finishTurn(waiting.thread, turn, (JSON.parse(waiting.items) as Item[])[0]!, { status: 'interrupted', error: 'The swarm stopped this task.' });
       return;
     }
     run.interrupting = true;

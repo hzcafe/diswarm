@@ -2,21 +2,21 @@ import { createHash } from 'node:crypto';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { boardProse } from './board-markdown.js';
 
-type Reference = { kind: 'channel' | 'message'; value: string; prose: boolean };
-export type Destination = { path: string; message?: string };
+type Reference = { kind: 'channel'; value: string; prose: boolean } | { kind: 'message'; value: string; prose: false };
+type MessageDestination = { path: string; message: string };
+export type Destination = MessageDestination | { path: string; message?: never };
 type Entry = Destination & { key: string };
 const fold = (text: string) => text.toLowerCase();
 const digest = (parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('base64url');
 
 export function channelReferences(text: string, originalURL?: string) {
   const refs = new Map<string, Reference>();
-  const add = (kind: Reference['kind'], value: string, prose: boolean) => {
-    if (value.length > 2048) {
-      if (!prose || !/^[._-]+$/.test(value.slice(2048))) return;
-      value = value.slice(0,2048);
+  const add = (ref: Reference) => {
+    if (ref.value.length > 2048) {
+      if (!ref.prose || !/^[._-]+$/.test(ref.value.slice(2048))) return;
+      ref.value = ref.value.slice(0, 2048);
     }
-    const key = JSON.stringify([kind, value, prose]);
-    if (!refs.has(key)) refs.set(key, { kind, value, prose });
+    refs.set(JSON.stringify(ref), ref);
   };
   const origin = originalURL && new URL(originalURL);
   boardProse(
@@ -35,7 +35,7 @@ export function channelReferences(text: string, originalURL?: string) {
           const decoded = line?.type === 'paragraph' ? line.children[0] : undefined;
           if (decoded?.type === 'text' && /[\p{L}\p{N}\p{M}_@#&/\\<]$/u.test(decoded.value)) continue;
         }
-        add('channel', fold(m[1]!), true);
+        add({ kind: 'channel', value: fold(m[1]!), prose: true });
       }
     },
     (href) => {
@@ -43,13 +43,9 @@ export function channelReferences(text: string, originalURL?: string) {
       if (href.startsWith('#')) hash = href.slice(1);
       else {
         if (!origin || !/^https?:\/\//i.test(href)) return;
-        let u: URL;
-        try {
-          u = new URL(href);
-        } catch {
-          return;
-        }
+        const u = URL.parse(href);
         if (
+          !u ||
           u.username ||
           u.password ||
           u.origin !== origin.origin ||
@@ -66,8 +62,8 @@ export function channelReferences(text: string, originalURL?: string) {
       const message = /^msg\/(\d+)$/.exec(hash);
       if (message) {
         const id = message[1]!;
-        if (/^[1-9]/.test(id) && Number.isSafeInteger(Number(id))) add('message', id, false);
-      } else if (hash && !/[\u0000-\u001f]/.test(hash)) add('channel', fold(hash), false);
+        if (/^[1-9]/.test(id) && Number.isSafeInteger(Number(id))) add({ kind: 'message', value: id, prose: false });
+      } else if (hash && !/[\u0000-\u001f]/.test(hash)) add({ kind: 'channel', value: fold(hash), prose: false });
     }
   );
   return [...refs.values()];
@@ -79,55 +75,53 @@ export function uniqueDestination(paths: string[], source: string) {
   return paths.includes(source) ? source : paths.length === 1 ? paths[0] : undefined;
 }
 
-export async function resolveReferences(args: {
-  refs: Reference[];
-  context: string[];
-  after?: string;
-  selected?: string;
+export type ReferenceLookup = {
   channels: () => Promise<Map<string, string[]>>;
-  message: (id: string) => Promise<Destination | undefined>;
-  source: string;
-}) {
-  const { refs, context, selected, after, source } = args;
-  const stamp = digest(context),
-    pageSize = 12;
-  const key = (index: number, target?: Destination) =>
-    index + '.' + digest([stamp, index, target?.path, target?.message]);
-  const indexOf = (token: string) => {
-    const parts = /^(0|[1-9]\d{0,7})\.[\w-]{43}$/.exec(token);
-    return parts ? Number(parts[1]) : -1;
-  };
-  const start = selected ? indexOf(selected) : after ? indexOf(after) : 0;
-  if (start < 0 || ((after || selected) && start >= refs.length) || (after && key(start) !== after))
-    throw Error('This reference is unavailable. Reopen the source message.');
-  const entries: Entry[] = [];
-  const seen = new Set<string>();
+  message: (id: string) => Promise<MessageDestination | undefined>;
+};
+
+export function messageLinks(refs: Reference[], context: string[], source: string, lookup: ReferenceLookup) {
   let channels: Map<string, string[]> | undefined;
-  for (let index = selected ? start : 0; index < refs.length; index++) {
-    const ref = refs[index]!;
-    let target: Destination | undefined;
-    if (ref.kind === 'message') {
-      if (index < start) continue; // Message IDs already have one occurrence per authority.
-      target = await args.message(ref.value);
-    } else {
-      channels ??= await args.channels();
-      let value = ref.value;
-      while (!channels.has(value) && ref.prose && /[._-]$/.test(value)) value = value.slice(0, -1);
-      const path = uniqueDestination(channels.get(value) ?? [], source);
-      if (path) target = { path };
+  let stamp: string | undefined;
+  const key = (index: number, target?: Destination) =>
+    index + '.' + digest([stamp ??= digest(context), index, target?.path, target?.message]);
+  const unavailable = () => Error('This reference is unavailable. Reopen the source message.');
+  const locate = (token: string) => {
+    const match = /^(0|[1-9]\d{0,7})\.[\w-]{43}$/.exec(token);
+    const index = Number(match?.[1]), ref = refs[index];
+    if (!ref) throw unavailable();
+    return { index, ref };
+  };
+  const resolve = async (ref: Reference): Promise<Destination | undefined> => {
+    if (ref.kind === 'message') return lookup.message(ref.value);
+    channels ??= await lookup.channels();
+    let value = ref.value;
+    while (!channels.has(value) && ref.prose && /[._-]$/.test(value)) value = value.slice(0, -1);
+    const path = uniqueDestination(channels.get(value) ?? [], source);
+    return path ? { path } : undefined;
+  };
+  return {
+    async open(token: string): Promise<Destination> {
+      const { index, ref } = locate(token), target = await resolve(ref);
+      if (!target || key(index, target) !== token) throw unavailable();
+      return target;
+    },
+    async page(after?: string) {
+      const start = after ? locate(after).index : 0;
+      if (after && key(start) !== after) throw unavailable();
+      const items: Entry[] = [], seen = new Set<string>();
+      for (const [index, ref] of refs.entries()) {
+        if (index < start && ref.kind === 'message') continue;
+        const target = await resolve(ref);
+        if (!target) continue;
+        const identity = JSON.stringify([target.path, target.message]);
+        if (seen.has(identity)) continue;
+        seen.add(identity);
+        if (index < start) continue;
+        if (items.length === 12) return { items, next: key(index) };
+        items.push({ ...target, key: key(index, target) });
+      }
+      return { items, next: null };
     }
-    if (selected) {
-      if (target && key(index, target) === selected) return { items: [{ ...target, key: selected }], next: null };
-      break;
-    }
-    if (!target) continue;
-    const dest = JSON.stringify([target.path, target.message]);
-    if (seen.has(dest)) continue;
-    seen.add(dest);
-    if (index < start) continue;
-    if (entries.length === pageSize) return { items: entries, next: key(index) };
-    entries.push({ ...target, key: key(index, target) });
-  }
-  if (selected) throw Error('This reference is unavailable. Reopen the source message.');
-  return { items: entries, next: null };
+  };
 }

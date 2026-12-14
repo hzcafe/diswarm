@@ -1,15 +1,13 @@
 import { analyticsCommandWindow, checkAnalyticsWindow } from './board-analytics-window.js';
-import type { AssignmentAudience } from './board-assigned-work.js';
 import type { BoardService } from './board-service.js';
-import { recentPollMs } from './board-presence.js';
+import { recentPollMs, type Listener } from './board-presence.js';
 import type { Store } from './store.js';
 
 const minute = 60_000,
   day = 24 * 60 * minute;
-type Scope = { kind: 'activity'; task: string; audience: AssignmentAudience } | { kind: 'chat'; generation: number };
-type Listener = { agent: string; owner: string; scope: string };
+type ListenerRow = Omit<Listener, 'scope'> & { scope: string };
 const overlaps = 'forum=? AND since<? AND (until IS NULL OR until>?)';
-const listenerKey = (row: Listener) => JSON.stringify([row.agent, row.owner, row.scope]);
+const listenerKey = (row: ListenerRow) => JSON.stringify([row.agent, row.owner, row.scope]);
 type Bucket = {
   at: number;
   count: number | null;
@@ -80,7 +78,7 @@ export class BoardListenerHistory {
         const endPrevious = last == null ? at : last + minute;
         const active = new Map(
           db
-            .query<Listener, [string]>(
+            .query<ListenerRow, [string]>(
               'SELECT agent,owner,scope FROM board_listener_runs WHERE forum=? AND until IS NULL'
             )
             .all(forum)
@@ -89,7 +87,7 @@ export class BoardListenerHistory {
         const close = db.query('UPDATE board_listener_runs SET until=? WHERE forum=? AND agent=? AND until IS NULL');
         const open = db.query('INSERT INTO board_listener_runs(forum,agent,owner,scope,since) VALUES(?,?,?,?,?)');
         for (const row of rows) {
-          const value: Scope = JSON.parse(row.scope);
+          const value: Listener['scope'] = JSON.parse(row.scope);
           const scope = JSON.stringify(
             value.kind === 'chat'
               ? { kind: 'chat', generation: value.generation }
@@ -118,39 +116,6 @@ export class BoardListenerHistory {
     return this.report(member,from,to);
   }
 
-  async visibleScopes(member:string, scopes:Map<string,{agent:string;owner:string;scope:Scope}>) {
-    const forum=this.board.tasks.forum;
-    const reads = new Map<string, boolean>();
-    const canRead = async (viewer: string, channel: string) => {
-      const key = viewer + ':' + channel;
-      if (!reads.has(key)) reads.set(key, Boolean(await this.board.postAccess(viewer, channel, 'read')));
-      return reads.get(key)!;
-    };
-    const visible = new Set<string>();
-    for (const [key, { agent, owner, scope }] of scopes) {
-      if (
-        scope.kind === 'chat'
-          ? member === owner
-          : await this.board.assigned.canSeePresence(agent, scope.task, scope.audience, member, canRead)
-      )
-        visible.add(key);
-    }
-    if (!(await this.board.postAccess(member, forum, 'read'))) throw Error('Board access changed.');
-    this.board.checkOpen();
-    // A local grant or consent can change while another scope awaits Discord.
-    for (const key of visible) {
-      const { agent, owner, scope } = scopes.get(key)!;
-      if (
-        !this.board.decisions.ownsAgent(owner, agent) ||
-        !(scope.kind === 'chat'
-          ? this.board.chats.hasConsent(owner, agent, scope.generation)
-          : this.board.assigned.presenceBindingCurrent(agent, scope.task, scope.audience))
-      )
-        visible.delete(key);
-    }
-    return visible;
-  }
-
   async report(member: string, from: number, to: number) {
     const db = this.store.db,
       forum = this.board.tasks.forum;
@@ -167,24 +132,20 @@ export class BoardListenerHistory {
       >('SELECT max(minute) AS at FROM board_listener_minutes WHERE forum=? AND minute>=? AND minute<?')
       .get(forum, first, to)?.at;
     const end = last == null ? first : Math.min(to, last + minute);
-    const scopes = new Map<string, { agent: string; owner: string; scope: Scope }>();
-    if (end > first)
-      for (const row of db
-        .query<
-          Listener,
-          [string, number, number]
-        >('SELECT DISTINCT agent,owner,scope FROM board_listener_runs WHERE ' + overlaps)
-        .iterate(forum, end, first)) {
-        scopes.set(listenerKey(row), { agent: row.agent, owner: row.owner, scope: JSON.parse(row.scope) });
-      }
-    const visible = await this.visibleScopes(member, scopes);
+    const listeners = end > first ? db.query<ListenerRow, [string, number, number]>(
+      'SELECT DISTINCT agent,owner,scope FROM board_listener_runs WHERE ' + overlaps
+    ).all(forum, end, first) : [];
+    const scopes = listeners.map<Listener & { key: string }>(row => ({
+      agent: row.agent, owner: row.owner, key: listenerKey(row), scope: JSON.parse(row.scope)
+    }));
+    const visible = new Set((await this.board.presence.visibleScopes(member, scopes)).map(scope => scope.key));
     // Apply two deltas per visible interval. Continuous listeners cost one interval even when peers join or leave.
     const size = Math.ceil((end - first) / minute);
     const deltas = new Int32Array(size + 1);
     if (visible.size) {
       for (const run of db
         .query<
-          Listener & { since: number; until: number | null },
+          ListenerRow & { since: number; until: number | null },
           [string, number, number]
         >('SELECT agent,owner,scope,since,until FROM board_listener_runs WHERE ' + overlaps)
         .iterate(forum, end, first)) {
@@ -195,10 +156,11 @@ export class BoardListenerHistory {
         deltas[endIndex] = deltas[endIndex]! - 1;
       }
     }
-    const series = new Map<number, Bucket>();
-    for (let at = Math.floor(from / width) * width; at < to; at += width) {
+    const series: Bucket[] = [];
+    const start = Math.floor(from / width) * width;
+    for (let at = start; at < to; at += width) {
       const expectedSamples = Math.ceil(Math.min(to, at + width) / minute) - Math.floor(Math.max(from, at) / minute);
-      series.set(at, { at, count: null, min: null, max: null, samples: 0, expectedSamples });
+      series.push({ at, count: null, min: null, max: null, samples: 0, expectedSamples });
     }
     let index = 0,
       count = 0;
@@ -207,13 +169,13 @@ export class BoardListenerHistory {
     for (const sample of minutes.iterate(forum, first, end, from, to)) {
       const position = (sample.minute - first) / minute;
       while (index <= position) count += deltas[index++]!;
-      const bucket = series.get(Math.floor(sample.minute / width) * width)!;
+      const bucket = series[Math.floor((sample.minute - start) / width)]!;
       bucket.samples++;
       bucket.count = (bucket.count ?? 0) + count;
       bucket.min = Math.min(bucket.min ?? count, count);
       bucket.max = Math.max(bucket.max ?? count, count);
     }
-    for (const bucket of series.values()) if (bucket.count !== null) bucket.count /= bucket.samples;
-    return { from, to, sampleMs: minute, bucketMs: width, series: [...series.values()] };
+    for (const bucket of series) if (bucket.count !== null) bucket.count /= bucket.samples;
+    return { from, to, sampleMs: minute, bucketMs: width, series };
   }
 }

@@ -1,8 +1,6 @@
-import { Database } from 'bun:sqlite';
-import { join } from 'node:path';
-import { taskLog } from './board-task-stage.js';
-
-export const openChannelLog = (dir: string) => new Database(join(dir, 'local.db'), { readonly: true });
+import type { Database } from 'bun:sqlite';
+import { openBoardLog, taskLog } from './board-journal.js';
+export const openChannelLog = (dir: string) => openBoardLog(dir, false);
 export const channelLogHead = (db: Database) =>
   db.query<{ head: number }, [string]>('SELECT coalesce(max(idx),-1) head FROM a2_events WHERE session_id=?').get(taskLog)!.head;
 

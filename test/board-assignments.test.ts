@@ -453,8 +453,10 @@ test('filtered ready pages keep assigned priority and FIFO across private posts 
     f.access(async(_user,channel)=>channel!=='hidden');
     const make=(text:string,assignee?:string,channel?:string)=>f.board.act(actor,text,{action:'create',text,needs:[],channel,recordAfter:channel ? '100' : undefined,assignee,labels:{role:'review'}});
     const pool=Array.from({length:13},(_,i)=>make('shared '+i));
-    make('only visible to others',undefined,'hidden');
-    const mine=Array.from({length:12},(_,i)=>make('assigned '+i,'me'));
+    const hidden=make('only visible to others',undefined,'hidden');
+    const mine=Array.from({length:101},(_,i)=>make('assigned '+i,'me'));
+    const scan = f.board.tasks.scan({}, 0, { actor, owners: [actor], rank: 0 });
+    expect(Array.from(scan, task => task.id)).toEqual([...mine, ...pool, hidden].map(task => task.id));
     const first=await f.board.browser.page(alice,'forum',{ready:true,filter:{labels:{role:['review']}},owners:[actor],rank:0,after:0});
     const tasks=[...first.tasks]; let token=first.token;
     for (;;) {

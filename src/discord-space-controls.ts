@@ -24,9 +24,7 @@ export function selectRows(label: string, action: string, key: string, values: s
 export function choiceMenu<S extends object>(label: string, action: string, options: readonly { id: string; label: string }[],
   state: S, save: (page: S & { choices: string[]; next?: string }) => string, next?: string | null) {
   const token = save({ ...state, choices: options.map(option => option.id), next: next ?? undefined });
-  const menu = select(label, action, token, options.map(option => option.label));
-  const rows: Rows = options.length ? [menu] : [];
-  return { token, menu, rows };
+  return { token, rows: selectRows(label, action, token, options.map(option => option.label)) };
 }
 export const field = (key: string, label: string, max: number, long = false, required = true) =>
   textInput(key, label, max, long ? TextInputStyle.Paragraph : TextInputStyle.Short, required);

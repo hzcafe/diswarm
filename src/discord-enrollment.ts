@@ -1,11 +1,8 @@
 import { savedForumPanel } from './discord-board-interaction.js';
-import { selectRow, actionRow, discordButton, type ControlRows } from './components.js';
+import { selectRow, buttonRows, discordButton, type ControlRows } from './components.js';
 import { enrollmentChannels } from './discord-enrollment-channels.js';
-import {
-  type ButtonBuilder,
-  ButtonStyle
-} from 'discord.js';
-import { enrollmentInviteStatus } from './board-enrollment-invites.js';
+import { type ButtonBuilder, ButtonStyle } from 'discord.js';
+import { enrollmentInviteStatus, type EnrollmentInviteControl } from './board-enrollment-invites.js';
 
 export const interactEnrollment = savedForumPanel({
   prefix: 'dx:enroll:', kinds: ['enrollmentInvite', 'enrollmentChannels', 'enrollmentUsers', 'enrollmentList', 'enrollmentPicker'],
@@ -32,71 +29,36 @@ export const interactEnrollment = savedForumPanel({
         if ('after' in control) after = control.after;
     }
   }
-  const buttons: ButtonBuilder[] = [],
-    rows: ControlRows = [];
+  const rows: ControlRows = [], buttons: ButtonBuilder[] = [];
+  const button = (label: string, control: EnrollmentInviteControl, style = ButtonStyle.Secondary) =>
+    buttons.push(discordButton(save(control), label, style));
   let content: string;
   if (id) {
-    const history = await registry.history(member, id, after);
-    const { invite } = history;
+    const { invite, version, channelCount, decisions, agents, next } = await registry.history(member, id, after);
     const status = enrollmentInviteStatus(invite);
-    const line = (
-      action: 'activate' | 'revoke',
-      label: string,
-      style: ButtonStyle.Primary | ButtonStyle.Danger
-    ) =>
-      discordButton(
-        save({
-          kind: 'enrollmentInvite',
-          id: invite.id,
-          state: invite.state,
-          action,
-          version: history.version
-        }),
-        label,
-        style
-      );
-    content = [
+    const change = { kind: 'enrollmentInvite' as const, id: invite.id, state: invite.state, version };
+    const lines = [
       '**Worker invitation** · ' + status,
       '`' + invite.id + '` · <@' + invite.owner + '>',
       invite.name ? 'Agent name · `' + invite.name + '`' : 'Agent name · chosen on the host',
       'Enrollments · ' + invite.used + ' / ' + (invite.capacity ?? 'unlimited'),
       invite.expires === null ? 'No expiry' : 'Expires <t:' + Math.floor(invite.expires / 1000) + ':R>'
-    ].join('\n');
-    if (board.spaces || history.channelCount) {
-      content += '\nStarting channels · ' + history.channelCount;
-      buttons.push(
-        discordButton(
-          save({
-            kind: 'enrollmentChannels',
-            id,
-            view: 'selected',
-            after: 0,
-            version: history.version
-          }),
-          'Starting channels'
-        )
-      );
+    ];
+    if (board.spaces || channelCount) {
+      lines.push('Starting channels · ' + channelCount);
+      button('Starting channels', { kind: 'enrollmentChannels', id, view: 'selected', after: 0, version });
     }
-    for (const receipt of history.decisions)
-      content +=
-        '\n' +
-        (receipt.state === 'active' ? 'Activated' : 'Revoked') +
-        ' by <@' +
-        receipt.member +
-        '> <t:' +
-        Math.floor(receipt.time / 1000) +
-        ':R>';
-    for (const agent of history.agents) content += '\n`' + agent.name + '` · `' + agent.agent + '`';
-    if (history.next !== null)
-      buttons.push(
-        discordButton(save({ kind: 'enrollmentUsers', id, after: history.next }), 'More enrolled agents')
-      );
+    for (const { state, member: reviewer, time } of decisions)
+      lines.push((state === 'active' ? 'Activated' : 'Revoked') + ` by <@${reviewer}> <t:${Math.floor(time / 1000)}:R>`);
+    for (const agent of agents) lines.push('`' + agent.name + '` · `' + agent.agent + '`');
+    if (next !== null) button('More enrolled agents', { kind: 'enrollmentUsers', id, after: next });
     if (status === 'Awaiting owner' && member === invite.owner) {
-      content += '\nMatch this ID to the one printed on your host before activating.';
-      buttons.push(line('activate', 'Activate invitation', ButtonStyle.Primary));
+      lines.push('Match this ID to the one printed on your host before activating.');
+      button('Activate invitation', { ...change, action: 'activate' }, ButtonStyle.Primary);
     }
     if (invite.state !== 'revoked' && status !== 'Expired')
-      buttons.push(line('revoke', 'Revoke invitation', ButtonStyle.Danger));
+      button('Revoke invitation', { ...change, action: 'revoke' }, ButtonStyle.Danger);
+    content = lines.join('\n');
   } else {
     const page = await registry.list(member, after);
     content = page.items.length ? '**Worker invitations**' : 'No worker invitations on this page.';
@@ -108,11 +70,7 @@ export const interactEnrollment = savedForumPanel({
         value: i.id
       }))));
     }
-    if (page.next !== null)
-      buttons.push(
-        discordButton(save({ kind: 'enrollmentList', after: page.next }), 'Next page')
-      );
+    if (page.next !== null) button('Next page', { kind: 'enrollmentList', after: page.next });
   }
-  if (buttons.length) rows.push(actionRow(...buttons));
-  return { content, components: rows };
+  return { content, components: [...rows, ...buttonRows(buttons)] };
 });

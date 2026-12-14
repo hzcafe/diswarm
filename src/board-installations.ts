@@ -1,3 +1,5 @@
+import { matchesFields } from './validation.js';
+import type { WorkerOperation } from './board-protocol.js';
 import type { GrantView } from '@vercel/board';
 import { canonicalBoardActor } from './board-authority.js';
 import type { Store } from './store.js';
@@ -20,13 +22,22 @@ export function checkInstallation(input: Installation) {
   )
     throw new Error('Use - for inbound only, an exact key:destination, or key:* for all targets of this installation.');
 }
+export function grantUser(grant: GrantView) {
+  const [principal] = grant.principals;
+  return grant.principals.length === 1 && principal?.kind === 'user' ? principal.userId : undefined;
+}
 export function serviceGrant(grant: GrantView) {
-  const p = grant.principals[0];
-  if (grant.principals.length !== 1 || p?.kind !== 'user') return;
-  const actor = canonicalBoardActor('vercel:user:' + p.userId);
-  if (actor === undefined) return;
-  const match = /^integration:([a-z][a-z0-9-]{0,31}):[a-f0-9]{32}$/.exec(actor);
-  if (match) return { actor, key: match[1]! };
+  const id = grantUser(grant);
+  const actor = id && canonicalBoardActor('vercel:user:' + id);
+  const match = actor && /^integration:([a-z][a-z0-9-]{0,31}):[a-f0-9]{32}$/.exec(actor);
+  return match ? { actor, key: match[1]! } : undefined;
+}
+export function installationGrants(grants: GrantView[]) {
+  const installed = grants.flatMap(grant => {
+    const service = serviceGrant(grant);
+    return service ? [{ ...service, grant }] : [];
+  });
+  return Map.groupBy(installed, service => service.key);
 }
 export class BoardInstallations {
   constructor(private store: Store) {
@@ -93,14 +104,13 @@ export class BoardInstallations {
   observe(
     space: string,
     grant: string,
-    method: string,
+    operation: WorkerOperation,
     path: string,
     body: Record<string, unknown> | undefined,
     response: ArrayBuffer
   ) {
-    const watch = path === '/watchers/matches',
-      inbox = /^\/inbox\/[^/]+\/next$/.test(path);
-    if (method === 'GET' && (watch || inbox)) {
+    if (operation === 'lease') {
+      const watch = path === '/watchers/matches';
       const result = JSON.parse(new TextDecoder().decode(response));
       const insert = this.store.db
         .query(`INSERT INTO board_space_handoffs(space,grant_id,id,queue,attempt,state,next) VALUES(?,?,?,?,?,'leased',?)
@@ -108,9 +118,8 @@ export class BoardInstallations {
       for (const item of watch ? result.matches : result.items)
         insert.run(space, grant, item.id, watch ? item.watcher : 'inbox', item.attempt, Date.now() + 300_000);
     }
-    const ack = /^\/(?:watchers\/matches|inbox\/[^/]+)\/([^/]+)\/ack$/.exec(path);
-    if (method !== 'POST' || !ack) return;
-    const id = decodeURIComponent(ack[1]!);
+    if (operation !== 'ack') return;
+    const id = decodeURIComponent(path.split('/').at(-2)!);
     const prior = this.store.db
       .query<
         { attempt: number },
@@ -140,13 +149,8 @@ export class BoardInstallations {
         'INSERT OR IGNORE INTO board_space_installations(space,key,platform,channel,agent,destination) VALUES(?,?,?,?,?,?)'
       )
       .run(space, spec.key, spec.platform, spec.channel, spec.agent, spec.destination);
-    const saved = this.get(space, spec.key)!;
-    if (
-      saved.platform !== spec.platform ||
-      saved.channel !== spec.channel ||
-      saved.agent !== spec.agent ||
-      saved.destination !== spec.destination
-    )
+    const saved = this.get(space, spec.key);
+    if (!saved || !matchesFields(spec, saved))
       throw new Error('This installation key already belongs to another configuration. Choose a new key.');
   }
 }

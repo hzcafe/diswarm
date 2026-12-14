@@ -26,6 +26,18 @@ export function boardAuthor(actor: string, profile?: string): MessageView['by'] 
   return { actor: principal + (profile ? '+' + profile : ''), principal, profile: profile ?? null };
 }
 
+export function nativeUpload(name: string, type: string, data: Uint8Array): RequestInit {
+  return { method: 'POST', headers: { 'x-board-filename': encodeURIComponent(name), 'content-type': type }, body: new Uint8Array(data) };
+}
+
+export function nativeRequest(body?: unknown, profile?: string): RequestInit {
+  const headers = new Headers();
+  if (profile) headers.set('x-board-profile', profile);
+  if (body === undefined) return { method: 'GET', headers };
+  headers.set('content-type', 'application/json');
+  return { method: 'POST', headers, body: JSON.stringify(body) };
+}
+
 // The local backend schedules projection work after returning the HTTP response. Board and its
 // log publish these promises through the same request context used in the upstream queue tests.
 type RequestContext = { waitUntil?: (task: Promise<unknown>) => void };
@@ -183,5 +195,5 @@ export async function openBoardAuthority(
     if (!timers?.evidenceEdits) throw new Error('Discord evidence uploads require the managed writer.');
     return uploadIds.run(reservedId, send);
   }
-  return { request, upload, close, deliverTask };
+  return { request, upload, close, deliverTask, [Symbol.asyncDispose]: close };
 }

@@ -1,3 +1,4 @@
+import { cachedPermission } from '../src/board-permissions.js';
 import { expect, spyOn, test } from 'bun:test';
 import { join } from 'node:path';
 import { MessageFlags } from 'discord.js';
@@ -19,6 +20,19 @@ type Bucket = {
   samples: number;
   expectedSamples: number;
 };
+
+test('permission lookup shares in-flight reads for the same viewer and post', async () => {
+  const calls: string[][] = [], pending = Promise.withResolvers<void>();
+  const read = cachedPermission(async (member: string, channel: string) => {
+    calls.push([member, channel]);
+    await pending.promise;
+    return member === alice && channel === '81';
+  });
+  const results = [read(alice, '81'), read(bob, '81'), read(alice, '82'), read(alice, '81')];
+  pending.resolve();
+  expect(await Promise.all(results)).toEqual([true, false, false, true]);
+  expect(calls).toEqual([[alice, '81'], [bob, '81'], [alice, '82']]);
+});
 
 test('listener history respects the observation time, private consent, task grants, downtime and operator controls', async () => {
   let now = base + 5000;

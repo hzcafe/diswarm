@@ -1,15 +1,21 @@
+import { hasTable } from './sqlite-columns.js';
+import { nativeCheckpoint } from './board-journal.js';
+export { journalCheckpoints, logColumns, nativeCheckpoint, taskJournal, taskLog, type NativeRow } from './board-journal.js';
+import { temporaryDirectory } from './temporary-directory.js';
+import { matchesFields } from './validation.js';
+import { dependencyOrder } from './task-dependencies.js';
 import type { OutboxRow } from './store.js';
 import { sha256Hex, sha256Json } from './digest.js';
 import { registryPath } from './install.js';
 import { Database } from 'bun:sqlite';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { MessageView } from '@vercel/board';
-import { boardAuthor, boardPrincipal, openBoardAuthority, type BoardAuthority } from './board-authority.js';
-import { copyBoardDatabase, copyRegular, outputDirectory, present, publishDirectory, snapshotLiveRegistry } from './board-backup.js';
+import { boardAuthor, boardPrincipal, nativeRequest, openBoardAuthority, type BoardAuthority } from './board-authority.js';
+import { copyBoardDatabase, copyRegular, outputDirectory, present, snapshotLiveRegistry } from './board-backup.js';
 import { transferred, writerHandoff } from './board-writer-park.js';
 import { discussionPlan, stageDiscussion, type Discussion } from './board-task-discussion.js';
 import { foldBoardTask, type BoardEventRow, type Task } from './board.js';
@@ -22,24 +28,10 @@ type Target = { task: MessageView; claim?: { epoch: number; token: string } };
 const clientKey = (forum: string, id: string) => 'discordex-task-' + sha256Json([forum, id]);
 
 async function api<T>(authority: BoardAuthority, who: Identity, path: string, body?: unknown): Promise<T> {
-  const headers = new Headers({ 'content-type': 'application/json' });
-  if (who.profile) headers.set('x-board-profile', who.profile);
-  const result = await authority.request(who.actor, path, {
-    headers,
-    method: body === undefined ? 'GET' : 'POST',
-    body: JSON.stringify(body)
-  });
+  const result = await authority.request(who.actor, path, nativeRequest(body, who.profile));
   if (!result.ok) {
     const failure = await result.json().catch(() => ({}));
-    throw new Error(
-      'Board stage ' +
-        path.split('?')[0] +
-        ' returned ' +
-        result.status +
-        ' (' +
-        (failure.error?.code ?? 'request failed') +
-        ').'
-    );
+    throw new Error(`Board stage ${path.split('?')[0]} returned ${result.status} (${failure.error?.code ?? 'request failed'}).`);
   }
   return result.json();
 }
@@ -61,17 +53,16 @@ const channelFor = (forum: string) => 'tasks/' + forum;
 export function sourceState(db: Database, forum: string) {
   if (db.query<{ quick_check: string }, []>('PRAGMA quick_check').get()?.quick_check !== 'ok')
     throw new Error('Source database integrity check failed.');
-  const tables = new Set(
-    db
-      .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table'")
-      .all()
-      .map((r) => r.name)
-  );
-  if (!tables.has('board_tasks') || !tables.has('board_events')) throw new Error('No task board in this backup.');
+  if (!hasTable(db, 'board_tasks') || !hasTable(db, 'board_events')) throw new Error('No task board in this backup.');
   const active =
-    tables.has('board_workers') &&
+    hasTable(db, 'board_workers') &&
     db.query("SELECT 1 FROM board_workers WHERE forum=? AND stage!='ended' LIMIT 1").get(forum);
   if (active) throw new Error('Drain active claims and workers on the source before taking a new backup.');
+  const sum = createHash('sha256');
+  const record = (row: unknown) => sum.update(JSON.stringify(row) + '\n');
+  record('discordex-task-stage-v1');
+  record(forum);
+  record('views');
   const tasks = new Map<string, Task>();
   for (const { id, view } of db
     .query<{ id: string; view: string }, [string]>('SELECT id,view FROM board_tasks WHERE forum=? ORDER BY id')
@@ -81,24 +72,18 @@ export function sourceState(db: Database, forum: string) {
     if (task.state === 'claimed')
       throw new Error('Drain active claims and workers on the source before taking a new backup.');
     tasks.set(id, task);
+    record(task);
   }
   if (!tasks.size) throw new Error('This forum has no tasks in the backup.');
-  const sum = createHash('sha256');
-  const section = (name: string) => sum.update(JSON.stringify(name) + '\n');
-  const record = (row: unknown) => sum.update(JSON.stringify(row) + '\n');
-  section('discordex-task-stage-v1');
-  record(forum);
-  section('views');
-  for (const task of tasks.values()) record(task);
   const agents = new Map<string, string>();
-  section('agents');
+  record('agents');
   // The parked source fingerprint covers the original identity registry. Replayed native events can also name
   // enrollments created by the active writer. Those are matched against board_native_enrollments instead.
-  const ticket=tables.has('board_native_enrollments') && writerHandoff(db,forum);
-  const additions = new Map(ticket && (ticket.state==='native' || ticket.state==='sealed')
+  const ticket = hasTable(db, 'board_native_enrollments') ? writerHandoff(db, forum) : undefined;
+  const additions = new Map(transferred(ticket)
     ? db.query<{agent:string;owner:string},string[]>('SELECT agent,owner FROM board_native_enrollments WHERE forum=? AND ticket=?')
         .all(forum,ticket.ticket).map(row=>[row.agent,row.owner] as const) : []);
-  if (tables.has('board_agents'))
+  if (hasTable(db, 'board_agents'))
     for (const row of db
       .query<
         { agent: string; owner: string },
@@ -106,10 +91,10 @@ export function sourceState(db: Database, forum: string) {
       >('SELECT agent,owner FROM board_agents WHERE forum=? ORDER BY agent')
       .iterate(forum)) {
       agents.set('agent:' + row.agent, 'discord:' + row.owner);
-      if(additions.has(row.agent)){
-        if(additions.get(row.agent)!==row.owner)throw new Error('A native enrollment has a different owner.');
-        additions.delete(row.agent);
-      }else record(row);
+      const owner = additions.get(row.agent);
+      if (owner === undefined) record(row);
+      else if (owner === row.owner) additions.delete(row.agent);
+      else throw new Error('A native enrollment has a different owner.');
     }
   let events = 0,
     cursor = 0,
@@ -117,7 +102,7 @@ export function sourceState(db: Database, forum: string) {
   const lastActor = new Map<string, string>(),
     projected = new Map<string, ReturnType<typeof foldBoardTask>>();
   if(additions.size)throw new Error('A recorded native enrollment is absent.');
-  section('history');
+  record('history');
   for (const row of db
     .query<BoardEventRow, [string]>('SELECT seq,root,actor,at,fact FROM board_events WHERE forum=? ORDER BY seq')
     .iterate(forum)) {
@@ -136,14 +121,14 @@ export function sourceState(db: Database, forum: string) {
     if (!rebuilt || !isDeepStrictEqual(JSON.parse(JSON.stringify(rebuilt)), task))
       throw new Error('The task projection differs from its history for ' + id + '.');
   }
-  section('requests');
+  record('requests');
   for (const row of db
     .query('SELECT actor,request,digest,response FROM board_requests WHERE forum=? ORDER BY actor,request')
     .iterate(forum)) {
     record(row);
     receipts++;
   }
-  section('deliveries');
+  record('deliveries');
   const deliveries = [];
   for (const row of db
     .query<OutboxRow, [string]>("SELECT * FROM outbox WHERE json_extract(payload,'$.boardTask.forum')=? ORDER BY key")
@@ -157,13 +142,11 @@ export function sourceState(db: Database, forum: string) {
     deliveries.push(checkpoint);
     record(checkpoint);
   }
-  section('bridge-cursors');
+  record('bridge-cursors');
+  const prefix = 'board-inbox:' + forum + ':';
   const ingress = db
-    .query<
-      { key: string; value: string },
-      [string, string]
-    >('SELECT key,value FROM meta WHERE substr(key,1,length(?))=? ORDER BY key')
-    .all('board-inbox:' + forum + ':', 'board-inbox:' + forum + ':');
+    .query<{ key: string; value: string }, [string, string]>('SELECT key,value FROM meta WHERE substr(key,1,length(?))=? ORDER BY key')
+    .all(prefix, prefix);
   for (const row of ingress) record(row);
   return {
     forum,
@@ -180,34 +163,10 @@ export function sourceState(db: Database, forum: string) {
 }
 export type Source = ReturnType<typeof sourceState>;
 
-function dependencyOrder(tasks: Map<string, Task>) {
-  // Iterative ordering also handles a long dependency chain without growing the JS call stack.
-  const outgoing = new Map<string, string[]>(),
-    remaining = new Map<string, number>(),
-    ordered: Task[] = [];
-  for (const task of tasks.values()) {
-    remaining.set(task.id, task.needs.length);
-    if (!task.needs.length) ordered.push(task);
-    for (const id of task.needs) {
-      if (!tasks.has(id)) throw new Error('Missing source prerequisite for ' + task.id);
-      const children = outgoing.get(id) ?? [];
-      children.push(task.id);
-      outgoing.set(id, children);
-    }
-  }
-  for (const task of ordered)
-    for (const id of outgoing.get(task.id) ?? []) {
-      const n = remaining.get(id)! - 1;
-      remaining.set(id, n);
-      if (!n) ordered.push(tasks.get(id)!);
-    }
-  if (ordered.length !== tasks.size) throw new Error('The source prerequisite graph has a cycle.');
-  return ordered;
-}
-
 async function importTasks(authority: BoardAuthority, source: Source) {
   const refs = new Map<string, string>();
-  const order = dependencyOrder(source.tasks);
+  const order = dependencyOrder(source.tasks, task => task.needs, 'The source prerequisite graph has a cycle.')
+    .map(id => source.tasks.get(id)!);
   for (const task of order) {
     const { task: root } = await api<Target>(authority, { actor: task.owner }, '/tasks', {
       id: clientKey(source.forum, task.id),
@@ -288,82 +247,38 @@ export async function readTaskListing(
 }
 
 async function verifyTasks(authority: BoardAuthority, source: Source) {
-  const refs = new Map<string, MessageView>(),
-    mapped: Mapping[] = [];
+  const listed = new Map<string, MessageView>();
+  const reader = { actor: source.tasks.values().next().value!.owner };
+  await readTaskListing(channelFor(source.forum), path => api(authority, reader, path), message => {
+    if (listed.has(message.id)) throw new Error('Unexpected task in the staged board.');
+    listed.set(message.id, message);
+  }, () => new Error('The staged task listing did not advance.'));
+  const refs = new Map<string, MessageView>();
   for (const task of source.tasks.values()) {
-    const { message } = await api<{ message: MessageView }>(
-      authority,
-      { actor: task.owner },
-      '/posts/' + clientKey(source.forum, task.id)
-    );
-    // Look up by upstream-issued ID too. A retry receipt alone can describe the original create.
-    const thread = await api<{ message: MessageView }>(
-      authority,
-      { actor: task.owner },
-      '/messages/' + encodeURIComponent(message.id) + '?limit=1'
-    );
-    refs.set(task.id, thread.message);
+    const { message } = await api<{ message: MessageView }>(authority, { actor: task.owner }, '/posts/' + clientKey(source.forum, task.id));
+    const root = listed.get(message.id);
+    if (!root) throw new Error('The staged task listing is incomplete.');
+    refs.set(task.id, root);
+    listed.delete(message.id);
   }
-  for (const task of source.tasks.values()) {
+  if (listed.size) throw new Error('Unexpected task in the staged board.');
+  return Array.from(source.tasks.values(), task => {
     const root = refs.get(task.id)!;
+    const owner = boardPrincipal(task.owner);
     const expectedAssignee = task.assignee ? nativeActor(assignmentIdentity(task.assignee, task.owner, source.agents.get(task.assignee))) : null;
     if (
       !matchesTaskContent(root, task) ||
-      root.channel !== channelFor(source.forum) ||
-      !root.noSync ||
-      root.deleted ||
-      root.re !== null ||
-      root.by.actor !== boardPrincipal(task.owner) ||
-      root.task.owner !== boardPrincipal(task.owner) ||
-      root.task.for !== expectedAssignee ||
-      root.task.claim !== null ||
+      !root.noSync || root.deleted || root.by.actor !== owner ||
+      !matchesFields(root, { channel: channelFor(source.forum), re: null }) ||
+      !matchesFields(root.task, { owner, for: expectedAssignee, claim: null, result: task.result ?? null }) ||
       root.task.epoch > task.epoch ||
-      !isDeepStrictEqual([...root.task.needs].sort(), task.needs.map((id) => refs.get(id)!.id).sort()) ||
-      root.task.result !== (task.result ?? null)
+      !isDeepStrictEqual([...root.task.needs].sort(), task.needs.map((id) => refs.get(id)!.id).sort())
     )
       throw new Error('Native read-back differs from original task ' + task.id + ' (' + task.state + ').');
-    mapped.push({ source: task.id, upstream: root.id, sourceEpoch: task.epoch, upstreamEpoch: root.task.epoch });
-  }
-  const missing = new Set(mapped.map((row) => row.upstream));
-  const principal = { actor: source.tasks.values().next().value!.owner };
-  await readTaskListing(channelFor(source.forum), path => api(authority, principal, path), message => {
-    if (!missing.delete(message.id)) throw new Error('Unexpected task in the staged board.');
-  }, () => new Error('The staged task listing did not advance.'));
-  if (missing.size) throw new Error('The staged task listing is incomplete.');
-  return mapped;
+    return { source: task.id, upstream: root.id, sourceEpoch: task.epoch, upstreamEpoch: root.task.epoch };
+  });
 }
 
-// A2 stores its canonical local sessions separately from derived views and consumer cursors.
-export type NativeRow = {
-  idx: number;
-  event_type: string;
-  payload: string;
-  event_id: string;
-  created_at: number;
-  cause: string | null;
-};
-export const taskLog = 'board\x1fboard';
-export const logColumns = 'idx,event_type,payload,event_id,created_at,cause';
-export function* taskJournal(db: Database, after = -Infinity, through = Infinity) {
-  using rows = db.prepare<NativeRow, [string, number, number]>(
-    `SELECT ${logColumns} FROM a2_events WHERE session_id=? AND idx>? AND idx<=? ORDER BY idx`
-  );
-  yield* rows.iterate(taskLog, after, through);
-}
-export function nativeCheckpoint(dir: string, through = Number.MAX_SAFE_INTEGER, verifyClock?: (db:Database)=>void) {
-  using db = new Database(join(dir, 'local.db'), { readonly: true, strict: true });
-  if (verifyClock) verifyClock(db);
-  else if (db.query('SELECT 1 FROM a2_events WHERE session_id<>? LIMIT 1').get(taskLog))
-    throw Error('Unexpected native session in the task stage.');
-  const sum = createHash('sha256');
-  let cursor = 0;
-  for (const row of taskJournal(db, -Infinity, through)) {
-    if (row.idx !== cursor + 1) throw Error('The parked task history has a gap.');
-    cursor = row.idx;
-    sum.update(JSON.stringify(row) + '\n');
-  }
-  return { cursor, sha256: sum.digest('hex') };
-}
 type StageFormat = { format: 2; discussion?: never } | { format: 3; discussion: Discussion };
 export type StageReport = Awaited<ReturnType<typeof buildStageReport>>;
 export type PublicationBindings = ReturnType<typeof discussionPlan>['bindings'];
@@ -402,24 +317,18 @@ export async function readSignedTaskStage(stage: string, forum: string, secret: 
 
 type StageOperation =
   | { kind: 'import' | 'verify'; plan: ReturnType<typeof discussionPlan> }
-  | { kind: 'recover'; manifest: StageFormat };
+  | { kind: 'recover'; parked: Parameters<typeof discussionPlan>[2] };
 
 export async function buildStageReport(dir: string, db: Database, source: Source, operation: StageOperation) {
-  const native = await openBoardAuthority(dir);
-  let mappings: Mapping[], discussion: Discussion | undefined, nativeHistory: ReturnType<typeof nativeCheckpoint>;
-  try {
-    if (operation.kind === 'import') await importTasks(native, source);
-    mappings = await verifyTasks(native, source);
-    const plan = operation.kind === 'recover'
-      ? operation.manifest.format === 3 && discussionPlan(db, source, operation.manifest.discussion)
-      : operation.plan;
-    if (plan) discussion = await stageDiscussion(db, plan, source, mappings, native, dir, operation.kind === 'import');
-    // Read the journal while the board still has it open. Once it is closed, the SQLite that macOS ships
-    // fails to open this database read-only; the release smoke test on macOS covers this.
-    nativeHistory = nativeCheckpoint(dir);
-  } finally {
-    await native.close();
-  }
+  await using native = await openBoardAuthority(dir);
+  if (operation.kind === 'import') await importTasks(native, source);
+  const mappings = await verifyTasks(native, source);
+  const plan = operation.kind === 'recover'
+    ? operation.parked && discussionPlan(db, source, operation.parked)
+    : operation.plan;
+  const discussion = plan ? await stageDiscussion(db, plan, source, mappings, native, dir, operation.kind === 'import') : undefined;
+  // On macOS the read-only checkpoint needs the SQLite files held open by the native Board.
+  const nativeHistory = nativeCheckpoint(dir);
   const format: StageFormat = discussion ? { format: 3, discussion } : { format: 2 };
   return {
     ...format, nativeHistory, authority: '@vercel/board@0.57.0', forum: source.forum,
@@ -455,51 +364,42 @@ export async function stageBoardTasks(backup: string, forum: string, output: str
   if (!/^[0-9]{1,20}$/.test(forum)) throw new Error('Supply a Discord forum ID.');
   const sourceDir = await realpath(backup);
   const parent = await outputDirectory(output, [sourceDir], 'Put the staged authority outside the backup.');
-  const scratch = await mkdtemp(join(tmpdir(), 'discordex-stage-source-'));
-  let build: string | undefined;
-  try {
-    if (mode === 'live') snapshotLiveRegistry(sourceDir, scratch);
-    else await copyBoardDatabase(sourceDir, scratch);
-    using db = new Database(registryPath(scratch), { readonly: true, strict: true });
-    if (mode === 'live' && transferred(writerHandoff(db, forum)))
-      throw new Error('This forum has transferred its writer. Use the managed stage and seal-native for recovery.');
-    const source = sourceState(db, forum),
-      plan = discussionPlan(db, source);
-    const signingKey = stageSigningKey(db, forum);
-    const digest = sha256Json([source.sourceDigest, plan.fingerprint, signingKey ? 'publication-v1' : null]);
-    const directory = join(parent, 'task-board-v3-' + forum + '-' + digest);
-    let checked: StageReport | undefined;
-    if (!(await present(directory))) {
-      build = await mkdtemp(join(parent, '.discordex-task-stage-'));
-      const report = await buildStageReport(join(build, 'upstream'), db, source, { kind: 'import', plan });
-      const exclusive = { mode: 0o600, flag: 'wx' } as const;
-      await writeFile(join(build, 'manifest.json'), JSON.stringify(report, null, 2) + '\n', exclusive);
-      if (signingKey) {
-        const certificate = { bindings: plan.bindings, signature: publicationSignature(signingKey, report, plan.bindings) };
-        await writeFile(join(build, 'publication.json'), JSON.stringify(certificate) + '\n', exclusive);
-      }
-      const candidate = await verifyTaskStage(build, scratch, db, source, plan, signingKey);
-      if (await publishDirectory(build, directory)) {
-        build = undefined;
-        checked = candidate;
-      }
+  await using scratch = await temporaryDirectory(join(tmpdir(), 'discordex-stage-source-'));
+  if (mode === 'live') snapshotLiveRegistry(sourceDir, scratch.path);
+  else await copyBoardDatabase(sourceDir, scratch.path);
+  using db = new Database(registryPath(scratch.path), { readonly: true, strict: true });
+  if (mode === 'live' && transferred(writerHandoff(db, forum)))
+    throw new Error('This forum has transferred its writer. Use the managed stage and seal-native for recovery.');
+  const source = sourceState(db, forum),
+    plan = discussionPlan(db, source);
+  const signingKey = stageSigningKey(db, forum);
+  const digest = sha256Json([source.sourceDigest, plan.fingerprint, signingKey ? 'publication-v1' : null]);
+  const directory = join(parent, 'task-board-v3-' + forum + '-' + digest);
+  const verify = (path: string) => verifyTaskStage(path, scratch.path, db, source, plan, signingKey);
+  async function buildStage() {
+    await using build = await temporaryDirectory(join(parent, '.discordex-task-stage-'));
+    const report = await buildStageReport(join(build.path, 'upstream'), db, source, { kind: 'import', plan });
+    const exclusive = { mode: 0o600, flag: 'wx' } as const;
+    await writeFile(join(build.path, 'manifest.json'), JSON.stringify(report, null, 2) + '\n', exclusive);
+    if (signingKey) {
+      const certificate = { bindings: plan.bindings, signature: publicationSignature(signingKey, report, plan.bindings) };
+      await writeFile(join(build.path, 'publication.json'), JSON.stringify(certificate) + '\n', exclusive);
     }
-    const reused = checked === undefined;
-    checked ??= await verifyTaskStage(directory, scratch, db, source, plan, signingKey);
-    return {
-      directory,
-      reused,
-      sourceDigest: source.sourceDigest,
-      tasks: checked.mappings.length,
-      events: checked.events,
-      requestReceipts: checked.requestReceipts,
-      deliveryCheckpoints: checked.deliveries.length,
-      ingressCursors: checked.ingress.length,
-      discussionCopies: checked.discussion!.copies.length,
-      deferredEntries: checked.discussion!.deferred.length
-    };
-  } finally {
-    if (build) await rm(build, { recursive: true, force: true });
-    await rm(scratch, { recursive: true, force: true });
+    const reportOnDisk = await verify(build.path);
+    return await build.publish(directory) ? reportOnDisk : undefined;
   }
+  const created = await present(directory) ? undefined : await buildStage();
+  const checked = created ?? await verify(directory);
+  return {
+    directory,
+    reused: created === undefined,
+    sourceDigest: source.sourceDigest,
+    tasks: checked.mappings.length,
+    events: checked.events,
+    requestReceipts: checked.requestReceipts,
+    deliveryCheckpoints: checked.deliveries.length,
+    ingressCursors: checked.ingress.length,
+    discussionCopies: checked.discussion!.copies.length,
+    deferredEntries: checked.discussion!.deferred.length
+  };
 }

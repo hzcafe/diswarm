@@ -5,6 +5,18 @@
 //   bun run verify flake        repeat the changed test files to catch timing-dependent tests
 //   bun run verify package [T]  build the release for target T (default: this machine) and smoke-test it
 //   bun run verify live [NAME]  drive the real Claude SDK or Codex daemon with Discord faked (needs their logins)
+//   bun run verify forum        local checks for Discord conversations and coexistence with linked threads
+//   bun run verify forum work       real implementer and independent reviewer with simulated Discord
+//   bun run verify forum rounds     concurrent author and reviewer with simulated Discord
+//   bun run verify forum handoff    rehearse the two-bot pilot with simulated Discord
+//   bun run verify forum contention  1,000 scripted contenders on simulated Discord
+//   bun run verify forum review     independent patch reviews with real harnesses and simulated Discord
+//   bun run verify forum stop       chat interruption and recovery with real harnesses and simulated Discord
+//   bun run verify forum listener   automatic chat with real harnesses and simulated Discord
+//   bun run verify forum restart    a fresh CLI per turn, real harnesses and simulated Discord
+//   bun run verify performance  paired scans, replies and delivery lookups on local fixtures
+//   DISWARM_PILOT_FORUM_ID=... bun run verify forum codex|claude    relay in swarm-pilot
+//   DISWARM_PILOT_FORUM_ID=... DISWARM_PILOT_RESPONDER_ID=... bun run verify forum cutover
 import { existsSync } from 'node:fs';
 
 /** Checks that state the project's rules. A failure here names a broken rule, so they run first. */
@@ -16,10 +28,48 @@ export const tiers = {
   quick: () => [types(), rules(), affected(), repeated(3)],
   full: () => [types(), { name: 'every test', command: ['bun', 'test', timeout] }, { name: 'build', command: ['bun', 'run', 'build'] }],
   flake: () => [repeated(3)],
+  performance: () => [
+    { name: 'Board CLI startup', command: ['bun', 'scripts/bench-cli.ts', '--preload-board'] },
+    { name: 'forum scan', command: ['bun', 'scripts/bench-forum.ts'] },
+    { name: 'queue and single-post pickup', command: ['bun', 'scripts/bench-pickup.ts'] },
+    { name: 'personal Inbox', command: ['bun', 'scripts/bench-inbox.ts'] },
+    { name: 'task prerequisites', command: ['bun', 'scripts/bench-prerequisites.ts'] },
+    { name: 'reviewed patch chains', command: ['bun', 'scripts/bench-checkout.ts'] },
+    { name: 'worker file reads and staging', command: ['bun', 'scripts/bench-work.ts'] },
+    { name: 'first automatic reply', command: ['bun', 'scripts/bench-listener.ts'] },
+    { name: 'attachment reuse across follow-ups', command: ['bun', 'scripts/bench-followup.ts'] },
+    { name: 'ordinary posts', command: ['bun', 'scripts/bench-reply.ts', '5', 'post'] },
+    { name: 'replies to a specific message', command: ['bun', 'scripts/bench-reply.ts', '5', 'answer'] },
+    { name: 'delivery lookups', command: ['bun', 'scripts/bench-store.ts'] },
+  ],
   package: (target?: string) => [
     { name: 'release build', command: ['bun', 'scripts/build-release.ts', ...(target ? [target] : [])] },
     { name: 'release smoke test', command: ['bun', 'scripts/smoke-release.ts'] },
   ],
+  forum: (mode?: string) => mode === 'work'
+    ? [{ name: 'native implementation and independent review', command: ['bun', 'scripts/live/forum-work.ts'] }]
+    : mode === 'handoff'
+    ? [{ name: 'two-bot handoff rehearsal', command: ['bun', 'scripts/live/forum-handoff.ts'] }]
+    : mode === 'rounds'
+    ? [{ name: 'concurrent author and reviewer', command: ['bun', 'scripts/live/forum-rounds.ts'] }]
+    : mode === 'contention'
+    ? [{ name: 'concurrent pickup and recovery', command: ['bun', 'scripts/stress-forum.ts'] }]
+    : mode === 'review'
+    ? [{ name: 'native forum review', command: ['bun', 'scripts/live/forum-review.ts'] }]
+    : mode === 'images'
+    ? [{ name: 'native forum images', command: ['bun', 'scripts/live/forum-images.ts'] }]
+    : mode === 'stop'
+    ? [{ name: 'native forum chat stop and recovery', command: ['bun', 'scripts/live/forum-stop.ts'] }]
+    : mode === 'listener'
+    ? [{ name: 'native forum listener', command: ['bun', 'scripts/live/forum-listener.ts'] }]
+    : mode === 'restart'
+    ? [{ name: 'native forum conversations across CLI restarts', command: ['bun', 'scripts/live/forum-restart.ts'] }]
+    : mode === 'bridge'
+    ? [{ name: 'linked forum conversations with real harnesses', command: ['bun', 'scripts/live/forum-bridge.ts'] }]
+    : mode
+    ? [{ name: 'live forum conversation', command: ['bun', 'scripts/live/forum.ts', mode] }]
+    : [{ name: 'forum conversations', command: ['bun', 'test', 'test/forum-agent.test.ts', 'test/forum-claims.test.ts', 'test/forum-listen.test.ts', 'test/forum-activity.test.ts', 'test/forum-review.test.ts', 'test/forum-verdict.test.ts', 'test/forum-work.test.ts', 'test/forum-lease.test.ts', 'test/forum-interrupt.test.ts', 'test/forum-conversation.test.ts',
+        'test/forum-rounds.test.ts', 'test/forum-handoff.test.ts', 'test/forum-questions.test.ts', 'test/forum-answers.test.ts', 'test/forum-choices.test.ts', 'test/forum-images.test.ts', 'test/forum-evidence.test.ts', 'test/forum-download.test.ts', 'test/forum-upload.test.ts', 'test/inbound-discord.test.ts', timeout] }],
   live: (name?: string) => [{ name: 'live checks', command: ['bun', 'scripts/live/run.ts', ...(name ? [name] : [])] }],
 } satisfies Record<string, (argument?: string) => Step[]>;
 

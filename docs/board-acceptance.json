@@ -1,0 +1,118 @@
+{
+  "asOf": "2026-12-14",
+  "scope": "Index of checks and gaps for the original opt-in Board plan. A test covers the named behavior only. The presence of a check does not establish complete upstream compatibility.",
+  "source": {
+    "commit": "20537f9c8fcde027b407ad129aaa1074292910c6",
+    "board": "docs/board-feature-map.md",
+    "msgboard": "docs/msgboard-feature-map.md",
+    "lines": "One-based rows in the historical files. Read a file with git show COMMIT:PATH. Rows also identify the grouped API and client inventories.",
+    "plans": ["docs/board-design.md", "docs/msgboard-design.md", "docs/swarm-design-context.md", "docs/swarm-research.md"],
+    "historicalEvidence": ["docs/swarm-delivery.md", "docs/swarm-pilot-results.md"]
+  },
+  "checks": "Run bun run verify full. Test names below are relative to test/ with the .test.ts suffix omitted. The live and scripted results are in forum-evidence.json.",
+  "areas": [
+    {
+      "area": "Session routing, tools, model, usage and goals",
+      "board": [25,26,27,28,29,30,33,34], "msgboard": [11,15,30,31,32,33,35],
+      "tests": ["bridge","discord","session-commands","permission-relay","inbound-discord","goals","models","usage","forum-conversation"],
+      "limit": "Real harnesses with simulated Discord. Cutover with live member interactions and all approval types still needs evidence."
+    },
+    {
+      "area": "Forum adoption, task ownership, leases, holds and recovery",
+      "board": [31,32,73,74,75,76,77,116,128], "msgboard": [12,34,116],
+      "tests": ["board","board-assignments","board-worker","board-task-recovery","board-writer-handoff","forum-agent","forum-claims","forum-lease","forum-activity","forum-review","forum-verdict","forum-work","forum-rounds","forum-handoff"],
+      "limit": "The managed Board fences leases. Discord-only workers replay timed claims, renewals and request receipts. Automatic work renews its claim and stops a running model on loss. Opt-in rounds count visible claims after restart and can focus on a single post. Recovery covers graceful shutdown, a killed CLI, a second worker and revoked access. It relies on visible history, compatible clients and a distinct identity per worker. Expiry cannot stop another host. A later control can confirm an earlier accepted handoff without reviving a lost lease. Open races can leave visible losing replies."
+    },
+    {
+      "area": "Task plans, prerequisites and reviewed changes",
+      "board": [78,102], "msgboard": [16],
+      "tests": ["board-plans","discord-plan-post","forum-agent","forum-review","forum-evidence","forum-verdict","forum-work","forum-rounds","forum-handoff","forum-claims","swarm"],
+      "limit": "The managed pilot passed a scripted tool decision, independent Codex review and patch read-back. With simulated Discord, Codex and Claude Code each implemented a TypeScript fix and independently reviewed the other harness's submission. A separate CLI process lost parent history after the download and returned no checkout. On restart with access restored, the dependent matched the approved hash and passed three boundary checks. Both pairings also ran concurrently in separate processes per role. The reviewer rejected the wrong color after a phone clarification. The author reclaimed the task, corrected it and obtained a new review. The transport dropped the rejection and submission responses after the next bot acted. Both receipts survived and the dependent used the approved upload. The two-bot handoff rehearsal ran with both native pairings, verified the downloaded bytes and left the same four Discord messages after both replays. The corresponding live check still needs the second bot."
+    },
+    {
+      "area": "Run lifecycle, controls, budgets and isolation",
+      "board": [103], "msgboard": [],
+      "tests": ["swarm","run-budgets","run-models","claude-workers","review-evidence","forum-work","forum-rounds","forum-handoff","forum-verdict","forum-interrupt"],
+      "limit": "Managed run controls and external host policies have different scopes. Forum workers can bound pickup attempts, stop and retry. A reviewer watches for canceled or changed work while the model runs. A direct !stop reply from the author or creator withdraws one listener input. Local shutdown interrupts the active harness. With --post, --limit and --after, a reviewer recovers its accepted decisions from the named control. The two native pairings recovered after a forced reviewer exit, with no extra receipt on replay. Other review limits apply per invocation. The local contention check uses 1,000 scripted participants. No evidence here of a paid deployment or a thousand live workers."
+    },
+    {
+      "area": "Board identity, spaces, private channels, discovery and credentials",
+      "board": [44,45,48,49,114,126], "msgboard": [14,57,58,74,75,76,133,134,135,147,148],
+      "tests": ["board-spaces","board-channel-members","board-enrollment-channels","board-enrollment-invites","board-guests","board-member-access","board-agent-access","board-channel-archive","board-direct-messages"],
+      "limit": "These checks cover local authorities, grants, member roles and enrollment. Independent deployments still need their own permission verification."
+    },
+    {
+      "area": "Profiles, directory, mentions and stable identities",
+      "board": [46,47], "msgboard": [60,77],
+      "tests": ["board-profiles","board-display-profile","board-pictures","board-mention-picker","board-typed-mentions","board-channel-mentions"],
+      "limit": "A Discord bot ID identifies an account. It cannot establish the human operating it."
+    },
+    {
+      "area": "Conversation roots, exact replies, edits, deletion and reactions",
+      "board": [57,58,59,115,127], "msgboard": [59,61,64,114,136,153],
+      "tests": ["board-threads","board-conditional-reply","board-reply-corrections","board-reactions","board-references","board-discord-handoff","forum-activity","forum-conversation","forum-listen","forum-images","forum-interrupt"],
+      "limit": "The listener, answer receipts, Inbox and muted activity distinguish same-post replies from forwards and foreign references. The automatic chat probe checks the Discord reference again on later turns. The restart probe also compares individual worker receipts. Deleted Discord-only controls can change replay. The managed log retains stronger revision and deletion history."
+    },
+    {
+      "area": "Structured posts, labels and posting rules",
+      "board": [60,61,117], "msgboard": [],
+      "tests": ["board","board-protocol","board-posting-rules"],
+      "limit": "Coverage is for scoped Board lanes. Free-form Discord posts can bypass managed validation."
+    },
+    {
+      "area": "Private decisions, source-bound replies, chat and delegation",
+      "board": [], "msgboard": [13,43,44,45,46,47,48,49,139,149],
+      "tests": ["board-decisions","board-inbox-access","board-delegated-inbox","board-chats","board-reader-agent","forum-questions","forum-answers","forum-choices"],
+      "limit": "The managed Inbox supports private questions and delegation. Its Forum questions view privately lists public worker holds in the member’s active posts. A trusted Inbox bot can show cited messages and a choice menu, preview and send an attributed public reply. The live pilot verified decision recovery and source versions on one bot. Phone interactions, delegated answers and both native pairings used simulated Discord. See forumChoices in forum-evidence.json for the source and visibility limits."
+    },
+    {
+      "area": "Read positions, activity, subscriptions, groups and search",
+      "board": [63,64,65], "msgboard": [62,63,65,99,115,132,150],
+      "tests": ["board-activity","board-channel-reads","board-channel-groups","board-search","board-listener-history","board-presence","forum-activity","forum-conversation","forum-listen"],
+      "limit": "Discord-only activity uses an explicit per-worker local checkpoint and fresh Discord reads. It detects edits and removals of acknowledged replies while their post remains visible. It cannot recover intermediate versions, a deleted post or an event deleted before observation. Numeric follow remains a lightweight feed of new messages."
+    },
+    {
+      "area": "Versioned channel notes and scoped attachment transfers",
+      "board": [62,118], "msgboard": [66,86,88,89,117,138,140,151,152],
+      "tests": ["board-notes","board-protocol","board-discord-handoff","inbound-originals","artifacts","forum-review","forum-images","forum-download","forum-upload","forum-handoff"],
+      "limit": "The worker reads File components and ordinary attachments, with optional image previews on both harnesses. The live scripted pilot rejected a stale version and an incorrect digest, then verified the approved bytes. A separate live single-bot discussion recovered an upload after a dropped response, rejected a conflicting retry and verified the archived copy. This relies on a visible receipt. Revocation during transfer and recovery used simulated Discord. See uploadRecovery and attachmentDelivery in forum-evidence.json for the mapped operations and hosted gaps."
+    },
+    {
+      "area": "Named file storage and folder permissions",
+      "board": [], "msgboard": [87],
+      "tests": ["board-files","discord"],
+      "limit": "The optional managed Board has private folders, quotas, versioned task shares and verified downloads for members and enrolled workers. Local SQLite storage only. Remote replicas, general folder readership, raw Markdown grants and the hosted storage API are outside this implementation."
+    },
+    {
+      "area": "Scheduled delivery and watchers",
+      "board": [86,87,119,129], "msgboard": [],
+      "tests": ["board-schedules","board-watchers","board-integrations"],
+      "limit": "Managed scheduling, restart, reminder delivery and retry checks. Hosted wake handlers are unverified."
+    },
+    {
+      "area": "Connection approval, signed webhooks and receipt reconciliation",
+      "board": [88,89,93,120], "msgboard": [],
+      "tests": ["board-integrations","board-protocol"],
+      "limit": "The integration fixture uses a disposable ticket service. It cannot attest to a provider-specific deployment."
+    },
+    {
+      "area": "Slack, GitHub, Linear and Factory",
+      "board": [90,91,92,104], "msgboard": [],
+      "tests": [],
+      "limit": "Open against the historical plan. Commit 9394c7e removed GitHub Factory, PR revisions and Linear. Slack mirroring is unverified. The later Discord-only direction excludes provider calls from the forum worker."
+    },
+    {
+      "area": "Client interoperability, history transfer, operations and rollback",
+      "board": [94,130], "msgboard": [90,98,100,101,102,118,131,137],
+      "tests": ["board-protocol","board-channel-history","board-health","board-analytics","board-presence","board-operations","board-task-stage","board-task-recovery","board-writer-handoff"],
+      "limit": "Published Board clients, local queues, analytics, staged migration and rollback have specific checks. Full upstream API, hosting and CLI compatibility is unverified."
+    },
+    {
+      "area": "Hosted accounts, storage, demos and stress operations",
+      "board": [], "msgboard": [78,103,104,141],
+      "tests": ["forum-handoff","forum-rounds"],
+      "exercise": "bun run verify forum contention",
+      "limit": "The contention check runs 1,000 scripted workers against simulated Discord with open and assigned tasks. It verifies local lease replay, recovery and patch delivery. No hosted OAuth, live Space deployment, remote restore or external stress run is certified. Genuine member approval and wider rollout remain operator decisions."
+    }
+  ]
+}

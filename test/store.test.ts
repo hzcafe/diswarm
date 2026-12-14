@@ -7,6 +7,25 @@ import { storedApproval } from '../src/types.js';
 import { Store } from '../src/store.js';
 import { approvalDelivery } from '../src/render.js';
 
+test('channel lookup skips subagents and follows the root when its Discord channel moves', () => {
+  const store = new Store(':memory:');
+  try {
+    const root = { threadId: 'primary', channelId: '10', parentThreadId: null, cwd: '/work',
+      label: 'Project', initialTurnId: null, checkpoint: null };
+    store.saveBinding({ ...root, threadId: 'child', parentThreadId: root.threadId });
+    store.saveBinding({ ...root, threadId: 'neighbor', channelId: '11' });
+    expect(store.byChannel('10')).toBeUndefined();
+    store.saveBinding(root);
+    expect(store.byChannel('10')).toEqual(root);
+    store.replaceChannel('10', '20');
+    expect(store.byChannel('10')).toBeUndefined();
+    expect(store.byChannel('20')?.threadId).toBe('primary');
+    expect(store.byChannel('11')?.threadId).toBe('neighbor');
+    store.db.exec("UPDATE bindings SET channelId = '10' WHERE threadId = 'neighbor'");
+    expect(store.byChannel('10')).toBeUndefined();
+  } finally { store.close(); }
+});
+
 test('legacy text inputs migrate and pending image snapshots survive restart until confirmed consumption', () => {
   const dir = mkdtempSync(join(tmpdir(), 'discordex-inbound-migration-'));
   const path = join(dir, 'state.sqlite');

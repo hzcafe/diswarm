@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import { Bridge } from '../src/bridge.js';
+import { RpcError } from '../src/codex.js';
 import { implementPlan } from '../src/codex-plan-review.js';
 import { Store } from '../src/store.js';
 import type { Config } from '../src/config.js';
@@ -9,7 +10,7 @@ import type { ChatPort, CodexPort, Delivery, Turn } from '../src/types.js';
 const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
-function host() {
+function host(startError?: Error) {
   const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner', 'member'],
     approverUserIds: ['owner'], autoDiscover: false, socketPath: '/unused' };
   const calls: Array<{ method: string; params: any }> = [];
@@ -22,6 +23,7 @@ function host() {
       if (method === 'thread/settings/update') { state.mode = params.collaborationMode.mode; return {}; }
       if (method === 'thread/turns/list') return { data: [...state.turns].reverse().slice(0, params.limit ?? 50) };
       if (method === 'thread/queue/list') return { data: state.autoStart ? [] : state.queue };
+      if (method === 'thread/queue/start' && startError) throw startError;
       if (method === 'thread/queue/add') { const q = { id: 'queued-' + params.clientUserMessageId }; state.queue.push(q); return { queuedSubmission: q }; }
       if (method === 'thread/goal/get') return { goal: null };
       return {};
@@ -137,4 +139,18 @@ test('after a reconnect a Codex plan still waiting in plan mode gets its review 
   h.state.status = 'idle';
   await reconnect('e6');
   expect(open()).toHaveLength(1);
+});
+
+test('plan approval survives a competing queue start and expires on transport failure', async () => {
+  const raced = host(new RpcError(-32600, 'queue entry already started'));
+  const accepted = await raced.planned('turn-1');
+  await raced.bridge.decide(accepted.token, 'accept', 'c1', 'owner', undefined, 'i1');
+  expect(raced.sent('thread/queue/start')).toHaveLength(1);
+  expect(raced.store.approval(accepted.token)?.state).toBe('resolved');
+
+  const disconnected = host(Error('lost connection'));
+  const uncertain = await disconnected.planned('turn-1');
+  await expect(disconnected.bridge.decide(uncertain.token, 'accept', 'c1', 'owner', undefined, 'i1')).rejects.toThrow('lost connection');
+  expect(disconnected.sent('thread/queue/add')).toHaveLength(1);
+  expect(disconnected.store.approval(uncertain.token)?.state).toBe('expired');
 });

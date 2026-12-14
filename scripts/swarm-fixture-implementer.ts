@@ -29,6 +29,7 @@ export class FixtureImplementer extends CodexClient {
 
   override async request<T>(method: string, params: JsonObject = {}): Promise<T> {
     if (method === 'thread/start' && !this.thread) {
+      assert(typeof params.cwd === 'string' && (params.threadSource == null || typeof params.threadSource === 'string'));
       const cwd = realpathSync(params.cwd);
       assert.equal(dirname(cwd), realpathSync(this.workers));
       this.thread = { id: this.fixtureThread, cwd, threadSource: params.threadSource, ephemeral: false, status: { type: 'idle' } };

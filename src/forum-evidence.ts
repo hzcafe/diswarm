@@ -1,0 +1,62 @@
+import { link, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { sha256Hex, sha256Json } from './digest.js';
+import type { RecordView } from './forum-agent.js';
+import { attachmentBytes, attachmentVersion, messageVersion, type ForumMessage } from './forum-api.js';
+import { temporaryDirectory } from './temporary-directory.js';
+
+export type FileTarget = { output: string; sha256?: string; version?: string };
+type FileSource = { starter: ForumMessage; target: ForumMessage };
+
+// The CDN can still serve a signed URL after the message or its audience changes.
+function sourceVersion({ starter, target }: FileSource) {
+  const ref = target.message_reference;
+  return sha256Json([starter.id === target.id ? null : attachmentVersion(starter), attachmentVersion(target),
+    target.webhook_id, target.author.bot, ref?.guild_id, ref?.channel_id, ref?.type]);
+}
+
+export async function saveAttachment(id: string, destination: FileTarget, read: () => Promise<FileSource>) {
+  const { output, sha256: expected, version: event } = destination;
+  for (const digest of [expected, event]) {
+    if (digest !== undefined && !/^[a-f0-9]{64}$/.test(digest)) throw Error('Supply a lowercase SHA-256 digest.');
+  }
+  const source = await read();
+  if (event && messageVersion(source.target) !== event) throw Error('The message version changed.');
+  const file = source.target.attachments.find(a => a.id === id);
+  if (!file) throw Error('File unavailable on this post.');
+  const version = sourceVersion(source);
+  const data = await attachmentBytes(file, source.target.channel_id);
+  const sha256 = sha256Hex(data);
+  if (expected && sha256 !== expected) throw Error('Discord attachment digest mismatch.');
+  if (sourceVersion(await read()) !== version) throw Error('The attachment source changed during download.');
+  await using scratch = await temporaryDirectory(join(dirname(resolve(output)), '.diswarm-download-'));
+  const path = join(scratch.path, 'file');
+  await writeFile(path, data, { flag: 'wx', mode: 0o600 });
+  await link(path, output);
+  return { path: output, bytes: data.length, sha256 };
+}
+
+export type CheckoutEvidence = { base: string; submission?: string };
+
+export function checkoutEvidence(view: RecordView): CheckoutEvidence {
+  const { thread, task, messages, waitingFor } = view;
+  const base = sha256Json([thread.id, thread.owner_id, task.commit, task.needs, waitingFor, view.prerequisiteVersion]);
+  const candidate = task.review ?? task.approved;
+  if (!candidate) return { base };
+  const message = messages.find(m => m.id === candidate.message);
+  if (!message) throw Error('Missing patch evidence.');
+  return { base, submission: attachmentVersion(message) };
+}
+
+// A completed non-code task can carry an entire branch of reviewed patches into another checkout.
+export function prerequisiteVersion(parents: (RecordView | undefined)[]) {
+  if (!parents.length) return undefined;
+  return sha256Json(parents.map(parent => parent?.task.state === 'done'
+    ? [parent.task.revision, checkoutEvidence(parent)] : null));
+}
+
+export function checkEvidence(view: RecordView, expected: CheckoutEvidence) {
+  const actual = checkoutEvidence(view);
+  if (actual.base !== expected.base || (expected.submission && actual.submission !== expected.submission))
+    throw Error('Checkout evidence changed during verification. Read the task again.');
+}

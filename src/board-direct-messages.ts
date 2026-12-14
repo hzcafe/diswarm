@@ -1,5 +1,7 @@
-import { cursorPage } from './pagination.js';
-import { commandRoute } from './validation.js';
+import { cachedPermission } from './board-permissions.js';
+import { isDeepStrictEqual } from 'node:util';
+import { collectVisible, cursorPage, scanRows } from './pagination.js';
+import { commandRoute, matchesFields } from './validation.js';
 import { z } from 'zod';
 import { boardFileResponse } from './board-file-transfer.js';
 import { sha256Hex, sha256Json } from './digest.js';
@@ -13,7 +15,9 @@ import type { Store } from './store.js';
 
 export type DMReader = { member: string; credential?: never } | { credential: string; member?: never };
 type Identity = { actor: string; owner: string; version: number; accessVersion?: number };
+type Receipt = Pick<Message, 'position' | 'body' | 'replyTo'> & { pair: string; name: string | null; hash: string | null };
 type Pair = { id: string; a: string; b: string; ownerA: string; ownerB: string };
+type Audience = { actor: string; version: string; writers: string[]; readers: string[]; current: () => boolean };
 type Message = {
   position: number;
   author: string;
@@ -81,11 +85,11 @@ export class BoardDirectMessages {
     const { actor, observerOwner } = this.caller(reader);
     return { actor, owner: observerOwner ?? this.identity(actor).owner, observer: observerOwner !== undefined };
   }
-  private identity(actor: string, requireConsent = true): Identity {
+  private findIdentity(actor: string, requireConsent = true): Identity | undefined {
     if (actor.startsWith('discord:') && this.people.includes(actor.slice(8))) {
-      const s=this.board.memberAccess.status(actor.slice(8));
-      if(s.suspended)throw unavailable();
-      return {actor,owner:actor.slice(8),version:s.version};
+      const owner = actor.slice(8), status = this.board.memberAccess.status(owner);
+      if (status.suspended) return undefined;
+      return { actor, owner, version: status.version };
     }
     if (actor.startsWith('agent:')) {
       const agent = actor.slice(6);
@@ -98,41 +102,34 @@ export class BoardDirectMessages {
       if (p && this.people.includes(p.owner) && (!requireConsent || p.enabled))
         return { actor, owner: p.owner, version: p.version, ...(p.accessVersion ? {accessVersion:p.accessVersion} : {}) };
     }
-    throw unavailable();
+    return undefined;
+  }
+  private identity(actor: string, requireConsent = true) {
+    const who = this.findIdentity(actor, requireConsent);
+    if (!who) throw unavailable();
+    return who;
   }
   async permission(member: string, agent: string, change?: { expected: number; enabled: boolean; request: string }) {
     if (!this.people.includes(member) || !(await this.board.postAccess(member, this.forum, change ? 'write' : 'read')))
       throw unavailable();
     this.board.checkOpen();
-    const result = this.store.db
-      .transaction(() => {
-        if (!this.board.decisions.ownsAgent(member, agent)) throw unavailable();
-        const row = this.store.db
-          .query<
-            { enabled: number; version: number; request: string },
-            string[]
-          >('SELECT enabled,version,request FROM board_dm_agents WHERE forum=? AND agent=? AND owner=?')
-          .get(this.forum, agent, member);
-        let enabled = !!row?.enabled,
-          version = row?.version ?? 0;
-        if (change) {
-          if (row?.request === change.request && version === change.expected + 1 && enabled === change.enabled)
-            return { enabled, version };
-          if (version !== change.expected) throw Error('Peer messaging changed. Reopen the agent’s settings.');
-          if (enabled !== change.enabled) {
-            enabled = change.enabled;
-            version++;
-            this.store.db
-              .query(
-                `INSERT INTO board_dm_agents VALUES(?,?,?,?,?,?) ON CONFLICT(forum,agent)
-            DO UPDATE SET owner=excluded.owner,enabled=excluded.enabled,version=excluded.version,request=excluded.request`
-              )
-              .run(this.forum, agent, member, Number(enabled), version, change.request);
-          }
-        }
-        return { enabled, version };
-      })
-      .immediate();
+    const result = this.store.db.transaction(() => {
+      if (!this.board.decisions.ownsAgent(member, agent)) throw unavailable();
+      const row = this.store.db.query<{ enabled: number; version: number; request: string }, string[]>(
+        'SELECT enabled,version,request FROM board_dm_agents WHERE forum=? AND agent=? AND owner=?'
+      ).get(this.forum, agent, member);
+      const current = { enabled: !!row?.enabled, version: row?.version ?? 0 };
+      if (!change) return current;
+      if (current.enabled === change.enabled && row?.request === change.request && current.version === change.expected + 1)
+        return current;
+      if (current.version !== change.expected) throw Error('Peer messaging changed. Reopen the agent’s settings.');
+      if (current.enabled === change.enabled) return current;
+      const version = current.version + 1;
+      this.store.db.query(`INSERT INTO board_dm_agents VALUES(?,?,?,?,?,?) ON CONFLICT(forum,agent)
+        DO UPDATE SET owner=excluded.owner,enabled=excluded.enabled,version=excluded.version,request=excluded.request`)
+        .run(this.forum, agent, member, Number(change.enabled), version, change.request);
+      return { enabled: change.enabled, version };
+    }).immediate();
     if (change) this.notify('dm-access:agent:' + agent);
     return result;
   }
@@ -143,25 +140,20 @@ export class BoardDirectMessages {
     if (!p) throw unavailable();
     return p;
   }
+  private forumReads() {
+    return cachedPermission(owner => this.board.postAccess(owner, this.forum, 'read').then(Boolean));
+  }
   private async access<T>(
-    reader: DMReader,
-    pair: Pair,
-    mode: 'read' | 'write',
-    work: (actor: string, version: string, writers: string[], readers: string[], current: () => boolean) => T,
-    readAccess?: Map<string, boolean>
+    reader: DMReader, pair: Pair, mode: 'read' | 'write', work: (audience: Audience) => T,
+    readable = this.forumReads()
   ) {
-    const me = this.viewer(reader), { actor } = me,
-      writers = [pair.a, pair.b],
-      participants = writers.map((id) => this.identity(id));
-    const owners = [...new Set(participants.map((p) => p.owner))];
-    if (participants[0]!.owner !== pair.ownerA || participants[1]!.owner !== pair.ownerB) throw unavailable();
+    const me = this.viewer(reader), { actor } = me;
+    const participants = [this.identity(pair.a), this.identity(pair.b)] as const;
+    const writers = [pair.a, pair.b];
+    const owners = participants.map(p => p.owner);
+    if (participants[0].owner !== pair.ownerA || participants[1].owner !== pair.ownerB) throw unavailable();
     const observing = me.observer || (actor === human(me.owner) && (owners.includes(me.owner) || this.operators.includes(me.owner)));
     if (!writers.includes(actor) && (mode === 'write' || !observing)) throw unavailable();
-    const grants = readAccess ?? new Map<string, boolean>();
-    const readable = async (owner: string) => {
-      if (!grants.has(owner)) grants.set(owner, !!(await this.board.postAccess(owner, this.forum, 'read')));
-      return grants.get(owner)!;
-    };
     for (const owner of new Set([me.owner, ...owners])) {
       const allowed =
         owner === me.owner && mode === 'write'
@@ -174,24 +166,17 @@ export class BoardDirectMessages {
     this.board.checkOpen();
     const readerRoles = () => this.board.agentAccess.readers().filter(row => observers.includes(human(row.owner)));
     const enrolled = readerRoles();
-    const rolesVersion = JSON.stringify(enrolled);
     const revision = this.board.agentAccess.readerRevision();
     const current = () => {
       if (this.caller(reader).actor !== actor) throw unavailable();
-      try {
-        return this.board.agentAccess.readerRevision() === revision && JSON.stringify(readerRoles()) === rolesVersion && participants.every((p) => {
-          const now = this.identity(p.actor);
-          return now.version === p.version && now.owner === p.owner && now.accessVersion === p.accessVersion;
-        });
-      } catch (e) {
-        if (e instanceof DMUnavailable) return false;
-        throw e;
-      }
+      return this.board.agentAccess.readerRevision() === revision && isDeepStrictEqual(readerRoles(), enrolled) &&
+        participants.every(p => isDeepStrictEqual(this.findIdentity(p.actor), p));
     };
     if (!current()) throw unavailable();
     // Operators are a disclosed role. At read time every observer also needs current forum access.
     const readers = [...new Set([...writers, ...owners.map(human), ...observers, ...enrolled.map(r => 'agent:' + r.agent)])].sort();
-    return work(actor, sha256Json([pair.id, participants, readers, ...(revision ? [revision,enrolled] : [])]), writers, readers, current);
+    const version = sha256Json([pair.id, participants, readers, ...(revision ? [revision, enrolled] : [])]);
+    return work({ actor, version, writers, readers, current });
   }
   async open(reader: DMReader, peer: string) {
     const actor = this.caller(reader).actor,
@@ -202,8 +187,8 @@ export class BoardDirectMessages {
       if (this.caller(reader).actor !== actor) throw unavailable();
       return { kind: 'owner-chat' as const, agent: (actor.startsWith('agent:') ? actor : peer).slice(6) };
     }
-    const [a, b] = [self, target].sort((x, y) => (x.actor < y.actor ? -1 : 1));
-    const pair = { id: randomUUID(), a: a!.actor, b: b!.actor, ownerA: a!.owner, ownerB: b!.owner };
+    const [a, b] = self.actor < target.actor ? [self, target] : [target, self];
+    const pair = { id: randomUUID(), a: a.actor, b: b.actor, ownerA: a.owner, ownerB: b.owner };
     return this.access(reader, pair, 'write', () => {
       const row = this.store.db
         .query<{ id: string }, string[]>(
@@ -214,20 +199,16 @@ export class BoardDirectMessages {
       return { kind: 'dm' as const, id: row.id };
     });
   }
-  private seen(id: string, actor: string) {
-    return (
-      this.store.db
-        .query<{ seen: number }, string[]>('SELECT seen FROM board_dm_reads WHERE forum=? AND pair=? AND actor=?')
-        .get(this.forum, id, actor)?.seen ?? 0
-    );
+  private unread(id: string, actor: string, through = Infinity) {
+    return this.store.db.query<{ n: number }, [string, string, string, number]>(`
+      SELECT count(*) n FROM board_dm_posts WHERE forum=?1 AND pair=?2 AND author<>?3 AND position<=?4
+        AND position>coalesce((SELECT seen FROM board_dm_reads WHERE forum=?1 AND pair=?2 AND actor=?3),0)
+    `).get(this.forum, id, actor, through)!.n;
   }
-  private unread(id: string, actor: string) {
-    return this.store.db
-      .query<
-        { n: number },
-        [string, string, string, number]
-      >('SELECT count(*) n FROM board_dm_posts WHERE forum=? AND pair=? AND author!=? AND position>?')
-      .get(this.forum, id, actor, this.seen(id, actor))!.n;
+  private hasPosition(id: string, sequence: number) {
+    return Number.isSafeInteger(sequence) && !!this.store.db.query(
+      'SELECT 1 FROM board_dm_posts WHERE forum=? AND pair=? AND position=?'
+    ).get(this.forum, id, sequence);
   }
   view(reader: DMReader, id: string, before = Number.MAX_SAFE_INTEGER, after?: number, incoming = false) {
     if (
@@ -236,7 +217,7 @@ export class BoardDirectMessages {
       (after !== undefined && (!Number.isSafeInteger(after) || after < 0))
     )
       throw Error('Use the message position returned by the Board.');
-    return this.access(reader, this.pair(id), 'read', (actor, version, writers, readers) => {
+    return this.access(reader, this.pair(id), 'read', ({ actor, version, writers, readers }) => {
       const forward = after !== undefined;
       const rows = this.store.db
         .query<Message, (string | number)[]>(
@@ -262,7 +243,7 @@ export class BoardDirectMessages {
     });
   }
   verify(reader: DMReader, id: string, version: string) {
-    return this.access(reader, this.pair(id), 'read', (_, current) => {
+    return this.access(reader, this.pair(id), 'read', ({ version: current }) => {
       if (current !== version) throw unavailable();
     });
   }
@@ -282,7 +263,7 @@ export class BoardDirectMessages {
       request = 'dm-preview:' + token;
     // A saved Discord control names one immutable attachment. A lost acknowledgement can be
     // recovered even after its signed CDN URL has expired.
-    const existing = await this.access(reader, this.pair(id), 'write', (actor, current) => {
+    const existing = await this.access(reader, this.pair(id), 'write', ({ actor, version: current }) => {
       if (current !== version) throw unavailable();
       return this.store.db
         .query<{ position: number }, string[]>(
@@ -309,7 +290,7 @@ export class BoardDirectMessages {
     replyTo?: number
   ) {
     if (!this.artifacts.enabled) throw Error('File sharing is disabled.');
-    await this.access(reader, this.pair(id), 'write', (_, current) => {
+    await this.access(reader, this.pair(id), 'write', ({ version: current }) => {
       if (version !== current) throw Error('The conversation audience changed. Reopen it before sending.');
     });
     const data = await load(this.fileLimit);
@@ -349,44 +330,20 @@ export class BoardDirectMessages {
   ) {
     if (!request || request.length > 200 || (!file && !body.trim()) || body.length > maxChatLength)
       throw Error('Use up to 1800 characters, a message or file, and a valid request ID.');
-    return this.access(reader, this.pair(id), 'write', (actor, current) => {
+    return this.access(reader, this.pair(id), 'write', ({ actor, version: current }) => {
       if (version !== current) throw Error('The conversation audience changed. Reopen it before sending.');
       return this.store.db
         .transaction(() => {
-          const previous = this.store.db
-            .query<
-              {
-                pair: string;
-                position: number;
-                body: string;
-                replyTo: number | null;
-                name: string | null;
-                hash: string | null;
-              },
-              string[]
-            >(
-              'SELECT m.pair,m.position,m.body,m.replyTo,f.name,f.hash FROM board_dm_posts m LEFT JOIN board_dm_files f USING(forum,pair,position) WHERE m.forum=? AND m.author=? AND m.request=?'
-            )
-            .get(this.forum, actor, request);
+          const previous = this.store.db.query<Receipt, string[]>(`
+            SELECT m.pair,m.position,m.body,m.replyTo,f.name,f.hash FROM board_dm_posts m
+            LEFT JOIN board_dm_files f USING(forum,pair,position) WHERE m.forum=? AND m.author=? AND m.request=?
+          `).get(this.forum, actor, request);
           if (previous) {
-            if (
-              previous.pair !== id ||
-              previous.body !== body ||
-              previous.replyTo !== (replyTo ?? null) ||
-              previous.name !== (file?.name ?? null) ||
-              previous.hash !== (file?.hash ?? null)
-            )
-              throw Error('This request ID was used for a different message.');
+            const expected = { pair: id, body, replyTo: replyTo ?? null, name: file?.name ?? null, hash: file?.hash ?? null };
+            if (!matchesFields(previous, expected)) throw Error('This request ID was used for a different message.');
             return { position: previous.position };
           }
-          if (
-            replyTo !== undefined &&
-            (!Number.isSafeInteger(replyTo) ||
-              !this.store.db
-                .query('SELECT 1 FROM board_dm_posts WHERE forum=? AND pair=? AND position=?')
-                .get(this.forum, id, replyTo))
-          )
-            throw unavailable();
+          if (replyTo !== undefined && !this.hasPosition(id, replyTo)) throw unavailable();
           const row = this.store.db
             .query<{ position: number }, (string | number | null)[]>(
               `INSERT INTO board_dm_posts
@@ -421,16 +378,9 @@ export class BoardDirectMessages {
     });
   }
   mark(reader: DMReader, id: string, version: string, head: number) {
-    return this.access(reader, this.pair(id), 'read', (actor, current, writers) => {
+    return this.access(reader, this.pair(id), 'read', ({ actor, version: current, writers }) => {
       if (current !== version || !writers.includes(actor)) throw unavailable();
-      if (
-        !Number.isSafeInteger(head) ||
-        head < 0 ||
-        (head &&
-          !this.store.db
-            .query('SELECT 1 FROM board_dm_posts WHERE forum=? AND pair=? AND position=?')
-            .get(this.forum, id, head))
-      )
+      if (head !== 0 && (head < 0 || !this.hasPosition(id, head)))
         throw Error('Use a displayed message position.');
       return this.advance(id, actor, head);
     });
@@ -443,6 +393,13 @@ export class BoardDirectMessages {
       )
       .get(this.forum, id, actor, head)!;
   }
+  private readablePairs(reader: DMReader) {
+    const readable = this.forumReads();
+    return async <T>(pair: Pair, visit: (audience: Audience) => T) => {
+      try { return await this.access(reader, pair, 'read', visit, readable); }
+      catch (error) { if (error instanceof DMUnavailable) return undefined; throw error; }
+    };
+  }
   async list(reader: DMReader, observed = false, after = '') {
     const me = this.viewer(reader), { actor } = me;
     observed ||= me.observer;
@@ -452,40 +409,13 @@ export class BoardDirectMessages {
       Pair,
       (string | number)[]
     >(`SELECT id,a,b,ownerA,ownerB FROM board_dm_pairs WHERE forum=? AND id>? AND
-      ${observed ? 'a<>? AND b<>? AND (ownerA=? OR ownerB=? OR ?=1)' : '(a=? OR b=?)'} ORDER BY id LIMIT 24`);
-    const readAccess = new Map<string, boolean>();
-    const found: { entry: { id: string; writers: string[]; unread: number }; current: () => boolean }[] = [];
-    let cursor = after;
-    while (found.length < 13) {
-      const page = rows.all(
-        this.forum,
-        cursor,
-        actor,
-        actor,
-        ...(observed ? [me.owner, me.owner, Number(this.operators.includes(me.owner))] : [])
-      );
-      for (const pair of page) {
-        cursor = pair.id;
-        try {
-          found.push(
-            await this.access(
-              reader,
-              pair,
-              'read',
-              (_, __, writers, ___, current) => ({
-                entry: { id: pair.id, writers, unread: observed ? 0 : this.unread(pair.id, actor) },
-                current
-              }),
-              readAccess
-            )
-          );
-          if (found.length === 13) break;
-        } catch (e) {
-          if (!(e instanceof DMUnavailable)) throw e;
-        }
-      }
-      if (page.length < 24) break;
-    }
+      ${observed ? 'a<>? AND b<>? AND (ownerA=? OR ownerB=? OR ?=1)' : '(a=? OR b=?)'} ORDER BY id LIMIT ?`);
+    const visit = this.readablePairs(reader);
+    const owners = observed ? [me.owner, me.owner, Number(this.operators.includes(me.owner))] : [];
+    const pairs = scanRows(after, 24, (cursor, limit) => rows.all(this.forum, cursor, actor, actor, ...owners, limit), p => p.id);
+    const found = await collectVisible(pairs, 13, pair => visit(pair, ({ writers, current }) => ({
+      entry: { id: pair.id, writers, unread: observed ? 0 : this.unread(pair.id, actor) }, current
+    })));
     if (!(await this.board.postAccess(me.owner, this.forum, 'read')) || this.caller(reader).actor !== actor) throw unavailable();
     this.board.checkOpen();
     if (this.viewer(reader).observer !== me.observer) throw unavailable();
@@ -504,37 +434,22 @@ export class BoardDirectMessages {
       WHERE p.forum=? AND (p.a=? OR p.b=?) AND m.position>coalesce(r.seen,0) GROUP BY p.id`
       )
       .all(actor, actor, this.forum, actor, actor);
-    const readAccess = new Map<string, boolean>();
+    const visit = this.readablePairs(reader);
     const old = new Map(previous?.map((c) => [c.id, c]));
     for (const p of pairs) {
       const prior = old.get(p.id);
       if (previous && !prior) continue;
-      try {
-        await this.access(
-          reader,
-          p,
-          'read',
-          (_, version, _w, _r, current) => {
-            if (!prior || prior.version === version)
-              checked.push({ capture: { id: p.id, version, head: Math.min(p.head, prior?.head ?? p.head) }, current });
-          },
-          readAccess
-        );
-      } catch (e) {
-        if (!(e instanceof DMUnavailable)) throw e;
-      }
+      await visit(p, ({ version, current }) => {
+        if (!prior || prior.version === version)
+          checked.push({ capture: { id: p.id, version, head: Math.min(p.head, prior?.head ?? p.head) }, current });
+      });
     }
     return (mark = false) => {
       let unread = 0;
       const positions: DMPosition[] = [];
       for (const { capture, current } of checked) {
         if (!current()) continue;
-        const count = this.store.db
-          .query<{ n: number }, (string | number)[]>(
-            `SELECT count(*) n FROM board_dm_posts
-          WHERE forum=? AND pair=? AND author<>? AND position>? AND position<=?`
-          )
-          .get(this.forum, capture.id, actor, this.seen(capture.id, actor), capture.head)!.n;
+        const count = this.unread(capture.id, actor, capture.head);
         if (!count) continue;
         unread += count;
         positions.push(capture);
@@ -555,19 +470,11 @@ export class BoardDirectMessages {
         .map((a) => 'agent:' + a.agent)
     ].sort();
     const items: Identity[] = [];
-    const access = new Map<string, boolean>();
+    const readable = this.forumReads();
     for (const candidate of roster) {
       if (candidate <= after || candidate === actor) continue;
-      let target: Identity;
-      try {
-        target = this.identity(candidate);
-      } catch (e) {
-        if (e instanceof DMUnavailable) continue;
-        throw e;
-      }
-      if (!access.has(target.owner))
-        access.set(target.owner, !!(await this.board.postAccess(target.owner, this.forum, 'read')));
-      if (access.get(target.owner) && items.at(-1)?.actor !== candidate) items.push(target);
+      const target = this.findIdentity(candidate);
+      if (target && await readable(target.owner) && items.at(-1)?.actor !== candidate) items.push(target);
       if (items.length === 13) break;
     }
     const named = await Promise.all(
@@ -580,23 +487,15 @@ export class BoardDirectMessages {
         return { id, owner, label: label ? label + ' · ' + id : id };
       })
     );
-    const currentOwners = new Map<string, boolean>();
-    for (const { owner } of named) {
-      if (!currentOwners.has(owner))
-        currentOwners.set(owner, !!(await this.board.postAccess(owner, this.forum, 'read')));
+    const currentOwners = new Set<string>();
+    for (const owner of new Set(named.map(contact => contact.owner))) {
+      if (await this.board.postAccess(owner, this.forum, 'read')) currentOwners.add(owner);
     }
     if (!(await this.board.postAccess(self.owner, this.forum, 'write')) || this.caller(reader).actor !== actor)
       throw unavailable();
     this.board.checkOpen();
     if (this.identity(actor).owner !== self.owner) throw unavailable();
-    const visible = named.filter((c) => {
-      try {
-        return this.identity(c.id).owner === c.owner && currentOwners.get(c.owner);
-      } catch (e) {
-        if (e instanceof DMUnavailable) return false;
-        throw e;
-      }
-    });
+    const visible = named.filter(c => this.findIdentity(c.id)?.owner === c.owner && currentOwners.has(c.owner));
     const { items: contacts, next } = cursorPage(visible, 12, contact => contact.id);
     return { items: contacts.map(c => c.id), labels: contacts.map(c => c.label), next };
   }
@@ -604,7 +503,7 @@ export class BoardDirectMessages {
     const reader = { credential: token },
       pair = this.pair(id),
       viewer = this.caller(reader).actor;
-    const start = await this.access(reader, pair, 'read', (_, version) => version);
+    const start = await this.access(reader, pair, 'read', ({ version }) => version);
     return this.board.watch(
       ['dm:' + id, 'dm-access:' + pair.a, 'dm-access:' + pair.b, 'dm-observers', 'credential:' + viewer],
       signal,

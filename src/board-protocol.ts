@@ -1,46 +1,55 @@
 import { boardBearer } from './board-agent-access.js';
 import { compileAccess, parseCan } from '@vercel/board/access';
 import type { EventsPage } from '@vercel/board';
+import type { IntegrationBinding } from './board-installations.js';
 import type { BoardService } from './board-service.js';
 import { SpaceUnavailable, type BoardSpaces } from './board-spaces.js';
 
-const routes: Record<string, RegExp[]> = {
-  GET: [
-    /^\/$/,
-    /^\/(me|channels|actors|messages|threads|tasks|schemas|schedules|events|openapi\.json)$/,
-    /^\/(messages|posts|attachments|schemas|avatars)\/[^/]+$/,
-    /^\/tasks\/batch\/[^/]+$/
-  ],
-  POST: [
-    /^\/(channels|messages|tasks|attachments|schemas|schedules)$/,
-    /^\/schedules\/[^/]+\/cancel$/,
-    /^\/messages\/[^/]+\/(edit|delete|reactions|labels|typing)$/,
-    /^\/tasks\/(claim|batch)$/,
-    /^\/tasks\/[^/]+\/(claim|renew|release|complete|fail|block|unblock|reopen|assign|needs|cancel)$/
-  ]
+type Rule =
+  | readonly [method: 'GET', path: RegExp, operation: 'read' | 'lease']
+  | readonly [method: 'POST', path: RegExp, operation: 'write' | 'publish' | 'ack' | 'receipt' | 'cancel'];
+export type WorkerOperation = Rule[2];
+const workerRoutes = [
+  ['GET', /^\/(me|channels|actors|messages|threads|tasks|schemas|schedules|events|openapi\.json)?$/, 'read'],
+  ['GET', /^\/(messages|posts|attachments|schemas|avatars|tasks\/batch)\/[^/]+$/, 'read'],
+  ['POST', /^\/messages$/, 'publish'],
+  ['POST', /^\/schedules\/[^/]+\/cancel$/, 'cancel'],
+  ['POST', /^\/(channels|tasks|attachments|schemas|schedules)$/, 'write'],
+  ['POST', /^\/messages\/[^/]+\/(edit|delete|reactions|labels|typing)$/, 'write'],
+  ['POST', /^\/tasks\/(claim|batch)$/, 'write'],
+  ['POST', /^\/tasks\/[^/]+\/(claim|renew|release|complete|fail|block|unblock|reopen|assign|needs|cancel)$/, 'write']
+] as const satisfies readonly Rule[];
+const integrationRoutes = [
+  ['GET', /^\/(watchers\/matches|inbox\/[^/]+\/next)$/, 'lease'],
+  ['GET', /^\/(watchers|links|inbox\/[^/]+)$/, 'read'],
+  ['GET', /^\/sync\/(threads\/[^/]+|find|copies)$/, 'read'],
+  ['GET', /^\/messages\/[^/]+\/sync$/, 'read'],
+  ['POST', /^\/(watchers\/matches|inbox\/[^/]+)\/[^/]+\/ack$/, 'ack'],
+  ['POST', /^\/sync\/receipts$/, 'receipt'],
+  ['POST', /^\/(watchers|sync\/imports|inbox\/[^/]+)$/, 'write'],
+  ['POST', /^\/messages\/[^/]+\/sync$/, 'write']
+] as const satisfies readonly Rule[];
+const allRoutes = [...workerRoutes, ...integrationRoutes];
+export type WorkerConnection = {
+  credential: string;
+  id: string;
+  channel: string;
+  route: string;
+  operation: WorkerOperation;
+  binding?: Required<IntegrationBinding>;
 };
-const integrationRoutes: Record<string, RegExp[]> = {
-  GET: [
-    /^\/watchers(?:\/matches)?$/,
-    /^\/sync\/(?:threads\/[^/]+|find|copies)$/,
-    /^\/inbox\/[^/]+(?:\/next)?$/,
-    /^\/messages\/[^/]+\/sync$/,
-    /^\/links$/
-  ],
-  POST: [
-    /^\/watchers(?:\/matches\/[^/]+\/ack)?$/,
-    /^\/sync\/(?:imports|receipts)$/,
-    /^\/inbox\/[^/]+(?:\/[^/]+\/ack)?$/,
-    /^\/messages\/[^/]+\/sync$/
-  ]
-};
-const supports = (method: string, path: string, integrated: boolean) =>
-  routes[method]?.some((r) => r.test(path)) || (integrated && integrationRoutes[method]?.some((r) => r.test(path)));
+function operationFor(method: string, path: string, integrated: boolean) {
+  return (integrated ? allRoutes : workerRoutes).find(([verb, route]) => verb === method && route.test(path))?.[2];
+}
 const error = (status: number, code: string, message: string) =>
   Response.json({ error: { code, message } }, { status, headers: { 'cache-control': 'no-store' } });
 const unavailable = () => error(404, 'not_found', 'This Board or channel is unavailable.');
 
-type Run = (path: string, body?: BodyInit, files?: string[], data?: Record<string, unknown>) => Promise<Response>;
+export type WorkerCall =
+  | { query: URLSearchParams; files?: string[]; body?: never; data?: never }
+  | { body: string; data?: Record<string, unknown>; files?: string[]; query?: never }
+  | { body: ArrayBuffer; data?: never; files?: never; query?: never };
+type Run = (call: WorkerCall) => Promise<Response>;
 type Observe = <T>(
   wait: number,
   signal: AbortSignal,
@@ -72,6 +81,11 @@ function observer(board: BoardService, keys: string[], deadline?: () => number |
   };
 }
 
+function waitSeconds(query: URLSearchParams, maximum: number) {
+  const values = query.getAll('wait'), seconds = Number(values[0] ?? 0);
+  return values.length <= 1 && seconds >= 0 && seconds <= maximum ? seconds : undefined;
+}
+
 async function events(req: Request, url: URL, run: Run, observe: Observe) {
   const query = new URLSearchParams(url.search);
   const last = req.headers.get('last-event-id');
@@ -79,14 +93,8 @@ async function events(req: Request, url: URL, run: Run, observe: Observe) {
     query.set('after', last);
     query.delete('last');
   }
-  const wait = Number(query.get('wait') ?? 0);
-  if (
-    !Number.isFinite(wait) ||
-    wait < 0 ||
-    wait > 300 ||
-    query.getAll('wait').length > 1 ||
-    (query.has('wait') && query.has('last'))
-  )
+  const wait = waitSeconds(query, 300);
+  if (wait === undefined || (query.has('wait') && query.has('last')))
     return error(400, 'invalid_request', 'Use a wait of 0–300 seconds. Read the newest events with last alone.');
   query.delete('wait');
   const next = async (seconds: number, signal: AbortSignal) => {
@@ -95,7 +103,7 @@ async function events(req: Request, url: URL, run: Run, observe: Observe) {
       seconds,
       signal,
       async () => {
-        const result = await run('/events?' + query);
+        const result = await run({ query });
         if (!result.ok) return { response: result };
         const page = (await result.json()) as EventsPage;
         query.delete('last');
@@ -164,7 +172,8 @@ export async function boardProtocol(board: BoardService, spaces: BoardSpaces, re
   if ((key === null) !== (grant === null) || (grant !== null && !/^g[1-9][0-9]*$/.test(grant))) return unavailable();
   const channel = req.headers.get('x-discordex-channel') ?? '';
   const binding = key && grant ? { key, grant, channel } : undefined;
-  if (!supports(req.method, path, !!binding))
+  const operation = operationFor(req.method, path, !!binding);
+  if (!operation)
     return error(501, 'not_supported', 'This operation is unavailable on a worker connection.');
   const headers = new Headers();
   for (const name of ['content-type', 'x-board-profile', 'x-board-filename'])
@@ -182,44 +191,34 @@ export async function boardProtocol(board: BoardService, spaces: BoardSpaces, re
     return error(400, 'invalid_scope', 'The x-board-can header is invalid.');
   }
   try {
-    const run: Run = (path, body, files = [], data) =>
-      spaces.protocol(
-        { credential: token },
-        id,
-        channel,
-        path,
-        { method: req.method, headers, body, signal: req.signal },
-        files,
-        binding,
-        data
-      );
+    const connection = { credential: token, id, channel, route: path, operation, binding };
+    const init = { method: req.method, headers, signal: req.signal };
+    const run: Run = call => spaces.protocol(connection, init, call);
     const observe = observer(
       board,
       ['space:' + id, 'credential:agent:' + agent],
       binding && path === '/watchers/matches' ? () => spaces.integrationDeadline(id, binding.grant) : undefined
     );
     if (path === '/events') return await events(req, url, run, observe);
+    async function poll(wait: number, read: () => Promise<Response>, ready: (copy: Response) => Promise<boolean>) {
+      const result = await observe(wait, req.signal, async () => {
+        const response = await read();
+        return { response, ready: !response.ok || await ready(response.clone()) };
+      }, sample => sample.ready);
+      return result.response;
+    }
     if (path === '/watchers/matches') {
-      const raw = url.searchParams.get('wait'),
-        wait = Number(raw ?? 0);
-      if (!Number.isFinite(wait) || wait < 0 || wait > 25 || url.searchParams.getAll('wait').length > 1)
-        return error(400, 'invalid_request', 'Use a watcher wait of 0–25 seconds.');
+      const wait = waitSeconds(url.searchParams, 25);
+      if (wait === undefined) return error(400, 'invalid_request', 'Use a watcher wait of 0–25 seconds.');
       url.searchParams.set('wait', '0');
-      return (
-        await observe(
-          wait,
-          req.signal,
-          async () => {
-            const response = await run(path + url.search);
-            return { response, ready: !response.ok || !!(await response.clone().json()).matches.length };
-          },
-          (v) => v.ready
-        )
-      ).response;
+      return await poll(wait, () => run({ query: url.searchParams }), async copy => {
+        const { matches }: { matches: unknown[] } = await copy.json();
+        return !!matches.length;
+      });
     }
     if (req.method === 'GET') {
       const download = path.startsWith('/attachments/') ? [decodeURIComponent(path.slice('/attachments/'.length))] : [];
-      const res = await run(path + url.search, undefined, download);
+      const res = await run({ query: url.searchParams, files: download });
       if (path === '/' && res.ok) {
         const discovery = await res.json();
         // The native public directory lists every registered sync. Each listener serves one audience.
@@ -232,12 +231,12 @@ export async function boardProtocol(board: BoardService, spaces: BoardSpaces, re
       const api = await res.json();
       for (const [p, methods] of Object.entries(api.paths) as [string, Record<string, unknown>][]) {
         for (const m of Object.keys(methods))
-          if (!supports(m.toUpperCase(), p, !!binding) || (p === '/schemas' && m === 'post')) delete methods[m];
+          if (!operationFor(m.toUpperCase(), p, !!binding) || (p === '/schemas' && m === 'post')) delete methods[m];
         if (!Object.keys(methods).length) delete api.paths[p];
       }
       return Response.json(api, { headers: { 'cache-control': 'no-store' } });
     }
-    if (path === '/attachments') return await board.health.during('uploads',async()=>run(path, await req.arrayBuffer()));
+    if (path === '/attachments') return await board.health.during('uploads',async()=>run({ body: await req.arrayBuffer() }));
     const raw = await req.text();
     let data;
     try {
@@ -251,18 +250,12 @@ export async function boardProtocol(board: BoardService, spaces: BoardSpaces, re
     if (files.some((file) => typeof file !== 'string')) return error(400, 'bad_request', 'Supply attachment IDs.');
     if (path === '/tasks/claim' && typeof data?.wait === 'number' && data.wait > 0 && data.wait <= 300) {
       const body = JSON.stringify({ ...data, wait: 0 });
-      const result = await observe(
-        data.wait,
-        req.signal,
-        async () => {
-          const response = await run(path, body);
-          return { response, found: !response.ok || !!(await response.clone().json()).task };
-        },
-        (r) => r.found
-      );
-      return result.response;
+      return await poll(data.wait, () => run({ body }), async copy => {
+        const { task }: { task?: unknown } = await copy.json();
+        return !!task;
+      });
     }
-    return await run(path, raw, files, data);
+    return await run({ body: raw, files, data });
   } catch (cause) {
     if (cause instanceof SpaceUnavailable) return unavailable();
     if (req.signal.aborted) return new Response(null, { status: 499 });

@@ -68,6 +68,10 @@ function containsPath(root: string, path: string) {
   const part = relative(resolve(root), resolve(path));
   return part !== '..' && !part.startsWith('..' + sep) && !isAbsolute(part);
 }
+export function swarmForLauncher(config: Pick<Config, 'swarm' | 'allowedUserIds'>, member: string) {
+  const swarm = config.swarm;
+  return swarm?.launcherUserIds.includes(member) && config.allowedUserIds.includes(member) ? swarm : undefined;
+}
 export function swarmLaunchVersion(config: SwarmConfig): string {
   return sha256Json(['recorded-discussion-v1', config.repository, config.revision, config.workspaceRoot,
     config.permissionProfile, config.maxWorkers, config.timeoutMinutes, ...(config.codexExecutable ? [config.codexExecutable] : []),
@@ -85,6 +89,7 @@ export interface Config {
   boardSpaces?: boolean;
   boardRequireEnrollmentInvite?: boolean;
   boardDirectMessages?: boolean;
+  boardFileQuotaBytes?: number;
   boardOperatorUserIds?: string[];
   swarm?: SwarmConfig;
   allowedUserIds: string[];
@@ -159,8 +164,12 @@ export async function readConfig(path = configPath()): Promise<Config> {
   const socketPath = checked(absolute, value.socketPath ?? defaultSocket(), 'socketPath must be absolute');
   const stateDir = checked(absolute, value.stateDir ?? defaultStateDirectory(), 'stateDir must be absolute');
   const artifacts = mediaSettings('artifacts', artifactSettings.loose(), value.artifacts);
+  const boardFileQuotaBytes = checked(z.int().positive().max(1024 * MiB).optional(), value.boardFileQuotaBytes,
+    'boardFileQuotaBytes must be a positive integer up to 1 GiB');
+  if (boardFileQuotaBytes && (!boardForumId || !artifacts.enabled))
+    throw Error('Board files require boardForumId and enabled artifacts');
   const inbound = mediaSettings('inbound', inboundSettings.loose(), value.inbound);
   return { harnesses, guildId, channelId, sessionForumId, boardForumId, boardNotes, boardSpaces, boardRequireEnrollmentInvite, boardDirectMessages,
-    boardOperatorUserIds, swarm, allowedUserIds, approverUserIds, autoDiscover,
+    boardFileQuotaBytes, boardOperatorUserIds, swarm, allowedUserIds, approverUserIds, autoDiscover,
     projectRoots: projectRoots.map(path => resolve(path)), socketPath, stateDir, artifacts, inbound };
 }

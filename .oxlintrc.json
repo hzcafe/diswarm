@@ -11,6 +11,8 @@
     "suspicious": "error"
   },
   "rules": {
+    "import/no-cycle": "error",
+    "typescript/ban-ts-comment": "error",
     "typescript/no-explicit-any": "error",
     "typescript/no-non-null-assertion": "error",
     "typescript/consistent-type-assertions": [
@@ -67,6 +69,17 @@
     "eslint/no-control-regex": "off"
   },
   "overrides": [
+    {
+      "files": [
+        "src/board-task-recovery.ts", "src/board-publication-edit.ts", "src/board-reply-revision.ts",
+        "src/board-managed-replies.ts", "src/board-recovered-files.ts", "src/board-managed-discord-*.ts"
+      ],
+      "rules": { "typescript/no-unsafe-member-access": "error" }
+    },
+    {
+      "files": ["src/board-managed-discord-*.ts"],
+      "rules": { "typescript/no-unsafe-assignment": "error" }
+    },
     {
       "files": [
         "test/**",

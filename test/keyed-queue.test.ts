@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { KeyedQueue, shareInFlight } from '../src/keyed-queue.js';
+import { KeyedQueue, limitConcurrency, shareInFlight } from '../src/keyed-queue.js';
 
 test('queued work survives a predecessor’s failure and runs independently on other keys', async () => {
   const queue = new KeyedQueue();
@@ -46,4 +46,19 @@ test('overlapping requests share one result, including reentrant requests and re
   await expect(shareInFlight(pending, 'one', unexpected)).rejects.toThrow('started twice');
   expect(await shareInFlight(pending, 'one', async () => 1)).toBe(1);
   expect(pending.size).toBe(0);
+});
+
+test('failed work hands a concurrency slot to the oldest waiter', async () => {
+  const run = limitConcurrency(() => 1), first = Promise.withResolvers<void>(), second = Promise.withResolvers<void>();
+  const order: string[] = [];
+  const failed = run(() => first.promise);
+  const waiting = run(() => { order.push('second'); return second.promise; });
+  const last = run(async () => { order.push('third'); });
+  expect(order).toEqual([]);
+  first.reject(Error('read failed'));
+  await expect(failed).rejects.toThrow('read failed');
+  expect(order).toEqual(['second']);
+  second.resolve();
+  await Promise.all([waiting, last]);
+  expect(order).toEqual(['second', 'third']);
 });

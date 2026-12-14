@@ -1,3 +1,4 @@
+import { sessionStarter } from './session-post.js';
 import { shareInFlight } from './keyed-queue.js';
 import { hasTable } from './sqlite-columns.js';
 import { diswarmCommand, type BoardSlashRoute } from './discord-commands.js';
@@ -6,6 +7,7 @@ import { sha256Hex } from './digest.js';
 import { interactProfile } from './discord-profiles.js';
 import { interactEnrollment } from './discord-enrollment.js';
 import { interactGuests } from './discord-guests.js';
+import { interactFiles } from './discord-files.js';
 import { interactMemberAccess } from './discord-member-access.js';
 import { interactAgentAccess, autocompleteAgentAccess } from './discord-agent-access.js';
 import { discordBotId, discordDirectoryNames } from './discord-directory.js';
@@ -27,7 +29,9 @@ import { hostname } from 'node:os';
 import { defaultArtifacts, type Config } from './config.js';
 import type { Bridge } from './bridge.js';
 import { InboxDMUnavailable } from './board-notices.js';
-import { discordDecisionAccess, discordThreadAccess, interactDecisions } from './discord-decisions.js';
+import { discordThreadAccess } from './discord-decisions.js';
+import { interactInbox } from './discord-forum-questions.js';
+import { discordBoardAccess } from './discord-inbox-access.js';
 import { interactTaskBrowser, interactTaskHistory, discordLabelPairs } from './discord-task-browser.js';
 import { labelEdits, planLabels } from './board-labels.js';
 import { interactAssignment } from './discord-assignments.js';
@@ -41,7 +45,7 @@ import { interactSearch } from './discord-search.js';
 import { interactOperations } from './discord-operations.js';
 import { interactNotes } from './discord-notes.js';
 import { BoardService, isCardLaunch, nativeCardControls } from './board-service.js';
-import { taskStates, type BoardEntry } from './board.js';
+import { taskStates, type Task, type BoardEntry } from './board.js';
 import { DiscordBoardReactions, discordReactionSnapshot } from './discord-reactions.js';
 import { BoardInbox } from './board-inbox.js';
 import { Swarm } from './swarm.js';
@@ -54,10 +58,10 @@ import { modelPickerPayload, parseModelControl } from './models.js';
 import { InputCapacityError, Store, type SteerStatus } from './store.js';
 import { type IncomingMedia, type InputAttachment, downloadBoardAttachment, discordMediaURL, MediaRetryError, prepareIncomingMedia } from './inbound-media.js';
 import { InboundMediaCache } from './inbound-cache.js';
-import { discordNotFound, InactiveBoardPost, MissingMessageError, MissingThreadError, temporaryUploadFailure, uploadRejected } from './chat.js';
+import { discordNotFound, messagesAfter, InactiveBoardPost, MissingMessageError, MissingThreadError, temporaryUploadFailure, uploadRejected } from './chat.js';
 import { artifactUploads } from './artifacts.js';
 import { rejectedReviewNotice, retryingReviewNotice, withoutGeneratedFile } from './uploads.js';
-import { storedApproval, sameNamedFile, type Binding, type ChatPort, type Delivery, type DeliveryReceipt, type ThreadDescriptor, type UploadedFile, type UploadFile } from './types.js';
+import { storedApproval, sameNamedFile, sentMessage, type SentMessage, type Binding, type ChatPort, type Delivery, type DeliveryReceipt, type ThreadDescriptor, type UploadedFile, type UploadFile } from './types.js';
 
 const taskForms = new Map<string, { actor: 'owner' | 'holder'; title: string }>([
   ['cancel', { actor: 'owner', title: 'Cancel task' }], ['hold', { actor: 'owner', title: 'Hold task' }],
@@ -66,7 +70,7 @@ const taskForms = new Map<string, { actor: 'owner' | 'holder'; title: string }>(
 const accountControls = new Set(['dx:enroll', 'dx:profile']);
 const sourceControls = new Set(['dx:inbox', 'dx:act', 'dx:search', 'dx:notes', 'dx:browse', 'dx:plan', 'dx:board']);
 const transferCommands: ReadonlySet<string> = new Set<BoardSlashRoute>([
-  'task/history', 'task/create', 'task/assign', 'task/reply', 'board/operations', 'board/guest',
+  'task/history', 'task/create', 'task/assign', 'task/reply', 'board/files', 'board/operations', 'board/guest',
   'board/space', 'board/chat', 'board/dm', 'board/agent-access', 'board/member-access', 'board/rotate'
 ]);
 
@@ -135,7 +139,6 @@ export class DiscordAdapter implements ChatPort {
   readonly client:Client;
   private parent?: TextChannel;
   private sessionForum?: ForumChannel;
-  private moved?: Promise<string>;
   private bridge?: Bridge;
   private boardInbox?: BoardInbox;
   private nativeCards?: Promise<void>;
@@ -198,7 +201,7 @@ export class DiscordAdapter implements ChatPort {
   }
   private connectBoard(bridge: Bridge, forum: string): void {
     this.board = new BoardService(this.store, forum, () => { void bridge.flush(); }, this.config,
-      (owner,channel,mode,message) => discordDecisionAccess(this.client,this.config,owner,channel,mode,message),
+      discordBoardAccess(this.client, this.config),
       (owner,marker,retry,allowed) => this.inboxNotice(owner,forum,marker,retry,allowed),
       (kind,id)=>discordDirectoryNames(this.client,this.config.guildId,forum,kind,id));
     this.board.onNativeCard = () => { void this.deliverNativeCards().catch(error => console.error('Native task card:',error)); };
@@ -282,7 +285,7 @@ export class DiscordAdapter implements ChatPort {
     if (this.recovery) return this.recovery;
     if (this.closed || !this.bridge) return Promise.resolve();
     // Unread messages in a session thread are read before it moves into the session forum.
-    this.recovery = this.recoverInbox().then(() => { this.moved ??= this.moveSessions(); }).finally(() => { this.recovery = undefined; });
+    this.recovery = this.recoverInbox().finally(() => { this.recovery = undefined; });
     return this.recovery;
   }
   async hasUserInputAfter(channelId: string, cursor: string, owner: string): Promise<boolean> {
@@ -293,65 +296,70 @@ export class DiscordAdapter implements ChatPort {
     const after = BigInt(cursor);
     const isInput = (msg: Message) => msg.author.id === owner && !msg.author.bot && !msg.webhookId
       && BigInt(msg.id) > after && Boolean(msg.content.trim() || msg.attachments.size);
-    for (;;) {
-      const page = await channel.messages.fetch({ after: cursor, limit: 100, cache: false });
-      for (const msg of page.values()) {
-        if (isInput(msg)) return true;
-        if (BigInt(msg.id) > BigInt(cursor)) cursor = msg.id;
-      }
-      if (page.size < 100) return this.buffered.get(channelId)?.some(isInput) ?? false;
+    for await (const msg of messagesAfter(channel, cursor)) {
+      if (isInput(msg)) return true;
     }
+    return this.buffered.get(channelId)?.some(isInput) ?? false;
   }
   private async recoverInbox(): Promise<void> {
+    const recovered = new Map<string, ThreadChannel>();
     try {
-      const results = await Promise.allSettled(this.store.bindings().filter(b => !b.parentThreadId).map(async binding => {
-        if (!this.bridge!.eligible(binding)) return;
-        const buffer: Message[] = [];
-        const retry = new Set(this.store.preparingInputIds(binding.threadId));
-        this.buffered.set(binding.channelId, buffer);
-        try {
-          const key = `inbox-cursor:${binding.channelId}`;
-          // A Discord thread's snowflake is a natural lower boundary for its messages.
-          let cursor = this.store.getMeta(key) ?? binding.channelId;
-          const channel = await this.channel(binding.channelId, false, true);
-          while (!this.closed) {
-            const page = await channel.messages.fetch({ after: cursor, limit: 100 });
-                const ordered = [...page.values()].sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
-            for (const msg of ordered) {
-              if (this.closed) break;
-              await this.receive(msg);
-                  if (retry.has(msg.id) && this.config.allowedUserIds.includes(msg.author.id)) retry.delete(msg.id);
-              cursor = msg.id; this.store.setMeta(key, cursor);
-            }
-            if (page.size < 100) break;
-          }
-        } catch (error) {
-          if (!this.closed && error instanceof MissingThreadError) {
-            await this.bridge!.serial(() => this.bridge!.recoverChannel(binding.channelId))
-              .catch(error => console.error(`Discord thread recovery for ${binding.channelId}: ${error}`));
-          } else console.error(`Discord history recovery for ${binding.channelId}: ${error}`);
-        } finally {
-              for (const id of retry) {
-                if (this.closed) break;
-                const input = this.store.inputPreparation(id);
-                if (input?.state !== 'preparing' || !input.source) continue;
-                const source: InboxSource = JSON.parse(input.source);
-                if (!this.permitsInput(binding, source.userId)) {
-                  this.store.dropPreparingInput(id);
-                  continue;
-                }
-                await this.runInput(id, binding.threadId, () => this.prepareInput(id, source)).catch((error) =>
-                  console.error(`Discord inbox recovery for ${id}: ${error}`)
-                );
-              }
-          // Keep this channel gated until its whole backlog is drained; other
-          // channels can deliver while this one's history/download is pending.
-          while (!this.closed && buffer.length) await this.receive(buffer.shift()!).catch(error => console.error(`Discord input: ${error}`));
-          this.buffered.delete(binding.channelId);
-        }
-      }));
-      for (const result of results) if (result.status === 'rejected') console.error(`Discord history recovery: ${result.reason}`);
+      const roots = this.store.bindings().filter(binding => !binding.parentThreadId);
+      const results = await Promise.allSettled(roots.map(binding => this.recoverBinding(binding)));
+      for (const result of results) {
+        if (result.status === 'rejected') console.error(`Discord history recovery: ${result.reason}`);
+        else if (result.value) recovered.set(result.value.id, result.value);
+      }
+      if (!this.closed && recovered.size) await this.moveSessions(recovered);
     } catch (error) { console.error(`Discord history recovery: ${error}`); }
+  }
+  private async recoverBinding(binding: Binding): Promise<ThreadChannel | undefined> {
+    if (!this.bridge!.eligible(binding)) return undefined;
+    let previous: ThreadChannel | undefined;
+    const buffer: Message[] = [];
+    const retry = new Set(this.store.preparingInputIds(binding.threadId));
+    this.buffered.set(binding.channelId, buffer);
+    try {
+      const key = `inbox-cursor:${binding.channelId}`;
+      // A Discord thread's snowflake is a natural lower boundary for its messages.
+      const cursor = this.store.getMeta(key) ?? binding.channelId;
+      const channel = await this.channel(binding.channelId, false, true);
+      for await (const msg of messagesAfter(channel, cursor, { cache: true, active: () => !this.closed })) {
+        if (this.closed) break;
+        await this.receive(msg);
+        if (this.config.allowedUserIds.includes(msg.author.id)) retry.delete(msg.id);
+        this.store.setMeta(key, msg.id);
+      }
+      if (this.sessionForum && channel.parentId === this.config.channelId) previous = channel;
+    } catch (error) {
+      if (!this.closed && error instanceof MissingThreadError) {
+        await this.bridge!.serial(() => this.bridge!.recoverChannel(binding.channelId))
+          .catch(error => console.error(`Discord thread recovery for ${binding.channelId}: ${error}`));
+      } else console.error(`Discord history recovery for ${binding.channelId}: ${error}`);
+    } finally {
+      for (const id of retry) {
+        if (this.closed) break;
+        const input = this.store.inputPreparation(id);
+        if (input?.state !== 'preparing' || !input.source) continue;
+        const source: InboxSource = JSON.parse(input.source);
+        if (!this.permitsInput(binding, source.userId)) {
+          this.store.dropPreparingInput(id);
+          continue;
+        }
+        await this.runInput(id, binding.threadId, () => this.prepareInput(id, source)).catch((error) => {
+          previous = undefined;
+          console.error(`Discord inbox recovery for ${id}: ${error}`);
+        });
+      }
+      // Keep this channel gated until its whole backlog is drained; other
+      // channels can deliver while this one's history/download is pending.
+      while (!this.closed && buffer.length) await this.receive(buffer.shift()!).catch(error => {
+        previous = undefined;
+        console.error(`Discord input: ${error}`);
+      });
+      this.buffered.delete(binding.channelId);
+    }
+    return previous;
   }
   private permitsInput(binding: Binding, userId: string): boolean {
     return this.bridge!.runtimes.canUse(binding, userId);
@@ -454,6 +462,7 @@ export class DiscordAdapter implements ChatPort {
     }
   }
   private readonly panels = panelRoutes([
+    [['board/files', 'dx:files'], buttonPanel(i => interactFiles(i, this.board))],
     [['board/recovered-file'], commandPanel(i => this.recoveredFile(i))],
     [['run/*', 'dx:run'], i => interactRun(i, this.swarm?.runs, this.config, (member, id, mode) => this.runSessionAccess(member, id, mode))],
     [['board/guest', 'dx:guest'], buttonPanel(i => interactGuests(i, this.board))],
@@ -467,7 +476,7 @@ export class DiscordAdapter implements ChatPort {
     [['board/space', 'dx:space'], i => interactSpaces(i, this.board, this.config)],
     [['board/dm', 'dx:dm'], i => interactDirectMessages(i, this.board)],
     [['board/chat', 'dx:chat'], i => interactAgentChat(i, this.board)],
-    [['board/*', 'dx:inbox'], i => interactDecisions(i, this.board?.decisions, this.config.boardForumId)],
+    [['board/*', 'dx:inbox'], i => interactInbox(i, this.board, this.config.boardForumId, this.store)],
     [['dx:profile'], componentForm(i => interactProfile(i, this.board))],
     [['dx:correction'], componentForm(i => interactCorrection(i, this.board, this.config.boardForumId))],
     [['task/reply', 'dx:reply'], formPanel(i => interactTaskReply(i, this.board, this.config.boardForumId))],
@@ -627,50 +636,42 @@ export class DiscordAdapter implements ChatPort {
     return this.forumPublisher ??= discordPlanPublisher(this.client,this.config);
   }
   deliverNativeCards(): Promise<void> {
-    if (this.nativeCards) return this.nativeCards;
-    this.nativeCards = this.flushNativeCards().finally(() => { this.nativeCards = undefined; });
-    return this.nativeCards;
+    return this.nativeCards ??= this.flushNativeCards().finally(() => { this.nativeCards = undefined; });
   }
   private async flushNativeCards() {
+    const board = this.board;
+    if (!board) return;
+    const taskCard = (task: Task) => board.taskCard(task, true, board.operations().draining);
+    const editCard = async (task: Task, message: string, payload = taskCard(task)) => {
+      const receipt = await this.edit(task.channel!, message, payload);
+      if (receipt.retryAttachments) throw new Error('The native task card has pending attachments.');
+    };
     for (let count = 0; !this.closed && count < 25; count++) {
-      const edited = await this.board?.deliverNativeCards(async (task, message) => {
-          const edited = await this.edit(
-            task.channel!,
-            message,
-            this.board!.taskCard(task, true, this.board!.operations().draining)
-          );
-          if (edited?.retryAttachments) throw new Error('The native task card has pending attachments.');
-        },
-        async (task, retry) => {
-          const payload = this.board!.taskCard(task, true, this.board!.operations().draining);
-        if(retry) {
-          const channel=await this.deliveryChannel(task.channel!,payload);
-          const existing=await this.recoverReceipt(channel, { exact: renderedFooter(task.id, payload.card?.tone) }, task.recordAfter!);
-            if (!(await this.board!.postAccess(task.owner.slice(8), task.channel!, 'write')))
-              throw new Error('The task post is unavailable to its creator.');
-            if (existing) {
-              const result = await this.edit(task.channel!, existing, payload);
-              if (result?.retryAttachments) throw new Error('The native task card has pending attachments.');
-              return existing;
-            }
+      const edited = await board.deliverNativeCards(editCard, async (task, retry) => {
+        const payload = taskCard(task), post = task.channel!;
+        if (retry) {
+          const channel = await this.deliveryChannel(post, payload);
+          const existing = await this.recoverReceipt(channel, { exact: renderedFooter(task.id, payload.card?.tone) }, task.recordAfter!);
+          if (!(await board.postAccess(task.owner.slice(8), post, 'write')))
+            throw new Error('The task post is unavailable to its creator.');
+          if (existing) {
+            await editCard(task, existing, payload);
+            return existing;
           }
-          const sent = await this.send(task.channel!, payload, deliveryNonce('native-task:' + task.id));
-          if (typeof sent !== 'string' && (sent.retryAttachments || sent.needsEdit))
-            throw new Error('The new task card needs another edit.');
-          return typeof sent === 'string' ? sent : sent.id;
-        },
-        async (channel,payload,retry,existing)=>{
-          let message=existing;
-          if(!message) {
-            const sent=await this.send(channel,payload,deliveryNonce('native-reply:'+payload.boardTask!.managedReply!.marker),false,retry);
-            if(typeof sent==='string') return {id:sent,complete:true};
-            message=sent.id;
-            if(!sent.needsEdit) return {id:message,complete:!sent.retryAttachments};
-          }
-          const receipt=await this.edit(channel,message,payload);
-          return {id:message,complete:!receipt?.retryAttachments};
         }
-      );
+        const sent = sentMessage(await this.send(post, payload, deliveryNonce('native-task:' + task.id)));
+        if (sent.needsEdit || sent.retryAttachments) throw new Error('The new task card needs another edit.');
+        return sent.id;
+      }, async (channel, payload, retry, existing) => {
+        if (!existing) {
+          const nonce = deliveryNonce('native-reply:' + payload.boardTask!.managedReply!.marker);
+          const sent = sentMessage(await this.send(channel, payload, nonce, false, retry));
+          if (!sent.needsEdit) return { id: sent.id, complete: !sent.retryAttachments };
+          existing = sent.id;
+        }
+        const receipt = await this.edit(channel, existing, payload);
+        return { id: existing, complete: !receipt.retryAttachments };
+      });
       if (!edited) break;
     }
   }
@@ -937,30 +938,27 @@ export class DiscordAdapter implements ChatPort {
     const nativeId = thread.id.slice(thread.id.lastIndexOf('/') + 1);
     const post = await forum.threads.create({
       name: compact(`${thread.name || basename(thread.cwd)} · ${nativeId.slice(0, 8)}`, 100), autoArchiveDuration: ThreadAutoArchiveDuration.OneDay,
-      message: discordPayload(card(`**Project**\n\`${thread.cwd}\`\n\nSend instructions in this post to reach the session.`, {
-        title: thread.name || basename(thread.cwd), subtitle: `Local session · ${hostname()}`, tone: 'info'
-      }), [], [], this.config.artifacts),
+      message: discordPayload(sessionStarter(thread), [], [], this.config.artifacts),
     });
     this.store.setMeta(key, post.id);
     return post.id;
   }
-  /**
-   * The cutover from session threads, run once after startup recovery when `sessionForumId` is set: each linked session's
-   * thread in `channelId` is replaced by a post in the session forum, which carries over its cards, goal and pending
-   * approvals. The old thread points to the post and is locked.
-   */
-  moveSessions(): Promise<string> {
+  // Reuse the old threads whose history completed this pass. A transient read failure leaves that binding for the next pass.
+  moveSessions(recovered?: ReadonlyMap<string, ThreadChannel>): Promise<string> {
     const bridge = this.bridge, forum = this.sessionForum;
     if (!forum || !bridge) return Promise.resolve('No session forum is configured.');
-    return bridge.serial(() => this.moveInto(forum, bridge));
+    return bridge.serial(() => this.moveInto(forum, bridge, recovered));
   }
-  private async moveInto(forum: ForumChannel, bridge: Bridge): Promise<string> {
+  private async previousThread(id: string, recovered?: ReadonlyMap<string, ThreadChannel>) {
+    if (recovered) return recovered.get(id);
+    return threadIn(await this.client.channels.fetch(id, { force: true }).catch(() => null), this.config.channelId);
+  }
+  private async moveInto(forum: ForumChannel, bridge: Bridge, recovered?: ReadonlyMap<string, ThreadChannel>): Promise<string> {
     let moved = 0, failed = 0;
     for (const binding of this.store.bindings()) {
       if (binding.parentThreadId || !bridge.eligible(binding)) continue;
       try {
-        // Sessions already in a post, and threads Discord no longer has, are left as they are.
-        const old = threadIn(await this.client.channels.fetch(binding.channelId, { force: true }).catch(() => null), this.config.channelId);
+        const old = await this.previousThread(binding.channelId, recovered);
         if (!old) continue;
         const post = await this.createSessionPost(forum, { id: binding.threadId, name: binding.label, cwd: binding.cwd }, binding.channelId);
         this.store.replaceChannel(binding.channelId, post);
@@ -1156,7 +1154,7 @@ export class DiscordAdapter implements ChatPort {
     return { message, plan, approvalReview: plan.approvalReview, retryAttachments };
   }
 
-  async send(channelId: string, delivery: Delivery, nonce: string, revisedWithoutReceipt = false, unconfirmedSend = false): Promise<string | (DeliveryReceipt & { id: string; needsEdit?: true })> {
+  async send(channelId: string, delivery: Delivery, nonce: string, revisedWithoutReceipt = false, unconfirmedSend = false): Promise<string | SentMessage> {
     try {
       const channel = await this.deliveryChannel(channelId,delivery);
       const marker = unconfirmedSend && (delivery.swarmRun?.id ??

@@ -788,6 +788,17 @@ test('managed author controls preserve staged and new replies, scoped evidence, 
     const cli = (process.env.DISWARM_ACCEPTANCE_BINARY ?? process.env.DISCORDEX_ACCEPTANCE_BINARY)
       ? [(process.env.DISWARM_ACCEPTANCE_BINARY ?? process.env.DISCORDEX_ACCEPTANCE_BINARY)]
       : [process.execPath, join(import.meta.dir, '../src/cli.ts')];
+    const missing = await mkdtemp(join(scratch, 'missing-delivery-'));
+    snapshotLiveRegistry(f.dir, missing);
+    {
+      using db = new Database(join(missing, 'discordex.sqlite'));
+      const removed = db.query(`DELETE FROM board_managed_replies WHERE forum=? AND ticket=? AND event IN (
+        SELECT event FROM board_managed_requests WHERE forum=? AND ticket=? AND json_extract(command,'$.action')='correct-reply'
+        AND json_type(command,'$.text')='null')`).run(forum, ticket, forum, ticket);
+      expect(removed.changes).toBe(1);
+    }
+    await expect(recoverBoardTasks(missing, head.stage, head.writer, join(scratch, 'missing-output')))
+      .rejects.toThrow('correction differs');
     const altered = join(scratch, 'altered-registry');
     await mkdir(altered);
     snapshotLiveRegistry(f.dir, altered);

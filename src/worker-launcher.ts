@@ -1,7 +1,7 @@
 import type { Bridge } from './bridge.js';
-import { readThread, readTurns, RpcError } from './codex.js';
+import { codexInput, codexMeter, readThread, readTurns, RpcError } from './codex.js';
 import { availableModels, type WorkerModel } from './models.js';
-import { codexMeter, type WorkerMeter } from './run-budgets.js';
+import type { WorkerMeter } from './run-budgets.js';
 import { findWorker, openWorkerSession, workerProfile, type WorkerSpec } from './swarm-provider.js';
 import type { SteerStatus } from './store.js';
 import type { Binding, Connection, CodexEvents, Page, Thread, Turn } from './types.js';
@@ -40,7 +40,7 @@ export interface WorkerLauncher extends Connection {
   find(spec: WorkerSpec): Promise<Thread | undefined>;
   read(spec: WorkerSpec, threadId: string): Promise<Thread>;
   /** Newest turns first, with full items. */
-  turns(threadId: string, cursor: string | null): Promise<Page<Turn>>;
+  turns(threadId: string, cursor: string | null, beforeFirstInput?: boolean): Promise<Page<Turn>>;
   start(thread: Thread, request: WorkerTurnRequest): Promise<Turn>;
   interrupt(threadId: string, turnId: string): Promise<void>;
   bindSession(thread: Thread, epoch: string): Promise<Binding>;
@@ -71,7 +71,7 @@ export function codexWorkers(bridge: Pick<Bridge, 'codex' | 'codexSessions'>): W
     open: (spec, threadId, selection) => openWorkerSession(codex, spec, threadId, selection),
     find: spec => findWorker(codex, spec),
     read: (_spec, threadId) => readThread(codex, threadId),
-    turns: (threadId, cursor) => readTurns(codex, threadId, { cursor, limit: 50, itemsView: 'full', sortDirection: 'desc' }),
+    turns: (threadId, cursor, beforeFirstInput) => readTurns(codex, threadId, { cursor, limit: 50, itemsView: 'full', sortDirection: 'desc' }, beforeFirstInput),
     start: async (thread, r) => (await codex.request<{ turn: Turn }>('turn/start', {
       threadId: thread.id,
       clientUserMessageId: r.clientId,
@@ -82,7 +82,7 @@ export function codexWorkers(bridge: Pick<Bridge, 'codex' | 'codexSessions'>): W
       approvalPolicy: r.spec.readOnly ? 'never' : 'on-request',
       approvalsReviewer: 'user',
       outputSchema: r.outputSchema,
-      input: [{ type: 'text', text: r.text, text_elements: [] }]
+      input: codexInput(r.text)
     })).turn,
     interrupt: async (threadId, turnId) => { await codex.request('turn/interrupt', { threadId, turnId }); },
     bindSession: (thread, epoch) => bridge.codexSessions.bindWorkerSession(thread, epoch),

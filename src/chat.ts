@@ -1,3 +1,22 @@
+import type { ThreadChannel } from 'discord.js';
+
+export async function* messagesAfter(
+  channel: ThreadChannel, after: string, { cache = false, active = () => true }: { cache?: boolean; active?: () => boolean } = {}
+) {
+  while (active()) {
+    const page = await channel.messages.fetch({ after, limit: 100, cache });
+    const start = BigInt(after);
+    const ordered = [...page.values()].sort((a, b) => Number(BigInt(a.id) - BigInt(b.id)));
+    for (const message of ordered) {
+      if (BigInt(message.id) <= start) continue;
+      after = message.id;
+      yield message;
+    }
+    if (page.size < 100) return;
+    if (BigInt(after) === start) throw new Error('Discord message history did not advance.');
+  }
+}
+
 /** True for an explicit Discord 404 with this code. An access or network failure says nothing about deletion. */
 export function discordNotFound(error: unknown, code: number): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === code

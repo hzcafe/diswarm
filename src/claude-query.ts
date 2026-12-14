@@ -21,21 +21,19 @@ export function claudeSdkModule(configured?: string) {
 
 /** Async input stream for the SDK's streaming-input mode. */
 export class Inbox implements AsyncIterable<SDKUserMessage> {
-  private items: SDKUserMessage[] = [];
-  private wake?: () => void;
-  private closed = false;
+  private controller?: ReadableStreamDefaultController<SDKUserMessage>;
+  private readonly reader = new ReadableStream<SDKUserMessage>({ start: controller => { this.controller = controller; } }).getReader();
+
   send(content: SDKUserMessage['message']['content'], options: Pick<SDKUserMessage, 'uuid' | 'priority'> = {}): void {
-    if (this.closed) return;
-    this.items.push({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content }, ...options });
-    this.wake?.();
+    this.controller?.enqueue({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content }, ...options });
   }
-  close(): void { this.closed = true; this.wake?.(); }
+  get closed() { return this.controller === undefined; }
+  close(): void { this.controller?.close(); this.controller = undefined; }
   async *[Symbol.asyncIterator]() {
     for (;;) {
-      while (this.items.length) yield this.items.shift()!;
-      if (this.closed) return;
-      await new Promise<void>(resolve => { this.wake = resolve; });
-      this.wake = undefined;
+      const result = await this.reader.read();
+      if (result.done) return;
+      yield result.value;
     }
   }
 }
@@ -52,7 +50,7 @@ export function validCost(usd: unknown): usd is number {
   return typeof usd === 'number' && Number.isFinite(usd) && usd >= 0;
 }
 /** What a working card says about one tool call, in the words a Codex card uses for the same kind of step. */
-export function toolActivity(name: string, input: Record<string, unknown>, state: 'started' | 'finished' | 'failed' = 'started'): string {
+export function toolActivity({ name, input }: ToolCall, state: 'started' | 'finished' | 'failed' = 'started'): string {
   const text = (key: string) => typeof input[key] === 'string' ? inline(input[key]) : undefined;
   const done = state !== 'started';
   if (name === 'Bash' && text('command')) return `${state === 'failed' ? 'Command failed:' : done ? 'Finished' : 'Running'} ${text('command')}`;
@@ -64,14 +62,19 @@ export function toolActivity(name: string, input: Record<string, unknown>, state
   const detail = ['file_path', 'pattern', 'path', 'url', 'description'].map(text).find(Boolean);
   return `${done ? 'Finished' : 'Using'} ${inline(mcp ? mcp[1] + '/' + mcp[2] : name)}${!mcp && detail ? ' · ' + detail : ''}`;
 }
-/** What Claude wrote in one message, apart from thinking and tool calls. */
-export function saidText(message: Extract<SDKMessage, { type: 'assistant' }>): string {
-  return (message.message.content ?? []).flatMap(block => block.type === 'text' && typeof block.text === 'string' ? [block.text] : []).join('\n\n').trim();
-}
-export function toolCalls(message: Extract<SDKMessage, { type: 'assistant' }>) {
-  return (message.message.content ?? []).filter(block => block.type === 'tool_use').map(({ id, name, input }) => ({
-    id, name, input: input && typeof input === 'object' ? input as Record<string, unknown> : {},
-  }));
+export interface ToolCall { id: string; name: string; input: Record<string, unknown> }
+
+export function assistantContent(message: Extract<SDKMessage, { type: 'assistant' }>) {
+  const calls: ToolCall[] = [];
+  const parts: string[] = [];
+  for (const block of message.message.content ?? []) {
+    if (block.type === 'text' && typeof block.text === 'string') parts.push(block.text);
+    if (block.type === 'tool_use') {
+      const { id, name, input } = block;
+      calls.push({ id, name: name ?? 'tool', input: input && typeof input === 'object' ? input as Record<string, unknown> : {} });
+    }
+  }
+  return { calls, parts, text: parts.join('\n\n').trim() };
 }
 
 type UserBlock = Exclude<SDKUserMessage['message']['content'], string>[number];

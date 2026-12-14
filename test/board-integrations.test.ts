@@ -144,6 +144,8 @@ test('a reviewed installation owns its queue across restart and a withdrawn or r
       target: spec.destination,
       external: { thread: spec.destination + ':23', message: '23' }
     };
+    await f.board.spaces!.changeArchive(owner, name, lane, 0, true, 'archive-with-inbox-lease');
+    expect(await (await worker('/inbox/desk', input)).json()).toMatchObject({ error: { code: 'channel_archived' } });
     expect((await worker('/sync/receipts', delivery)).ok).toBe(true);
     expect((await worker('/sync/receipts', delivery)).ok).toBe(true);
     expect(JSON.stringify(await (await worker('/sync/copies?message=' + imported)).json())).toContain(
@@ -154,6 +156,7 @@ test('a reviewed installation owns its queue across restart and a withdrawn or r
     expect((await worker(path, { lease: 'wrong' })).status).toBe(409);
     expect((await worker(path, { lease: item.lease })).ok).toBe(true);
     expect((await (await worker('/inbox/desk/next')).json()).items).toEqual([]);
+    await f.board.spaces!.changeArchive(owner, name, lane, 1, false, 'reopen-after-ack');
     const waiting = worker('/watchers/matches?wait=8');
     await f.board.spaces!.revoke(owner, name, grant, 'withdraw');
     expect((await waiting).status).toBe(404);

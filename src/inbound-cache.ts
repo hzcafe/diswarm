@@ -1,7 +1,9 @@
+import { mediaMimeTypes } from './media-format.js';
+import { limitConcurrency } from './keyed-queue.js';
 import { sha256Hex } from './digest.js';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, opendir, rename, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, opendir, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultInbound, type InboundConfig } from './config.js';
 import type { Store } from './store.js';
@@ -13,11 +15,7 @@ export class MediaCacheFull extends Error {
   constructor() { super('The original-media cache is full; the original was not saved'); }
 }
 
-const types = new Map(Object.entries({
-  png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif',
-  mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm',
-}));
-const originalName = /^[a-f0-9]{64}\.(?:png|jpg|gif|webp|avif|mp4|mov|webm)$/;
+const originalName = new RegExp('^[a-f0-9]{64}\\.(?:' + [...mediaMimeTypes.keys()].join('|') + ')$');
 const temporaryName = /^[a-f0-9]{64}\.[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.tmp$/;
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
@@ -31,22 +29,10 @@ export class InboundMediaCache {
   private directoryDevice?: number;
   private sizes = new Map<string, number>();
   private usedBytes = 0;
-  private running = 0;
-  private waiting: (() => void)[] = [];
+  readonly run = limitConcurrency(() => this.limits.concurrency);
   constructor(private store: Store, stateDir: string, readonly limits: InboundConfig = defaultInbound) {
     this.directory = join(stateDir, 'inbound-media');
   }
-  // Resource slots are handed directly to waiters; there is no polling timer.
-  async run<T>(work: () => Promise<T>): Promise<T> {
-    if (this.running >= this.limits.concurrency) await new Promise<void>(resolve => this.waiting.push(resolve));
-    else this.running++;
-    try { return await work(); }
-    finally {
-      const next = this.waiting.shift();
-      if (next) next(); else this.running--;
-    }
-  }
-
   private serial<T>(operation: () => Promise<T>): Promise<T> {
     const work = this.operations.then(async () => {
       if (!this.initialized) await this.initialize();
@@ -93,6 +79,19 @@ export class InboundMediaCache {
     return this.usedBytes + bytes <= this.limits.cacheBytes && this.sizes.size < this.limits.maxCachedFiles;
   }
 
+  // Directory timestamps can repeat across an unlink. A name comparison avoids
+  // reloading SQLite and statting every original when the cache is still full.
+  private async namesChanged(): Promise<boolean> {
+    const files = await readdir(this.directory, { withFileTypes: true });
+    let count = 0;
+    for (const file of files) {
+      if (!file.isFile() || !(originalName.test(file.name) || temporaryName.test(file.name))) continue;
+      if (!this.sizes.has(file.name)) return true;
+      count++;
+    }
+    return count !== this.sizes.size;
+  }
+
   private async removeFile(name: string): Promise<void> {
     if (!originalName.test(name)) throw new Error('Invalid original-media cache entry');
     await unlink(join(this.directory, name)).catch(error => { if (!missing(error)) throw error; });
@@ -137,7 +136,7 @@ export class InboundMediaCache {
   }
 
   private saved(row: CachedRow): SavedMedia {
-    return { extension: row.extension, mimeType: types.get(row.extension)!, hash: row.hash, bytes: row.bytes,
+    return { extension: row.extension, mimeType: mediaMimeTypes.get(row.extension)!, hash: row.hash, bytes: row.bytes,
       path: join(this.directory, `${row.hash}.${row.extension}`), retainedUntil: row.retainedAt + this.limits.retentionDays * 86_400_000 };
   }
 
@@ -162,7 +161,7 @@ export class InboundMediaCache {
 
   save(inputId: string, sourceKey: string, bytes: Buffer, format: OriginalMedia): Promise<SavedMedia> {
     return this.serial(async () => {
-      if (types.get(format.extension) !== format.mimeType || bytes.length > this.limits.maxFileBytes) {
+      if (mediaMimeTypes.get(format.extension) !== format.mimeType || bytes.length > this.limits.maxFileBytes) {
         throw new Error('Unsupported original-media format or size');
       }
       const hash = sha256Hex(bytes);
@@ -180,10 +179,8 @@ export class InboundMediaCache {
         await this.prune(row.retainedAt);
         if (this.sizes.has(name)) await this.removeFile(name);
         if (!this.hasRoom(bytes.length)) {
-          // An operator may have removed files since startup. Recheck once for
-          // each change to the directory while the cache remains full.
           const mtime = (await lstat(this.directory, { bigint: true })).mtimeNs;
-          if (mtime !== this.pressureDirectoryMtime) {
+          if (mtime !== this.pressureDirectoryMtime || await this.namesChanged()) {
             await this.initialize();
             this.pressureDirectoryMtime = mtime;
           }

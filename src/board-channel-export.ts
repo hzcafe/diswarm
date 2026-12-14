@@ -1,12 +1,14 @@
+import { temporaryDirectory } from './temporary-directory.js';
 import { sha256Hex, sha256Json } from './digest.js';
 import type { BoardEventView, MessageView } from '@vercel/board';
 import { writeHashedStream } from './bounded-stream.js';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdtemp, open, rename, rm } from 'node:fs/promises';
+import { open, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { ZipFile } from 'yazl';
+import type { ImportedArchive } from './board-channel-history.js';
 import { reactionDisplay, reactionName } from './board-emoji.js';
 import {
   bundleCounts,
@@ -19,7 +21,7 @@ import {
 } from './msgboard-bundle.js';
 
 type Source = ChannelManifest['source'];
-type Archive = { manifest: ChannelManifest; directory: string; keepDoc: boolean };
+type Archive = ImportedArchive & { directory: string };
 type API = <T>(path: string) => Promise<T>;
 type Scope = {
   source: Source;
@@ -31,7 +33,7 @@ type Scope = {
 };
 const seconds = (iso: string) => Date.parse(iso) / 1000;
 
-export function visibleArchive(source: Source, archive?: Pick<Archive,'manifest'|'keepDoc'>): ChannelManifest {
+export function visibleArchive(source: Source, archive?: ImportedArchive): ChannelManifest {
   if (!archive)
     return {
       format: 'msgboard-channel',
@@ -260,9 +262,9 @@ async function snapshot(scope: Scope, archive: Archive | undefined, scratch: str
 }
 
 export async function exportChannel(scope: Scope, archive: Archive | undefined, actor: string, confirmation?: string) {
-  const dir = await mkdtemp(join(tmpdir(), 'diswarm-export-'));
+  await using dir = await temporaryDirectory(join(tmpdir(), 'diswarm-export-'));
   try {
-    const { bytes, blobs, digest, counts, unavailableUploadDates } = await snapshot(scope, archive, dir);
+    const { bytes, blobs, digest, counts, unavailableUploadDates } = await snapshot(scope, archive, dir.path);
     const expected = sha256Json([scope.source, actor, digest]);
     const report = { source: scope.source, counts, expected, digest, unavailableUploadDates };
     if (confirmation === undefined) return { report };
@@ -270,8 +272,8 @@ export async function exportChannel(scope: Scope, archive: Archive | undefined, 
     const zip = new ZipFile();
     const options = { mtime: new Date(2000, 0, 1), forceDosTimestamp: true, mode: 0o100600 };
     zip.addBuffer(bytes, 'manifest.json', options);
-    for (const sha of blobs) zip.addFile(join(dir, sha), 'blobs/' + sha, options);
-    const path = join(dir, 'channel.zip');
+    for (const sha of blobs) zip.addFile(join(dir.path, sha), 'blobs/' + sha, options);
+    const path = join(dir.path, 'channel.zip');
     const output = createWriteStream(path, { mode: 0o600 });
     zip.on('error', (e) => output.destroy(e));
     const writing = writeHashedStream(zip.outputStream, output, historyCapacity, 'The compressed archive exceeds 512 MiB.');
@@ -282,7 +284,5 @@ export async function exportChannel(scope: Scope, archive: Archive | undefined, 
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw Error('A file in this channel is unavailable.');
     throw error;
-  } finally {
-    await rm(dir, { recursive: true, force: true });
   }
 }

@@ -1,0 +1,331 @@
+import { limitConcurrency } from './keyed-queue.js';
+import { ChannelType, Routes, SnowflakeUtil } from 'discord.js';
+import { connectForum, forumThreads, getMessage, getPost, previousMessages, messageSchema, postReceipt,
+  type ForumMessage, type ForumThread, type Transport } from './forum-api.js';
+import { isSessionStarter } from './session-post.js';
+import { compareIds, control, controlText, directReason, discordId, gitCommit, initialTask, patchName, replyTo, taskAt,
+  transition, type ForumTask } from './forum-task.js';
+import { sha256Hex } from './digest.js';
+import { checkChange, confirmChange, needsAttention, type ChangeProof } from './forum-claims.js';
+import { answer } from './forum-answer.js';
+import { decisions } from './forum-question.js';
+import { readUpload, uploadFile } from './forum-upload.js';
+import { prerequisiteVersion, saveAttachment, type FileTarget } from './forum-evidence.js';
+
+class MissingPost extends Error {}
+export function missing(error: unknown) {
+  return error instanceof MissingPost || (error instanceof Error && 'status' in error && (error.status === 403 || error.status === 404));
+}
+class SessionPost extends MissingPost {}
+
+function checkStarter(thread: ForumThread, starter?: ForumMessage) {
+  if (starter?.id !== thread.id) throw new MissingPost('Missing forum starter or Read Message History permission.');
+  if (isSessionStarter(starter)) throw new SessionPost('Post outside the worker board.');
+  if (starter.author.id !== thread.owner_id) throw new MissingPost('The original post owner is unavailable.');
+}
+
+export type RecordView = {
+  thread: ForumThread;
+  messages: ForumMessage[];
+  task: ForumTask;
+  accepted: Set<string>;
+  waitingFor: string[];
+  readyAfter: string | null;
+  prerequisiteVersion?: string;
+};
+export const scanConcurrency = 16;
+
+// A post releases its slot before waiting on its parents. A full batch of children could otherwise deadlock.
+function boundedReader(load: ForumAgent['discussion']) {
+  const run = limitConcurrency(() => scanConcurrency);
+  let failure: { error: unknown } | undefined;
+  return (id: string, known?: ForumThread) => run(async () => {
+    if (failure) throw failure.error;
+    try { return await load(id, known); }
+    catch (error) {
+      if (!missing(error)) failure ??= { error };
+      throw error;
+    }
+  });
+}
+
+const mentions = { parse: [], replied_user: false };
+const numeric = (value?: string) => value === '0' ? value : discordId(value);
+const newest = (left: string, right: string) => compareIds(left, right) < 0 ? right : left;
+
+export function entry(m: ForumMessage, thread: Pick<ForumThread, 'id' | 'guild_id'>, accepted?: Set<string>) {
+  return {
+    id: m.id, author: m.author.id, name: m.author.username, bot: !!m.author.bot,
+    text: m.content, replyTo: replyTo(m, thread), timestamp: m.timestamp,
+    edited: m.edited_timestamp ?? undefined, applied: controlText(m.content) ? accepted?.has(m.id) : undefined,
+    embeds: m.embeds.length ? m.embeds : undefined, components: m.components.length ? m.components : undefined,
+    files: m.attachments.map(a => ({ id: a.id, name: a.filename, size: a.size, type: a.content_type }))
+  };
+}
+
+export function summary(view: RecordView) {
+  const { thread, messages, task, waitingFor } = view;
+  return {
+    id: thread.id, title: thread.name, owner: thread.owner_id, archived: thread.thread_metadata?.archived,
+    url: `https://discord.com/channels/${thread.guild_id}/${thread.id}`, tags: thread.applied_tags,
+    ...task, state: task.state === 'ready' && waitingFor.length ? 'waiting' : task.state,
+    waitingFor, last: messages.at(-1)?.id ?? thread.id
+  };
+}
+
+function inboxItem(view: RecordView, me: string) {
+  const { messages, accepted } = view;
+  const sent = new Set(messages.filter(m => !m.webhook_id && m.author.id === me).map(m => m.id));
+  const last = messages.findLastIndex(m => sent.has(m.id));
+  const replies = messages.slice(last + 1).filter(m => directReason(m, view.thread, me, sent));
+  if (!needsAttention(view, me) && !replies.length) return undefined;
+  return { ...summary(view), messages: replies.map(m => entry(m, view.thread, accepted)) };
+}
+
+function taskHeader(assignee: string | undefined, needs: string[], commit?: string) {
+  if (commit !== undefined && !gitCommit.test(commit)) throw Error('Supply a full Git commit ID.');
+  const target = assignee === undefined ? '' : ' <@' + discordId(assignee) + '>';
+  const prerequisites = needs.length ? ' after ' + needs.map(id => '<#' + id + '>').join(' ') : '';
+  return '!task' + target + (commit ? ' at ' + commit : '') + prerequisites;
+}
+
+function messageBody(content: string) {
+  if (!content.trim() || content.length > 2000) throw Error('Use 1–2000 characters per Discord message.');
+  return { content, allowed_mentions: mentions };
+}
+
+type Dependencies = Pick<RecordView, 'waitingFor' | 'readyAfter' | 'prerequisiteVersion'>;
+export type Discussion = Pick<RecordView, 'thread' | 'messages'>;
+type Check = string | ((view: Discussion) => void);
+
+async function dependencies(id: string, needs: string[], read: (post: string) => Promise<RecordView>): Promise<Dependencies> {
+  const parents = await Promise.all(needs.map(need => read(need).catch(error => { if (!missing(error)) throw error; return undefined; })));
+  const waitingFor: string[] = [];
+  let readyAfter = id;
+  for (const [i, need] of needs.entries()) {
+    const prior = parents[i];
+    if (prior?.task.state === 'done') readyAfter = newest(readyAfter, prior.task.revision);
+    else waitingFor.push(need);
+  }
+  return { waitingFor, readyAfter: waitingFor.length ? null : readyAfter, prerequisiteVersion: prerequisiteVersion(parents) };
+}
+
+type Filter = { archived?: boolean; after?: string; search?: string; inbox?: boolean };
+
+function scanItem(view: RecordView, me: string, filter: Filter, checkpoint: string) {
+  if (filter.inbox) return inboxItem(view, me);
+  const { after, search } = filter;
+  const item = summary(view);
+  if (!after && !search) return item;
+  const messages = view.messages.filter(m => !after || (compareIds(m.id, after) > 0 && compareIds(m.id, checkpoint) <= 0))
+    .map(m => entry(m, view.thread, view.accepted));
+  if (after && !messages.length) return undefined;
+  if (!search) return { ...item, messages };
+  const query = search.toLowerCase();
+  const matches = messages.filter(m =>
+    [m.text, m.author, m.name, ...m.files.map(f => f.name), JSON.stringify(m.embeds), JSON.stringify(m.components)]
+      .some(value => value?.toLowerCase().includes(query)));
+  if (!matches.length && !item.title.toLowerCase().includes(query)) return undefined;
+  return { ...item, messages: matches };
+}
+
+export class ForumAgent {
+  readonly guild: string;
+  readonly forum: string;
+  readonly me: string;
+  private constructor(private rest: Transport, site: Awaited<ReturnType<typeof connectForum>>, readonly now: () => number) {
+    this.guild = site.guild;
+    this.forum = site.forum;
+    this.me = site.me;
+  }
+
+  static async connect(rest: Transport, id: string, now: () => number = Date.now) {
+    return new ForumAgent(rest, await connectForum(rest, id), now);
+  }
+
+  private inForum(thread: ForumThread) {
+    return thread.type === ChannelType.PublicThread && thread.guild_id === this.guild && thread.parent_id === this.forum;
+  }
+
+  async threads(archived: boolean, only?: string) {
+    if (only) return [await this.scopedThread(only)].filter(t => archived || !t.thread_metadata?.archived);
+    const all = new Map<string, ForumThread>();
+    for await (const thread of forumThreads(this.rest, this, archived)) {
+      if (this.inForum(thread) && !all.has(thread.id)) all.set(thread.id, thread);
+    }
+    return [...all.values()].toSorted((a, b) => compareIds(a.id, b.id));
+  }
+
+  private async scopedThread(id: string, known?: ForumThread) {
+    const thread = known ?? await getPost(this.rest, id);
+    if (thread?.id !== id || !this.inForum(thread)) throw new MissingPost('Post outside the configured Discord forum.');
+    return thread;
+  }
+
+  private async starter(id: string) {
+    const thread = await this.scopedThread(id);
+    const message = await getMessage(this.rest, id, id);
+    checkStarter(thread, message);
+    return message;
+  }
+
+  private async messages(thread: ForumThread, since?: string) {
+    const { id } = thread;
+    const rows: ForumMessage[] = [];
+    const start = since ? SnowflakeUtil.timestampFrom(since) : undefined;
+    for (;;) {
+      const page = await previousMessages(this.rest, id, rows.at(-1)?.id);
+      rows.push(...page);
+      const oldest = rows.at(-1)?.id;
+      if (page.length < 100 || oldest === id) break;
+      // Replies in the same millisecond can have smaller snowflakes than their parent.
+      if (start && oldest && SnowflakeUtil.timestampFrom(oldest) < start) {
+        checkStarter(thread, await getMessage(this.rest, id, id));
+        return rows.toReversed();
+      }
+    }
+    checkStarter(thread, rows.at(-1));
+    return rows.toReversed();
+  }
+
+  async discussion(id: string, known?: ForumThread) {
+    const thread = await this.scopedThread(id, known);
+    return { thread, messages: await this.messages(thread) };
+  }
+
+  // A post and its dependents can be read at the same time. Each scan shares their in-flight history.
+  snapshot(exclude?: (id: string) => boolean) {
+    const cache = new Map<string, Promise<RecordView>>();
+    const discussion = boundedReader(this.discussion.bind(this));
+    const read = (id: string, known?: ForumThread): Promise<RecordView> => {
+      const saved = cache.get(id);
+      if (saved) return saved;
+      const pending = load(id, known);
+      cache.set(id, pending);
+      return pending;
+    };
+    const load = async (id: string, known?: ForumThread): Promise<RecordView> => {
+      if (exclude?.(id)) throw new SessionPost('Post outside the worker board.');
+      const { thread, messages } = await discussion(id, known);
+      const accepted = new Set<string>();
+      let task = initialTask(thread);
+      let deps: Dependencies = { readyAfter: id, waitingFor: [] };
+      for (const m of messages) {
+        const next = transition(task, thread, m, deps.readyAfter);
+        if (!next) continue;
+        if (task.state === 'discussion') deps = await dependencies(id, next.needs, read);
+        task = next;
+        accepted.add(m.id);
+      }
+      return { thread, messages, task: taskAt(task, this.now()), accepted, ...deps };
+    };
+    return read;
+  }
+
+  async inspect(id: string, after = '0') {
+    const cursor = numeric(after);
+    const view = await this.snapshot()(id);
+    const messages = view.messages.filter(m => compareIds(m.id, cursor) > 0).map(m => entry(m, view.thread, view.accepted));
+    return { ...summary(view), ...cursor === '0' ? decisions(view) : {}, messages };
+  }
+
+  async collect(threads: ForumThread[], after?: string, exclude?: (id: string) => boolean) {
+    const changed = threads.filter(t => !after || !t.last_message_id || compareIds(t.last_message_id, after) > 0);
+    const bounds = changed.map(t => t.last_message_id ?? t.id);
+    const read = this.snapshot(exclude);
+    const views = await Promise.all(changed.map(thread => read(thread.id, thread).catch(error => {
+      if (!missing(error)) throw error;
+      return error instanceof SessionPost ? null : undefined;
+    })));
+    return { changed, bounds, views };
+  }
+
+  async scan(filter: Filter = {}) {
+    const after = filter.after === undefined ? undefined : numeric(filter.after);
+    const { changed, bounds, views } = await this.collect(await this.threads(filter.archived ?? false), after);
+    const checkpoint = bounds.reduce((high, id, i) => views[i] === null ? high : newest(high, id), after ?? '0');
+    const items = [];
+    const unavailable = [];
+    for (const [index, thread] of changed.entries()) {
+      const view = views[index];
+      if (view === null) continue;
+      if (!view) { unavailable.push(thread.id); continue; }
+      const item = scanItem(view, this.me, filter, checkpoint);
+      if (item) items.push(item);
+    }
+    return { me: this.me, checkpoint, items, unavailable };
+  }
+
+  async create(title: string, brief: string, options: { for?: string; needs?: string[]; tag?: string[]; base?: string } = {}) {
+    const { for: assignee, needs = [], tag: tags = [] } = options;
+    if (!title.trim() || title.length > 100 || !brief.trim()) throw Error('Supply a title and a brief.');
+    const header = taskHeader(assignee, needs, options.base);
+    const message = messageBody(header+'\n'+brief);
+    const read = this.snapshot();
+    const parents = await Promise.all(needs.map(id => read(id)));
+    if (parents.some(parent => parent.task.state === 'discussion')) throw Error('Choose a task as a prerequisite.');
+    const created = postReceipt.parse(await this.rest.post(Routes.threads(this.forum), {body:{
+      name: title, applied_tags: tags.map(discordId), message
+    }}));
+    return this.inspect(created.id);
+  }
+
+  async post(id: string, text: string, file?: string, request?: string) {
+    if (controlText(text)) throw Error('Use a task command for the first line of this reply.');
+    if (request !== undefined && (!file || !/^[A-Za-z0-9_.-]{1,128}$/.test(request)))
+      throw Error('Use --request KEY with --file PATH.');
+    const body = messageBody(text);
+    await this.starter(id);
+    const upload = file ? await readUpload(file) : undefined;
+    if (request && upload) {
+      const saved = await uploadFile(this.rest, () => this.discussion(id),
+        { me: this.me, post: id, key: request, body, ...upload });
+      return { ...entry(saved.message, { id, guild_id: this.guild }), sha256: saved.sha256 };
+    }
+    const files = upload && [{ name: upload.name, data: upload.bytes }];
+    const sent = messageSchema.parse(await this.rest.post(Routes.channelMessages(id), { body, files }));
+    return entry(sent, { id, guild_id: this.guild });
+  }
+
+  async answer(post: string, input: string, text: string, check?: Check) {
+    if (controlText(text)) throw Error('Use a task command for the first line of this reply.');
+    const target = discordId(input);
+    const version = typeof check === 'string' ? check : undefined;
+    const read = async () => {
+      if (typeof check !== 'function') return this.messages(await this.scopedThread(post), target);
+      const view = await this.discussion(post);
+      check(view);
+      return view.messages;
+    };
+    const result = await answer(this.rest, read, { post, guild: this.guild, input: target, me: this.me, version, body: messageBody(text) });
+    return entry(result, { id: post, guild_id: this.guild });
+  }
+
+  async download(id: string, message: string, attachment: string, destination: string | FileTarget) {
+    const options = typeof destination === 'string' ? { output: destination } : destination;
+    return saveAttachment(attachment, options, async () => {
+      const starter = await this.starter(id);
+      const target = message === id ? starter : await getMessage(this.rest, id, message);
+      return { starter, target };
+    });
+  }
+
+  async change(id: string, command: string | ((view: RecordView) => string), proof: ChangeProof = {}) {
+    const view = await this.snapshot(proof.exclude)(id);
+    const content = typeof command === 'string' ? command : command(view);
+    const check = checkChange(view, this.me, content, proof);
+    if (check) await check;
+    const {thread, task, readyAfter} = view;
+    const files = proof.patch ? [{ name: patchName, data: proof.patch }] : undefined;
+    const message_reference = { message_id: task.revision, channel_id: id, fail_if_not_exists: true };
+    if (!control(task, thread, { actor: this.me, bot: true, content, ready: readyAfter !== null }))
+      throw Error('Task control unavailable for this agent or task state.');
+    const nonce = sha256Hex(JSON.stringify([id, task.revision, content])).slice(0,24);
+    const body = { ...messageBody(content), message_reference, enforce_nonce:true, nonce };
+    const sent = await this.rest.post(Routes.channelMessages(id), { body, files }).then(
+      reply => ({ id: postReceipt.parse(reply).id }), (error: unknown) => ({ error }));
+    const fresh = await this.snapshot(proof.exclude)(id);
+    const confirmation = confirmChange(fresh, this.me, { prior: task, content, proof }, sent);
+    return { ...summary(fresh), ...confirmation };
+  }
+}

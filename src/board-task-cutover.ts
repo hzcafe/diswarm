@@ -1,3 +1,4 @@
+import { temporaryDirectory } from './temporary-directory.js';
 import { hasTable } from './sqlite-columns.js';
 import { isDeepStrictEqual } from 'node:util';
 import { matchesStage, transferred, parkWriter, transferWriter, writerHandoff } from './board-writer-park.js';
@@ -75,84 +76,80 @@ async function evaluateCutover(
 ) {
   if (mode.kind === 'park' && (!Number.isSafeInteger(mode.generation) || mode.generation < 0))
     throw new Error('Supply the generation displayed by cutover-check.');
-  const scratch = await mkdtemp(join(tmpdir(), 'discordex-cutover-'));
-  try {
-    snapshotLiveRegistry(stateDir, scratch);
-    using snapshot = new Database(registryPath(scratch), { readonly: true, strict: true });
-    const signingKey = requiredKey(snapshot, forum);
-    const { report: manifest } = await readSignedTaskStage(stage, forum, signingKey);
-    const initial = inspectSource(snapshot, forum, manifest);
-    let verified = false;
-    if (initial.plan) {
-      const checked = await verifyTaskStage(stage, scratch, snapshot, initial.source, initial.plan, signingKey);
-      if (!isDeepStrictEqual(checked, manifest)) throw new Error('The parked manifest changed during verification.');
-      verified = true;
-    }
+  await using scratch = await temporaryDirectory(join(tmpdir(), 'discordex-cutover-'));
+  snapshotLiveRegistry(stateDir, scratch.path);
+  using snapshot = new Database(registryPath(scratch.path), { readonly: true, strict: true });
+  const signingKey = requiredKey(snapshot, forum);
+  const { report: manifest } = await readSignedTaskStage(stage, forum, signingKey);
+  const initial = inspectSource(snapshot, forum, manifest);
+  let verified = false;
+  if (initial.plan) {
+    const checked = await verifyTaskStage(stage, scratch.path, snapshot, initial.source, initial.plan, signingKey);
+    if (!isDeepStrictEqual(checked, manifest)) throw new Error('The parked manifest changed during verification.');
+    verified = true;
+  }
 
-    // A new commit can land during native pagination or attachment read-back. Recheck every prerequisite
-    // in a single fresh read transaction, including receipts and pending work outside the task journal.
-    using live = new Database(registryPath(stateDir), {
-      readonly: mode.kind === 'check',
-      readwrite: mode.kind !== 'check',
-      strict: true
-    });
-    live.exec('PRAGMA busy_timeout=5000');
-    const compareAndPark = live.transaction(() => {
-      const now = inspectSource(live, forum, manifest);
-      const blockers = [...now.blockers];
-      let handoff = writerHandoff(live, forum);
-      if (transferred(handoff)) blockers.push('writer-transferred');
-      if (
-        requiredKey(live, forum) !== signingKey ||
-        now.plan?.fingerprint !== initial.plan?.fingerprint ||
-        now.state.admissionRevision !== initial.state.admissionRevision
-      )
-        blockers.push('source-changed-during-check');
-      if (!verified && !blockers.length) blockers.push('repeat-native-verification');
-      const ready = verified && !blockers.length;
-      let parked = false;
-      if (mode.kind === 'transfer') {
-        if (!ready || !matchesStage(handoff, manifest))
-          throw new Error('Task writer activation refused: ' + (blockers.join(', ') || 'checkpoint changed'));
-        handoff = transferWriter(live, forum, mode.ticket, mode.directory);
-      } else if (mode.kind === 'park' && verified) {
-        const receipt = parkWriter(live, forum, mode.generation, manifest, ready);
-        if (receipt) {
-          handoff = receipt;
-          parked = true;
-        }
-      }
-      return {
-        ready,
-        parked,
-        forum,
-        blockers,
-        ...now.state,
-        generation: handoff?.generation ?? 0,
-        handoff: handoff ?? null,
-        nativeVerified: verified,
-        sourceCursor: now.source?.cursor ?? null,
-        sourceDigest: now.source?.sourceDigest ?? null,
-        nativeHistory: verified ? manifest.nativeHistory : null,
-        verifiedCopies: verified ? manifest.discussion.copies.length : 0,
-        unresolved: now.unresolved ?? []
-      };
-    });
-    // WAL readers can overlap ordinary session writes. If one commits before our read
-    // transaction upgrades for the park, SQLite invalidates that snapshot. Read again.
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return mode.kind === 'transfer' ? compareAndPark.immediate() : compareAndPark.deferred();
-      } catch (error) {
-        const code = (error as { code?: string }).code;
-        if (mode.kind !== 'park' || (code !== 'SQLITE_BUSY' && code !== 'SQLITE_BUSY_SNAPSHOT')) throw error;
-        if (attempt === 2)
-          throw new Error('The registry changed while parking. Retry the same stage and generation.');
-        await Bun.sleep(10 * (attempt + 1));
+  // A new commit can land during native pagination or attachment read-back. Recheck every prerequisite
+  // in a single fresh read transaction, including receipts and pending work outside the task journal.
+  using live = new Database(registryPath(stateDir), {
+    readonly: mode.kind === 'check',
+    readwrite: mode.kind !== 'check',
+    strict: true
+  });
+  live.exec('PRAGMA busy_timeout=5000');
+  const compareAndPark = live.transaction(() => {
+    const now = inspectSource(live, forum, manifest);
+    const blockers = [...now.blockers];
+    let handoff = writerHandoff(live, forum);
+    if (transferred(handoff)) blockers.push('writer-transferred');
+    if (
+      requiredKey(live, forum) !== signingKey ||
+      now.plan?.fingerprint !== initial.plan?.fingerprint ||
+      now.state.admissionRevision !== initial.state.admissionRevision
+    )
+      blockers.push('source-changed-during-check');
+    if (!verified && !blockers.length) blockers.push('repeat-native-verification');
+    const ready = verified && !blockers.length;
+    let parked = false;
+    if (mode.kind === 'transfer') {
+      if (!ready || !matchesStage(handoff, manifest))
+        throw new Error('Task writer activation refused: ' + (blockers.join(', ') || 'checkpoint changed'));
+      handoff = transferWriter(live, forum, mode.ticket, mode.directory);
+    } else if (mode.kind === 'park' && verified) {
+      const receipt = parkWriter(live, forum, mode.generation, manifest, ready);
+      if (receipt) {
+        handoff = receipt;
+        parked = true;
       }
     }
-  } finally {
-    await rm(scratch, { recursive: true, force: true });
+    return {
+      ready,
+      parked,
+      forum,
+      blockers,
+      ...now.state,
+      generation: handoff?.generation ?? 0,
+      handoff: handoff ?? null,
+      nativeVerified: verified,
+      sourceCursor: now.source?.cursor ?? null,
+      sourceDigest: now.source?.sourceDigest ?? null,
+      nativeHistory: verified ? manifest.nativeHistory : null,
+      verifiedCopies: verified ? manifest.discussion.copies.length : 0,
+      unresolved: now.unresolved ?? []
+    };
+  });
+  // WAL readers can overlap ordinary session writes. If one commits before our read
+  // transaction upgrades for the park, SQLite invalidates that snapshot. Read again.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return mode.kind === 'transfer' ? compareAndPark.immediate() : compareAndPark.deferred();
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (mode.kind !== 'park' || (code !== 'SQLITE_BUSY' && code !== 'SQLITE_BUSY_SNAPSHOT')) throw error;
+      if (attempt === 2)
+        throw new Error('The registry changed while parking. Retry the same stage and generation.');
+      await Bun.sleep(10 * (attempt + 1));
+    }
   }
 }
 

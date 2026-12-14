@@ -1,16 +1,18 @@
 import { authorDelivery, correctionFooter } from './board-author-delivery.js';
 import { outboxDelivery } from './store.js';
 import { sha256Hex, sha256Json } from './digest.js';
-import { Database } from 'bun:sqlite';
-import { join } from 'node:path';
+import type { Database } from 'bun:sqlite';
+import { z } from 'zod';
+import { matchesFields } from './validation.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { MessageView } from '@vercel/board';
-import { detectMediaFormat } from './inbound-media.js';
-import { boardAuthor, boardPrincipal, type BoardAuthority } from './board-authority.js';
-import { matchesNativeUpload, nativeFileName, uploadIds, verifiedNativeUpload } from './board-recovered-files.js';
+import { nativeMimeType } from './media-format.js';
+import { nativeRequest, nativeUpload, boardAuthor, boardPrincipal, type BoardAuthority } from './board-authority.js';
+import { stagedAttachment, matchesNativeUpload, fitsNativeUpload, uploadIds, verifiedNativeUpload } from './board-recovered-files.js';
 import { withdrawnReplyText, type BoardFact, type BoardEntry } from './board.js';
 import { sameNamedFile, type Artifact, type Delivery, type UploadedFile } from './types.js';
-import { taskLog, type Mapping, type Source } from './board-task-stage.js';
+import { openBoardLog, taskLog } from './board-journal.js';
+import type { Mapping, Source } from './board-task-stage.js';
 
 const snowflake = (v: unknown): v is string => typeof v === 'string' && /^[1-9]\d{0,19}$/.test(v);
 const recordedMessage = (id: unknown, boundary: string): id is string => snowflake(id) && BigInt(id) > BigInt(boundary);
@@ -38,6 +40,13 @@ export type DiscussionCopy = RecordedEntry & {
   files: (FileSource & { native: string })[];
 };
 export type Discussion = { copies: DiscussionCopy[]; deferred: Deferred[]; authorTombstones?: true };
+export const parkedDiscussion = z.object({
+  authorTombstones: z.literal(true).optional(),
+  copies: z.array(z.object({
+    task: z.string(), post: z.string(), boundary: z.string(), message: z.string(), revision: z.number(),
+    files: z.array(z.object({ name: z.string(), hash: z.string(), size: z.number(), type: z.string() }))
+  }))
+});
 const key = (forum: string, e: Pick<Entry, 'task' | 'boundary' | 'message' | 'revision'>) =>
   'dx-discussion-' + sha256Json([forum, e.task, e.boundary, e.message, e.revision]);
 function labels(e: RecordedEntry) {
@@ -71,7 +80,7 @@ function blob(db: Database, f: FileSource) {
   return bytes;
 }
 
-export function discussionPlan(db: Database, source: Source, parked?: Discussion) {
+export function discussionPlan(db: Database, source: Source, parked?: Discussion | z.output<typeof parkedDiscussion>) {
   // Reproduce older sealed stages exactly during offline verification and recovery.
   const authorTombstones = !parked || parked.authorTombstones === true;
   // The source cache may have expired since staging. A sealed copy can prove
@@ -160,6 +169,9 @@ export function discussionPlan(db: Database, source: Source, parked?: Discussion
         ...(f.discordId ? { discordId: f.discordId } : {}),
         ...fileSource(f)
       }));
+      const content = {
+        labels: {}, reactions: {}, replyTo: (src ? src.replyTo : body.replyTo) ?? null, text: body.text, files
+      };
       let entry: Entry;
       if (src) {
         const id = src.message;
@@ -195,11 +207,7 @@ export function discussionPlan(db: Database, source: Source, parked?: Discussion
           actor: row.actor,
           message: id,
           direction: 'incoming',
-          labels: {},
-          reactions: {},
-          replyTo: src.replyTo ?? null,
-          text: body.text,
-          files
+          ...content
         };
       } else {
         const sent = outboxDelivery(db, 'board-entry:' + source.forum + ':' + originalEntry, post);
@@ -212,17 +220,10 @@ export function discussionPlan(db: Database, source: Source, parked?: Discussion
           (delivery.file?.content ?? delivery.content) !==
             (withdrawn ? withdrawnReplyText : body.text || 'Attached evidence') ||
           delivery.card?.subtitle !== row.actor ||
-          !isDeepStrictEqual(
-            (delivery.artifacts ?? []).map(fileSource),
-            files
-          )
+          !isDeepStrictEqual((delivery.artifacts ?? []).map(fileSource), files)
         )
           throw invalid('recorded entry differs from its delivered text, author or files');
-        if (
-          delivery.boardTask?.forum !== source.forum ||
-          delivery.boardTask.id !== task.id ||
-          delivery.boardTask.entry !== originalEntry
-        )
+        if (!delivery.boardTask || !matchesFields(delivery.boardTask, { forum: source.forum, id: task.id, entry: originalEntry }))
           throw invalid('delivery does not identify the source entry');
         const id = sent.message;
         if (messages.has(id)) throw invalid('two entries claim the same Discord copy');
@@ -277,11 +278,7 @@ export function discussionPlan(db: Database, source: Source, parked?: Discussion
           message: id,
           actor: row.actor,
           direction: 'outgoing',
-          labels: {},
-          reactions: {},
-          replyTo: body.replyTo ?? null,
-          text: body.text,
-          files
+          ...content
         };
       }
       current.set(entry.message, { entry, notices: !!body.notices?.length });
@@ -293,27 +290,21 @@ export function discussionPlan(db: Database, source: Source, parked?: Discussion
       }
       let reason = '';
       for (const f of e.files) {
-        if (!nativeFileName(f.name) || !Number.isSafeInteger(f.size) || f.size < 1 || f.size > 4 * 1024 * 1024) {
+        if (!fitsNativeUpload(f.name, f.size)) {
           reason = 'outside native upload limits';
           break;
         }
         const prior = saved.get(e.revision);
         const bytes = blob(db, f);
         const stored =
-          prior?.task === e.task &&
-          prior.post === e.post &&
-          prior.boundary === e.boundary &&
-          prior.message === e.message
+          prior && matchesFields(prior, { task: e.task, post: e.post, boundary: e.boundary, message: e.message })
             ? prior.files.find((a) => sameNamedFile(a, f) && a.size === f.size)
             : undefined;
         if (!bytes && !stored) {
           reason = 'retained file unavailable';
           break;
         }
-        f.type = bytes
-          ? (detectMediaFormat(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))?.mimeType ??
-            'application/octet-stream')
-          : stored!.type;
+        f.type = bytes ? nativeMimeType(bytes) : stored!.type;
       }
       if (!e.withdrawn && !e.text.trim() && !e.files.length) reason = 'empty revision';
       if (reason) deferred.push({ task: task.id, entry: e.entry, reason });
@@ -374,13 +365,10 @@ export async function stageDiscussion(
     allFiles = new Set<string>();
   const parentOf = (e: Pick<Entry, 'post' | 'replyTo'>) => e.replyTo ? messages.get(e.post + '/' + e.replyTo) : undefined;
   const matches = (m: MessageView, e: RecordedEntry, root: string) =>
-    m.re === root && (m.replyTo ?? null) === (parentOf(e) ?? null) && m.noSync &&
-    m.deleted === !!e.withdrawn && m.by.actor === boardPrincipal(e.actor) &&
-    isDeepStrictEqual(m.labels, e.withdrawn ? {} : labels(e));
+    m.noSync && m.by.actor === boardPrincipal(e.actor) && (m.replyTo ?? null) === (parentOf(e) ?? null) &&
+    matchesFields(m, { re: root, deleted: !!e.withdrawn, labels: e.withdrawn ? {} : labels(e) });
   const post = async (actor: string, path: string, body: unknown, operation: string) => {
-    const response = await authority.request(actor, path, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
-    });
+    const response = await authority.request(actor, path, nativeRequest(body));
     if (!response.ok) throw invalid('native ' + operation + ' returned ' + response.status);
     return response;
   };
@@ -391,11 +379,7 @@ export async function stageDiscussion(
       for (const f of e.files) {
         const bytes = blob(db, f);
         if (!bytes) throw invalid('retained upload disappeared');
-        const r = await authority.request(e.actor, '/attachments', {
-          method: 'POST',
-          headers: { 'x-board-filename': encodeURIComponent(f.name), 'content-type': f.type },
-          body: new Uint8Array(bytes)
-        });
+        const r = await authority.upload(e.actor, nativeUpload(f.name, f.type, bytes));
         if (!r.ok) throw invalid('native upload returned ' + r.status);
         ids.push((await r.json()).attachment.id);
       }
@@ -417,15 +401,14 @@ export async function stageDiscussion(
     if (!receipt.ok) throw invalid('native post receipt missing');
     const m: MessageView = (await receipt.json()).message;
     if (
-      m.channel !== 'tasks/' + source.forum ||
-      !matches(m, e, root) || m.text !== e.text ||
+      !matchesFields(m, { channel: 'tasks/' + source.forum, text: e.text }) || !matches(m, e, root) ||
       (m.attachments ?? []).length !== e.files.length
     )
       throw invalid('native receipt differs from the recorded entry');
     const files: DiscussionCopy['files'] = [];
     for (const [i, f] of e.files.entries()) {
       const a = m.attachments![i]!;
-      if (a.name !== f.name || a.size !== f.size || a.type !== f.type || allFiles.has(a.id))
+      if (!matchesFields(a, { name: f.name, size: f.size, type: f.type }) || allFiles.has(a.id))
         throw invalid('native attachment identity differs');
       const upload = await verifiedNativeUpload(dir, authority, a.id, () => e.actor);
       if (!matchesNativeUpload(upload, f) || upload.type !== a.type)
@@ -470,7 +453,7 @@ export async function stageDiscussion(
           ) ||
           !isDeepStrictEqual(
             m.attachments ?? [],
-            c.files.map((f) => ({ id: f.native, name: f.name, type: f.type, size: f.size }))
+            c.files.map(stagedAttachment)
           )
         )
           throw invalid('cold thread differs from the recorded discussion');
@@ -495,7 +478,7 @@ function verifyWithdrawnHistory(
 ) {
   const tombstones = copies.filter((c) => c.withdrawn);
   if (!tombstones.length) return;
-  using journal = new Database(join(dir, 'local.db'), { readonly: true, strict: true });
+  using journal = openBoardLog(dir);
   const event = journal.query<
     { event_type: string; event_id: string; payload: string; cause: string | null },
     [string, number]

@@ -1,3 +1,4 @@
+import { uniqueDestination } from './board-references.js';
 import { cursorPage } from './pagination.js';
 import { addColumns } from './sqlite-columns.js';
 import { sha256Hex } from './digest.js';
@@ -7,6 +8,12 @@ import type { Store } from './store.js';
 import { archiveThreads, bundleDirectory, linkedFiles, readBundleManifest, storageFileId, verifyHistoryFile, type ChannelManifest } from './msgboard-bundle.js';
 
 type Source = ChannelManifest['source'];
+export function historyDocumentChoice(manifest: ChannelManifest, keepDoc: boolean) {
+  if (keepDoc) return 'keep target document';
+  return manifest.doc ? 'import current source document' : 'no source document';
+}
+type ImportReceipt = { digest: string; operator: string; imported: number; document: ReturnType<typeof historyDocumentChoice> };
+export type ImportedArchive = { manifest: ChannelManifest; keepDoc: boolean };
 type Person = ChannelManifest['principals'][number];
 type HistoryFile = { id: string; name: string; size: number; sha256: string; contentType: string | null };
 type Imported = {
@@ -29,8 +36,9 @@ type Imported = {
 };
 const historical = (id: number | null) => (id === null ? null : 'h' + id);
 const archiveAuthor = (p: Person) => p.external_id + ' (imported)';
-type Row = { item: string; pos: number };
-const decode = (r: Row) => JSON.parse(r.item) as Imported;
+type Summary = Pick<Imported, 'id' | 'author' | 'text' | 'replyTo'>;
+const summaryColumns = "id, json_extract(item,'$.author') author, json_extract(item,'$.text') text, json_extract(item,'$.replyTo') replyTo";
+const overview = ({ id, author, text, replyTo }: Summary) => ({ id, author, text, replyTo, deleted: false });
 export class BoardChannelHistory {
   constructor(
     private store: Store,
@@ -51,7 +59,7 @@ export class BoardChannelHistory {
     const rows = this.store.db.query<{channel:string;source:string|null;digest:string},[string,string]>(
       'SELECT channel,source,digest FROM board_channel_imports WHERE space=? AND channel IN (SELECT value FROM json_each(?))'
     ).all(space,JSON.stringify([...readable]));
-    const matches = new Map<string,Source>();
+    const names = new Map<string, string>();
     for (const row of rows) {
       // Older imports keep this same identity in their digest-verified manifest.
       const origin: Source = row.source ? JSON.parse(row.source) :
@@ -59,18 +67,32 @@ export class BoardChannelHistory {
       if (!row.source) this.store.db.query(
         'UPDATE board_channel_imports SET source=? WHERE space=? AND channel=? AND digest=? AND source IS NULL'
       ).run(JSON.stringify(origin),space,row.channel,row.digest);
-      if (origin.board_id === source.board_id && origin.board_url.replace(/\/$/,'') === source.board_url.replace(/\/$/,'')) matches.set(row.channel,origin);
+      if (origin.board_id === source.board_id && origin.board_url.replace(/\/$/, '') === source.board_url.replace(/\/$/, ''))
+        names.set(row.channel, origin.channel_name.toLowerCase());
     }
-    return matches;
+    const paths = [...names.keys()], visible = JSON.stringify(paths);
+    const matches = this.store.db.query<{ channel: string }, [string, string, string]>(
+      'SELECT channel FROM board_channel_history WHERE space=? AND channel IN (SELECT value FROM json_each(?)) AND id=?'
+    );
+    return {
+      channels: Map.groupBy(paths, path => names.get(path)!),
+      message(id: string, sourceChannel: string) {
+        const message = 'h' + id;
+        const path = uniqueDestination(matches.all(space, visible, message).map(row => row.channel), sourceChannel);
+        return path ? { path, message } : undefined;
+      }
+    };
   }
 
   receipt(space: string, path: string) {
     return this.store.db
-      .query<
-        { digest: string; operator: string; imported: number; document: string },
-        [string, string]
-      >('SELECT digest,operator,imported,document FROM board_channel_imports WHERE space=? AND channel=?')
+      .query<ImportReceipt, [string, string]>('SELECT digest,operator,imported,document FROM board_channel_imports WHERE space=? AND channel=?')
       .get(space, path);
+  }
+  async archive(receipt: ImportReceipt | null) {
+    if (!receipt) return undefined;
+    const manifest = await readBundleManifest(this.dir, this.forum, receipt.digest);
+    return { manifest, directory: bundleDirectory(this.dir, this.forum, receipt.digest), keepDoc: receipt.document === 'keep target document' };
   }
   apply(space: string, channel: string, digest: string, operator: string, m: ChannelManifest, keepDoc: boolean) {
     const people = new Map(m.principals.map((p) => [p.id, p]));
@@ -81,101 +103,59 @@ export class BoardChannelHistory {
     for (const f of m.attachments) addFile(f.id, f.filename || f.id, f);
     m.storage_files.forEach((f, i) => addFile(storageFileId(i), f.path, f));
     const links = linkedFiles(m);
-    const attachments = (text: string, refs?: string[]) => links(text, refs).map((id) => files.get(id)!);
-    const common = { channel, history: true as const, source: m.source, schedule: null, blocks: [] as [] };
-    const reactions = new Map<number, Imported['reactions']>();
-    for (const r of m.reactions) {
-      if (!reactions.has(r.message_id)) reactions.set(r.message_id, []);
-      reactions
-        .get(r.message_id)!
-        .push({ author: people.get(r.principal_id)!.external_id, emoji: r.emoji, createdAt: r.created_at });
-    }
+    const common = (person: number, createdAt: number, text: string, refs?: string[]) => {
+      const sender = people.get(person)!;
+      return { channel, history: true as const, source: m.source, schedule: null, blocks: [] as [],
+        text, createdAt, author: archiveAuthor(sender), sender, attachments: links(text, refs).map(id => files.get(id)!) };
+    };
+    const reactions = Map.groupBy(m.reactions, reaction => reaction.message_id);
     const { root } = archiveThreads(m.messages);
-    const doc: Imported | null = keepDoc
-      ? null
-      : m.doc && {
-          ...common,
-          id: 'hdoc',
-          text: m.doc.body,
-          sourceId: null,
-          author: archiveAuthor(people.get(m.doc.author_id)!),
-          sender: people.get(m.doc.author_id)!,
-          createdAt: m.doc.created_at,
-          editedAt: null,
-          thread: null,
-          replyTo: null,
-          reactions: [],
-          attachments: attachments(m.doc.body)
-        };
+    const doc: Imported | null = !keepDoc && m.doc ? {
+      ...common(m.doc.author_id, m.doc.created_at, m.doc.body), id: 'hdoc', sourceId: null,
+      editedAt: null, thread: null, replyTo: null, reactions: []
+    } : null;
     const ordered = [...m.messages].sort((a, b) => a.created_at - b.created_at || a.seq - b.seq || a.id - b.id);
     this.store.db.transaction(() => {
-      this.store.db
-        .query(
-          'INSERT INTO board_channel_imports(space,channel,digest,operator,imported,document,doc,source) VALUES(?,?,?,?,?,?,?,?)'
-        )
-        .run(
-          space,
-          channel,
-          digest,
-          operator,
-          Date.now(),
-          keepDoc ? 'keep target document' : doc ? 'import current source document' : 'no source document',
-          doc && JSON.stringify(doc), JSON.stringify(m.source)
-        );
+      this.store.db.query('INSERT INTO board_channel_imports(space,channel,digest,operator,imported,document,doc,source) VALUES(?,?,?,?,?,?,?,?)')
+        .run(space, channel, digest, operator, Date.now(), historyDocumentChoice(m, keepDoc), doc && JSON.stringify(doc), JSON.stringify(m.source));
       const insert = this.store.db.query(
         'INSERT INTO board_channel_history(space,channel,pos,id,item) VALUES(?,?,?,?,?)'
       );
       ordered.forEach((msg, i) => {
-        const sender = people.get(msg.sender_id)!;
         const item: Imported = {
-          ...common,
-          id: 'h' + msg.id,
-          text: msg.body,
-          sourceId: msg.id,
-          sender,
-          author: archiveAuthor(sender),
-          createdAt: msg.created_at,
-          editedAt: msg.edited_at,
-          replyTo: historical(msg.reply_to),
-          thread: msg.reply_to === null ? null : historical(root(msg.id)),
-          attachments: attachments(msg.body, msg.attachments),
-          reactions: reactions.get(msg.id) ?? []
+          ...common(msg.sender_id, msg.created_at, msg.body, msg.attachments), id: 'h' + msg.id, sourceId: msg.id,
+          editedAt: msg.edited_at, replyTo: historical(msg.reply_to), thread: msg.reply_to === null ? null : historical(root(msg.id)),
+          reactions: (reactions.get(msg.id) ?? []).map(r => ({
+            author: people.get(r.principal_id)!.external_id, emoji: r.emoji, createdAt: r.created_at
+          }))
         };
         insert.run(space, channel, i + 1, item.id, JSON.stringify(item));
       });
     })();
   }
   page(space: string, path: string, after: number | null, limit: number, search?: string) {
-    const desc = after === null;
     const match = search === undefined ? '' : " AND instr(lower(json_extract(item,'$.text')),lower(?))>0";
-    const rows = this.store.db
-      .query<
-        Row,
-        (string | number)[]
-      >('SELECT pos,item FROM board_channel_history WHERE space=? AND channel=? AND pos>?' + match + ' ORDER BY pos ' + (desc ? 'DESC' : 'ASC') + ' LIMIT ?')
-      .all(space, path, after ?? 0, ...(search === undefined ? [] : [search]), limit);
-    return (desc ? rows.reverse() : rows).map((r) => ({ pos: r.pos, item: decode(r) }));
+    const order = after === null ? 'DESC' : 'ASC';
+    const rows = this.store.db.query<Summary & { pos: number }, (string | number)[]>(
+      `SELECT pos, ${summaryColumns} FROM board_channel_history WHERE space=? AND channel=? AND pos>?${match} ORDER BY pos ${order} LIMIT ?`
+    ).all(space, path, after ?? 0, ...(search === undefined ? [] : [search]), limit);
+    if (after === null) rows.reverse();
+    return rows.map(({ pos, ...summary }) => ({ cursor: 'h:' + pos, value: { ...summary, channel: path } }));
   }
   threadsPage(space: string, path: string, before: number) {
-    const rows = this.store.db
-      .query<{ root: string; latest: number; replies: number; participants: number }, (string | number)[]>(
-        `SELECT coalesce(json_extract(item,'$.thread'),id) root,max(pos) latest,count(*)-1 replies,
-         count(DISTINCT json_extract(item,'$.sender.id')) participants FROM board_channel_history
-       WHERE space=? AND channel=? GROUP BY root HAVING max(pos) < ? ORDER BY latest DESC LIMIT 4`
-      )
-      .all(space, path, before);
-    const { items: roots, next } = cursorPage(rows, 3, row => 'h:' + row.latest);
-    const items = roots.map((r) => {
-      const root = this.message(space, path, r.root)!;
-      return {
-        id: root.id,
-        text: root.text,
-        author: root.author,
-        replies: r.replies,
-        participants: r.participants
-      };
-    });
-    return { items, next };
+    const rows = this.store.db.query<
+      { id: string; latest: number; text: string; author: string; replies: number; participants: number }, [string, string, number]
+    >(`WITH threads AS (
+        SELECT coalesce(json_extract(item,'$.thread'),id) root, max(pos) latest, count(*)-1 replies,
+          count(DISTINCT json_extract(item,'$.sender.id')) participants
+        FROM board_channel_history WHERE space=?1 AND channel=?2 GROUP BY root HAVING max(pos) < ?3
+        ORDER BY latest DESC LIMIT 4
+      ) SELECT m.id, json_extract(m.item,'$.text') text, json_extract(m.item,'$.author') author,
+          t.latest, t.replies, t.participants
+        FROM threads t JOIN board_channel_history m ON m.space=?1 AND m.channel=?2 AND m.id=t.root
+        ORDER BY t.latest DESC`).all(space, path, before);
+    const { items, next } = cursorPage(rows, 3, row => 'h:' + row.latest);
+    return { items: items.map(({ id, text, author, replies, participants }) => ({ id, text, author, replies, participants })), next };
   }
   threadPage(space: string, path: string, selected: string, after?: string) {
     const focus = this.message(space, path, selected);
@@ -183,60 +163,33 @@ export class BoardChannelHistory {
     const root = focus.thread ? this.message(space, path, focus.thread) : focus;
     if (!root) return null;
     const latest = after === 'latest';
+    const scope: [string, string, string] = [space, path, root.id];
+    const where = "FROM board_channel_history WHERE space=? AND channel=? AND json_extract(item,'$.thread')=?";
     let pos = 0;
     if (after && !latest) {
-      const row = this.store.db
-        .query<
-          Row,
-          string[]
-        >("SELECT pos,item FROM board_channel_history WHERE space=? AND channel=? AND id=? AND json_extract(item,'$.thread')=?")
-        .get(space, path, after, root.id);
-      if (!row) return null;
-      pos = row.pos;
+      const previous = this.store.db.query<{ pos: number }, string[]>('SELECT pos ' + where + ' AND id=?').get(...scope, after);
+      if (!previous) return null;
+      pos = previous.pos;
     }
-    const where = "FROM board_channel_history WHERE space=? AND channel=? AND json_extract(item,'$.thread')=?";
     const order = latest ? 'DESC LIMIT 3' : 'ASC LIMIT 4';
-    const rows = this.store.db
-      .query<Row, (string | number)[]>('SELECT pos,item ' + where + ' AND pos>? ORDER BY pos ' + order)
-      .all(space, path, root.id, pos);
-    const counts = this.store.db
-      .query<
-        { replies: number; others: number },
-        (string | number)[]
-      >("SELECT count(*) replies,count(DISTINCT CASE WHEN json_extract(item,'$.sender.id') != ? THEN json_extract(item,'$.sender.id') END) others " + where)
-      .get(root.sender.id, space, path, root.id)!;
-    const compact = (m: Imported) => ({
-      id: m.id,
-      author: m.author,
-      text: m.text,
-      replyTo: m.replyTo,
-      deleted: false
-    });
+    const rows = this.store.db.query<Summary, [...typeof scope, number]>(
+      `SELECT ${summaryColumns} ${where} AND pos>? ORDER BY pos ${order}`
+    ).all(...scope, pos);
     if (latest) rows.reverse();
-    const items = rows.slice(0, 3).map((r) => compact(decode(r)));
-    return {
-      root: compact(root),
-      items,
-      next: rows.length === 4 ? items[2]!.id : null,
-      replies: counts.replies,
-      participants: counts.others + 1,
-      parent: focus.replyTo,
-      removed: false,
-      imported: true
-    };
+    const { items, next } = cursorPage(rows, 3, row => row.id);
+    const counts = this.store.db.query<{ replies: number; participants: number }, [number, ...typeof scope]>(
+      "SELECT count(*) replies, 1 + count(DISTINCT CASE WHEN json_extract(item,'$.sender.id') != ? THEN json_extract(item,'$.sender.id') END) participants " + where
+    ).get(root.sender.id, ...scope)!;
+    return { root: overview(root), items: items.map(overview), next, ...counts, parent: focus.replyTo, removed: false, imported: true };
   }
-  message(space: string, path: string, id: string) {
-    if (id === 'hdoc') {
-      const row = this.store.db
-        .query<{ doc: string | null }, string[]>('SELECT doc FROM board_channel_imports WHERE space=? AND channel=?')
-        .get(space, path);
-      return row?.doc ? (JSON.parse(row.doc) as Imported) : null;
-    }
-    const row = this.store.db
-      .query<Row, string[]>('SELECT item,pos FROM board_channel_history WHERE space=? AND channel=? AND id=?')
-      .get(space, path, id);
-    return row && decode(row);
+  message(space: string, path: string, id: string): Imported | null {
+    const db = this.store.db;
+    const row = id === 'hdoc'
+      ? db.query<{ item: string | null }, string[]>('SELECT doc AS item FROM board_channel_imports WHERE space=? AND channel=?').get(space, path)
+      : db.query<{ item: string }, string[]>('SELECT item FROM board_channel_history WHERE space=? AND channel=? AND id=?').get(space, path, id);
+    return row?.item ? JSON.parse(row.item) : null;
   }
+
   private file(space: string, path: string, messageId: string, fileId: string) {
     const file = this.message(space, path, messageId)?.attachments.find((x) => x.id === fileId);
     if (!file) throw Error('This Board file is unavailable.');

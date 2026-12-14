@@ -2,9 +2,10 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { constants } from 'node:os';
 import { parseArgs } from 'node:util';
 import { agentCredential, boardSocketRequest, socketPath } from './board-service.js';
+import { connectUsage } from './board-usage.js';
 
-export const connectUsage =
-  'diswarm board connect BOARD CHANNEL --credential-file PATH [--integration KEY] -- PROGRAM [ARG ...]';
+export { connectUsage };
+
 const forwardHeaders = [
   'accept',
   'content-type',

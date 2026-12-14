@@ -1,5 +1,5 @@
 import { offeredChoice } from './approvals.js';
-import { RpcError } from './codex.js';
+import { readThread, readTurns, threadQueue } from './codex.js';
 import { proposedPlan } from './render.js';
 import type { ApprovalResponse } from './session-harness.js';
 import type { Approval, ApprovalState, DiscordDecision, Store } from './store.js';
@@ -67,8 +67,8 @@ export class CodexPlanReviews {
       return;
     }
     const threadId = a.threadId;
-    const { thread } = await this.codex.request<{ thread: Thread }>('thread/read', { threadId });
-    const latest = (await this.codex.request<{ data: Turn[] }>('thread/turns/list', { threadId, limit: 1, itemsView: 'summary', sortDirection: 'desc' })).data[0];
+    const thread = await readThread(this.codex, threadId);
+    const latest = (await readTurns(this.codex, threadId, { limit: 1, itemsView: 'summary', sortDirection: 'desc' })).data[0];
     if (a.epoch !== this.codex.epoch || !this.codex.connected) throw Error('This prompt is no longer active');
     if (latest?.id !== packet.params.planTurn || thread.status.type !== 'idle') {
       this.finish(a.token, 'expired');
@@ -77,14 +77,7 @@ export class CodexPlanReviews {
     if (!this.finish(a.token, 'submitted', response.receipt)) throw Error('This approval interaction was already handled');
     try {
       await this.leavePlanMode(binding);
-      const { queuedSubmission } = await this.codex.request<{ queuedSubmission: { id: string } }>('thread/queue/add', { threadId,
-        clientUserMessageId: 'implement-' + a.token, input: [{ type: 'text', text: implementPlan, text_elements: [] }] });
-      // Codex starts a queued submission itself when the session is idle. Start it only if it is still waiting.
-      const waiting = await this.codex.request<{ data: Array<{ id: string }> }>('thread/queue/list', { threadId, cursor: null, limit: 100 });
-      if (waiting.data.some(q => q.id === queuedSubmission.id)) {
-        try { await this.codex.request('thread/queue/start', { threadId, queuedSubmissionId: queuedSubmission.id }); }
-        catch (error) { if (!(error instanceof RpcError)) throw error; }
-      }
+      await threadQueue(this.codex, threadId).submit('implement-' + a.token, implementPlan, 'first');
       this.finish(a.token, 'resolved');
     } catch (error) {
       this.finish(a.token, 'expired');
