@@ -222,7 +222,7 @@ export class CodexSessions implements SessionHarness {
     if (!this.host.eligible(thread)) throw new Error('This project is outside the configured projectRoots');
     if (thread.ephemeral) throw new Error('This Codex session is ephemeral. Linking requires a session with persistent turn history.');
     let binding = this.store.binding(threadId);
-    if (!binding && isSwarmWorker(thread)) throw new Error('The launching board links this worker to its session thread');
+    if (!binding && isSwarmWorker(thread)) throw new Error('The launching board links this worker to its session post');
     if (binding && !this.owns(binding)) throw Error('This session belongs to a different harness.');
     if (binding && !binding.parentThreadId) {
       await this.host.recoverChannel(binding.channelId);
@@ -240,7 +240,7 @@ export class CodexSessions implements SessionHarness {
     return binding;
   }
   async bindWorkerSession(thread: Thread, epoch: string): Promise<Binding> {
-    if (this.config.harnesses?.codex?.enabled === false || thread.id.includes('/') || !isSwarmWorker(thread) || thread.ephemeral || thread.parentThreadId || !this.host.eligible(thread)) throw new Error('Worker cannot open a session thread in this bridge');
+    if (this.config.harnesses?.codex?.enabled === false || thread.id.includes('/') || !isSwarmWorker(thread) || thread.ephemeral || thread.parentThreadId || !this.host.eligible(thread)) throw new Error('Worker cannot open a session post in this bridge');
     if (!connectedAt(this.codex, epoch)) throw new Error('Worker connection changed before session binding');
     const binding = this.store.binding(thread.id) ?? await this.host.bindSession(this.id, { ...thread, name: thread.agentNickname || thread.name });
     if (connectedAt(this.codex, epoch)) this.subscribed.add(thread.id);

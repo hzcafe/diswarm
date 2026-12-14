@@ -14,8 +14,8 @@
     {
       "area": "Session routing, tools, model, usage and goals",
       "board": [25,26,27,28,29,30,33,34], "msgboard": [11,15,30,31,32,33,35],
-      "tests": ["bridge","discord","session-commands","permission-relay","inbound-discord","goals","models","usage","forum-conversation"],
-      "limit": "Real harnesses with simulated Discord. Cutover with live member interactions and all approval types still needs evidence."
+      "tests": ["bridge","discord","session-commands","permission-relay","inbound-discord","goals","models","usage","forum-conversation","topic-pickup"],
+      "limit": "Real harnesses with simulated Discord, including Claude topic pickup. Tests cover shared forum routing, access to the pickup session and explicit !task starters. Live member interactions, two distinct live bots and all approval types still need cutover evidence."
     },
     {
       "area": "Forum adoption, task ownership, leases, holds and recovery",

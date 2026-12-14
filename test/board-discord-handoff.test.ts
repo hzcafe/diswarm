@@ -219,17 +219,18 @@ test('native task discussion records Discord evidence and exact replies once thr
       (work) => work()
     );
     board.listen(state);
-    return { store, board, inbox };
+    const adapter = new DiscordAdapter(config, store);
+    Object.assign(adapter, { bridge: {}, boardInbox: inbox });
+    return { store, board, inbox, adapter };
   };
-  let { store, board, inbox } = open();
+  let { store, board, inbox, adapter } = open();
   const close = async () => {
-    await inbox.close();
+    await adapter.close();
     await board.close();
     store.close();
   };
   const run = boardCommands(() => state);
-  const receive = (msg: Message) =>
-    (DiscordAdapter.prototype as any).receive.call({ bridge: {}, config, boardInbox: inbox, store }, msg);
+  const receive = (msg: Message) => adapter['receive'](msg);
   const pending = () =>
     store.db.query('SELECT forum,channel,boundary,message FROM board_pending_messages ORDER BY message').all();
   const data = Buffer.from('Member discussion fixture\n');
@@ -329,7 +330,7 @@ test('native task discussion records Discord evidence and exact replies once thr
     await expect(receive(original)).rejects.toThrow('lost native acknowledgement');
     store.db.exec('DROP TRIGGER interrupt_discord');
     await close();
-    ({ store, board, inbox } = open());
+    ({ store, board, inbox, adapter } = open());
     const reply = {
       ...message('402', 'Read the attached evidence'),
       reference: { channelId: '90', messageId: '400' },
@@ -372,7 +373,7 @@ test('native task discussion records Discord evidence and exact replies once thr
     await expect(receive(correction)).rejects.toThrow('lost edit acknowledgement');
     store.db.exec('DROP TRIGGER interrupt_edit');
     await close();
-    ({ store, board, inbox } = open());
+    ({ store, board, inbox, adapter } = open());
     await inbox.catchUp();
     await receive(correction);
     await receive({ ...reply, content: 'Out-of-order correction', editedTimestamp: 500 } as Message);
@@ -447,7 +448,7 @@ test('native task discussion records Discord evidence and exact replies once thr
     await expect(inbox.remove('90', '404')).rejects.toThrow('Unexpected native event during the Discord removal.');
     nativeSql("DELETE FROM a2_events WHERE event_id='fixture-unrelated'");
     await close();
-    ({ store, board, inbox } = open());
+    ({ store, board, inbox, adapter } = open());
     await inbox.catchUp();
     await inbox.remove('90', '404');
     await receive(gone);
@@ -472,7 +473,7 @@ test('native task discussion records Discord evidence and exact replies once thr
     await expect(inbox.remove('90', '405')).rejects.toThrow('lost removal acknowledgement');
     store.db.exec('DROP TRIGGER interrupt_removal');
     await close();
-    ({ store, board, inbox } = open());
+    ({ store, board, inbox, adapter } = open());
     await inbox.observeRemovals('3', '90', ['405', '404', '101', '99']);
     await inbox.observeRemovals('3', '90', ['405']);
     await inbox.observeRemovals('4', '90', ['400']);
@@ -531,7 +532,7 @@ test('native task discussion records Discord evidence and exact replies once thr
     await expect(receive(replacement)).rejects.toThrow('lost file edit acknowledgement');
     store.db.exec('DROP TRIGGER lost_edit_ack');
     await close();
-    ({ store, board, inbox } = open());
+    ({ store, board, inbox, adapter } = open());
     await inbox.catchUp();
     await receive(replacement);
     const sameBytes = JSON.parse(receipt(1100).command),
@@ -567,7 +568,7 @@ test('native task discussion records Discord evidence and exact replies once thr
     const interrupted = join(upstream, 'local', 'board', 'attachments', unfinished.native);
     await rm(interrupted + '.json.type');
     await writeFile(interrupted, 'interrupted');
-    ({ store, board, inbox } = open());
+    ({ store, board, inbox, adapter } = open());
     await run('history', task.id);
     expect(store.db.query('SELECT COUNT(*) AS n FROM board_pending_discord_upload').get()).toEqual({ n: 0 });
     expect(await readFile(interrupted)).toEqual(second);
@@ -679,7 +680,7 @@ test('native task discussion records Discord evidence and exact replies once thr
     );
     await close();
     state = restored.directory;
-    ({ store, board, inbox } = open());
+    ({ store, board, inbox, adapter } = open());
     expect(await run('history', task.id)).toEqual(live);
     expect(board.tasks.source('89', '82')).toMatchObject({ type: 'message.deleted', actor: 'discord' });
     await file(latestSeq, 'after-seal.txt', hash2);

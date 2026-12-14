@@ -152,7 +152,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
       status: () => this.running.size + ' running Claude swarm workers',
       list: () => [],
       async link() { throw Error('The swarm creates Claude worker sessions.'); },
-      // A message in the worker's session thread reaches the turn it is running.
+      // A message in the worker's session post reaches the turn it is running.
       async drain(binding: Binding) { workers.deliver(binding); },
       approvals: {
         current: (binding, approval) => this.approvalRun(binding, approval) !== undefined,
@@ -296,7 +296,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
     const b = this.host.store.binding(threadId);
     return b?.harness?.id === claudeWorkerHarness.id ? b : undefined;
   }
-  /** Mirror the worker's progress in its Discord session thread. */
+  /** Mirror the worker's progress in its Discord session post. */
   private show(run: WorkerState, status: 'working' | 'waiting' | 'paused' | 'complete' | 'interrupted' | 'failed', text: string, error?: string): void {
     const binding = this.binding(run.thread);
     if (!binding) return;
@@ -483,7 +483,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
   async bindSession(thread: Thread, epoch: string): Promise<Binding> {
     if (epoch !== this.epoch || this.closed) throw new Error('Worker connection changed before session binding');
     const row = this.db.query<WorkerRow, [string]>('SELECT * FROM claude_workers WHERE thread=?').get(thread.id);
-    if (!row || !this.host.eligible(thread)) throw new Error('Worker cannot open a session thread in this bridge');
+    if (!row || !this.host.eligible(thread)) throw new Error('Worker cannot open a session post in this bridge');
     return this.host.bindSession(claudeWorkerHarness.id, { id: row.session, cwd: row.cwd, name: thread.name ?? 'Claude worker' });
   }
   rejected(error: unknown): boolean { return error instanceof WorkerRejected; }
@@ -507,7 +507,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
   }
 
   /**
-   * A Discord message in a worker's session thread steers the turn the worker is running. The
+   * A Discord message in a worker's session post steers the turn the worker is running. The
    * swarm starts every worker turn itself, so a message that arrives between turns has nothing to join.
    */
   private deliver(binding: Binding): void {

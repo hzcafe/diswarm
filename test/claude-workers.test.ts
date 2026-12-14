@@ -98,7 +98,7 @@ test('the Review provider is opt-in, needs the SDK harness, and leaves Codex spe
     const repository = join(dir, 'repo'), work = join(dir, 'work');
     mkdirSync(repository); mkdirSync(work);
     const file = join(dir, 'config.json');
-    const write = (extra: object) => writeFileSync(file, JSON.stringify({ guildId: '100000000000000071', channelId: '100000000000000073', allowedUserIds: [actor], approverUserIds: [actor], boardForumId: '100000000000000072', stateDir: join(dir, 's'), socketPath: join(dir, 'b.sock'),
+    const write = (extra: object) => writeFileSync(file, JSON.stringify({ guildId: '100000000000000071', channelId: '100000000000000073', sessionForumId: '100000000000000074', allowedUserIds: [actor], approverUserIds: [actor], boardForumId: '100000000000000072', stateDir: join(dir, 's'), socketPath: join(dir, 'b.sock'),
       swarm: { ...base, repository, workspaceRoot: work }, ...extra }));
     write({ swarm: { ...base, repository, workspaceRoot: work, reviewProvider: 'claude' } });
     await expect(readConfig(file)).rejects.toThrow('harnesses.claudeSdk');

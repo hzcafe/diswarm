@@ -254,7 +254,7 @@ test('folder storage is opt-in, with a Discord forum, enabled artifacts and a po
   const f = fixture(undefined,{allowedUserIds:settings.allowedUserIds});
   const file = join(f.dir,'config.json');
   const parse = async (extra: object) => {
-    await Bun.write(file,JSON.stringify({ guildId:alice,channelId:bob,allowedUserIds:[alice],approverUserIds:[alice],...extra }));
+    await Bun.write(file,JSON.stringify({ guildId:alice,channelId:bob,sessionForumId:'333333333333333333',allowedUserIds:[alice],approverUserIds:[alice],...extra }));
     return readConfig(file);
   };
   const enabled = {boardForumId:'333333333333333333',boardFileQuotaBytes:1024};
@@ -266,6 +266,9 @@ test('folder storage is opt-in, with a Discord forum, enabled artifacts and a po
     for (const boardFileQuotaBytes of [-5,0,1.5,'100',2**31])
       await expect(parse({...enabled,boardFileQuotaBytes})).rejects.toThrow('boardFileQuotaBytes');
     expect((await parse(enabled)).boardFileQuotaBytes).toBe(1024);
+    const pickupSession = 'claude-sdk/0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b0c';
+    expect(await parse({ ...enabled, pickupSession })).toMatchObject({ ...enabled, pickupSession });
+    await expect(parse({ ...enabled, pickupSession, sessionForumId:'444444444444444444' })).rejects.toThrow('pickupSession');
   } finally { await f.close(); }
 });
 
@@ -303,7 +306,7 @@ test('folder confirmation covers a stable subtree and retry cannot delete a newl
 test('the Bun entry point uploads and retrieves a private file across disable and re-enable with a real Board socket', async () => {
   const dir = await mkdtemp(join(tmpdir(),'files-'));
   const path = join(dir,'config.json'), key = join(dir,'key'), source = join(dir,'source'), target = join(dir,'receipt');
-  const options = {guildId:alice,channelId:bob,boardForumId:'333333333333333333',stateDir:dir,allowedUserIds:[alice],approverUserIds:[alice]};
+  const options = {guildId:alice,channelId:bob,sessionForumId:'333333333333333333',boardForumId:'333333333333333333',stateDir:dir,allowedUserIds:[alice],approverUserIds:[alice]};
   async function launch(enabled: boolean) {
     await Bun.write(path,JSON.stringify(enabled ? {...options,boardFileQuotaBytes:1024} : options));
     const store = new Store(join(dir,'state.sqlite'));

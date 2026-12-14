@@ -23,7 +23,7 @@ const until = async (check: () => boolean) => {
 async function host(overrides: Partial<Config> = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'diswarm-invariants-'));
   cleanup.push(() => rm(dir, { recursive: true, force: true }));
-  const config: Config = { stateDir: dir, guildId: 'guild', channelId: 'parent', projectRoots: [dir], allowedUserIds: ['owner'],
+  const config: Config = { stateDir: dir, guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', projectRoots: [dir], allowedUserIds: ['owner'],
     approverUserIds: ['owner'], autoDiscover: false, socketPath: '/unused', harnesses: { codex: { enabled: false } }, ...overrides };
   const chat: ChatPort = { createThread: async t => 'discord/' + t.id, checkThread: async () => {}, send: async () => '1', edit: async () => {} };
   const codex = Object.assign(new EventEmitter(), { epoch: 'codex', connected: false, request: async () => { throw Error('unused'); }, respond: async () => {} }) as unknown as CodexPort;

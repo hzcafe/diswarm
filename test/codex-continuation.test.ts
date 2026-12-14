@@ -15,7 +15,7 @@ const until = async (check: () => boolean, ms = 4000) => {
 const limited = (id: string): Turn => ({ id, status: 'failed', error: { message: 'You have hit your usage limit.', codexErrorInfo: 'usageLimitExceeded' } });
 
 function host(enabled = true, store = new Store(':memory:')) {
-  const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner'],
+  const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner'],
     approverUserIds: ['owner'], autoDiscover: false, socketPath: '/unused', harnesses: { codex: { autoContinueAtUsageLimit: enabled } } };
   const calls: Array<{ method: string; params: any }> = [];
   const state = { turns: [] as Turn[], threadSource: null as string | null, status: 'idle', resetsIn: 1, autoStart: false, queue: [] as Array<{ id: string; clientUserMessageId: string }>,

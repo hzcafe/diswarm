@@ -8,7 +8,7 @@ import { Store } from '../src/store.js';
 test('board run supervises a foreground command, fences cancellation and returns the real exit outcome', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'board-worker-')), config = join(dir, 'config.json');
   const user = '123456789012345678', forum = '223456789012345678';
-  writeFileSync(config, JSON.stringify({ guildId: user, channelId: '323456789012345678', boardForumId: forum,
+  writeFileSync(config, JSON.stringify({ guildId: user, channelId: '323456789012345678', sessionForumId: forum, boardForumId: forum,
     stateDir: dir, allowedUserIds: [user], approverUserIds: [user] }));
   const store = new Store(':memory:'), board = new BoardService(store, forum, () => {});
   const root = (text: string) => board.act('discord:' + user, text, { action: 'create', text, needs: [] });

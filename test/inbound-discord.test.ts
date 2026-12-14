@@ -14,7 +14,7 @@ import type { CodexPort } from '../src/types.js';
 
 const mockDownload = (handler: (...args: Parameters<typeof fetch>) => Promise<Response>) => spyOn(globalThis, 'fetch').mockImplementation(Object.assign(handler, { preconnect: fetch.preconnect }));
 
-function fixture(connected = false, dir = mkdtempSync(join(tmpdir(), 'discordex-input-')), boardForumId?: string, sessionForumId?: string) {
+function fixture(connected = false, dir = mkdtempSync(join(tmpdir(), 'discordex-input-')), boardForumId?: string, sessionForumId = 'parent') {
   const store = new Store(join(dir, 'state.sqlite'));
   const config: Config = { guildId: 'guild', channelId: 'parent', allowedUserIds: ['alice'], approverUserIds: ['alice'],
     autoDiscover: false, projectRoots: ['/work'], socketPath: '/unused', stateDir: dir, boardForumId, sessionForumId };

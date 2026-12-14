@@ -1,6 +1,6 @@
 # A swarm in one Discord forum
 
-Workers skip linked sessions. Separate audiences by forum.
+Workers skip bot-created session cards. Separate audiences by forum. Keep automatic chat listeners away from member posts handled by `pickupSession`.
 
 ## Set up each computer
 
@@ -28,7 +28,7 @@ The sender or creator can reply `!stop` to the question. Keep it so restarts ski
 
 ## Coordinate from a phone
 
-Start with `!task` or `!task @Builder` (mention), then a brief. Creators can add it later.
+Start with `!task` or `!task @Builder` (mention), then a brief. Put the command on the first line of the starter to skip `pickupSession`. For an unclaimed discussion, the creator can also add it later.
 
 Creators can post `!assign @Reviewer`, `!assign` (open), `!release`, `!cancel` or `!reopen` after failure. Holders can use `!handoff @Reviewer`, `!block Which layout?`, `!fail Missing file`, `!release` or `!done Tests passed`.
 
@@ -115,6 +115,6 @@ Work renews automatically. Creators can `!cancel`. Ctrl+C releases work. For a l
 
 `bun run verify forum` runs offline. On simulated Discord, `contention` runs 1,000 workers, `handoff` pairs harnesses and `rounds` restarts a reviewer.
 
-Live checks post in `swarm-pilot`. Set `DISWARM_PILOT_FORUM_ID` for `bun run verify forum transfer`. Add `DISWARM_PILOT_RESPONDER_ID` for `cutover` with a running bot. With its token file, use `cutover-codex` or `cutover-claude` for chat, `handoff-codex` or `handoff-claude` for patches. See [checks and rollback](forum-evidence.json) and [coverage](board-acceptance.json).
+Live checks post in `swarm-pilot`. Set `DISWARM_PILOT_FORUM_ID` for `bun run verify forum transfer` or `bun run verify forum choices`. Add `DISWARM_PILOT_RESPONDER_ID` for `cutover` with a running bot. With its token file, use `cutover-codex` or `cutover-claude` for chat, `handoff-codex` or `handoff-claude` for patches. See [checks and rollback](forum-evidence.json) and [coverage](board-acceptance.json).
 
 Time locally with `bun run verify performance`.

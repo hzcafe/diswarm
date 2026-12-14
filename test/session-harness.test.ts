@@ -20,7 +20,7 @@ const neverCodex = () => { throw Error('A session of another harness reached the
 async function host(daemon?: CodexPort) {
   const dir = await mkdtemp(join(tmpdir(), 'diswarm-harness-'));
   cleanup.push(() => rm(dir, { recursive: true, force: true }));
-  const config: Config = { stateDir: dir, guildId: 'guild', channelId: 'parent', projectRoots: [dir], allowedUserIds: ['owner', 'other'],
+  const config: Config = { stateDir: dir, guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', projectRoots: [dir], allowedUserIds: ['owner', 'other'],
     approverUserIds: ['owner', 'other'], autoDiscover: false, socketPath: '/unused', harnesses: { codex: { enabled: !!daemon } } };
   const deliveries: Delivery[] = [];
   const created: string[] = [];

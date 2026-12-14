@@ -270,6 +270,7 @@ test('a source change committed while the native stage is being read prevents th
       JSON.stringify({
         guildId: '30000000000000000',
         channelId: '40000000000000000',
+        sessionForumId: '70000000000000000',
         boardForumId: '70000000000000000',
         allowedUserIds: ['80000000000000000'],
         approverUserIds: ['80000000000000000'],

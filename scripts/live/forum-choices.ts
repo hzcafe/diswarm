@@ -28,7 +28,7 @@ function check(view: Awaited<ReturnType<ForumAgent['inspect']>>, actor: string) 
   assert.equal(decision.pending, false);
   assert.deepEqual(decision.sources.map(s => s.id), [start.id, example.id]);
   assert.deepEqual(decision.answer, { id: reply.id, author: actor, creator: actor, text: labels[0] });
-  return { post: start.id, question: hold.id, answer: reply.id, selected: decision.answer?.text,
+  return { post: start.id, question: hold.id, answer: reply.id, selected: decision.answer.text,
     sources: decision.sources, messages: view.messages.length };
 }
 
