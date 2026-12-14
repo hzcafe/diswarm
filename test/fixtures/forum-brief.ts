@@ -3,9 +3,10 @@ import { reviewFixture } from './forum-review.js';
 import { forumCommand } from '../../src/forum-cli.js';
 import type { Respond } from '../../src/forum-native.js';
 
-export function briefFixture() {
+export function briefFixture(project?: string) {
   const d = reviewFixture();
-  const post = d.create('From a phone', '!task <@' + alice + '> at ' + d.base + '\nUpdate receipt.txt as instructed by the attached brief.');
+  const target = project ? 'in ' + project : 'at ' + d.base;
+  const post = d.create('From a phone', '!task <@' + alice + '> ' + target + '\nUpdate receipt.txt as instructed by the attached brief.');
   const messages = d.posts.get(post)!.messages;
   const attachment = (filename: string, data: Buffer) => {
     const id = String(400000000000000000n + BigInt(d.files.size));
@@ -14,6 +15,7 @@ export function briefFixture() {
     return { id, filename, url, size: data.length };
   };
   const flags = ['--ready', '--from', owner, '--post', post, '--base', d.base, '--limit', '1'];
+  if (project) flags.push('--project', project);
   const author = [...flags, '--reviewer', bob, '--path', 'receipt.txt', '--request', 'first', ...d.repo];
   const reviewer = [...flags, '--by', alice, '--after', post, '--repo', d.second];
   const work = async (respond: Respond, ...args: string[]) =>

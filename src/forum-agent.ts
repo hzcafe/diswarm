@@ -3,7 +3,7 @@ import { ChannelType, Routes } from 'discord.js';
 import { connectForum, forumThreads, getMessage, getPost, messageSchema, postReceipt,
   type ForumMessage, type ForumThread, type Transport } from './forum-api.js';
 import { addressedStarter, MissingPost, readDiscussion, SessionPost } from './forum-discussion.js';
-import { compareIds, control, controlText, directReason, discordId, gitCommit, initialTask, patchName, replyTo, taskAt,
+import { compareIds, control, controlText, directReason, discordId, gitCommit, initialTask, patchName, projectName, replyTo, taskAt,
   transition, type ForumTask } from './forum-task.js';
 import { sha256Hex } from './digest.js';
 import { checkChange, confirmChange, needsAttention, type ChangeProof } from './forum-claims.js';
@@ -25,6 +25,7 @@ export type RecordView = {
   waitingFor: string[];
   readyAfter: string | null;
   prerequisiteVersion?: string;
+  prerequisiteBase?: string | null;
 };
 export const scanConcurrency = 16;
 
@@ -75,11 +76,19 @@ function inboxItem(view: RecordView, me: string) {
   return { ...summary(view), messages: replies.map(m => entry(m, view.thread, accepted)) };
 }
 
-function taskHeader(assignee: string | undefined, needs: string[], commit?: string) {
+function origin(commit?: string, project?: string) {
+  if (project !== undefined) {
+    if (commit !== undefined || !projectName.test(project)) throw Error('Use a project name or a full commit.');
+    return ' in ' + project;
+  }
   if (commit !== undefined && !gitCommit.test(commit)) throw Error('Supply a full Git commit ID.');
+  return commit ? ' at ' + commit : '';
+}
+
+function taskHeader(assignee: string | undefined, needs: string[], source: string) {
   const target = assignee === undefined ? '' : ' <@' + discordId(assignee) + '>';
   const prerequisites = needs.length ? ' after ' + needs.map(id => '<#' + id + '>').join(' ') : '';
-  return '!task' + target + (commit ? ' at ' + commit : '') + prerequisites;
+  return '!task' + target + source + prerequisites;
 }
 
 function messageBody(content: string) {
@@ -87,7 +96,14 @@ function messageBody(content: string) {
   return { content, allowed_mentions: mentions };
 }
 
-type Dependencies = Pick<RecordView, 'waitingFor' | 'readyAfter' | 'prerequisiteVersion'>;
+type Dependencies = Pick<RecordView, 'waitingFor' | 'readyAfter' | 'prerequisiteVersion' | 'prerequisiteBase'>;
+
+function prerequisiteBase(parents: (RecordView | undefined)[]) {
+  if (!parents.length) return undefined;
+  const bases = new Set(parents.flatMap(p => [p?.prerequisiteBase, p?.task.commit]));
+  bases.delete(undefined);
+  return bases.size > 1 ? null : bases.values().next().value;
+}
 export type Discussion = Pick<RecordView, 'thread' | 'messages'>;
 type Check = string | ((view: Discussion) => void);
 
@@ -100,7 +116,8 @@ async function dependencies(id: string, needs: string[], read: (post: string) =>
     if (prior?.task.state === 'done') readyAfter = newest(readyAfter, prior.task.revision);
     else waitingFor.push(need);
   }
-  return { waitingFor, readyAfter: waitingFor.length ? null : readyAfter, prerequisiteVersion: prerequisiteVersion(parents) };
+  return { waitingFor, readyAfter: waitingFor.length ? null : readyAfter, prerequisiteVersion: prerequisiteVersion(parents),
+    prerequisiteBase: prerequisiteBase(parents) };
 }
 
 type Filter = { archived?: boolean; after?: string; search?: string; inbox?: boolean };
@@ -191,6 +208,7 @@ export class ForumAgent {
       for (const m of messages) {
         const next = transition(task, thread, m, deps.readyAfter);
         if (!next) continue;
+        if (next.project && next.commit && deps.prerequisiteBase !== undefined && deps.prerequisiteBase !== next.commit) continue;
         if (task.state === 'discussion') deps = await dependencies(id, next.needs, read);
         task = next;
         accepted.add(m.id);
@@ -234,10 +252,10 @@ export class ForumAgent {
     return { me: this.me, checkpoint, items, unavailable };
   }
 
-  async create(title: string, brief: string, options: { for?: string; needs?: string[]; tag?: string[]; base?: string } = {}) {
+  async create(title: string, brief: string, options: { for?: string; needs?: string[]; tag?: string[]; base?: string; project?: string } = {}) {
     const { for: assignee, needs = [], tag: tags = [] } = options;
     if (!title.trim() || title.length > 100 || !brief.trim()) throw Error('Supply a title and a brief.');
-    const header = taskHeader(assignee, needs, options.base);
+    const header = taskHeader(assignee, needs, origin(options.base, options.project));
     const message = messageBody(header+'\n'+brief);
     const read = this.snapshot();
     const parents = await Promise.all(needs.map(id => read(id)));

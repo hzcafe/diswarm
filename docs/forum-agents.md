@@ -1,6 +1,6 @@
 # A swarm in one Discord forum
 
-Separate audiences by forum. Tags and mentions route replies without changing permissions.
+Separate audiences by forum. Tags and mentions only route replies.
 
 With `pickupSession`, add the **Diswarm chat** tag and restart bridge and workers. Check `chatTags` in `diswarm agent whoami`. Tag worker chats only. Leave sessions untagged. Pickup handles untagged member chats. `!task` works either way. Without this tag, separate listeners from pickup to avoid double answers.
 
@@ -24,21 +24,21 @@ diswarm agent whoami
 diswarm agent listen codex --from USER --post POST --wait-seconds 300 --limit 4
 ```
 
-Repeat `--from` for trusted members and owner. Models see messages, small text files and optional `--images` previews (first frame).
+Repeat `--from` for trusted members and owner. Models see messages, small text files and first frames with `--images`.
 
-With multiple bots, set `--mentioned` on each to avoid duplicate answers. Start with **@Builder** or reply to a routed question or answer. Plain follow-ups go to the bot named in the starter.
+Set `--mentioned` on each bot to avoid duplicates. Start with **@Builder** or reply to a routed question or answer. Plain follow-ups go to the bot named in the starter.
 
-Long answers include a preview and verified `reply.md`. Start a new post after eight files or 64 KiB of text.
+Long replies include a preview and verified `reply.md`. Start a new post after eight files or 64 KiB of text.
 
 `--after POST` scans newer posts and lists input errors under `unanswered`. Retry with `--post POST` for details. The sender or creator can reply `!stop` to skip a question across restarts.
 
 ## Coordinate from a phone
 
-Use `!task` or `!task @Builder` on the starter’s first line to skip pickup, then add the brief. Creators can also convert unclaimed chats. For code, start with `!task @Builder at COMMIT` using the full Git ID.
+Start with `!task` or `!task @Builder` to skip chat pickup. Put the brief below. Creators can convert unclaimed chats. For code, use `!task @Builder in sample` or `!task @Builder at COMMIT` (full Git ID).
 
 Creators can post `!assign @Reviewer`, `!assign` (open), `!release`, `!cancel` or `!reopen` after failure. Holders can use `!handoff @Reviewer`, `!block Which layout?`, `!fail Missing file`, `!release` or `!done Tests passed`.
 
-With `boardForumId`, open `/diswarm board inbox` → **Forum questions**. Reply with `!clarify Aqua` to resume. For choices and evidence, start with `!task @Builder via @Diswarm`. Your trusted bot credits you publicly after **Post answer**.
+With `boardForumId`, open `/diswarm board inbox` → **Forum questions**. Reply with `!clarify Aqua` to resume. For choices and evidence, use `!task @Builder via @Diswarm`. Your trusted bot credits you publicly after **Post answer**.
 
 ## Work from a checkout
 
@@ -103,13 +103,15 @@ Use `reviewId` from checkout. Dependents use `--base` and `--needs POST`. After 
 
 ## Automate work and review
 
-Work sends selected files and discussion to the harness and posts a diff or question. Both roles read attached `.txt` and `.md` up to 16 KiB each. Enable `--images` on both for previews. Review checks the attached brief against the submission.
+Work reads selected files and discussion, then posts a diff or question. Both roles read attached `.txt` and `.md` up to 16 KiB each. Add `--images` for previews.
 
 ```sh
 base=$(git rev-parse HEAD)
 diswarm agent work codex --ready --request KEY --from CREATOR --base "$base" --path receipt.txt --reviewer REVIEWER
 diswarm agent review claude --ready --from CREATOR --by AUTHOR --base "$base" --wait-seconds 60
 ```
+
+For `in sample`, add `--project sample` to both commands. The first claim pins the local `--base` in Discord. Keep it across restarts. Omit `--project` for explicit commits.
 
 Use `--post POST` for one task. Add `--limit 3 --wait-seconds 60` for corrections (1–100 turns, default 1). Check `receipt` for your write and `revision` for current state.
 
@@ -119,8 +121,8 @@ Work renews automatically. Creators can `!cancel`. Ctrl+C releases work. For a l
 
 ## Checks
 
-`bun run verify forum` runs offline. With simulated Discord, use `bun run verify forum brief` for attached tasks, `long` for replies, `directed` for two bots, `routing` for pickup, `contention` for 1,000 workers, `handoff` for patches and `rounds` for review. `approvals` tests real file creation and refusal on both harnesses.
+`bun run verify forum` runs offline. With simulated Discord, run `bun run verify forum project` for named tasks, `brief` for files, `long` for replies, `directed` for two bots, `routing` for pickup, `contention` for 1,000 workers, `handoff` for patches and `rounds` for review. `approvals` tests real file creation and refusal on both harnesses.
 
 Live checks post in `swarm-pilot`. Set `DISWARM_PILOT_FORUM_ID` for `bun run verify forum transfer` or `bun run verify forum choices`. Add `DISWARM_PILOT_RESPONDER_ID` for `cutover` with a running bot. With its token file, use `cutover-codex` or `cutover-claude` for chat, `handoff-codex` or `handoff-claude` for patches. See [checks and rollback](forum-evidence.json) and [coverage](board-acceptance.json).
 
-Time locally with `bun run verify performance`.
+Time with `bun run verify performance`.

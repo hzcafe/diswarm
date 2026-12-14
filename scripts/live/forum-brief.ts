@@ -9,7 +9,9 @@ import { swatch } from '../../test/fixtures/forum-images.js';
 import { restartBrief } from './forum-process.js';
 
 async function exercise(author: Harness, reviewer: Harness) {
-  using d = briefFixture();
+  const project = process.argv.includes('--project') ? 'sample' : undefined;
+  using d = briefFixture(project);
+  if (project) assert(!d.messages[0]!.content.includes(d.base));
   const colors = ['red', 'blue', 'yellow', 'black', 'white'];
   const color = colors[randomInt(colors.length)]!;
   const code = randomBytes(5).toString('hex');
@@ -26,6 +28,9 @@ async function exercise(author: Harness, reviewer: Harness) {
   const message = await restartBrief(d, d.post, [author, ...d.author, '--images'], [reviewer, ...d.reviewer, '--images']);
   const approved = await d.run(bob, 'show', d.post);
   assert.equal(approved.state, 'done');
+  assert.equal(approved.project, project);
+  assert.equal(approved.commit, d.base);
+  if (project) assert(approved.messages[1]!.text.includes('in ' + project + ' at ' + d.base));
   assert.equal(approved.approved?.message, message);
   const dependent = await d.code(d.post);
   const result = await d.checkout(alice, dependent);
@@ -33,7 +38,7 @@ async function exercise(author: Harness, reviewer: Harness) {
   assert.deepEqual(result.prerequisites, [{ task: d.post, message, sha256: approved.approved.hash }]);
   assert.equal(d.reads.has(neighbor), false);
   assert.equal(d.posts.get(neighbor)!.messages.length, 1);
-  console.log(JSON.stringify({ discord: 'simulated', author, reviewer, color, inputs: 2, processes: 5, interruptedWrites: 2,
+  console.log(JSON.stringify({ discord: 'simulated', author, reviewer, color, project, inputs: 2, processes: 5, interruptedWrites: 2,
     replayWrites: 0, dependentMatched: true, unrelatedReads: 0 }));
 }
 

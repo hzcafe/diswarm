@@ -15,6 +15,7 @@ export function controlText(text: string) {
   return word === '!task' || controls.has(word);
 }
 
+export const projectName = /^[a-z][a-z0-9_-]{0,47}$/;
 export const gitCommit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 export const patchName = 'candidate.patch';
 export const fileLimit = 10 * 1024 * 1024;
@@ -32,25 +33,31 @@ export type ForumTask = {
   needs: string[];
   revision: string;
   commit?: string;
+  project?: string;
   review?: Review;
   approved?: Candidate;
   result?: string;
   question?: string;
 };
 
+function source(args: string[]) {
+  const kind = args[0];
+  if (kind !== 'at' && kind !== 'in') return {};
+  args.shift();
+  const value = args.shift();
+  if (kind === 'at') return validBase(value) ? { commit: value } : undefined;
+  return value && projectName.test(value) ? { project: value } : undefined;
+}
+
 function assignment(args: string[]) {
   const assignee = assigneeId(args);
   if (assignee) args.shift();
-  let commit: string | undefined;
-  if (args[0] === 'at') {
-    args.shift();
-    commit = args.shift();
-    if (!validBase(commit)) return undefined;
-  }
-  if (args[0] !== 'via') return { assignee, commit };
+  const origin = source(args);
+  if (!origin) return undefined;
+  if (args[0] !== 'via') return { assignee, ...origin };
   args.shift();
   const inboxBot = args.shift()?.match(mention)?.[1];
-  return inboxBot ? { assignee, commit, inboxBot } : undefined;
+  return inboxBot ? { assignee, ...origin, inboxBot } : undefined;
 }
 
 function opening(args: string[], id: string) {
@@ -145,9 +152,23 @@ function leased(task: ForumTask, seconds: number, receipt?: string): ForumTask {
   return { ...task, lease: { id, seconds, expiresAt } };
 }
 
-function claim({ task, actor, args, ready, receipt }: Context): ForumTask | undefined {
+function projectClaim(held: ForumTask, { args, receipt }: Context) {
+  const [length, where, project, at, commit, key] = args;
+  const seconds = leaseLength(length);
+  if (!seconds || args.length !== 6 || where !== 'in' || project !== held.project || at !== 'at') return undefined;
+  if (!validBase(commit) || !validDigest(key) || (held.commit && held.commit !== commit)) return undefined;
+  return leased({ ...held, commit }, seconds, receipt);
+}
+
+function claim(input: Context): ForumTask | undefined {
+  const { task, actor, ready } = input;
   if (!ready || task.state !== 'ready' || (task.assignee && task.assignee !== actor)) return undefined;
   const held: ForumTask = { ...free(task), state: 'claimed', holder: actor };
+  if (task.project) return input.bot ? projectClaim(held, input) : undefined;
+  return ordinaryClaim(held, input);
+}
+
+function ordinaryClaim(held: ForumTask, { args, receipt }: Context) {
   if (!args.length) return held;
   const seconds = leaseLength(args[0]);
   if (!seconds || args.length > 2 || (args[1] && !validDigest(args[1]))) return undefined;

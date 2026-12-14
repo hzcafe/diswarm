@@ -3,9 +3,10 @@ import { sha256Json } from './digest.js';
 import { summary, type ForumAgent, type RecordView } from './forum-agent.js';
 import type { ForumThread } from './forum-api.js';
 import { finished, nextClaim, requestKeys, type Rounds } from './forum-rounds.js';
+import { canPick } from './forum-project.js';
 import { ClaimTaken } from './forum-claims.js';
 
-type Pickup = { from: string[]; seconds: number; lease: number; request?: string; commit?: string; signal?: AbortSignal; only?: string };
+type Pickup = { from: string[]; seconds: number; lease: number; request?: string; commit?: string; project?: string; signal?: AbortSignal; only?: string };
 
 function candidates(views: RecordView[], actor: string) {
   const assigned = [], available = [];
@@ -22,14 +23,14 @@ function candidates(views: RecordView[], actor: string) {
 }
 
 async function acquire(agent: ForumAgent, visible: RecordView[], options: Pickup, content: string) {
-  const matching = options.commit ? visible.filter(v => v.task.commit === options.commit) : visible;
+  const matching = visible.filter(view => canPick(view, options));
   const { queue, deadline } = candidates(matching, agent.me);
   for (const view of queue) {
     try {
       const result = await agent.change(view.thread.id, content, { owner: view.thread.owner_id, expected: view.task.revision,
         check: fresh => {
           options.signal?.throwIfAborted();
-          if (fresh.task.commit !== view.task.commit) throw Error('The task commit changed before pickup.');
+          if (!canPick(fresh, options) || fresh.task.commit !== view.task.commit) throw Error('The task commit changed before pickup.');
         } });
       return { result, deadline };
     } catch (error) {
@@ -64,6 +65,7 @@ export async function waitForReady<T>(agent: ForumAgent, options: Wait, attempt:
 export async function nextReady(agent: ForumAgent, options: Pickup, rounds?: Rounds) {
   const trusted = new Set(options.commit ? options.from : [agent.me, ...options.from]);
   const keys = options.request ? requestKeys(agent, options.request, rounds?.limit ?? 1) : [];
+  const command = '!claim ' + options.lease + (options.project ? ' in ' + options.project + ' at ' + options.commit : '');
   let index = rounds?.completed ?? 0;
   const waiting = { ...options, archived: !!options.request && !options.only };
   const selected = await waitForReady<ReturnType<typeof summary> | null>(agent, waiting, async threads => {
@@ -72,7 +74,7 @@ export async function nextReady(agent: ForumAgent, options: Pickup, rounds?: Rou
     if (keys.length && views.includes(undefined)) throw Error('Cannot check prior pickup receipts while a trusted post is unavailable.');
     const visible = views.filter((v): v is RecordView => !!v);
     if (options.only && !visible.length) return { result: null };
-    const plan = nextClaim(visible, agent.me, keys, { lease: options.lease, rounds });
+    const plan = nextClaim(visible, agent.me, keys, { command, rounds });
     index = plan.index;
     if (plan.held) return { result: summary(plan.held) };
     if (!plan.content || (options.only && finished(visible[0]))) return { result: null };

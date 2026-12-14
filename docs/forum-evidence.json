@@ -229,6 +229,77 @@
     },
     "rollback": "Stop the two workers, inspect the post for late delivery and reconcile any remaining lease. Omit --limit and --post to return to single-turn pickup. Use a new request key for new work after checking the old receipts. No schema or Discord permission change."
   },
+  "projectPickup": {
+    "decision": "Let a phone user name a project in place of a full Git ID. The first valid timed bot claim records the project, exact local commit and request digest together on the task. A worker can reconstruct the choice from Discord after a restart. No extra server, database or harness settings.",
+    "basis": "Board’s swarm template configures a repository per run and orders dependent reviews. msgboard checks the current reader, their owner and the source audience. The Hugging Face study supplies a repository to workers, recovers lost instances and requires independent review. The original Diswarm plan recorded the selected revision with the lease. The pilot checked the delivered patch in another checkout. The project name and first-claim convention are Diswarm choices for Discord-only coordination.",
+    "operation": [
+      "Start a post with !task @Builder in sample using a real mention. Put the brief on the following lines. Omit the mention to open it to workers in this forum. Optional via @Diswarm and after #post follow the project. The CLI equivalent is agent create TITLE BRIEF --for BOT --project sample.",
+      "Choose a short public name starting with a lowercase letter and followed by up to 47 lowercase letters, digits, underscores or hyphens. On each computer select the trusted clone and full Git commit locally. Add --project sample to both automatic commands in forum-agents.md. Keep --base, --from, --path, --reviewer and --by as applicable. Use separate Discord bot identities.",
+      "Recover with the same worker, project, base, request key and scope. Use agent show POST for the recorded commit and lease. A new attempt after expiry or rejection needs the same commit. Start a new task to change the base."
+    ],
+    "boundaries": "A name routes work. Forum permissions determine who sees it. Restrict the forum to trusted bots and members and mention a specific worker to select who can make the initial choice. An open task can be pinned by any eligible bot. Workers check their local commit before pickup. A label proves neither repository identity nor file access. Edits, deletions and lost permissions can change visible history. Generic queue pickup skips named tasks. A plain claim on a named task is refused. Explicit commit queues stay separate. Manual review by post and review ID still selects a specific submission.",
+    "rollback": "Stop named queues. Reconcile outstanding claims and finish pending reviews with a compatible reader. Keep that reader for dependent checkouts. For new work use !task @Builder at COMMIT and remove --project from both queues. Older readers do not recognize named task controls. No schema migration.",
+    "checks": [
+      "bun test test/forum-project.test.ts --timeout=20000",
+      "bun run verify forum project",
+      "bun run verify forum",
+      "bun run verify flake",
+      "bun run verify full",
+      "bun run verify forum contention",
+      "bun scripts/bench-pickup.ts",
+      "bun scripts/bench-prerequisites.ts"
+    ],
+    "scripted": "The first two tests failed on de9588f. Seven tests cover assigned and open pickup, review before pickup, replay, stale or forged controls, invalid names, missing local commits, assignment after expiry and correction after rejection. Two workers replied to one starter with different commits. Only the winner invoked the model. A dependent behind a checklist waited for the reviewed ancestor, skipped a newer base and built on the accepted bytes.",
+    "method": "Real Codex and Claude Code traded roles using separate clones and simulated Discord. Each starter named the project and omitted the SHA. The harnesses used a random code in Markdown and a color in a PNG. The author exited after posting its claim and the reviewer exited after posting acceptance. Fresh CLI processes recovered both receipts. A dependent checkout verified the exact line and the approved patch hash.",
+    "native": [
+      {
+        "discord": "simulated",
+        "author": "codex",
+        "reviewer": "claude",
+        "color": "black",
+        "project": "sample",
+        "inputs": 2,
+        "processes": 5,
+        "interruptedWrites": 2,
+        "replayWrites": 0,
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      {
+        "discord": "simulated",
+        "author": "claude",
+        "reviewer": "codex",
+        "color": "white",
+        "project": "sample",
+        "inputs": 2,
+        "processes": 5,
+        "interruptedWrites": 2,
+        "replayWrites": 0,
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      }
+    ],
+    "regression": "The existing contention fixture exercised explicit commits with 1,000 scripted participants per scenario. Open pickup produced 1,000 initial claim writes and targeted assignments produced 25. Each run verified 25 patches and zero unrelated reads. In a separate disposable variant of scripts/stress-forum.ts, one task and 40 workers used in sample and --project sample. Both open and assigned cases retained the commit across a lost question response and produced one verified patch. The 243-post fixture used 245 requests for a queue scan and two for one selected post. Reading 64 prerequisites concurrently reproduced the serial digest.",
+    "suite": "Bun 1.4.4 on 2026-12-14 in isolated copies based on de9588f. Type checking, 1012 tests across 115 files and build passed. No lint baseline change. Forum checks passed 285 tests and the seven new tests passed three repeat runs. The project, brief, handoff, work, review, rounds, routing, directed and restart rehearsals passed with simulated Discord.",
+    "liveReadBack": {
+      "checkedAt": {
+        "choices": "2026-12-14T22:25:14.611Z",
+        "transfer": "2026-12-14T22:25:17.837Z",
+        "receipt": "2026-12-14T22:25:27.171Z"
+      },
+      "scope": "Read-only checks of forumChoices.archive, uploadRecovery.archive and managedBoard.receipt matched the stored fields except check times. Production counters were zero. The managed pilot used a scripted approval and a separate native reviewer. Named tasks and automatic handoff between distinct bots still need a live run."
+    },
+    "references": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/test/run.test.ts#L35-L38",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/test/run.test.ts#L112-L122",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/test/run.test.ts#L292-L299",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L48-L98",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L20-L24",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L30",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-pilot-results.md#L12-L15"
+    ]
+  },
   "taskBriefs": {
     "decision": "Keep instructions with the Discord message that supplied them. Read text attachments by default. Each worker independently opts into image previews. Bind an automatic submission to the original attached brief so a reviewer with a fresh checkout can detect changed or missing evidence. Reuse the existing control line and patch hash.",
     "basis": "Board ties downloads to a readable message. msgboard checks channel access, checksums, attachment order and versions. The swarm study describes thread-local replies and recovery after instance loss. The original design called for explicit file identity and current access. The pilot verified delivered patch bytes. Diswarm applies that check to input files too. The second-line digest and the preview policy are local design choices.",

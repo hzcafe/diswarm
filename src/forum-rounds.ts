@@ -13,7 +13,7 @@ function conflict(): never {
   throw Error('The pickup request already ran. Inspect its task before starting new work.');
 }
 
-function receipts(views: RecordView[], actor: string, keys: string[], lease: number) {
+function receipts(views: RecordView[], actor: string, keys: string[], command: string) {
   const positions = new Map(keys.map((key, i) => [key, i]));
   const found = new Map<number, Receipt>();
   for (const view of views) {
@@ -22,7 +22,7 @@ function receipts(views: RecordView[], actor: string, keys: string[], lease: num
       if (author.id !== actor || !content.startsWith('!claim ') || !view.accepted.has(id)) continue;
       const index = positions.get(content.slice(content.lastIndexOf(' ') + 1));
       if (index === undefined) continue;
-      if (found.has(index) || content !== '!claim ' + lease + ' ' + keys[index]) conflict();
+      if (found.has(index) || content !== command + ' ' + keys[index]) conflict();
       found.set(index, { view, claim: id });
     }
   }
@@ -45,11 +45,10 @@ function heldClaim(found: Map<number, Receipt>, multiple: boolean) {
 }
 
 // A crash can leave the last lease open. Earlier claims consumed a turn even if the outcome was a question.
-export function nextClaim(views: RecordView[], actor: string, keys: string[], options: { lease: number; rounds?: Rounds }) {
-  const { lease, rounds } = options;
-  const command = '!claim ' + lease;
+export function nextClaim(views: RecordView[], actor: string, keys: string[], options: { command: string; rounds?: Rounds }) {
+  const { command, rounds } = options;
   if (!keys.length) return { index: 0, content: command };
-  const found = receipts(views, actor, keys, lease);
+  const found = receipts(views, actor, keys, command);
   const held = heldClaim(found, !!rounds);
   const index = held ? found.size - 1 : found.size;
   if (rounds && index < rounds.completed) throw Error('Previous pickup receipts changed. Inspect the tasks before continuing.');

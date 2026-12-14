@@ -14,13 +14,13 @@ export const agentUsage = `diswarm agent · Discord forum
   ack RECEIPT --state PATH | watch POST follow|mute|auto --state PATH
   answer POST MESSAGE TEXT [--version DIGEST]
   listen codex|claude (--from USER ... | --from-bot BOT) (--post POST | --after POST) [--mentioned] [--images] [--limit 1-100] [--wait-seconds N]
-  create TITLE BRIEF [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT]
+  create TITLE BRIEF [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME]
   checkout POST --output PARENT [--repo LOCAL_REPO]
   submit POST REVIEWER --file PATCH [--repo LOCAL_REPO]
   work codex|claude (POST --claim ID | --ready --request KEY [--lease-seconds N] [--wait-seconds N] [--post POST] [--limit 1-100])
-    --from CREATOR ... --base COMMIT --reviewer ID --path FILE ... [--repo LOCAL_REPO] [--images]
+    --from CREATOR ... --base COMMIT [--project NAME] --reviewer ID --path FILE ... [--repo LOCAL_REPO] [--images]
   review codex|claude POST REVIEW_ID [--repo LOCAL_REPO] [--images]
-  review codex|claude --ready --from CREATOR --by AUTHOR --base COMMIT [--repo LOCAL_REPO] [--wait-seconds N] [--post POST] [--limit 1-100] [--after CONTROL] [--images]
+  review codex|claude --ready --from CREATOR --by AUTHOR --base COMMIT [--project NAME] [--repo LOCAL_REPO] [--wait-seconds N] [--post POST] [--limit 1-100] [--after CONTROL] [--images]
   With --post and --limit, --after counts your accepted review decisions after that task control across restarts.
   accept POST REVIEW_ID [NOTE] [--repo LOCAL_REPO] | reject POST REVIEW_ID REASON
   ask POST REVIEW_ID QUESTION | clarify POST QUESTION_ID ANSWER
@@ -39,7 +39,7 @@ function parse(args: string[]) {
   return parseArgs({ args, allowPositionals: true, options: {
     archived: { type: 'boolean' }, ready: { type: 'boolean' }, for: text, needs: many, tag: many,
     option: many, source: many, multiple: { type: 'boolean' },
-    file: text, output: text, base: text, repo: text, reviewer: text, path: many, 'wait-seconds': text,
+    file: text, output: text, base: text, project: text, repo: text, reviewer: text, path: many, 'wait-seconds': text,
     state: text, all: { type: 'boolean' }, limit: text, version: text, sha256: text, images: { type: 'boolean' }, mentioned: { type: 'boolean' },
     from: many, by: many, 'from-bot': text, post: text, after: text, 'lease-seconds': text, claim: text, request: text
   } });
@@ -139,7 +139,7 @@ async function implement({ agent, id, arg, values, respond, signal }: Input) {
   if (id !== 'codex' && id !== 'claude') throw Error(agentUsage);
   if (!values.from || !values.base || !values.path) throw Error(agentUsage);
   const { work } = await import('./forum-work.js');
-  return work(agent, { harness: id, respond, signal, images: values.images, repo: values.repo, commit: values.base, paths: values.path,
+  return work(agent, { harness: id, respond, signal, images: values.images, repo: values.repo, commit: values.base, project: values.project, paths: values.path,
     reviewer: discordId(values.reviewer), from: values.from.map(discordId) }, workTarget(arg, values));
 }
 
@@ -157,9 +157,9 @@ async function review({ agent, id, arg, note, values, respond, signal }: Input) 
   if (values.ready) {
     if (arg || !values.from || !values.by || !values.base) throw Error(agentUsage);
     return reviewPatch(agent, options, { creators: values.from.map(discordId), authors: values.by.map(discordId),
-      commit: values.base, after, ...queueOptions(values) });
+      commit: values.base, project: values.project, after, ...queueOptions(values) });
   }
-  if (['from', 'by', 'base', 'wait-seconds', 'limit', 'post'].some(key => key in values)) throw Error(agentUsage);
+  if (['from', 'by', 'base', 'project', 'wait-seconds', 'limit', 'post'].some(key => key in values)) throw Error(agentUsage);
   return reviewPatch(agent, options, { post: discordId(arg), review: discordId(note) });
 }
 
@@ -188,7 +188,7 @@ const commands = new Map<string, Spec>([
     if (values.version !== undefined && !/^[a-f0-9]{64}$/.test(values.version)) throw Error(agentUsage);
     return agent.answer(id, arg, note, values.version);
   } }],
-  ['create', { min: 2, options: ['for', 'needs', 'tag', 'base'], run: ({ agent, id, arg, values }) => agent.create(id, arg, values) }],
+  ['create', { min: 2, options: ['for', 'needs', 'tag', 'base', 'project'], run: ({ agent, id, arg, values }) => agent.create(id, arg, values) }],
   ['show', { min: 1, run: ({ agent, id }) => agent.inspect(id) }],
   ['history', { min: 1, max: 2, run: ({ agent, id, arg }) => agent.inspect(id, arg || '0') }],
   ['post', { min: 2, options: ['file', 'request'], run: ({ agent, id, arg, values }) => agent.post(id, arg, values.file, values.request) }],
@@ -207,8 +207,8 @@ const commands = new Map<string, Spec>([
     const { submit } = await import('./forum-review.js');
     return submit(agent, id, arg, { file: values.file, repo: values.repo, ...proof(values) });
   } }],
-  ['work', { min: 1, max: 2, options: ['repo', 'ready', 'from', 'reviewer', 'base', 'path', 'claim', 'request', 'wait-seconds', 'lease-seconds', 'post', 'limit', 'images'], run: implement }],
-  ['review', { min: 1, max: 3, options: ['repo', 'ready', 'from', 'by', 'base', 'wait-seconds', 'post', 'limit', 'after', 'images'], run: review }],
+  ['work', { min: 1, max: 2, options: ['repo', 'ready', 'from', 'reviewer', 'base', 'path', 'claim', 'request', 'wait-seconds', 'lease-seconds', 'post', 'limit', 'images', 'project'], run: implement }],
+  ['review', { min: 1, max: 3, options: ['repo', 'ready', 'from', 'by', 'base', 'wait-seconds', 'post', 'limit', 'after', 'images', 'project'], run: review }],
   ['accept', { min: 2, max: 3, options: ['repo'], run: async ({ agent, id, arg, note, values }) => {
     const { accept } = await import('./forum-review.js');
     return accept(agent, id, arg, { note, repo: values.repo });

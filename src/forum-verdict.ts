@@ -9,26 +9,27 @@ import { nativeReply, type Harness, type Respond } from './forum-native.js';
 import { waitForReady } from './forum-pickup.js';
 import { finished, reviewWindow } from './forum-rounds.js';
 import { verifyReview } from './forum-review.js';
-import { controlText, gitCommit } from './forum-task.js';
+import { canPick, matchesSource, validateSource } from './forum-project.js';
+import { controlText } from './forum-task.js';
 
 type Selection = { post: string; review: string };
-type Queue = { creators: string[]; authors: string[]; commit: string; seconds: number; limit?: number; only?: string; after?: string };
+type Queue = { creators: string[]; authors: string[]; commit: string; project?: string; seconds: number; limit?: number; only?: string; after?: string };
 type ActiveQueue = Queue & { history?: ReturnType<typeof reviewWindow> };
 type Runner = { harness: Harness; images?: boolean; respond?: Respond; repo?: string; signal?: AbortSignal };
 
 function eligible({ thread, task }: RecordView, me: string, scope: Queue) {
   return task.state === 'review' && task.review?.reviewer === me && !thread.thread_metadata?.archived &&
-    task.commit === scope.commit && scope.creators.includes(thread.owner_id) && !!task.holder && scope.authors.includes(task.holder);
+    matchesSource(task, scope) && scope.creators.includes(thread.owner_id) && !!task.holder && scope.authors.includes(task.holder);
 }
 
 function exhausted(scope: ActiveQueue, view: RecordView | null | undefined) {
   if (!scope.history) return false;
-  if (!view || view.task.commit !== scope.commit) throw Error('The selected review history is unavailable.');
+  if (!view || !canPick(view, scope)) throw Error('The selected review history is unavailable.');
   return scope.history.check(view) >= (scope.limit ?? 1);
 }
 
 async function select(agent: ForumAgent, scope: ActiveQueue, signal?: AbortSignal) {
-  if (!gitCommit.test(scope.commit)) throw Error('Supply a full Git commit ID.');
+  validateSource(scope);
   return waitForReady<Selection | 'limit' | null>(agent, { ...scope, signal, archived: !!scope.history }, async threads => {
     const { views } = await agent.collect(threads.filter(t => scope.creators.includes(t.owner_id)));
     if (scope.only && views.includes(undefined)) throw Error('The selected review is unavailable.');

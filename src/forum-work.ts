@@ -10,14 +10,15 @@ import { underLease } from './forum-lease.js';
 import { nextReady, takeReady } from './forum-pickup.js';
 import { questionText } from './forum-question.js';
 import { checkout, submit } from './forum-review.js';
-import { controlText, gitCommit } from './forum-task.js';
+import { matchesSource, validateSource, verifyLocalBase } from './forum-project.js';
+import { controlText } from './forum-task.js';
 import { patch, sources, type Source } from './forum-files.js';
 import { taskBrief, type Brief } from './forum-brief.js';
 import { discussion, textLimit } from './forum-text.js';
 import { temporaryDirectory } from './temporary-directory.js';
 
 type Work = {
-  harness: Harness; images?: boolean; respond?: Respond; signal?: AbortSignal; repo?: string; from: string[]; reviewer: string; commit: string; paths: string[];
+  harness: Harness; images?: boolean; respond?: Respond; signal?: AbortSignal; repo?: string; from: string[]; reviewer: string; commit: string; project?: string; paths: string[];
 };
 type Claimed = { post: string; claim: string };
 type Queue = { request: string; seconds: number; lease: number; limit?: number; only?: string };
@@ -65,7 +66,7 @@ function parse(text: string) {
 
 async function select(agent: ForumAgent, scope: Work, target: Target) {
   if ('post' in target) return target;
-  const held = await takeReady(agent, { ...target, from: scope.from, commit: scope.commit, signal: scope.signal });
+  const held = await takeReady(agent, { ...target, from: scope.from, commit: scope.commit, project: scope.project, signal: scope.signal });
   if (!held.lease) throw Error('Work requires a timed claim.');
   return { post: held.id, claim: held.lease.id };
 }
@@ -73,7 +74,7 @@ async function select(agent: ForumAgent, scope: Work, target: Target) {
 function version(view: RecordView, me: string, scope: Work, claim: string) {
   const { thread, task } = view;
   checkClaim(task, me, claim);
-  if (thread.thread_metadata?.archived || !scope.from.includes(thread.owner_id) || task.commit !== scope.commit ||
+  if (thread.thread_metadata?.archived || !scope.from.includes(thread.owner_id) || !matchesSource(task, scope) ||
       task.state !== 'claimed' || view.waitingFor.length) throw Error('Work is outside the selected scope.');
   // Renewal changes only the control pointer and deadline within this claim.
   const held = { ...task, revision: claim, lease: claim };
@@ -82,15 +83,16 @@ function version(view: RecordView, me: string, scope: Work, claim: string) {
 
 export async function work(agent: ForumAgent, scope: Work, target: Target) {
   if (scope.reviewer === agent.me) throw Error('Choose an independent reviewer.');
-  if (!gitCommit.test(scope.commit)) throw Error('Supply a full Git commit ID.');
+  validateSource(scope);
   validatePaths(scope.paths);
   scope.signal?.throwIfAborted();
+  if ('request' in target) await verifyLocalBase(scope);
   if ('request' in target && target.limit) return runQueue(agent, scope, target, target.limit);
   return implement(agent, scope, await select(agent, scope, target));
 }
 
 async function runQueue(agent: ForumAgent, scope: Work, target: Queue, limit: number) {
-  const options = { ...target, from: scope.from, commit: scope.commit, signal: scope.signal };
+  const options = { ...target, from: scope.from, commit: scope.commit, project: scope.project, signal: scope.signal };
   const receipts = [];
   let completed = 0;
   while (completed < limit) {
