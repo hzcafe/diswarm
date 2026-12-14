@@ -8,7 +8,7 @@
 import { existsSync } from 'node:fs';
 
 /** Checks that state the project's rules. A failure here names a broken rule, so they run first. */
-export const ruleChecks = ['test/prose.test.ts', 'test/invariants.test.ts', 'test/docs.test.ts', 'test/harness-parity.test.ts'];
+export const ruleChecks = ['test/prose.test.ts', 'test/invariants.test.ts', 'test/docs.test.ts', 'test/harness-parity.test.ts', 'test/lint.test.ts'];
 const timeout = '--timeout=20000';
 
 type Step = { name: string; command: string[] } | { name: string; skip: string };
