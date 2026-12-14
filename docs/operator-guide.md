@@ -8,19 +8,19 @@ How to set Diswarm up in Discord and on your machine, run it as a service, and g
 
 1. Create an application and bot in the [Discord Developer Portal](https://discord.com/developers/applications). The bot's display name is the name its messages show.
 2. On the bot page, turn on **Message Content Intent**. Diswarm also uses the Guilds and Guild Messages intents, and Guild Message Reactions when `boardForumId` is set; those need no switch.
-3. Invite the bot with the `bot` and `applications.commands` scopes and these permissions: View Channel, Send Messages, Create Public Threads, Send Messages in Threads, Read Message History, Attach Files and Add Reactions. It does not need Administrator. Put your application's ID in place of YOUR_APP_ID in this link:
+3. Invite the bot with the `bot` and `applications.commands` scopes and these permissions: View Channel, Send Messages, Send Messages in Threads, Read Message History, Attach Files and Add Reactions. Administrator is not needed. Put your application's ID in place of YOUR_APP_ID in this link:
 
    ```text
    https://discord.com/oauth2/authorize?client_id=YOUR_APP_ID&scope=bot+applications.commands&permissions=309237746752
    ```
 
 4. Turn on Developer Mode in Discord, then copy the server, channel and user IDs you need.
-5. For the task board, create a separate forum channel. There the bot needs View Channel, Read Message History, Send Messages (which lets it create posts), Send Messages in Posts and Attach Files, plus Manage Threads to set tags on posts that members create. To show task state, create the tags `Waiting`, `Ready`, `Claimed`, `Blocked`, `Completed`, `Failed` and `Canceled`.
+5. Create a forum for sessions (`sessionForumId`, no required tags); it can be the task board. There the bot needs View Channel, Read Message History, Send Messages (which lets it create posts), Send Messages in Posts and Attach Files, plus Manage Threads to set tags on posts that members create. To show task state, create the tags `Waiting`, `Ready`, `Claimed`, `Blocked`, `Completed`, `Failed` and `Canceled`.
 
 Before you invite others, decide:
 
 - **Who can read.** Discord stores everything posted: conversations, commands, diffs and files. The channel's members, not Diswarm, decide who can see them.
-- **Who can act.** `allowedUserIds` can message agents and `approverUserIds` can answer approval prompts. In a linked Codex thread, every allowed person reaches the agent, side conversations included. A Claude Code session takes messages only from its owner.
+- **Who can act.** `allowedUserIds` can message agents and `approverUserIds` can answer approval prompts. In a linked Codex session's post, every allowed person reaches the agent, side conversations included. A Claude Code session takes messages only from its owner.
 
 Try approvals and attachments on desktop and mobile in a test server first.
 
@@ -31,7 +31,7 @@ Try approvals and attachments on desktop and mobile in a test server first.
 3. In the directory you run Diswarm from, create `.env` with `DISWARM_DISCORD_TOKEN=` and your bot token, and `diswarm.config.json` from the example. The `.tar.gz` downloads include `.env.example` and `diswarm.config.example.json` to copy. Run `chmod 600 .env diswarm.config.json`.
 4. In `projectRoots`, list the absolute paths that sessions may work in. A session is linked only when its project is inside one of them, and an empty list allows every project.
 
-**State.** Everything Diswarm remembers lives in `stateDir`, which defaults to `~/.local/state/diswarm`: the SQLite database and its sidecar files, a lock file, the board's data, a cache of media that people attach, and copies of files agents share. The media cache and the shared-file copies are pruned by age and size; nothing else is. Only one Diswarm can run on a `stateDir` at a time, and a `stateDir` stays tied to the `guildId`, `channelId` and `socketPath` it first ran with; to change those, use a new `stateDir`.
+**State.** Everything Diswarm remembers lives in `stateDir`, which defaults to `~/.local/state/diswarm`: the SQLite database and its sidecar files, a lock file, the board's data, attached media and shared files. Media and shared files are pruned by age and size; nothing else is. Only one Diswarm can run on a `stateDir` at a time, and a `stateDir` stays tied to the `guildId`, `channelId` and `socketPath` it first ran with; to change those, use a new `stateDir`.
 
 > [!IMPORTANT]
 > Before an upgrade, stop Diswarm and copy the whole `stateDir` as one unit, and restore it the same way. Deleting it resets every session link and the delivery history.
@@ -75,7 +75,7 @@ Diswarm ships a systemd unit for Linux. On macOS, run it in a terminal or write 
 
 1. Run `diswarm doctor`. It checks the connection to the Codex daemon and reports whether the bot token and Claude Code are configured. It does not contact Discord.
 2. Run `diswarm start`. It registers the `/diswarm` command in your server. If no Codex daemon is running at the default socket, it starts one; under the systemd service that daemon runs inside the service and stops with it, so start the daemon yourself first.
-3. Start Codex on the shared daemon in a project root with `codex --remote unix://`. Sessions from the Codex IDE extension already run there. Sessions on the daemon get a thread by themselves while `autoDiscover` is on, as it is by default; otherwise link one with `/diswarm sessions`. Send a message in the thread. A reaction means Diswarm recorded the message, not that the agent has started.
+3. Start Codex on the shared daemon in a project root with `codex --remote unix://`. Sessions from the Codex IDE extension already run there. Sessions on the daemon get a post by themselves while `autoDiscover` is on, as it is by default; otherwise link one with `/diswarm sessions`. Send a message in the post. A reaction means Diswarm recorded the message, not that the agent has started.
 
 If nothing happens, check in this order: the Codex daemon is running, the token is set, Message Content Intent is on, the invite had both scopes, the channel permissions above, and the log.
 
@@ -85,7 +85,7 @@ Diswarm runs a linked Claude Code session itself, through the Claude Agent SDK, 
 
 1. Sign in to Claude Code (`claude`) as the OS user that runs Diswarm.
 2. Add your Discord user ID as `harnesses.claudeSdk.ownerUserId`. The owner must be in `allowedUserIds`, and in `approverUserIds` to answer approvals. Restart Diswarm.
-3. Start a session with `claude` inside a project root and exit it. With `autoDiscover`, new sessions are linked once no terminal has them open. Otherwise run `/diswarm sessions` and link `claude-sdk/<session-id>`. While a thread uses a session, do not reopen it in a terminal.
+3. Start a session with `claude` inside a project root and exit it. With `autoDiscover`, new sessions are linked once no terminal has them open. Otherwise run `/diswarm sessions` and link `claude-sdk/<session-id>`. While a post uses a session, do not reopen it in a terminal.
 
 ```json
 {
@@ -110,7 +110,7 @@ A swarm runs a task with two agents: an implementer that works in its own checko
 1. Confirm that a linked session works, and create the task forum described under [Discord](#discord).
 2. Choose a Git repository and record the commit workers start from with `git rev-parse HEAD`. Choose a separate writable directory for worker checkouts, and add it to `projectRoots`.
 3. Add `boardForumId` and a `swarm` section like the one below, list each launcher in `allowedUserIds`, and restart.
-4. In a forum post, run `/diswarm task create` with an assignment that has an observable check. A launcher presses **Launch with review**. Approvers answer the workers' approval prompts in each worker's thread.
+4. In a forum post, run `/diswarm task create` with an assignment that has an observable check. A launcher presses **Launch with review**. Approvers answer the workers' approval prompts in each worker's post.
 
 ```json
 {
@@ -136,7 +136,7 @@ Workers run on Codex unless `swarm.implementerProvider` is `"claude"`, which run
 
 ## Sharing files
 
-Files that an agent names in a reply are uploaded from the session's working directory. To share from other directories, add them to `artifacts.roots`, which is separate from `projectRoots`. Anyone who can read the thread can download what is uploaded. Sharing reads files through Linux's `/proc/self/fd`, so it works only on Linux.
+Files that an agent names in a reply are uploaded from the session's working directory. To share from other directories, add them to `artifacts.roots`, which is separate from `projectRoots`. Anyone who can read the post can download what is uploaded. Sharing reads files through Linux's `/proc/self/fd`, so it works only on Linux.
 
 ## Upgrading
 

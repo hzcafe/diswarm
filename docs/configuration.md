@@ -9,8 +9,8 @@ Diswarm checks the file at startup and stops with a message that names the probl
 | Key | Required | Default | Meaning |
 | --- | --- | --- | --- |
 | `guildId` | yes | | Your Discord server's ID. |
-| `channelId` | yes | | The text channel where session threads open. |
-| `sessionForumId` | no | | A forum channel whose posts hold linked sessions, instead of threads in `channelId`. It may be the board forum; a session post's messages go to the session, a task post's to the board. When set, existing session threads move into posts once at startup, and each old thread is locked with a link to its post. The bot needs to create posts in this forum, and Manage Threads in `channelId` to lock the old threads. |
+| `channelId` | yes | | The text channel where `/diswarm` works outside a post. |
+| `sessionForumId` | yes | | The forum channel whose posts hold linked sessions. It may be the board forum; a session post's messages go to the session, a task post's to the board. It must not require a tag on new posts. When upgrading from session threads in `channelId`, each moves into a post once at startup and the old thread is locked with a link to its post, so the bot needs Manage Threads in `channelId` for that. |
 | `allowedUserIds` | yes | | People who can message agents and use `/diswarm`. |
 | `approverUserIds` | yes | | People who can answer approval prompts. Each must also be in `allowedUserIds`. |
 | `projectRoots` | no | `[]` | Absolute paths. A session is linked only when its project is inside one. An empty list allows every project. |
@@ -63,7 +63,7 @@ Without a provider set, workers run on Codex. Either provider needs `harnesses.c
 
 ## Files: `artifacts` and `inbound`
 
-`artifacts` covers files an agent names in a reply, which Diswarm uploads to the thread. `inbound` covers files people attach to their messages, which Diswarm passes to the agent.
+`artifacts` covers files an agent names in a reply, which Diswarm uploads to the session's post. `inbound` covers files people attach to their messages, which Diswarm passes to the agent.
 
 | Key | `artifacts` default | `inbound` default |
 | --- | --- | --- |

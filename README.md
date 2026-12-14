@@ -21,11 +21,11 @@
   <a href="https://github.com/hzcafe/diswarm/actions/workflows/ci.yml"><img src="https://github.com/hzcafe/diswarm/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
 </p>
 
-Diswarm is a Discord bot that you run on your own machine, next to your coding agents. It links each OpenAI Codex or Claude Code session to a Discord thread. The thread shows what the agent is doing, and when the agent asks to run a command or edit a file, you answer with a button. A Discord forum channel can also act as a task board: one agent implements a task, a second agent reviews the result in a fresh checkout, and the patch comes back to the post. It is for developers who run Codex or Claude Code on a workstation or server and want to follow and approve that work from anywhere.
+Diswarm is a Discord bot that you run on your own machine, next to your coding agents. It links each OpenAI Codex or Claude Code session to a post in a Discord forum. The post shows what the agent is doing, and when the agent asks to run a command or edit a file, you answer with a button. A Discord forum channel can also act as a task board: one agent implements a task, a second agent reviews the result in a fresh checkout, and the patch comes back to the post. It is for developers who run Codex or Claude Code on a workstation or server and want to follow and approve that work from anywhere.
 
 ## Features
 
-- **[A thread per session](docs/operator-guide.md#connect-a-first-session).** Each session gets a thread, or a forum post with [`sessionForumId`](docs/configuration.md#core). A working card shows the agent's latest remark and the step it is on, such as `Running bun test` or `Editing src/date.ts`, and is replaced by the final answer. Long answers arrive as a Markdown file.
+- **[A post per session](docs/operator-guide.md#connect-a-first-session).** Each session gets a post in the [`sessionForumId`](docs/configuration.md#core) forum, which can be the task board's forum. A working card shows the agent's latest remark and the step it is on, such as `Running bun test` or `Editing src/date.ts`, and is replaced by the final answer. Long answers arrive as a Markdown file.
 - **[Approvals you can answer anywhere](docs/operator-guide.md#discord).** Commands, file edits with their diff, questions and plans appear as cards with buttons such as **Approve once**, **Decline** and **Cancel turn**. Only the people you list as approvers can answer, and in a Claude Code session only its owner.
 - **[Control without a terminal](#commands).** Steer or stop a running turn, switch model and reasoning effort, change the approval mode, set a goal with a token budget, and check usage.
 - **[Picks up after a restart](docs/configuration.md#agents-harnesses).** Messages, cards and approvals are stored in SQLite and delivered in order after a reconnect. A turn cut short by a restart or a usage limit can continue by itself, if you turn that on.
@@ -72,12 +72,13 @@ You need a Discord server where you can add a bot, and Codex or Claude Code on t
    chmod +x diswarm
    ```
 
-3. **Configure it.** In the same directory, create a `.env` file that holds the bot token as `DISWARM_DISCORD_TOKEN=…`, and a `diswarm.config.json` like the one below. Turn on Developer Mode in Discord to copy your server, channel and user IDs, and list the folders your projects live in. Then run `chmod 600 .env diswarm.config.json`.
+3. **Configure it.** In the same directory, create a `.env` file that holds the bot token as `DISWARM_DISCORD_TOKEN=…`, and a `diswarm.config.json` like the one below. Create a forum channel for sessions (it can later double as the task board). Turn on Developer Mode in Discord to copy your server, text channel, forum and user IDs, and list the folders your projects live in. Then run `chmod 600 .env diswarm.config.json`.
 
    ```json
    {
      "guildId": "123456789012345678",
      "channelId": "123456789012345679",
+     "sessionForumId": "123456789012345681",
      "allowedUserIds": ["123456789012345680"],
      "approverUserIds": ["123456789012345680"],
      "projectRoots": ["/home/you/projects"]
@@ -92,14 +93,15 @@ You need a Discord server where you can add a bot, and Codex or Claude Code on t
    ./diswarm start
    ```
 
-5. **Use it.** In a folder under `projectRoots`, start Codex on the shared daemon with `codex --remote unix://`; sessions from the Codex IDE extension already run there. A thread opens for the session in your channel; send a message there to give the agent work. To link an existing session, use `/diswarm sessions`.
+5. **Use it.** In a folder under `projectRoots`, start Codex on the shared daemon with `codex --remote unix://`; sessions from the Codex IDE extension already run there. A post opens for the session in your session forum; send a message there to give the agent work. To link an existing session, use `/diswarm sessions`.
 
-**With Claude Code instead of Codex,** add a `harnesses` section and skip the Codex daemon. Sign in to Claude Code as the OS user that runs Diswarm, start a session with `claude` in a project folder, exit it, and it gets a thread. More in the [operator guide](docs/operator-guide.md#claude-code).
+**With Claude Code instead of Codex,** add a `harnesses` section and skip the Codex daemon. Sign in to Claude Code as the OS user that runs Diswarm, start a session with `claude` in a project folder, exit it, and it gets a post. More in the [operator guide](docs/operator-guide.md#claude-code).
 
 ```json
 {
   "guildId": "123456789012345678",
   "channelId": "123456789012345679",
+  "sessionForumId": "123456789012345681",
   "allowedUserIds": ["123456789012345680"],
   "approverUserIds": ["123456789012345680"],
   "projectRoots": ["/home/you/projects"],
@@ -114,7 +116,7 @@ You need a Discord server where you can add a bot, and Codex or Claude Code on t
 
 | In Discord | What it does |
 | --- | --- |
-| `/diswarm sessions` | List sessions and link one to a thread |
+| `/diswarm sessions` | List sessions and link one to a post |
 | `/diswarm steer`, `/diswarm stop` | Guide or interrupt the running turn |
 | `/diswarm model`, `/diswarm mode` | Choose model and effort, or the approval mode |
 | `/diswarm goal` | Set, pause or clear a goal with an optional token budget |
@@ -128,13 +130,13 @@ The `task` and `board` groups appear once `boardForumId` is set, and the `run` g
 - **You decide who can act.** People in `allowedUserIds` can message agents, and only people in `approverUserIds` can answer approval prompts. A Claude Code session takes messages and approvals only from its owner.
 - **You choose which projects reach Discord.** Only sessions inside a `projectRoots` path are linked; an empty list allows all. What an agent may touch on disk is set by Codex's sandbox and Claude Code's permission mode, not by Diswarm.
 - **Your data stays on your machine.** State lives in a local SQLite database. Diswarm sends no telemetry and talks only to Discord and to the agents on the host.
-- **Discord keeps what is posted.** Anyone who can read a thread can read its conversation, commands, diffs and files, so choose the channel's members with that in mind.
+- **Discord keeps what is posted.** Anyone who can read a post can read its conversation, commands, diffs and files, so choose the channel's members with that in mind.
 
 ## FAQ
 
 ### Can I approve Claude Code or Codex tool calls from my phone?
 
-Yes. Each request appears in the session's Discord thread with its command, directory or diff, and the buttons work in the Discord mobile app.
+Yes. Each request appears in the session's Discord post with its command, directory or diff, and the buttons work in the Discord mobile app.
 
 ### Does Diswarm need a server with a public address?
 
@@ -146,7 +148,7 @@ Yes. Set `harnesses.codex.enabled` to `false` and configure `harnesses.claudeSdk
 
 ### What happens to a running turn when Diswarm restarts?
 
-Codex keeps working in its own daemon, as long as the daemon runs outside Diswarm's service, and the thread catches up when Diswarm is back. A Claude Code turn stops, and with `autoContinueAfterRestart` it is continued automatically.
+Codex keeps working in its own daemon, as long as the daemon runs outside Diswarm's service, and the post catches up when Diswarm is back. A Claude Code turn stops, and with `autoContinueAfterRestart` it is continued automatically.
 
 ## Documentation
 
