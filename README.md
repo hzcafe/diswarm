@@ -12,14 +12,13 @@
 <p align="center">
   <a href="#quick-start"><strong>Quick start</strong></a> ·
   <a href="docs/operator-guide.md"><strong>Operator guide</strong></a> ·
+  <a href="docs/configuration.md"><strong>Configuration</strong></a> ·
   <a href="https://github.com/hzcafe/diswarm/releases/latest"><strong>Download</strong></a> ·
   <a href="https://github.com/hzcafe/diswarm/issues"><strong>Report a bug</strong></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/hzcafe/diswarm/actions/workflows/ci.yml"><img src="https://github.com/hzcafe/diswarm/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
-  <a href="https://github.com/hzcafe/diswarm/releases/latest"><img src="https://img.shields.io/github/v/release/hzcafe/diswarm?label=release" alt="Latest release"></a>
-  <img src="https://img.shields.io/badge/runs%20on-Linux%20%7C%20macOS-4c566a" alt="Runs on Linux and macOS">
 </p>
 
 Diswarm is a Discord bot that you run on your own machine, next to your coding agents. It links each OpenAI Codex or Claude Code session to a Discord thread. The thread shows what the agent is doing, and when the agent asks to run a command or edit a file, you answer with a button. A Discord forum channel can also act as a task board: one agent implements a task, a second agent reviews the result in a fresh checkout, and the patch comes back to the post.
@@ -28,18 +27,20 @@ Diswarm is a Discord bot that you run on your own machine, next to your coding a
 
 - **[A thread per session](docs/operator-guide.md#connect-a-first-session).** A working card shows the agent's latest remark and the step it is on, such as `Running bun test` or `Editing src/date.ts`, and is replaced by the final answer. Long answers arrive as a Markdown file.
 - **[Approvals you can answer anywhere](docs/operator-guide.md#discord).** Commands, file edits with their diff, questions and plans appear as cards with buttons such as **Approve once**, **Decline** and **Cancel turn**. Only the people you list as approvers can answer.
-- **Control without a terminal.** Steer or stop a running turn, switch model and reasoning effort, change the approval mode, set a goal with a token budget, and check usage, all with `/diswarm` commands.
-- **Nothing lost on restart.** Messages, cards and approvals are stored in SQLite and delivered in order after a reconnect. A turn cut short by a restart or a usage limit can continue by itself, if you turn that on.
+- **[Control without a terminal](#commands).** Steer or stop a running turn, switch model and reasoning effort, change the approval mode, set a goal with a token budget, and check usage.
+- **[Nothing lost on restart](docs/configuration.md#agents-harnesses).** Messages, cards and approvals are stored in SQLite and delivered in order after a reconnect. A turn cut short by a restart or a usage limit can continue by itself, if you turn that on.
 - **[A task board in a forum](docs/operator-guide.md#first-swarm).** Create a task in a forum post and press **Launch with review**. A worker implements it in its own checkout, an independent reviewer checks the patch, and the verdict and patch are posted back.
 
 ## Supported agents
 
 | Agent | How Diswarm runs it | You need on the host |
 | --- | --- | --- |
-| [OpenAI Codex](https://github.com/openai/codex) | Attaches to sessions on Codex's shared app-server daemon | Codex CLI 0.169 or later, with `codex app-server daemon start` |
-| [Claude Code](https://docs.anthropic.com/en/docs/claude-code) | Runs the session itself through the Claude Agent SDK | Claude Code, signed in as the account that runs Diswarm |
+| [OpenAI Codex](https://github.com/openai/codex) | Attaches to sessions on Codex's shared app-server daemon | Codex CLI 0.169 or later |
+| [Claude Code](https://code.claude.com/docs/en/overview) | Runs the session itself through the Claude Agent SDK | Claude Code, signed in as the account that runs Diswarm |
 
 One bot serves both at once. Where the two agents behave differently, for example in when a mode change takes effect, the difference is listed and tested in [`test/harness-parity.test.ts`](test/harness-parity.test.ts).
+
+Diswarm runs on Linux and macOS. Sharing files from replies and handing patches between task-board workers need Linux.
 
 ## How it works
 
@@ -57,42 +58,41 @@ Diswarm connects out to Discord, so it needs no open port or public address. The
 
 You need a Discord server where you can add a bot, and Codex or Claude Code on the machine that runs Diswarm.
 
-1. **Create the bot.** In the [Discord Developer Portal](https://discord.com/developers/applications), create an application, turn on **Message Content Intent**, and invite the bot with the permissions listed in the [operator guide](docs/operator-guide.md#discord).
+1. **Create the bot.** In the [Discord Developer Portal](https://discord.com/developers/applications), create an application and turn on **Message Content Intent** on its Bot page. Invite it with this link, after putting the application's ID in place of YOUR_APP_ID:
 
-2. **Download Diswarm** for your platform (`linux-x64`, `linux-arm64`, `darwin-x64` or `darwin-arm64`):
+   ```text
+   https://discord.com/oauth2/authorize?client_id=YOUR_APP_ID&scope=bot+applications.commands&permissions=309237746752
+   ```
+
+2. **Download Diswarm** for your platform: `linux-x64`, `linux-arm64`, `darwin-x64` or `darwin-arm64`.
 
    ```sh
    curl -L -o diswarm https://github.com/hzcafe/diswarm/releases/latest/download/diswarm-linux-x64
    chmod +x diswarm
    ```
 
-3. **Configure it** in the directory you run it from. Turn on Developer Mode in Discord to copy the IDs.
+3. **Configure it.** In the same directory, create a `.env` file that holds the bot token as `DISWARM_DISCORD_TOKEN=…`, and a `diswarm.config.json` like the one below. Turn on Developer Mode in Discord to copy your server, channel and user IDs, and list the folders your projects live in. Then run `chmod 600 .env diswarm.config.json`.
 
-   ```sh
-   echo 'DISWARM_DISCORD_TOKEN=your-bot-token' > .env
-   cat > diswarm.config.json <<'EOF'
+   ```json
    {
-     "guildId": "YOUR_SERVER_ID",
-     "channelId": "CHANNEL_FOR_SESSION_THREADS",
-     "allowedUserIds": ["YOUR_USER_ID"],
-     "approverUserIds": ["YOUR_USER_ID"],
-     "projectRoots": ["/absolute/path/to/your/projects"]
+     "guildId": "123456789012345678",
+     "channelId": "123456789012345679",
+     "allowedUserIds": ["123456789012345680"],
+     "approverUserIds": ["123456789012345680"],
+     "projectRoots": ["/home/you/projects"]
    }
-   EOF
-   chmod 600 .env diswarm.config.json
    ```
 
-4. **Check and start.**
+4. **Check and start.** `diswarm start` also starts the Codex daemon if it is not running.
 
    ```sh
-   codex app-server daemon start   # for Codex sessions
    ./diswarm doctor
    ./diswarm start
    ```
 
-5. **Use it.** Start a Codex session inside a project root, or link one with `/diswarm sessions`. A thread opens for it. Send a message in the thread to give the agent work.
+5. **Use it.** Run `codex` in a project folder. A thread opens for the session in your channel; send a message there to give the agent work. To link an existing session, use `/diswarm sessions`.
 
-For Claude Code, add your user ID under `harnesses.claudeSdk.ownerUserId` first; see [Claude Code through the SDK harness](docs/operator-guide.md#claude-code-through-the-sdk-harness). To run from source, clone the repository, run `bun install --frozen-lockfile`, and use `bun start` in place of `./diswarm start`.
+For Claude Code, add your user ID as `harnesses.claudeSdk.ownerUserId`; see [Claude Code through the SDK harness](docs/operator-guide.md#claude-code-through-the-sdk-harness). To run from source, clone the repository, run `bun install --frozen-lockfile`, and use `bun start` in place of `./diswarm start`.
 
 ## Commands
 
@@ -109,15 +109,30 @@ On the host, `diswarm doctor` checks the setup and `diswarm start` runs the bot.
 
 ## Security and privacy
 
-- **You decide who can act.** People in `allowedUserIds` can message agents. Only people in `approverUserIds` can answer approval prompts. A Claude Code session answers only its owner.
-- **Agents stay inside the folders you allow.** A session is linked only when its project is inside a path in `projectRoots`.
+- **You decide who can act.** People in `allowedUserIds` can message agents. Only people in `approverUserIds` can answer approval prompts. A Claude Code session takes messages only from its owner.
+- **You choose which projects reach Discord.** Only sessions inside a `projectRoots` path are linked; an empty list allows all. What an agent may touch on disk is set by Codex's sandbox and Claude Code's permission mode, not by Diswarm.
 - **Your data stays on your machine.** State lives in a local SQLite database. Diswarm sends no telemetry and talks only to Discord and to the agents on the host.
-- **Discord is the audience.** Anyone who can read a thread can read its conversation, commands, diffs and files, so choose the channel's members with that in mind.
+- **Discord keeps what is posted.** Anyone who can read a thread can read its conversation, commands, diffs and files, so choose the channel's members with that in mind.
+
+## FAQ
+
+**Can I approve Claude Code or Codex tool calls from my phone?**
+Yes. Each request appears in the session's Discord thread with its command, directory or diff, and the buttons work in the Discord mobile app.
+
+**Does Diswarm need a server with a public address?**
+No. It runs on the machine where your agents run and connects out to Discord.
+
+**Can I use it with only Claude Code, without Codex?**
+Yes. Set `harnesses.codex.enabled` to `false` and configure `harnesses.claudeSdk`.
+
+**What happens to a running turn when Diswarm restarts?**
+Codex keeps working in its own daemon and the thread catches up when Diswarm is back. A Claude Code turn stops, and with `autoContinueAfterRestart` it is continued automatically.
 
 ## Documentation
 
-- [Operator guide](docs/operator-guide.md): Discord setup, running as a service, Claude Code, the task board, sharing files and upgrading.
-- [Agent instructions](AGENTS.md): the short brief that coding agents working on this repository read.
+- [Operator guide](docs/operator-guide.md): Discord setup, running as a service, Claude Code, the task board and upgrading.
+- [Configuration reference](docs/configuration.md): every setting, with its default.
+- [Agent instructions](AGENTS.md): the brief that coding agents working on this repository read.
 
 ## Development
 
@@ -126,7 +141,7 @@ Diswarm is written in TypeScript and runs on [Bun](https://bun.sh) 1.3 or later.
 ```sh
 bun install --frozen-lockfile
 bun run verify        # types, rule checks and the tests your change affects
-bun run verify full   # what CI runs
+bun run verify full   # CI's check job
 ```
 
 Tests use fakes for Discord, Codex and Claude. `bun run verify live` drives the real agents with Discord faked, and needs their logins.
