@@ -113,7 +113,7 @@ export function decisions(view: RecordView) {
     const prefix = reply?.author.id === thread.owner_id ? '!clarify' : inboxReply(thread.owner_id, '');
     const answer = reply && { id: reply.id, author: reply.author.id, creator: thread.owner_id,
       text: reply.content.trimStart().slice(prefix.length).trim() };
-    return [{ id: m.id, author: m.author.id, pending: task.revision === m.id, answer, ...origin(view, match[1]) }];
+    return [{ id: m.id, author: m.author.id, pending: task.questionId === m.id, answer, ...origin(view, match[1]) }];
   });
   return items.length ? { decisions: items } : {};
 }

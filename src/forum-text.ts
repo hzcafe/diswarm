@@ -29,7 +29,7 @@ function discussionControl(view: RecordView, message: ForumMessage) {
     readQuestion(view, body);
     return true;
   }
-  return /^!(task|clarify|reject|handoff)(?:\s|$)/.test(text);
+  return /^!(task|needs|clarify|reject|handoff)(?:\s|$)/.test(text);
 }
 
 export function discussion(view: RecordView, reviewer = view.task.review?.reviewer) {

@@ -48,7 +48,7 @@ async function access(reader: Reader, draft: ForumAnswer, message = draft.questi
 function validate(view: RecordView, reader: Reader, draft: ForumAnswer) {
   const { thread, task, messages } = view;
   if (thread.owner_id !== reader.owner || thread.thread_metadata?.archived || messages[0]?.webhook_id ||
-      task.inboxBot !== draft.bot || task.revision !== draft.question ||
+      task.inboxBot !== draft.bot || task.questionId !== draft.question ||
       !task.question || answerVersion(view) !== draft.version) throw Error(unavailable);
   return readQuestion(view);
 }

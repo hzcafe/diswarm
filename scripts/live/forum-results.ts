@@ -3,15 +3,20 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { nativeReply, type Harness } from '../../src/forum-native.js';
-import { alice, bob, inboxBot, other } from '../../test/fixtures/forum.js';
+import { alice, bob, inboxBot, other, owner } from '../../test/fixtures/forum.js';
 import { briefFixture } from '../../test/fixtures/forum-brief.js';
 import { dependentCheckout, restartBrief } from './forum-process.js';
 
 type Fixture = ReturnType<typeof briefFixture>;
 
 async function decide(d: Fixture) {
-  const gate = d.gate;
-  assert(gate);
+  assert(d.gate);
+  const gate = d.create('Replacement', '!task\nChoose the new code.');
+  const edit = d.send(d.post, owner, '!needs <#' + gate + '>');
+  const view = await d.run(alice, 'show', d.post);
+  assert.equal(view.revision, edit.id);
+  assert.deepEqual(view.waitingFor, [gate]);
+  assert(!d.reads.has(d.gate));
   const payload = randomBytes(8).toString('hex');
   d.messages[0]!.attachments = [d.attachment('instructions.md', Buffer.from(
     'Replace receipt.txt with the exact payload from the completed prerequisite and one newline. Check every character.'
@@ -44,7 +49,7 @@ async function exercise(author: Harness, reviewer: Harness) {
   const post = d.post;
   const neighbor = d.create('Other session', 'Unrelated', other);
   const { gate, payload, result } = await decide(d);
-  const submission = await restartBrief(d, [author, ...d.author], [reviewer, ...d.reviewer]);
+  const submission = await restartBrief({ ...d, gate }, [author, ...d.author], [reviewer, ...d.reviewer]);
   const approved = await d.run(bob, 'show', post);
   assert.equal(approved.approved?.message, submission);
   assert.equal(approved.prerequisiteResults?.[0]?.message, result.revision);
@@ -56,8 +61,9 @@ async function exercise(author: Harness, reviewer: Harness) {
   assert.deepEqual(checkout.prerequisites, [{ task: post, message: submission, sha256: approved.approved.hash }]);
   assert.equal(checkout.prerequisiteResults?.length, 1);
   assert.equal(checkout.prerequisiteResults[0]?.message, approved.revision);
+  assert(d.gate && !d.reads.has(d.gate));
   assert(!d.reads.has(neighbor) && d.posts.get(neighbor)?.messages.length === 1);
-  console.log(JSON.stringify({ discord: 'simulated', author, reviewer, payloadMatched: true, wrongPayloadRejected: true,
+  console.log(JSON.stringify({ discord: 'simulated', author, reviewer, replacedGate: true, payloadMatched: true, wrongPayloadRejected: true,
     interruptedWrites: 2, replayWrites: 0, recoveredAfterHistoryLoss: true, approvedHash: approved.approved.hash,
     dependentMatched: true, unrelatedReads: 0 }));
 }

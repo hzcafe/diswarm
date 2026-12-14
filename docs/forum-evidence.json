@@ -735,6 +735,126 @@
     },
     "rollback": "Stop automatic review. Resolve pending questions and resumed reviews with the current client before downgrading. Keep a compatible reader and the original Discord attachments for historic tasks. Older clients ignore the clarification controls and can interpret their history differently."
   },
+  "dependencyEdits": {
+    "entry": "In a Discord task you created, post !needs #First #Second using actual post mentions. This replaces the full list. Use !needs none to clear it. Both commands keep assignments and outstanding questions. When a worker holds the task, wait for release or expiry. Reopen failed work before changing it.",
+    "cli": "diswarm agent needs POST --needs FIRST --needs SECOND --version REVISION. For no prerequisites use diswarm agent needs POST --none --version REVISION. Get revision from show. The CLI also accepts an unversioned edit against the revision it reads. Repeating the same versioned change while it is still current returns the same result. If a later control applied, refresh show. An accepted control has applied set to true.",
+    "decision": "Vercel Board lets the owner replace prerequisites on unfinished, unclaimed tasks. It rejects cycles and keeps an existing hold. msgboard keeps the question, its source access, the reply destination and the action version distinct. The scaling study reports that workers missed information when expected to poll. The original Discordex plan asks for an explicit recovery path after a prerequisite fails. The previous pilot verified delivery from a fixed predecessor. A correction now stays in the original post and reaches the next worker and reviewer without a separate service, a new task or a system prompt change.",
+    "replay": "A replacement may point to a newer post. Each claim and dependency edit uses earlier accepted controls, ordered by Discord message ID, so a later completion cannot authorize an early claim. Each scan shares the post history and intermediate states. The worker rejects a proposed cycle at the edit that would close it. The original conversion of linked discussions can still wait for a post that has yet to become a task. Only the current direct outcomes feed the work and review inputs.",
+    "inbox": "A pending question keeps its own message ID while the task revision advances. Changing prerequisites expires an existing Inbox preview. After refresh the answer still replies to the original question, and the worker waits until the new prerequisites finish.",
+    "limits": "The CLI checks visibility before writing. In Discord a raw message can exist even if the control is invalid. Missing history keeps a referenced dependency unresolved. A direct reference to a visibly cancelled task or discussion is invalid for a replacement. Discord has no cross-post transaction. Concurrent readers may see different prefixes until all messages arrive. Deleted or edited controls can change replay.",
+    "rollback": "Keep the bridge, Inbox and all workers on the same version. Before any downgrade, stop automatic pickup and drain active work. Older clients ignore !needs and can take work early. Prefer to keep edited posts on the current version. For a rollback, move pending work to new posts with the final prerequisites in the starter, in a separate forum. Keep the old workers away from the original forum unless every affected post is terminal in both views. A member cancellation reached both readers in the fixture. A bot cancellation replied to the edit and only the upgraded reader accepted it. With workers stopped, the original bot owner cancelled the outstanding task from the earlier client as well. Check show from both versions before restarting. No schema or token changes.",
+    "rollbackCheck": "With commit 5277184 available in the local Git history, run bun scripts/live/forum-rollback.ts. The temporary fixture loads that prior reader and the current reader against the same simulated Discord history. It checks an early claim and cancellation from a member and a bot creator. It does not contact Discord.",
+    "rollbackResult": {
+      "discord": "simulated",
+      "revision": "52771846895c01ffc205969f216859bee2d80e3c",
+      "cases": [
+        {
+          "creator": "member",
+          "current": "waiting",
+          "previous": "ready",
+          "oldAfterCancel": "cancelled",
+          "bothCancelled": true
+        },
+        {
+          "creator": "bot",
+          "current": "waiting",
+          "previous": "ready",
+          "oldAfterCancel": "claimed",
+          "bothCancelled": true
+        }
+      ]
+    },
+    "references": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L190-L205",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/conformance/index.ts#L1297-L1399",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L391-L451",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/ (Communication and message boards)",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L135-L139",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L20-L32"
+    ],
+    "regression": "Five initial tests failed on 5277184. A separate case caught the first implementation rejecting a late conversion while its prerequisite was still a discussion. The nine final cases in test/forum-needs.test.ts include an independent topological check of every accepted and refused edit across 12 posts and 480 interleaved changes. Both forward and reversed concurrent reads matched.",
+    "rehearsal": "bun run verify forum results replaces the original gate with a newer one in the simulated forum. Both native reviewers rejected a one-character error. Each author recovered a claim, used the new random value and submitted a patch. Each reviewer recovered a verdict, and the downstream checkout matched after access was restored. No read of the replaced gate during pickup. bun run verify forum decision also recovered one attributed answer per pairing.",
+    "native": [
+      {
+        "discord": "simulated",
+        "author": "codex",
+        "reviewer": "claude",
+        "replacedGate": true,
+        "payloadMatched": true,
+        "wrongPayloadRejected": true,
+        "interruptedWrites": 2,
+        "replayWrites": 0,
+        "recoveredAfterHistoryLoss": true,
+        "approvedHash": "24ff0fd70ba5119e125f7ea74d0447e83f3edf86e4318eac3fbfd6fe17742d6c",
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      {
+        "discord": "simulated",
+        "author": "claude",
+        "reviewer": "codex",
+        "replacedGate": true,
+        "payloadMatched": true,
+        "wrongPayloadRejected": true,
+        "interruptedWrites": 2,
+        "replayWrites": 0,
+        "recoveredAfterHistoryLoss": true,
+        "approvedHash": "b627f2788edd95275da783196bbc11b2b5bf90f8bb2dc421a437f7ae33a67ab4",
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      }
+    ],
+    "run": "DISWARM_PILOT_FORUM_ID=1575691560027422740 DISWARM_PILOT_RESULT_POST=1582125534123401217 bun run verify forum replan creates and archives one scripted pilot post. The creator clears and restores the archived choices prerequisite. The transport drops the restoration and completion responses. A fresh client repeats the versioned restoration. Five writes include one restoration and one completion.",
+    "live": {
+      "post": "1582178900338020563",
+      "source": "1582125534123401217",
+      "cleared": "1582178913117937839",
+      "restored": "1582178922240544880",
+      "completion": "1582178960945713213",
+      "sourceMessage": "1582125572824236034",
+      "messages": 5,
+      "writes": 5,
+      "editResponseLost": true,
+      "retryMatched": true,
+      "lostResponse": true,
+      "unrelatedReads": 0,
+      "discord": "swarm-pilot",
+      "scriptedUser": true,
+      "bots": 1
+    },
+    "archive": {
+      "checkedAt": "2026-12-14T23:37:07.852Z",
+      "forum": "1575691560027422740",
+      "archived": true,
+      "post": "1582178900338020563",
+      "source": "1582125534123401217",
+      "cleared": "1582178913117937839",
+      "restored": "1582178922240544880",
+      "completion": "1582178960945713213",
+      "sourceMessage": "1582125572824236034",
+      "messages": 5,
+      "production": {
+        "bindings": 0,
+        "approvals": 0,
+        "deliveries": 0,
+        "inputs": 0
+      }
+    },
+    "firstRead": "2026-12-14T23:34:25.992Z",
+    "readOnly": "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun scripts/live/forum-result-link.ts 1582178900338020563 1582125534123401217 --edit",
+    "scope": "The two archived reads matched all message IDs and showed zero production bindings, inputs, approvals or deliveries. One live bot. The native pairings used simulated Discord. Genuine member sign-off and live multi-bot validation remain separate.",
+    "priorReadback": {
+      "preflight": "2026-12-14T23:33:55.875Z",
+      "final-link": "2026-12-14T23:37:19.340Z",
+      "final-choices": "2026-12-14T23:37:20.883Z",
+      "final-transfer": "2026-12-14T23:37:23.321Z",
+      "final-receipt": "2026-12-14T23:37:16.674Z"
+    },
+    "priorScope": "Read-only checks matched the earlier choices, transfer, dependent result and managed Board receipts. The managed task retained its scripted approval, nine successful independent reviewer commands and the identical 170-byte Discord download. The unrelated input count in that receipt stayed at 137.",
+    "stress": "bun run verify forum contention exercised 1,000 scripted actors on simulated Discord in both open and assigned modes. Each mode had 25 winners for 25 tasks, 25 recovered question responses, 25 verified patches and zero unrelated reads.",
+    "timings": "bun scripts/bench-prerequisites.ts on 64 completed prerequisites and 5 ms simulated latency measured 57.8 ms concurrent and 712.2 ms serial with 130 identical requests. bun scripts/bench-forum.ts on 243 simulated posts measured 181.6 ms concurrent and 2636.5 ms serial with 247 identical reads. Both comparisons matched output digests. These compare read strategies on fixtures.",
+    "suite": "bun run verify full passed types, 1,033 tests across 118 files and build. bun run verify forum passed 306 tests in 30 files. bun run verify flake passed 27 cases over three repeats. bun run verify package linux-x64 passed both smoke tests. Both distributions showed the same needs command in agent --help. The separate rollback script was added after the full run started. Type checking and 51 rule and regression tests passed with the script included."
+  },
   "prerequisiteResults": {
     "entry": "Start with !task @Builder in sample after #POST and mention the completed post, or repeat --needs POST with diswarm agent create. Full show, checkout, work and review expose prerequisiteResults in declared order once all required posts are readable and complete.",
     "decision": "Waiting for a prerequisite let a worker inherit its patch but miss its written decision. Board exposes completed work, results and dependencies. Its swarm example consults the predecessor for review. msgboard checks access to question sources. The scaling study found that workers missed information when expected to poll. The original handoff calls for evidence that another worker can use after a restart. Diswarm supplies the direct outcomes in the ordinary work and review inputs from the same Discord reads that establish readiness.",

@@ -15,6 +15,7 @@ export const agentUsage = `diswarm agent · Discord forum
   answer POST MESSAGE TEXT [--version DIGEST]
   listen codex|claude (--from USER ... | --from-bot BOT) (--post POST | --after POST) [--mentioned] [--images] [--limit 1-100] [--wait-seconds N]
   create TITLE BRIEF [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME]
+  needs POST (--needs POST ... | --none) [--version REVISION]
   checkout POST --output PARENT [--repo LOCAL_REPO]
   submit POST REVIEWER --file PATCH [--repo LOCAL_REPO]
   work codex|claude (POST --claim ID | --ready --request KEY [--lease-seconds N] [--wait-seconds N] [--post POST] [--limit 1-100])
@@ -37,7 +38,7 @@ const text = { type: 'string' } as const;
 const many = { ...text, multiple: true } as const;
 function parse(args: string[]) {
   return parseArgs({ args, allowPositionals: true, options: {
-    archived: { type: 'boolean' }, ready: { type: 'boolean' }, for: text, needs: many, tag: many,
+    archived: { type: 'boolean' }, ready: { type: 'boolean' }, for: text, needs: many, none: { type: 'boolean' }, tag: many,
     option: many, source: many, multiple: { type: 'boolean' },
     file: text, output: text, base: text, project: text, repo: text, reviewer: text, path: many, 'wait-seconds': text,
     state: text, all: { type: 'boolean' }, limit: text, version: text, sha256: text, images: { type: 'boolean' }, mentioned: { type: 'boolean' },
@@ -74,6 +75,13 @@ async function question({ agent, id, arg, note, values }: Input) {
   const check = note ? { expected: discordId(arg) } : proof(values);
   const input = { question: note || arg, options: values.option, multiple: values.multiple, sources: values.source };
   return agent.change(id, view => (note ? '!ask ' : '!block ') + questionText(view, input), check);
+}
+
+async function needs({ agent, id, values }: Input) {
+  if (!!values.none === !!values.needs) throw Error(agentUsage);
+  const parents = [...new Set((values.needs ?? []).map(discordId))];
+  const expected = values.version === undefined ? undefined : discordId(values.version);
+  return agent.changeNeeds(discordId(id), parents, expected);
 }
 
 async function claim({ agent, id, values }: Input) {
@@ -222,6 +230,7 @@ const commands = new Map<string, Spec>([
     const seconds = duration(values);
     return agent.change(id, seconds ? '!renew ' + seconds : '!renew', { claim: discordId(values.claim) });
   } }],
+  ['needs', { min: 1, options: ['needs', 'none', 'version'], run: needs }],
   ['assign', { min: 1, max: 2, run: ({ agent, id, arg }) => agent.change(id, arg ? '!assign <@' + discordId(arg) + '>' : '!assign') }],
   ['handoff', { min: 2, max: 3, options: ['claim'], run: ({ agent, id, arg, note, values }) =>
     agent.change(id, '!handoff <@' + discordId(arg) + '>' + (note ? '\n' + note : ''), proof(values)) }]

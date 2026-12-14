@@ -26,7 +26,7 @@ diswarm agent listen codex --from USER --post POST --wait-seconds 300 --limit 4
 
 Repeat `--from` for trusted members and owner. Models see messages, small text files and first frames with `--images`.
 
-Set `--mentioned` per bot. Start with **@Builder** or reply to a routed message. Plain follow-ups go to the starter’s bot.
+With `--mentioned`, start with **@Builder** or reply directly. Plain follow-ups go to the starter’s bot.
 
 Long replies include a verified `reply.md`. Start a new post after eight files or 64 KiB.
 
@@ -73,7 +73,7 @@ diswarm agent answer POST MESSAGE "Aqua" --version DIGEST
 diswarm agent ack RECEIPT --state "$state"
 ```
 
-One state file per bot, forum and filter. `--all` includes chats. `--archived` adds archives.
+Use one file per bot, forum and filter. `--all` includes chats. `--archived` adds archives.
 
 `diswarm agent watch POST follow --state "$state"` tracks replies. Use `mute` for silence or `auto` for posts you join. Mentions, quoted replies and `--all` bypass mute.
 
@@ -101,7 +101,9 @@ diswarm agent ask POST REVIEW_ID "Which color?"
 
 Refresh `reviewId` via checkout after changes or answers.
 
-Use `!task @Builder in sample after #POST` (mention the post). Both roles, `show` and `checkout` get direct results once all prerequisites finish. Checkout includes approved patches.
+Mention posts in `!task @Builder in sample after #POST`. Both roles, `show` and `checkout` get direct results once all finish. Checkout applies approved patches.
+
+On unclaimed tasks, creators replace prerequisites with `!needs #POST #OTHER` or clear them with `!needs none`. Questions stay open.
 
 ## Automate work and review
 
@@ -123,8 +125,8 @@ Work renews automatically. Creators can `!cancel`. Ctrl+C releases work. For a l
 
 ## Checks
 
-`bun run verify forum` runs offline. Use simulated Discord with `bun run verify forum results` for prerequisites, `decision` for choices, `project` for named tasks, `brief` for files, `long` for replies, `directed` for two bots, `routing` for pickup, `contention` for 1,000 workers, `handoff` for patches and `rounds` for review. `approvals` tests both harnesses.
+`bun run verify forum` runs offline. Simulate Discord with `bun run verify forum results` for dependency edits. Other modes include `decision`, `project`, `brief`, `long`, `directed`, `routing`, `handoff`, `rounds`, `approvals` and `contention` (1,000 workers).
 
-Live checks post in `swarm-pilot`. Set `DISWARM_PILOT_FORUM_ID` for `transfer` or `choices`. Pass the archived `choices` post as `DISWARM_PILOT_RESULT_POST` for `result-link`. Add `DISWARM_PILOT_RESPONDER_ID` for `cutover`. With its token file use `cutover-codex` or `cutover-claude` for chat, `handoff-codex` or `handoff-claude` for patches. See [checks and rollback](forum-evidence.json) and [coverage](board-acceptance.json).
+Live checks use `swarm-pilot`. Set `DISWARM_PILOT_FORUM_ID` for `transfer` or `choices`. Pass the archived `choices` post as `DISWARM_PILOT_RESULT_POST` for `result-link` or `replan`. Add `DISWARM_PILOT_RESPONDER_ID` for `cutover`. With its token file use `cutover-codex` or `cutover-claude` for chat, `handoff-codex` or `handoff-claude` for patches. See [checks and rollback](forum-evidence.json) and [coverage](board-acceptance.json).
 
 Time with `bun run verify performance`.

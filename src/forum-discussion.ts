@@ -9,6 +9,10 @@ export class SessionPost extends MissingPost {
   constructor() { super('Post outside the worker board.'); }
 }
 
+export function missing(error: unknown) {
+  return error instanceof MissingPost || (error instanceof Error && 'status' in error && (error.status === 403 || error.status === 404));
+}
+
 const connection = z.object({
   type: z.literal(ComponentType.Container),
   components: z.array(z.object({ type: z.literal(ComponentType.TextDisplay), content: z.string() })).length(1)

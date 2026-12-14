@@ -1,7 +1,7 @@
 import { checkEvidence, type CheckoutEvidence } from './forum-evidence.js';
 import type { RecordView } from './forum-agent.js';
 import { attachmentVersion } from './forum-api.js';
-import { transition, type ForumTask } from './forum-task.js';
+import { commandTarget, transition, type ForumTask } from './forum-task.js';
 
 export class ClaimTaken extends Error {}
 
@@ -30,17 +30,17 @@ function contested(view: RecordView, actor: string, proof: ChangeProof) {
     m.author.id !== actor && /^!claim(?:\s|$)/.test(m.content) && view.accepted.has(m.id));
 }
 
-function checkTarget(view: RecordView, actor: string, proof: ChangeProof) {
+function checkTarget(view: RecordView, actor: string, proof: ChangeProof, target: string) {
   if (proof.owner && view.thread.thread_metadata?.archived) throw Error('The task has been archived.');
   if (contested(view, actor, proof)) throw new ClaimTaken('Another worker took this task.');
-  if (proof.expected !== undefined && proof.expected !== view.task.revision)
+  if (proof.expected !== undefined && proof.expected !== target)
     throw Error('The task changed during verification.');
   if (proof.owner !== undefined && proof.owner !== view.thread.owner_id)
     throw Error('The task owner changed during verification.');
 }
 
 export function checkChange(view: RecordView, actor: string, content: string, proof: ChangeProof) {
-  checkTarget(view, actor, proof);
+  checkTarget(view, actor, proof, commandTarget(view.task, content));
   if (proof.evidence) checkEvidence(view, proof.evidence);
   if (proof.claim || /^!(renew|submit|release|fail|block|handoff|done)(?:\s|$)/.test(content))
     checkClaim(view.task, actor, proof.claim);
@@ -60,7 +60,7 @@ function unconfirmed(fresh: RecordView, actor: string, proof: ChangeProof, sent:
 // The next worker can act before Discord returns our write.
 export function confirmChange(fresh: RecordView, actor: string, { prior, content, proof }: Change, sent: Sent) {
   const message = fresh.messages.find(m => m.author.id === actor && m.content === content &&
-    m.message_reference?.message_id === prior.revision && fresh.accepted.has(m.id));
+    m.message_reference?.message_id === commandTarget(prior, content) && fresh.accepted.has(m.id));
   if (!message) unconfirmed(fresh, actor, proof, sent);
   if ('id' in sent && message.id !== sent.id) throw Error('Discord returned a different command receipt.');
   if (proof.evidence) checkEvidence(fresh, proof.evidence);

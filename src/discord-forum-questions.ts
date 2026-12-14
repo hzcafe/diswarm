@@ -15,7 +15,7 @@ const unavailable = 'Forum questions are unavailable. Check your access and refr
 function question(view: RecordView, bot: string) {
   const { task, thread, messages } = view;
   if (task.state !== 'blocked' || !task.question || messages[0]?.webhook_id) return [];
-  const source = messages.find(m => m.id === task.revision);
+  const source = messages.find(m => m.id === task.questionId);
   if (!source || !view.accepted.has(source.id)) return [];
   return [{
     post: thread.id, name: thread.name, id: discordId(source.id), author: discordId(source.author.id),

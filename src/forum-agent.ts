@@ -2,20 +2,18 @@ import { limitConcurrency } from './keyed-queue.js';
 import { ChannelType, Routes } from 'discord.js';
 import { connectForum, forumThreads, getMessage, getPost, messageSchema, postReceipt,
   type ForumMessage, type ForumThread, type Transport } from './forum-api.js';
-import { addressedStarter, MissingPost, readDiscussion, SessionPost } from './forum-discussion.js';
-import { compareIds, control, controlText, directReason, discordId, gitCommit, initialTask, patchName, projectName, replyTo, taskAt,
-  transition, type ForumTask } from './forum-task.js';
+import { addressedStarter, missing, MissingPost, readDiscussion, SessionPost } from './forum-discussion.js';
+import { commandTarget, compareIds, control, controlText, directReason, discordId, gitCommit, patchName, projectName, replyTo, type ForumTask } from './forum-task.js';
 import { sha256Hex } from './digest.js';
 import { checkChange, confirmChange, needsAttention, type ChangeProof } from './forum-claims.js';
 import { answer } from './forum-answer.js';
 import { prepareReply } from './forum-reply.js';
 import { decisions } from './forum-question.js';
 import { readUpload, uploadFile } from './forum-upload.js';
-import { prerequisiteEvidence, saveAttachment, type FileTarget, type PrerequisiteResult } from './forum-evidence.js';
+import { graph, validNeeds } from './forum-graph.js';
+import { saveAttachment, type FileTarget, type PrerequisiteResult } from './forum-evidence.js';
 
-export function missing(error: unknown) {
-  return error instanceof MissingPost || (error instanceof Error && 'status' in error && (error.status === 403 || error.status === 404));
-}
+export { missing } from './forum-discussion.js';
 
 export type RecordView = {
   thread: ForumThread;
@@ -92,34 +90,18 @@ function taskHeader(assignee: string | undefined, needs: string[], source: strin
   return '!task' + target + source + prerequisites;
 }
 
+function matchesEdit(view: RecordView, expected: string, content: string) {
+  const last = view.messages.find(m => m.id === view.task.revision);
+  return last?.content === content && last.message_reference?.message_id === expected && view.accepted.has(last.id);
+}
+
 function messageBody(content: string) {
   if (!content.trim() || content.length > 2000) throw Error('Use 1–2000 characters per Discord message.');
   return { content, allowed_mentions: mentions };
 }
 
-type Dependencies = Pick<RecordView, 'waitingFor' | 'readyAfter' | 'prerequisiteVersion' | 'prerequisiteResults' | 'prerequisiteBase'>;
-
-function prerequisiteBase(parents: (RecordView | undefined)[]) {
-  if (!parents.length) return undefined;
-  const bases = new Set(parents.flatMap(p => [p?.prerequisiteBase, p?.task.commit]));
-  bases.delete(undefined);
-  return bases.size > 1 ? null : bases.values().next().value;
-}
 export type Discussion = Pick<RecordView, 'thread' | 'messages'>;
 type Check = string | ((view: Discussion) => void);
-
-async function dependencies(id: string, needs: string[], read: (post: string) => Promise<RecordView>): Promise<Dependencies> {
-  const parents = await Promise.all(needs.map(need => read(need).catch(error => { if (!missing(error)) throw error; return undefined; })));
-  const waitingFor: string[] = [];
-  let readyAfter = id;
-  for (const [i, need] of needs.entries()) {
-    const prior = parents[i];
-    if (prior?.task.state === 'done') readyAfter = newest(readyAfter, prior.task.revision);
-    else waitingFor.push(need);
-  }
-  return { waitingFor, readyAfter: waitingFor.length ? null : readyAfter, ...prerequisiteEvidence(parents),
-    prerequisiteBase: prerequisiteBase(parents) };
-}
 
 type Filter = { archived?: boolean; after?: string; search?: string; inbox?: boolean };
 
@@ -191,32 +173,11 @@ export class ForumAgent {
 
   // A post and its dependents can be read at the same time. Each scan shares their in-flight history.
   snapshot(exclude?: (id: string) => boolean) {
-    const cache = new Map<string, Promise<RecordView>>();
     const discussion = boundedReader(this.discussion.bind(this));
-    const read = (id: string, known?: ForumThread): Promise<RecordView> => {
-      const saved = cache.get(id);
-      if (saved) return saved;
-      const pending = load(id, known);
-      cache.set(id, pending);
-      return pending;
-    };
-    const load = async (id: string, known?: ForumThread): Promise<RecordView> => {
+    return graph(async (id, known) => {
       if (exclude?.(id)) throw new SessionPost();
-      const { thread, messages } = await discussion(id, known);
-      const accepted = new Set<string>();
-      let task = initialTask(thread);
-      let deps: Dependencies = { readyAfter: id, waitingFor: [] };
-      for (const m of messages) {
-        const next = transition(task, thread, m, deps.readyAfter);
-        if (!next) continue;
-        if (next.project && next.commit && deps.prerequisiteBase !== undefined && deps.prerequisiteBase !== next.commit) continue;
-        if (task.state === 'discussion') deps = await dependencies(id, next.needs, read);
-        task = next;
-        accepted.add(m.id);
-      }
-      return { thread, messages, task: taskAt(task, this.now()), accepted, ...deps };
-    };
-    return read;
+      return discussion(id, known);
+    }, this.now);
   }
 
   async inspect(id: string, after = '0') {
@@ -268,6 +229,21 @@ export class ForumAgent {
     return this.inspect(created.id);
   }
 
+  async changeNeeds(post: string, needs: string[], expected?: string) {
+    const read = this.snapshot();
+    const view = await read(post);
+    if (view.thread.owner_id !== this.me) throw Error('Only the creator can change prerequisites.');
+    const content = '!needs ' + (needs.map(id => '<#' + id + '>').join(' ') || 'none');
+    if (expected && expected !== view.task.revision) {
+      if (!matchesEdit(view, expected, content)) throw Error('The task changed. Check its current prerequisites.');
+      return summary(view);
+    }
+    if (!control(view.task, view.thread, { actor: this.me, bot: true, content, ready: true }))
+      throw Error('Changing prerequisites is unavailable for this task.');
+    if (!await validNeeds(post, needs, id => read(id))) throw Error('Use tasks that are not cancelled and do not form a cycle.');
+    return this.change(post, content, { expected: view.task.revision, owner: this.me });
+  }
+
   async post(id: string, text: string, file?: string, request?: string) {
     if (controlText(text)) throw Error('Use a task command for the first line of this reply.');
     if (request !== undefined && (!file || !/^[A-Za-z0-9_.-]{1,128}$/.test(request)))
@@ -316,7 +292,7 @@ export class ForumAgent {
     if (check) await check;
     const {thread, task, readyAfter} = view;
     const files = proof.patch ? [{ name: patchName, data: proof.patch }] : undefined;
-    const message_reference = { message_id: task.revision, channel_id: id, fail_if_not_exists: true };
+    const message_reference = { message_id: commandTarget(task, content), channel_id: id, fail_if_not_exists: true };
     if (!control(task, thread, { actor: this.me, bot: true, content, ready: readyAfter !== null }))
       throw Error('Task control unavailable for this agent or task state.');
     const nonce = sha256Hex(JSON.stringify([id, task.revision, content])).slice(0,24);
