@@ -296,8 +296,7 @@ export class DiscordAdapter implements ChatPort {
   catchUp(): Promise<void> {
     if (this.recovery) return this.recovery;
     if (this.closed || !this.bridge) return Promise.resolve();
-    // Unread messages in a session thread are read before it moves into the session forum.
-    this.recovery = this.recoverInbox().finally(() => { this.recovery = undefined; });
+    this.recovery = this.recoverInbox().catch(error => console.error(`Discord history recovery: ${error}`)).finally(() => { this.recovery = undefined; });
     return this.recovery;
   }
   async hasUserInputAfter(channelId: string, cursor: string, owner: string): Promise<boolean> {
@@ -314,20 +313,12 @@ export class DiscordAdapter implements ChatPort {
     return this.buffered.get(channelId)?.some(isInput) ?? false;
   }
   private async recoverInbox(): Promise<void> {
-    const recovered = new Map<string, ThreadChannel>();
-    try {
-      const roots = this.store.bindings().filter(binding => !binding.parentThreadId);
-      const results = await Promise.allSettled(roots.map(binding => this.recoverBinding(binding)));
-      for (const result of results) {
-        if (result.status === 'rejected') console.error(`Discord history recovery: ${result.reason}`);
-        else if (result.value) recovered.set(result.value.id, result.value);
-      }
-      if (!this.closed && recovered.size) await this.moveSessions(recovered);
-    } catch (error) { console.error(`Discord history recovery: ${error}`); }
+    const roots = this.store.bindings().filter(binding => !binding.parentThreadId);
+    for (const result of await Promise.allSettled(roots.map(binding => this.recoverBinding(binding))))
+      if (result.status === 'rejected') console.error(`Discord history recovery: ${result.reason}`);
   }
-  private async recoverBinding(binding: Binding): Promise<ThreadChannel | undefined> {
-    if (!this.bridge!.eligible(binding)) return undefined;
-    let previous: ThreadChannel | undefined;
+  private async recoverBinding(binding: Binding): Promise<void> {
+    if (!this.bridge!.eligible(binding)) return;
     const buffer: Message[] = [];
     const retry = new Set(this.store.preparingInputIds(binding.threadId));
     this.buffered.set(binding.channelId, buffer);
@@ -342,7 +333,6 @@ export class DiscordAdapter implements ChatPort {
         if (this.config.allowedUserIds.includes(msg.author.id)) retry.delete(msg.id);
         this.store.setMeta(key, msg.id);
       }
-      if (this.sessionForum && channel.parentId === this.config.channelId) previous = channel;
     } catch (error) {
       if (!this.closed && error instanceof MissingThreadError) {
         await this.bridge!.serial(() => this.bridge!.recoverChannel(binding.channelId))
@@ -358,20 +348,14 @@ export class DiscordAdapter implements ChatPort {
           this.store.dropPreparingInput(id);
           continue;
         }
-        await this.runInput(id, binding.threadId, () => this.prepareInput(id, source)).catch((error) => {
-          previous = undefined;
-          console.error(`Discord inbox recovery for ${id}: ${error}`);
-        });
+        await this.runInput(id, binding.threadId, () => this.prepareInput(id, source))
+          .catch(error => console.error(`Discord inbox recovery for ${id}: ${error}`));
       }
       // Keep this channel gated until its whole backlog is drained; other
       // channels can deliver while this one's history/download is pending.
-      while (!this.closed && buffer.length) await this.receive(buffer.shift()!).catch(error => {
-        previous = undefined;
-        console.error(`Discord input: ${error}`);
-      });
+      while (!this.closed && buffer.length) await this.receive(buffer.shift()!).catch(error => console.error(`Discord input: ${error}`));
       this.buffered.delete(binding.channelId);
     }
-    return previous;
   }
   private permitsInput(binding: Binding, userId: string): boolean {
     return this.bridge!.runtimes.canUse(binding, userId);
@@ -941,48 +925,13 @@ export class DiscordAdapter implements ChatPort {
     this.store.setMeta(key, post.id);
     return post.id;
   }
-  // Reuse the old threads whose history completed this pass. A transient read failure leaves that binding for the next pass.
-  moveSessions(recovered?: ReadonlyMap<string, ThreadChannel>): Promise<string> {
-    const bridge = this.bridge, forum = this.sessionForum;
-    if (!forum || !bridge) return Promise.resolve('No session forum is configured.');
-    return bridge.serial(() => this.moveInto(forum, bridge, recovered));
-  }
-  private async previousThread(id: string, recovered?: ReadonlyMap<string, ThreadChannel>) {
-    if (recovered) return recovered.get(id);
-    return threadIn(await this.client.channels.fetch(id, { force: true }).catch(() => null), this.config.channelId);
-  }
-  private async moveInto(forum: ForumChannel, bridge: Bridge, recovered?: ReadonlyMap<string, ThreadChannel>): Promise<string> {
-    let moved = 0, failed = 0;
-    for (const binding of this.store.bindings()) {
-      if (binding.parentThreadId || !bridge.eligible(binding)) continue;
-      try {
-        const old = await this.previousThread(binding.channelId, recovered);
-        if (!old) continue;
-        const post = await this.createSessionPost(forum, { id: binding.threadId, name: binding.label, cwd: binding.cwd }, binding.channelId);
-        this.store.replaceChannel(binding.channelId, post);
-        await old.send({ content: `This session moved to <#${post}>. Send instructions there.`, allowedMentions: { parse: [] } });
-        await old.edit({ archived: true, locked: true });
-        moved++;
-      } catch (error) {
-        failed++;
-        console.error(`Moving session ${binding.threadId}: ${String(error)}`);
-      }
-    }
-    void bridge.flush();
-    const result = `Moved ${moved} session${moved === 1 ? '' : 's'} into <#${forum.id}>.` + (failed ? ` ${failed} could not move; see the bridge log.` : '');
-    if (moved || failed) console.log(result);
-    return result;
-  }
   async checkThread(channelId: string): Promise<void> { await this.channel(channelId, false, true); }
-  /**
-   * A linked session lives in a post of `sessionForumId`; other parents are named explicitly. A session still in a
-   * thread of `channelId` stays reachable until the startup move gives it a post, so an upgrade loses no messages.
-   */
+  /** A linked session lives in a post of `sessionForumId`; other parents are named explicitly. */
   private async channel(id: string, activate = true, force = false, parentId?: string): Promise<ThreadChannel> {
     let channel;
     try {
       const fetched = await this.client.channels.fetch(id, { force });
-      channel = parentId ? threadIn(fetched, parentId) : threadIn(fetched, this.config.sessionForumId) ?? threadIn(fetched, this.config.channelId);
+      channel = parentId ? threadIn(fetched, parentId) : threadIn(fetched, this.config.sessionForumId);
     }
     catch (error) {
       if (discordNotFound(error, 10003)) throw new MissingThreadError(id);

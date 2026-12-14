@@ -1109,7 +1109,7 @@ test('a card coalesced before its first send completes in one request', async ()
   } finally { await bridge.stop(); await f.adapter.close(); f.store.close(); }
 });
 
-test('with a session forum, a session gets a forum post, its messages reach it there, and channel threads move into posts', async () => {
+test('with a session forum, a session gets a forum post, its messages reach it there, and other threads are not sessions', async () => {
   const store = new Store(':memory:');
   const config = { guildId: 'guild', channelId: 'parent', sessionForumId: 'forum', boardForumId: 'forum', allowedUserIds: ['alice'],
     approverUserIds: ['alice'], autoDiscover: false, projectRoots: ['/work'], socketPath: '/unused', stateDir: '/unused' } as Config;
@@ -1181,23 +1181,8 @@ test('with a session forum, a session gets a forum post, its messages reach it t
     expect(await router.readStarter(read.id)).toBeUndefined();
     expect(routed.slice(-3)).toEqual(['board:topic-3', 'board:topic-4', 'board:topic-5']);
 
-    // Moving replaces a session's channel thread with a post, points the old thread to it and locks it.
-    const notes: string[] = [];
-    let retired: any;
-    channels.set('old', { id: 'old', isThread: () => true, guildId: 'guild', parentId: 'parent',
-      send: async (m: any) => { notes.push(m.content); }, edit: async (state: any) => { retired = state; } });
-    store.saveBinding({ threadId: 'codex-1', parentThreadId: null, channelId: 'old', label: 'Refactor', cwd: '/work', initialTurnId: null, checkpoint: null });
-    store.saveBinding({ threadId: 'codex-1-child', parentThreadId: 'codex-1', channelId: 'old', label: 'Helper', cwd: '/work', initialTurnId: null, checkpoint: null });
-    // Until it moves, a session in a channel thread stays reachable, so unread messages there are read first.
-    await adapter.checkThread('old');
-    (adapter as any).bridge.serial = (work: () => Promise<unknown>) => work();
-    expect(await adapter.moveSessions()).toBe('Moved 1 session into <#forum>.');
-    const moved = store.binding('codex-1')!.channelId;
-    expect(channels.get(moved).parentId).toBe('forum');
-    expect(store.binding('codex-1-child')!.channelId).toBe(moved);
-    expect(store.binding('claude-sdk/0b4f3c2a-1')!.channelId).toBe(post);
-    expect(notes).toEqual([`This session moved to <#${moved}>. Send instructions there.`]);
-    expect(retired).toEqual({ archived: true, locked: true });
-    expect(await adapter.moveSessions()).toBe('Moved 0 sessions into <#forum>.');
+    // A thread outside the session forum is not a session's channel.
+    channels.set('old', { id: 'old', isThread: () => true, guildId: 'guild', parentId: 'parent' });
+    await expect(adapter.checkThread('old')).rejects.toThrow('unavailable');
   } finally { await adapter.close(); store.close(); }
 });

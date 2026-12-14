@@ -1,12 +1,11 @@
 import { expect, spyOn, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import { Embed, EmbedType, Events, Message, type ClientEvents } from 'discord.js';
+import { Embed, EmbedType, Events, Message } from 'discord.js';
 import sharp from 'sharp';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Bridge } from '../src/bridge.js';
-import { BoardInbox } from '../src/board-inbox.js';
 import { DiscordAdapter } from '../src/discord.js';
 import { InputCapacityError, Store } from '../src/store.js';
 import type { Config } from '../src/config.js';
@@ -52,83 +51,6 @@ function recordQueue(codex: CodexPort) {
   }) as CodexPort['request'];
   return submissions;
 }
-
-const cutoverChannel = (id: string, parentId: string) => ({
-  id, parentId, isThread: () => true, guildId: 'guild', archived: false, messages: { fetch: async () => new Map() }
-});
-
-test('during cutover a member talking in a forum and a linked thread reaches the legacy session only from the thread', async () => {
-  const f = fixture(true, undefined, '300');
-  const board = spyOn(BoardInbox.prototype, 'receive');
-  const submissions = recordQueue(f.codex);
-  const linked = cutoverChannel('100', 'parent'), forum = cutoverChannel('200', '300');
-  f.adapter.client.channels.fetch = (async () => linked) as unknown as typeof f.adapter.client.channels.fetch;
-  const say = (where: typeof linked, id: string, content: string) => {
-    f.adapter.client.emit(Events.MessageCreate, { ...f.msg, id, channelId: where.id, channel: where, content,
-      attachments: new Map() } as unknown as ClientEvents[Events.MessageCreate][0]);
-  };
-  try {
-    f.adapter.connect(f.bridge);
-    say(forum, '200', 'Hello! Remember aqua.');
-    say(linked, '101', 'Hello! Remember white.');
-    say(forum, '201', 'Which color did I choose?');
-    say(linked, '102', 'Which color did I choose?');
-    say(linked, '102', 'Which color did I choose?');
-    await f.adapter.catchUp();
-    expect(board.mock.calls.map(([m]) => m.id)).toEqual(['200', '201']);
-    expect(submissions.map(m => m.clientUserMessageId)).toEqual(['101', '102']);
-    expect(f.store.inputs('t1').map(m => m.id)).toEqual(['101', '102']);
-    expect(f.store.byChannel('200')).toBeFalsy();
-    expect(f.replies).toEqual([]);
-  } finally { board.mockRestore(); await f.close(); }
-});
-
-test('forum migration waits for unread history, reuses the recovered channel and keeps follow-ups in one session', async () => {
-  const f = fixture(true, undefined, '300', '300');
-  const submissions = recordQueue(f.codex);
-  const board = spyOn(BoardInbox.prototype, 'receive');
-  const created: string[] = [], fetches: string[] = [], retired: unknown[] = [];
-  const unread = { ...f.msg, id: '101', content: 'Remember aqua.', attachments: new Map() };
-  const linked = {
-    ...cutoverChannel('100', 'parent'),
-    messages: { fetch: async () => {
-      if (fetches.length === 1) throw Error('Retry the history read');
-      return new Map([['101', unread]]);
-    } },
-    send: async () => { expect(submissions.map(m => m.clientUserMessageId)).toEqual(['101']); },
-    edit: async (state: unknown) => { retired.push(state); }
-  };
-  const post = cutoverChannel('400', '300');
-  Object.assign(f.adapter, { sessionForum: { id: '300', threads: { create: async () => {
-    created.push(post.id);
-    return post;
-  } } } });
-  f.adapter.client.channels.fetch = (async (id: string) => {
-    fetches.push(id);
-    return id === linked.id ? linked : post;
-  }) as unknown as typeof f.adapter.client.channels.fetch;
-  try {
-    f.adapter.connect(f.bridge);
-    await f.adapter.catchUp();
-    await f.bridge.serial(async () => {});
-    expect(created).toEqual([]);
-    expect(f.store.byChannel('100')?.threadId).toBe('t1');
-    await f.adapter.catchUp();
-    expect(fetches).toEqual(['100', '100']);
-    expect(created).toEqual(['400']);
-    expect(retired).toEqual([{ archived: true, locked: true }]);
-    expect(f.store.byChannel('100')).toBeUndefined();
-    expect(f.store.byChannel('400')?.threadId).toBe('t1');
-    const recovered = f.adapter.catchUp();
-    const followup = { ...unread, id: '401', channelId: post.id, channel: post, content: 'Which color?' };
-    for (let i = 0; i < 2; i++)
-      f.adapter.client.emit(Events.MessageCreate, followup as unknown as ClientEvents[Events.MessageCreate][0]);
-    await recovered;
-    expect(created).toEqual(['400']);
-    expect(submissions.map(m => [m.threadId, m.clientUserMessageId])).toEqual([['t1', '101'], ['t1', '401']]);
-    expect(board).not.toHaveBeenCalled();
-  } finally { board.mockRestore(); await f.close(); }
-});
 
 test('image-only messages preserve ordering, deduplicate downloads, and never hold the approval queue', async () => {
   const f = fixture(); const bytes = await imageBytes();
