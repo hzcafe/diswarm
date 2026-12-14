@@ -21,7 +21,7 @@ import { currentPublication } from './board-publication.js';
 import { ApplicationCommandType, ChannelType, Client, ComponentType,
   Events, GatewayDispatchEvents, GatewayIntentBits, MessageFlags, Partials, PermissionFlagsBits, type DMChannel,
   TextInputStyle, type APIMessageComponent, type APIUnfurledMediaItem,
-  type ButtonInteraction, type ChatInputCommandInteraction, type Interaction, type Message, type ModalSubmitInteraction, ThreadAutoArchiveDuration, type ForumChannel, type ThreadChannel } from 'discord.js';
+  type ButtonInteraction, type ChatInputCommandInteraction, type Interaction, type Message, type ModalSubmitInteraction, ChannelFlags, ThreadAutoArchiveDuration, type ForumChannel, type ThreadChannel } from 'discord.js';
 import { basename } from 'node:path';
 import { hostname } from 'node:os';
 import { defaultArtifacts, type Config } from './config.js';
@@ -184,6 +184,8 @@ export class DiscordAdapter implements ChatPort {
       const forum = await this.client.channels.fetch(this.config.sessionForumId);
       if (forum?.type !== ChannelType.GuildForum || forum.guildId !== this.config.guildId)
         throw new Error('sessionForumId must identify a forum channel in the configured guild');
+      // Session posts carry no tags, so a forum that requires one would refuse every session.
+      if (forum.flags.has(ChannelFlags.RequireTag)) throw new Error('The session forum requires a tag on new posts. Turn that off for sessionForumId.');
       this.sessionForum = forum;
     }
     const command = diswarmCommand(this.config, this.store.db);
@@ -275,7 +277,11 @@ export class DiscordAdapter implements ChatPort {
     if (this.recovery) return this.recovery;
     if (this.closed || !this.bridge) return Promise.resolve();
     // Unread messages in a session thread are read before it moves into the session forum.
-    this.recovery = this.recoverInbox().then(() => { this.moved ??= this.moveSessions(); }).finally(() => { this.recovery = undefined; });
+    this.recovery = this.recoverInbox().then(async () => {
+      // A move that failed for some session is tried again on the next catch-up.
+      this.moved ??= this.moveSessions();
+      if ((await this.moved).includes('could not move')) this.moved = undefined;
+    }).finally(() => { this.recovery = undefined; });
     return this.recovery;
   }
   async hasUserInputAfter(channelId: string, cursor: string, owner: string): Promise<boolean> {
@@ -739,6 +745,10 @@ export class DiscordAdapter implements ChatPort {
       await interaction.reply({ content: 'Use a post in the configured task forum.', flags: MessageFlags.Ephemeral });
       return;
     }
+    if (this.store.byChannel(channel.id)) {
+      await interaction.reply({ content: 'This post carries an agent session. Create the task in its own post.', flags: MessageFlags.Ephemeral });
+      return;
+    }
     const actor = `discord:${interaction.user.id}`;
     if (!interaction.isChatInputCommand()) return this.boardControl(board, interaction, actor);
     await interaction.deferReply();
@@ -896,7 +906,7 @@ export class DiscordAdapter implements ChatPort {
     return post.id;
   }
   /**
-   * The cutover from session threads, run once after startup recovery when `sessionForumId` is set: each linked session's
+   * The upgrade from session threads, run after startup recovery until every session has moved: each linked session's
    * thread in `channelId` is replaced by a post in the session forum, which carries over its cards, goal and pending
    * approvals. The old thread points to the post and is locked.
    */
@@ -929,10 +939,16 @@ export class DiscordAdapter implements ChatPort {
     return result;
   }
   async checkThread(channelId: string): Promise<void> { await this.channel(channelId, false, true); }
-  /** A linked session lives in a post of `sessionForumId`; other parents are named explicitly. */
-  private async channel(id: string, activate = true, force = false, parentId = this.config.sessionForumId): Promise<ThreadChannel> {
+  /**
+   * A linked session lives in a post of `sessionForumId`; other parents are named explicitly. A session still in a
+   * thread of `channelId` stays reachable until the startup move gives it a post, so an upgrade loses no messages.
+   */
+  private async channel(id: string, activate = true, force = false, parentId?: string): Promise<ThreadChannel> {
     let channel;
-    try { channel = threadIn(await this.client.channels.fetch(id, { force }), parentId); }
+    try {
+      const fetched = await this.client.channels.fetch(id, { force });
+      channel = parentId ? threadIn(fetched, parentId) : threadIn(fetched, this.config.sessionForumId) ?? threadIn(fetched, this.config.channelId);
+    }
     catch (error) {
       if (discordNotFound(error, 10003)) throw new MissingThreadError(id);
       throw error;

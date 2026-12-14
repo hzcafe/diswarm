@@ -329,7 +329,7 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
   git('-C', repo, '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=test', '-c', 'user.email=test@localhost', '-c', 'commit.gpgSign=false', 'commit', '--quiet', '-m', 'fixture');
   const revision = git('-C', repo, 'rev-parse', 'HEAD');
   writeFileSync(join(repo, 'README'), 'private uncommitted change');
-  const config: Config = { guildId: 'guild', channelId: 'sessions', boardForumId: 'forum', stateDir: temp, projectRoots: [workspaces],
+  const config: Config = { guildId: 'guild', channelId: 'sessions', sessionForumId: 'session-forum', boardForumId: 'forum', stateDir: temp, projectRoots: [workspaces],
     autoDiscover: false, socketPath: '', allowedUserIds: [actor, other], approverUserIds: [actor], swarm: {
       repository: repo, revision, workspaceRoot: workspaces, permissionProfile: scenario === 'turn' ? 'pilot' : undefined,
       codexExecutable: scenario === 'session' || scenario === 'review' ? process.execPath : undefined,
@@ -1032,6 +1032,7 @@ for (const writer of ['source', 'native'])
       const config: Config = {
         guildId: '71',
         channelId: '73',
+        sessionForumId: '74',
         boardForumId: forum,
         stateDir: state,
         projectRoots: [dir],
@@ -1088,8 +1089,8 @@ for (const writer of ['source', 'native'])
         };
         const parent = {
           guildId: config.guildId,
-          id: config.channelId,
-          type: ChannelType.GuildText,
+          id: config.sessionForumId,
+          type: ChannelType.GuildForum,
           guild,
           permissionsFor: ({ id }: { id: string }) => ({
             has: (flags: unknown) =>
@@ -1836,6 +1837,7 @@ for (const writer of ['source', 'native'])
       const config: Config = {
         guildId: '71',
         channelId: '73',
+        sessionForumId: '74',
         boardForumId: forum,
         stateDir: state,
         projectRoots: [dir],
@@ -2241,6 +2243,7 @@ for (const writer of ['source', 'native']) {
       const config: Config = {
         guildId: '71',
         channelId: '73',
+        sessionForumId: '74',
         boardForumId: forum,
         stateDir: state,
         socketPath: '',
@@ -2652,6 +2655,7 @@ for (const writer of ['source', 'native'] as const)
       const config: Config = {
         guildId: '71',
         channelId: '73',
+        sessionForumId: '74',
         boardForumId: forum,
         stateDir: state,
         socketPath: '',
@@ -3032,6 +3036,7 @@ for (const writer of ['source', 'native'] as const)
       const config: Config = {
         guildId: '71',
         channelId: '73',
+        sessionForumId: '74',
         boardForumId: forum,
         stateDir: state,
         socketPath: '',

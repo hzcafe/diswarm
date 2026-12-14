@@ -326,6 +326,7 @@ test('the full guild slash command fits Discord’s registration limit', async (
   };
   adapter.client.channels.fetch = (async (id: string) => ({
     type: id === 'parent' ? ChannelType.GuildText : ChannelType.GuildForum,
+    flags: { has: () => false },
     guildId: 'guild',
     guild: {
       commands: {
@@ -1150,6 +1151,8 @@ test('with a session forum, a session gets a forum post, its messages reach it t
       send: async (m: any) => { notes.push(m.content); }, edit: async (state: any) => { retired = state; } });
     store.saveBinding({ threadId: 'codex-1', parentThreadId: null, channelId: 'old', label: 'Refactor', cwd: '/work', initialTurnId: null, checkpoint: null });
     store.saveBinding({ threadId: 'codex-1-child', parentThreadId: 'codex-1', channelId: 'old', label: 'Helper', cwd: '/work', initialTurnId: null, checkpoint: null });
+    // Until it moves, a session in a channel thread stays reachable, so unread messages there are read first.
+    await adapter.checkThread('old');
     (adapter as any).bridge.serial = (work: () => Promise<unknown>) => work();
     expect(await adapter.moveSessions()).toBe('Moved 1 session into <#forum>.');
     const moved = store.binding('codex-1')!.channelId;
