@@ -1225,6 +1225,35 @@
   "linkedSessions": {
     "command": "bun run verify forum bridge",
     "evidence": "A real Codex and Claude Code session each answered two turns with duplicated inputs through a simulated Discord gateway. The final cards retained the random code from the previous turn.",
+    "permissionSettings": {
+      "decision": "An approver who can use the linked session can inspect its approval settings privately with /diswarm mode. Choosing a mode still changes it. A Claude mode change retains preapproved rules, so the confirmation warns when tools can run without a prompt. Rules for all Bash commands get a separate warning.",
+      "basis": "Board lists capabilities separately from changing grants. msgboard exposes permissions to the authenticated actor. The scaling experiment kept team chat focused on requests and replies. The original pilot separates a tool decision from an Inbox answer. The later Claude marker experiment below showed why the selected mode alone cannot explain missing prompts. The private session command is a Diswarm design choice.",
+      "codex": "With Codex CLI 0.172.0 the generated ThreadReadResponse has no approval settings. Check the linked project, loaded status and worker identity with thread/read. Use thread/resume with only threadId and excludeTurns for the policy, reviewer, sandbox, network, profile and collaboration mode. Check identity and connection again before reporting. A read requests no turn or settings update. Unknown values stay unreported. An unload between these two calls could still cause the daemon to reopen the session.",
+      "claude": "Display the last known mode while connected or the next start mode while idle. Distinguish the host allowlist and persisted session rules, count additional directories and leave out their paths. Long lists use an attachment on the private response. User, project and local Claude settings may also affect prompts. This is the configuration Diswarm supplies, not an evaluation of every command.",
+      "commands": [
+        "bun run verify full",
+        "bun run verify flake",
+        "bun run verify forum",
+        "bun run verify forum bridge",
+        "bun run verify forum approvals"
+      ],
+      "scripted": "The gateway test includes a private 91-rule response, an allowed member without approval rights, a mode change and a second inspection. Other cases cover saved rules after restart without starting the SDK, one-use grants, scoped and blanket Bash rules, granular policies, an unloaded session, a managed worker, a daemon reconnect and a project change. The original command required a selection. Both registration tests and both new inspection cases failed against dcb796b.",
+      "native": "Two real harnesses with a simulated gateway. Each denied the member privately. The owner inspection added zero public cards and zero session inputs. Codex reported never or on-request with user review and a readOnly sandbox across the two fixtures. Claude reported Default without host rules. Both retained a random code in a follow-up. During each of four actual command requests, inspecting left one pending request, its original card and no marker file. For each harness, the original buttons released the approved command once and the refused marker stayed absent.",
+      "limits": "The scripts use disposable linked sessions, simulated Discord transport and scripted clicks. They do not change live guild registration, host settings, worker permissions or the pilot. A real guild interaction and separate bot identities remain independent rollout checks.",
+      "rollback": "Start the prior bridge build to re-register the required mode option. No database migration. Existing choices and grants persist.",
+      "references": [
+        "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L11-L14",
+        "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-pilot-results.md#L7-L17",
+        "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/cli-grants.test.ts#L30-L79",
+        "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_auth.py#L298-L311",
+        "https://huggingfaceswarms-scaling-swarms.hf.space/",
+        "https://developers.openai.com/codex/app-server",
+        "https://code.claude.com/docs/en/agent-sdk/permissions",
+        "https://code.claude.com/docs/en/permissions"
+      ],
+      "verification": "2026-12-14, Bun 1.4.4. Isolated copies based on dcb796b. Full verification passed types, 979 tests in 111 files and the build. Forum verification passed 252 tests in 23 files. Four changed test files passed three times each, 219 test executions. The final live script also inspects during pending approval. Types and all 42 rule checks passed with that assertion. All 55 Board rows and 69 msgboard rows map once across 17 areas.",
+      "pilotReadback": "Read-only verification of the existing forumChoices.archive at 2026-12-14T21:29:36.965Z and managedBoard.receipt at 2026-12-14T21:29:43.054Z reproduced every returned field except check times. The 170-byte Discord patch applied in a disposable checkout. The independent reviewer had nine successful commands. Neither pilot matched production activity. These are existing scripted pilot receipts. The private mode control was tested with simulated Discord."
+    },
     "approvals": {
       "decision": "Keep the shared approval card current. Send any failure from a decision button or its modal only to the person who tapped it. A public stale click used to emit another public message. Provider response failures also went through that path. A forum task hold, a human reply and permission for one harness action have different owners and consequences.",
       "basis": "Vercel Board models awaiting_approval as a task hold. The msgboard race test commits a single answer and its access tests protect private content when a source changes. The scaling study ties review to a specific change and keeps discussion in the work thread. The original Diswarm pilot used a separate scripted permission receipt. Keeping decision errors private is a Diswarm choice. No forum task reply grants a harness permission.",

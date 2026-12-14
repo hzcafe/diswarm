@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { owner, forum, guild, other as post } from '../../test/fixtures/forum.js';
-import { gateway, member } from '../../test/fixtures/forum-session.js';
+import { gateway, member, privateMode } from '../../test/fixtures/forum-session.js';
 import { Bridge } from '../../src/bridge.js';
 import { CodexClient } from '../../src/codex.js';
 import { defaultSocket, type Config } from '../../src/config.js';
@@ -74,6 +74,7 @@ export async function withSession(harness: Harness, approvals: boolean, check: (
   const codex = new CodexClient(config.socketPath);
   const store = new Store(join(dir, 'store.sqlite')), adapter = new DiscordAdapter(config, store);
   const bridge = new Bridge(config, codex, store, adapter, message => {
+    if (message === 'Error: You are not configured as an approver') return;
     if (!approvals || message !== 'Error: This prompt is no longer active') console.error(message);
   });
   const chat = gateway(adapter);
@@ -85,6 +86,16 @@ export async function withSession(harness: Harness, approvals: boolean, check: (
     const binding = await bridge.linkSession(key, owner);
     assert.equal(binding.channelId, post);
     if (harness === 'claude') store.saveBinding({ ...binding, model });
+    const before = [...chat.cards];
+    const denied = await privateMode(adapter, member);
+    assert.match(denied.body, /not configured as an approver/);
+    assert.equal(denied.files.length, 0);
+    const report = await privateMode(adapter, owner);
+    const expected = harness === 'codex' ? [approvals ? 'on-request' : 'never', 'user', 'readOnly'] : ['Claude Code', 'Default', 'Host rules · none'];
+    for (const label of expected) assert(report.body.includes(label), 'Missing permission setting ' + label);
+    assert.deepEqual([...chat.cards], before);
+    assert.equal(store.inputs(key).length, 0);
+    console.log(JSON.stringify({ harness, discord: 'fake', privateMode: expected, deniedMember: true, inputs: 0 }));
     await check({ harness, chat, adapter, store, work, thread: key });
   } finally {
     try {

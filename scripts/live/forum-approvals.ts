@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { MessageFlags } from 'discord.js';
 import { storedApproval } from '../../src/types.js';
 import { owner, other as post } from '../../test/fixtures/forum.js';
-import { buttonId, member, press } from '../../test/fixtures/forum-session.js';
+import { buttonId, member, press, privateMode } from '../../test/fixtures/forum-session.js';
 import { until, withSession, type Session } from './forum-bridge.js';
 
 async function rejected(click: ReturnType<typeof press>, reason: string) {
@@ -55,6 +55,12 @@ async function attempt(session: Session, action: 'accept' | 'decline' | 'cancel'
   await rejected(press(adapter, approve, { actor: member }), 'not configured as an approver');
   await rejected(press(adapter, approve, { channel: 'parent' }), 'no longer active');
   assert.equal(store.approval(pending.token)?.state, 'pending');
+  assert(!existsSync(marker));
+  const report = await privateMode(adapter, owner);
+  assert(report.body.includes(session.harness === 'claude' ? 'Last known mode' : 'on-request'), 'Expected current approval settings during a tool request');
+  assert.equal(store.approval(pending.token)?.state, 'pending');
+  assert.equal(store.pendingApprovals().length, 1);
+  assert.equal(chat.cards.get(id), card);
   assert(!existsSync(marker));
   const control = action === 'accept' ? approve : refuse;
   const chosen = press(adapter, control);

@@ -606,8 +606,12 @@ export class DiscordAdapter implements ChatPort {
       if (slash) {
         // This read can wait on the account service without delaying approvals or turns.
         if (sub === 'usage') delivery = await bridge.usage(channelId, interaction.user.id);
-        else if (sub === 'mode') result = await bridge.serial(() => bridge.permissionMode(channelId, interaction.user.id, interaction.options.getString('mode', true)));
-        else if (sub === 'sessions') {
+        else if (sub === 'mode') {
+          const mode = interaction.options.getString('mode') ?? undefined;
+          result = await bridge.serial(() => bridge.permissionMode(channelId, interaction.user.id, mode));
+          delivery = card(result, { title: 'Approval settings', tone: 'info' }, 'approval-settings.txt');
+          delivery.preserveReferences = true;
+        } else if (sub === 'sessions') {
           const id = interaction.options.getString('link')?.trim();
           if (id) {
             const binding = await bridge.serial(() => bridge.linkSession(id, interaction.user.id));

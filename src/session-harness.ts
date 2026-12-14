@@ -45,7 +45,7 @@ export interface SessionHarness {
   goals?: Pick<Goals, 'show' | 'form' | 'act'>;
   models?: Pick<Models, 'open' | 'act'>;
   /** Switch the session's permission mode, such as plan or acceptEdits. Returns a confirmation. */
-  permissionMode?(binding: Binding, mode: string): Promise<string>;
+  permissionMode?(binding: Binding, mode?: string): Promise<string>;
   usage?(binding?: Binding): Promise<Delivery>;
 }
 

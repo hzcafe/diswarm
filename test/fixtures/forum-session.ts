@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { Events, MessageFlags, type ClientEvents } from 'discord.js';
+import { withDeadline } from '../../src/deadline.js';
+import type { discordEditPayload } from '../../src/components.js';
 import type { DiscordAdapter } from '../../src/discord.js';
 import { owner, forum, guild, other as post } from './forum.js';
 
@@ -43,6 +45,33 @@ export function gateway(adapter: DiscordAdapter) {
 }
 
 let sequence = 400000000000000000n;
+
+export async function privateMode(adapter: DiscordAdapter, actor: string, mode?: string) {
+  const answer = Promise.withResolvers<ReturnType<typeof discordEditPayload>>();
+  let flags = 0;
+  const command = {
+    id: String(++sequence), commandName: 'diswarm', guildId: guild, channelId: post, user: { id: actor },
+    isChatInputCommand: () => true, isButton: () => false,
+    options: {
+      getSubcommand: () => 'mode',
+      getString(name: string, required?: boolean) {
+        assert.equal(name, 'mode');
+        assert(!required);
+        return mode ?? null;
+      }
+    },
+    get deferred() { return flags !== 0; },
+    deferReply: async (options: { flags: number }) => { flags = options.flags; },
+    editReply: async (payload: ReturnType<typeof discordEditPayload>) => answer.resolve(payload),
+    reply: async () => answer.reject(Error('Unexpected immediate reply to /diswarm mode'))
+  };
+  adapter.client.emit(Events.InteractionCreate, command as unknown as ClientEvents[Events.InteractionCreate][0]);
+  const payload = await withDeadline(answer.promise, 10000, 'Missing mode response');
+  assert.equal(flags, MessageFlags.Ephemeral);
+  assert.deepEqual(payload.allowedMentions.parse, []);
+  return { body: JSON.stringify(payload.components), files: payload.files };
+}
+
 type Options = { actor?: string; channel?: string; id?: string; fields?: string[]; privateSource?: boolean };
 type Response = { flags?: number; content?: string; components?: unknown[] };
 

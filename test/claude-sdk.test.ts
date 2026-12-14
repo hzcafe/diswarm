@@ -544,6 +544,13 @@ test('Claude questions use the answer form, plans get a plan review, and suggest
   h.store.db.query('VACUUM INTO ?').run(file);
   await h.bridge.stop();
   const next = await host({ allowedTools: ['Read', 'WebFetch'] }, { projectRoots: [h.dir] }, file);
+  const report = await next.bridge.permissionMode(b.channelId, 'owner');
+  expect(report).toContain('Host rules');
+  expect(report).toContain('Session rules');
+  expect(report).toContain('Bash(npm test:*)');
+  expect(report).toContain('Extra directories · 1');
+  expect(report).not.toMatch(/rm:\*|\/srv\/shared|All Bash commands/);
+  expect(next.sdk.queries).toHaveLength(0);
   await next.submit(b.channelId, '653', 'Continue');
   expect(next.sdk.queries[0]!.options).toMatchObject({ allowedTools: ['Read', 'WebFetch', 'Bash(npm test:*)'], additionalDirectories: ['/srv/shared'] });
 });
@@ -700,8 +707,19 @@ test('allowedTools pre-approves tools for the session, as claude --allowedTools 
   expect(() => readHarnessConfig({ claudeSdk: { ownerUserId: '100000000000000001', allowedTools: [''] } }, ['100000000000000001'], false)).toThrow();
   const h = await host({ permissionMode: 'acceptEdits', allowedTools: ['Bash', 'WebFetch'] });
   const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  const report = await h.bridge.permissionMode(b.channelId, 'owner');
+  expect(report).toContain('Accept edits');
+  expect(report).toContain('All Bash commands');
+  expect(report).toContain('WebFetch');
+  await expect(h.bridge.permissionMode(b.channelId, 'other')).rejects.toThrow();
+  expect(h.sdk.queries).toHaveLength(0);
   await h.submit(b.channelId, '695', 'Go');
   expect(h.sdk.queries[0]!.options).toMatchObject({ permissionMode: 'acceptEdits', allowedTools: ['Bash', 'WebFetch'] });
+  expect(await h.bridge.permissionMode(b.channelId, 'owner', 'default')).toContain('All Bash commands');
+  const changed = await h.bridge.permissionMode(b.channelId, 'owner');
+  expect(changed).toContain('Default');
+  expect(changed).toContain('All Bash commands');
+  expect(h.sdk.queries).toHaveLength(1);
 });
 
 test('with allowBypassPermissions, a session can start in or switch to bypassPermissions', async () => {

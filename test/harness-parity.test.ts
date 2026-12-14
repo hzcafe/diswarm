@@ -111,6 +111,57 @@ test('a linked thread opens with the same card on both harnesses, naming the con
   expect(first((await bridge.bindSession('plain', { id: 'p1', cwd: '/work/app', name: 'App' })).threadId)).toBe('Messages here reach this agent.');
 });
 
+test('inspecting Codex permissions shows actual settings, leaves the sandbox intact and skips sleeping sessions', async () => {
+  const { bridge, calls, store, thread, settings } = harnesses();
+  store.saveBinding({ threadId: 't1', channelId: 'c1', parentThreadId: null, label: 'App', cwd: '/work/app', initialTurnId: null, checkpoint: null });
+  const check = (actor = 'owner') => bridge.permissionMode('c1', actor);
+  await expect(check('other')).rejects.toThrow('approver');
+  expect(calls).toHaveLength(0);
+  settings.activePermissionProfile = { id: 'project' };
+  Object.assign(settings, { approvalsReviewer: 'user', collaborationMode: { mode: 'plan' } });
+  const report = await check();
+  for (const field of ['on-request', 'user', 'workspaceWrite', 'project', 'plan', 'Network · disabled']) expect(report).toContain(field);
+  expect(calls.map(c => c.method)).toEqual(['thread/read', 'thread/resume']);
+  expect(calls[1]!.params).toEqual({ threadId: 't1', excludeTurns: true });
+  Object.assign(settings, { approvalPolicy: 'never', approvalsReviewer: 'auto_review', sandbox: { type: 'dangerFullAccess' } });
+  const unrestricted = await check();
+  expect(unrestricted).toContain('never');
+  expect(unrestricted).toContain('dangerFullAccess');
+  expect(unrestricted).toContain('auto_review');
+  thread.threadSource = 'discordex-swarm/worker-1';
+  await expect(check()).rejects.toThrow('swarm manages');
+  expect(calls.at(-1)?.method).toBe('thread/read');
+  thread.threadSource = null;
+  thread.status.type = 'notLoaded';
+  await expect(check()).rejects.toThrow('unloaded');
+  expect(calls.at(-1)?.method).toBe('thread/read');
+  thread.status.type = 'idle';
+  thread.cwd = '/elsewhere';
+  await expect(check()).rejects.toThrow('project');
+  expect(calls.at(-1)?.method).toBe('thread/read');
+  expect(calls.some(c => c.method === 'thread/settings/update')).toBe(false);
+});
+
+test('permission inspection stops on reconnect or a different project reported by resume', async () => {
+  const { bridge, calls, store, thread } = harnesses();
+  store.saveBinding({ threadId: thread.id, channelId: 'c1', parentThreadId: null, label: 'App', cwd: thread.cwd, initialTurnId: null, checkpoint: null });
+  const { codex } = bridge;
+  const request = codex.request.bind(codex);
+  const check = () => bridge.permissionMode('c1', 'owner');
+  codex.request = async (method, params) => {
+    if (method === 'thread/read') (codex as { epoch: string }).epoch = 'e2';
+    return request(method, params);
+  };
+  await expect(check()).rejects.toThrow('reconnected');
+  expect(calls.map(c => c.method)).toEqual(['thread/read']);
+  codex.request = async (method, params) => {
+    if (method === 'thread/resume') thread.cwd = '/work/different';
+    return request(method, params);
+  };
+  await expect(check()).rejects.toThrow('project');
+  expect(calls.slice(1).map(c => c.method)).toEqual(['thread/read', 'thread/resume']);
+});
+
 test('an approver switches a Codex session through the same five modes a Claude session has, but not a swarm worker', async () => {
   const { bridge, store, calls, thread } = harnesses();
   store.saveBinding({ threadId: 't1', channelId: 'c1', parentThreadId: null, label: 'App', cwd: '/work/app', since: 0, initialTurnId: null, checkpoint: null });

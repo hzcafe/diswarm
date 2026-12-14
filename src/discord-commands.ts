@@ -89,8 +89,8 @@ const sessionCommands = {
   usage: ['Check allowance and session tokens'],
   model: ['Choose model and effort'],
   goal: ['Show the session goal here'],
-  mode: ['Approval mode',
-    text('mode', 'Mode', { required: true, choices: choices(sessionMode.options, mode => modeLabels[mode]) })],
+  mode: ['Check approval settings or change mode',
+    text('mode', 'Choose a new mode, or leave empty to inspect', { choices: choices(sessionMode.options, mode => modeLabels[mode]) })],
   status: ['Show bridge status'],
 } satisfies Commands;
 

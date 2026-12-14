@@ -105,7 +105,8 @@ For [Claude Code](docs/operator-guide.md#claude-code), set `harnesses.claudeSdk.
 | --- | --- |
 | `/diswarm sessions` | List sessions and link one to a post |
 | `/diswarm steer`, `/diswarm stop` | Guide or interrupt the running turn |
-| `/diswarm model`, `/diswarm mode` | Choose model and effort, or the approval mode |
+| `/diswarm model` | Choose a model and effort |
+| `/diswarm mode` | Inspect approval settings privately or select a new mode |
 | `/diswarm goal` | Set, pause or clear a goal with an optional token budget |
 | `/diswarm usage`, `/diswarm status` | Show allowance and tokens, or the bridge's status |
 | `/diswarm task create` | Start a task in a forum post |

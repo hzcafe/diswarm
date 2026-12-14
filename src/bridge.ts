@@ -166,7 +166,7 @@ export class Bridge {
     return approval;
   }
   /** Changing the permission mode changes what needs approval, so it takes an approver who may use the session. */
-  async permissionMode(channelId: string, userId: string, mode: string): Promise<string> {
+  async permissionMode(channelId: string, userId: string, mode?: string): Promise<string> {
     if (!this.config.approverUserIds.includes(userId)) throw new Error('You are not configured as an approver');
     const binding = this.requireBinding(channelId);
     return capability(this.runtimes.require(binding, userId), 'permissionMode').permissionMode(binding, mode);

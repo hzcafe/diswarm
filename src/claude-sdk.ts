@@ -19,6 +19,7 @@ import type { Approval, SteerStatus, Store } from './store.js';
 import type { Binding, SessionResponse, ThreadGoal } from './types.js';
 import { elicitationForm } from './approvals.js';
 import { requestedMode, sessionMode, type ClaudeSdkConfig, type SessionMode } from './harness-config.js';
+import { claudePermissions, grantNotice } from './session-permissions.js';
 export type { ClaudeSdkConfig };
 
 export const claudeSdkHarness = { id: 'claude-sdk', name: 'Claude Code SDK' } as const;
@@ -104,7 +105,7 @@ interface SessionState {
   background: number;
 }
 
-const permissionModes = { default: 'Default (ask before edits and commands)', acceptEdits: 'Accept edits (edit files without asking)',
+const permissionModes = { default: 'Default (ask when Claude requests approval)', acceptEdits: 'Accept edits (edit files without asking)',
   plan: 'Plan (read and plan only)', dontAsk: 'Do not ask (deny anything not already allowed)',
   bypassPermissions: 'Bypass permissions (every tool runs without asking)' } satisfies Record<SessionMode, string>;
 
@@ -1178,12 +1179,18 @@ export class ClaudeSdkSessions implements SessionHarness {
     };
   }
 
-  async permissionMode(binding: Binding, name: string): Promise<string> {
+  async permissionMode(binding: Binding, name?: string): Promise<string> {
+    const host = this.settings.allowedTools ?? [];
+    if (name === undefined) {
+      const label = permissionModes[this.savedMode(binding.threadId)];
+      return claudePermissions(label, this.lives.has(binding.threadId), host, this.grants(binding.threadId));
+    }
     const mode = requestedMode(name, 'claudeSdk', this.settings.allowBypassPermissions);
     const live = await this.ensure(binding);
     await live.query.setPermissionMode(mode);
     this.saveMode(binding.threadId, mode);
-    return 'Mode: ' + permissionModes[mode] + '. It applies from the next tool call.';
+    return ['Mode: ' + permissionModes[mode] + '. It applies from the next tool call.',
+      grantNotice(host, this.grants(binding.threadId).tools)].filter(Boolean).join('\n');
   }
 
   /**

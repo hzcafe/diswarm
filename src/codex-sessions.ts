@@ -3,6 +3,7 @@ import { publishApprovalCard } from './permission-relay.js';
 import type { Bridge } from './bridge.js';
 import type { Config } from './config.js';
 import { requestedMode, type SessionMode } from './harness-config.js';
+import { codexPermissions, type CodexPermissions } from './session-permissions.js';
 import { codexInput, loadedThreadIds, threadQueue, readThread, readTurns, readSessionUsage, reconciliationTurns, RpcError } from './codex.js';
 import { Store, type Approval, type ApprovalChange, type SteerStatus } from './store.js';
 import { enrichApproval, offeredChoice, reviewedResponse } from './approvals.js';
@@ -31,7 +32,7 @@ const codexModes = {
 } satisfies Record<SessionMode, { policy: 'on-request' | 'never'; collaboration: 'default' | 'plan'; label: string }>;
 /** The sandbox a session had before it was switched to bypass, restored by any other mode. */
 const sandboxBeforeBypass = 'codex:sandbox-before-bypass:';
-type ThreadSettings = { thread: Thread; model?: string; reasoningEffort?: string | null; sandbox?: unknown; activePermissionProfile?: { id?: string } | null };
+type ThreadSettings = CodexPermissions & { thread: Thread; model?: string; reasoningEffort?: string | null };
 
 type SessionHost = Pick<Bridge, 'serial' | 'eligible' | 'runtimes' | 'flush' | 'bindSession' | 'recoverChannel' | 'resumeWorkerBinding' | 'workerApprovalStopped'>;
 
@@ -73,23 +74,43 @@ export class CodexSessions implements SessionHarness {
     current: (_binding: Binding, a: Approval) => connectedAt(this.codex, a.epoch),
     decide: (_binding: Binding, a: Approval, response: ApprovalResponse) => this.decide(a, response),
   };
-  /** Switch the session's mode. It applies from the next turn. */
-  async permissionMode(binding: Binding, name: string): Promise<string> {
-    const selection = requestedMode(name, 'codex', this.config.harnesses?.codex?.allowBypassPermissions);
-    const mode = codexModes[selection], bypass = selection === 'bypassPermissions';
+  private checkInspection(binding: Binding, thread: Thread) {
+    if (thread.id !== binding.threadId || thread.cwd !== binding.cwd || !this.host.eligible(thread))
+      throw Error('The linked project changed. Check the session before inspecting permissions.');
+    if (isSwarmWorker(thread)) throw Error('The swarm manages the permissions of worker sessions.');
+    if (thread.status.type !== 'idle' && thread.status.type !== 'active')
+      throw Error('Codex cannot show settings for an unloaded or unavailable session.');
+  }
+  private async permissionSettings(threadId: string, inspect: boolean) {
+    try { return await this.codex.request<ThreadSettings>('thread/resume', { threadId, excludeTurns: true }); }
+    catch (error) {
+      // Codex keeps no settings for a session that has not had its first message.
+      if (error instanceof RpcError) throw Error('Codex could not read this session’s settings. ' +
+        (inspect ? 'Try again after its next turn.' : 'Send it a first message, then change the mode.'));
+      throw error;
+    }
+  }
+  async permissionMode(binding: Binding, name?: string): Promise<string> {
+    const selection = name === undefined ? undefined : requestedMode(name, 'codex', this.config.harnesses?.codex?.allowBypassPermissions);
     if (!this.inProject(binding)) throw Error('This project is outside the configured projectRoots');
     if (!this.codex.connected) throw Error('Codex is reconnecting. Try again shortly.');
     const epoch = this.codex.epoch;
-    let now: ThreadSettings;
-    try { now = await this.codex.request<ThreadSettings>('thread/resume', { threadId: binding.threadId, excludeTurns: true }); }
-    catch (error) {
-      // Codex keeps no settings for a session that has not had its first message.
-      if (error instanceof RpcError) throw Error('Codex could not read this session’s settings. Send it a first message, then change the mode.');
-      throw error;
+    if (!selection) {
+      this.checkInspection(binding, await readThread(this.codex, binding.threadId));
+      if (!connectedAt(this.codex, epoch)) throw Error('Codex reconnected. Try again.');
     }
+    const now = await this.permissionSettings(binding.threadId, !selection);
+    if (!connectedAt(this.codex, epoch)) throw Error('Codex reconnected. Try again.');
+    if (!selection) {
+      this.checkInspection(binding, now.thread);
+      return codexPermissions(now);
+    }
+    return this.updatePermissions(binding, now, selection);
+  }
+  private async updatePermissions(binding: Binding, now: ThreadSettings, selection: SessionMode) {
+    const mode = codexModes[selection], bypass = selection === 'bypassPermissions';
     // The swarm sets and verifies a worker's permissions with every turn it starts.
     if (isSwarmWorker(now.thread)) throw Error('The swarm manages the permissions of worker sessions.');
-    if (!connectedAt(this.codex, epoch)) throw Error('Codex reconnected. Try again.');
     const model = now.model ?? now.thread.model ?? binding.model;
     if (!model) throw Error('Codex did not report this session’s model. Try again after its next turn.');
     const saved = this.store.getMeta(sandboxBeforeBypass + binding.threadId);
