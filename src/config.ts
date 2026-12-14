@@ -78,7 +78,7 @@ export interface Config {
   harnesses?: HarnessConfig;
   guildId: string;
   channelId: string;
-  /** A forum whose posts carry linked sessions. Without it each session gets a thread in `channelId`. It may be the board forum. */
+  /** The forum whose posts carry linked sessions. It may be the board forum. `readConfig` requires it. */
   sessionForumId?: string;
   boardForumId?: string;
   boardNotes?: boolean;
@@ -114,8 +114,8 @@ export async function readConfig(path = configPath()): Promise<Config> {
   const boardSpaces = flag('boardSpaces', 'Named Boards'), boardNotes = flag('boardNotes');
   const boardForumId = checked(snowflake.refine(id => id !== channelId).optional(), value.boardForumId,
     'boardForumId must be a separate Discord forum channel ID');
-  const sessionForumId = checked(snowflake.refine(id => id !== channelId).optional(), value.sessionForumId,
-    'sessionForumId must be a Discord forum channel ID other than channelId');
+  const sessionForumId = checked(snowflake, value.sessionForumId,
+    'sessionForumId must name the Discord forum whose posts carry linked sessions. It may be the board forum.');
   const users = (name: 'allowedUserIds' | 'approverUserIds') => checked(contributors, value[name], name + ' must contain at least one Discord user ID');
   const allowedUserIds = users('allowedUserIds'), approverUserIds = users('approverUserIds');
   const permitted = (ids: string[]) => ids.every(id => allowedUserIds.includes(id));

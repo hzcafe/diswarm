@@ -15,7 +15,7 @@ const mockDownload = (handler: (...args: Parameters<typeof fetch>) => Promise<Re
 
 function fixture(connected = false, dir = mkdtempSync(join(tmpdir(), 'discordex-input-'))) {
   const store = new Store(join(dir, 'state.sqlite'));
-  const config: Config = { guildId: 'guild', channelId: 'parent', allowedUserIds: ['alice'], approverUserIds: ['alice'],
+  const config: Config = { guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', allowedUserIds: ['alice'], approverUserIds: ['alice'],
     autoDiscover: false, projectRoots: ['/work'], socketPath: '/unused', stateDir: dir };
   store.saveBinding({ threadId: 't1', channelId: '100', parentThreadId: null, cwd: '/work', label: 'Project', since: 0, initialTurnId: null, checkpoint: null });
   const codex = Object.assign(new EventEmitter(), { connected, epoch: 'one', request: async () => ({}), respond: async () => {} }) as CodexPort;

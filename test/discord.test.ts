@@ -16,7 +16,7 @@ import { approvalDelivery } from '../src/render.js';
 
 test('Board routes match the component type and the full action segment in custom IDs', async () => {
   const store = new Store(':memory:');
-  const config: Config = { guildId: 'guild', channelId: 'parent', allowedUserIds: ['alice'], approverUserIds: [],
+  const config: Config = { guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', allowedUserIds: ['alice'], approverUserIds: [],
     autoDiscover: false, projectRoots: ['/work'], socketPath: '/unused', stateDir: '/unused' };
   const adapter = new DiscordAdapter(config, store);
   try {
@@ -40,7 +40,7 @@ test('Board routes match the component type and the full action segment in custo
 
 test('steer and stop show acceptance, rejection, and idle state on the original public card', async () => {
   const store = new Store(':memory:');
-  const config: Config = { guildId: 'guild', channelId: 'parent', allowedUserIds: ['alice'], approverUserIds: [],
+  const config: Config = { guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', allowedUserIds: ['alice'], approverUserIds: [],
     autoDiscover: false, projectRoots: ['/work'], socketPath: '/unused', stateDir: '/unused' };
   store.saveBinding({ threadId: 'session', channelId: 'thread', cwd: '/work', label: 'Project', parentThreadId: null, checkpoint: null, initialTurnId: null });
   const calls: any[] = [];
@@ -139,7 +139,7 @@ test('steer and stop show acceptance, rejection, and idle state on the original 
 
 test('goal commands render controls on their own public replies and goal updates edit the latest reply', async () => {
   const store = new Store(':memory:');
-  const config: Config = { guildId: 'guild', channelId: 'parent', allowedUserIds: ['alice'], approverUserIds: ['alice'],
+  const config: Config = { guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', allowedUserIds: ['alice'], approverUserIds: ['alice'],
     autoDiscover: false, projectRoots: [], socketPath: '/unused', stateDir: '/unused' };
   store.saveBinding({ threadId: 't1', channelId: 'thread', parentThreadId: null, cwd: '/work', label: 'Project', since: 0, initialTurnId: null, checkpoint: null });
   let goal: ThreadGoal | null = null;
@@ -247,7 +247,7 @@ test('goal commands render controls on their own public replies and goal updates
 
 test('usage is an ephemeral Components V2 card and an account read never occupies the bridge work queue', async () => {
   const store = new Store(':memory:');
-  const config: Config = { guildId: 'guild', channelId: 'parent', allowedUserIds: ['alice'], approverUserIds: ['alice'],
+  const config: Config = { guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', allowedUserIds: ['alice'], approverUserIds: ['alice'],
     autoDiscover: false, projectRoots: [], socketPath: '/unused', stateDir: '/unused' };
   let release!: (value: any) => void;
   const methods: string[] = [];
@@ -260,7 +260,7 @@ test('usage is an ephemeral Components V2 card and an account read never occupie
   let deferred: any; let edited: any;
   const interaction = {
     isChatInputCommand: () => true, isButton: () => false, commandName: 'diswarm',
-    guildId: 'guild', channelId: 'parent', user: { id: 'alice' }, options: { getSubcommand: () => 'usage' },
+    guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', user: { id: 'alice' }, options: { getSubcommand: () => 'usage' },
     deferReply: async (payload: any) => { deferred = payload; },
     editReply: async (payload: any) => { edited = payload; },
   };
@@ -290,7 +290,7 @@ test('the full guild slash command fits Discord’s registration limit', async (
   const adapter = new DiscordAdapter(
     {
       guildId: 'guild',
-      channelId: 'parent',
+      channelId: 'parent', sessionForumId: 'sessions',
       boardForumId: 'forum',
       boardNotes: true,
       boardSpaces: true,
@@ -324,8 +324,8 @@ test('the full guild slash command fits Discord’s registration limit', async (
     queueMicrotask(() => adapter.client.emit(Events.ClientReady, adapter.client as any));
     return 'fixture';
   };
-  adapter.client.channels.fetch = (async () => ({
-    type: ChannelType.GuildText,
+  adapter.client.channels.fetch = (async (id: string) => ({
+    type: id === 'parent' ? ChannelType.GuildText : ChannelType.GuildForum,
     guildId: 'guild',
     guild: {
       commands: {
@@ -371,7 +371,7 @@ test('a disabled Message Content Intent fails startup with an actionable error i
 
 test('Discord history recovery paginates, filters bot/unauthorized messages, and deduplicates live echoes', async () => {
   const store = new Store(':memory:');
-  const config: Config = { guildId: 'guild', channelId: 'parent', allowedUserIds: ['alice'], approverUserIds: ['alice'],
+  const config: Config = { guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', allowedUserIds: ['alice'], approverUserIds: ['alice'],
     autoDiscover: false, projectRoots: ['/work'], socketPath: '/unused', stateDir: '/unused' };
   const binding: Binding = { threadId: 't1', parentThreadId: null, channelId: '100', label: 'Project', cwd: '/work',
     since: 0, initialTurnId: null, checkpoint: null };
@@ -407,7 +407,7 @@ test('Discord history recovery paginates, filters bot/unauthorized messages, and
 
 test('the continuation history check pages past bot replies and finds an attachment from the session owner', async () => {
   const store = new Store(':memory:');
-  const adapter = new DiscordAdapter({ guildId: 'guild', channelId: 'parent', allowedUserIds: ['owner'], approverUserIds: [],
+  const adapter = new DiscordAdapter({ guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', allowedUserIds: ['owner'], approverUserIds: [],
     autoDiscover: false, projectRoots: [], socketPath: '/unused', stateDir: '/unused' }, store);
   const records = Array.from({ length: 105 }, (_, i) => ({ id: String(101 + i), content: '',
     author: { id: i === 102 ? 'other' : 'owner', bot: i < 100 }, webhookId: i === 101 ? 'webhook' : null,
@@ -434,7 +434,7 @@ test('non-text warnings deduplicate concurrent receipt, recovery, and restart wh
   const dir = mkdtempSync(join(tmpdir(), 'discordex-non-text-'));
   const path = join(dir, 'state.sqlite');
   let store = new Store(path);
-  const config = { guildId: 'guild', channelId: 'parent', allowedUserIds: ['alice'], approverUserIds: ['alice'] } as Config;
+  const config = { guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', allowedUserIds: ['alice'], approverUserIds: ['alice'] } as Config;
   store.saveBinding({ threadId: 't1', parentThreadId: null, channelId: '100', label: 'Project', cwd: '/work',
     since: 0, initialTurnId: null, checkpoint: null });
   let replies = 0;
@@ -487,7 +487,7 @@ test('shutdown waits for live non-text replies and ignores late inputs after the
     const store = new Store(':memory:');
     store.saveBinding({ threadId: 't1', parentThreadId: null, channelId: '100', label: 'Project', cwd: '/work',
       since: 0, initialTurnId: null, checkpoint: null });
-    const adapter = new DiscordAdapter({ guildId: 'guild', channelId: 'parent', allowedUserIds: ['alice'] } as Config, store);
+    const adapter = new DiscordAdapter({ guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', allowedUserIds: ['alice'] } as Config, store);
     (adapter as any).bridge = { eligible: () => true, runtimes: { canUse: () => true } };
     let release!: () => void;
     let replies = 0;
@@ -517,7 +517,7 @@ test('shutdown waits for live non-text replies and ignores late inputs after the
 test('commands acknowledged during shutdown cannot start work after the store closes', async () => {
   for (const subcommand of ['status', 'goal']) {
     const store = new Store(':memory:');
-    const config: Config = { guildId: 'guild', channelId: 'parent', allowedUserIds: ['alice'], approverUserIds: ['alice'],
+    const config: Config = { guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', allowedUserIds: ['alice'], approverUserIds: ['alice'],
       autoDiscover: false, projectRoots: [], socketPath: '/unused', stateDir: '/unused' };
     store.saveBinding({ threadId: 't1', channelId: 'thread', parentThreadId: null, cwd: '/work', label: 'Project', since: 0, initialTurnId: null, checkpoint: null });
     let requests = 0;
@@ -546,7 +546,7 @@ test('shutdown does not advance recovery past fetched messages it has not receiv
   const store = new Store(':memory:');
   store.saveBinding({ threadId: 't1', parentThreadId: null, channelId: '100', label: 'Project', cwd: '/work',
     since: 0, initialTurnId: null, checkpoint: null });
-  const adapter = new DiscordAdapter({ guildId: 'guild', channelId: 'parent' } as Config, store);
+  const adapter = new DiscordAdapter({ guildId: 'guild', channelId: 'parent', sessionForumId: 'parent' } as Config, store);
   (adapter as any).bridge = { eligible: () => true, runtimes: { canUse: () => true } };
   let fetched!: (messages: Map<string, any>) => void;
   const pending = new Promise<Map<string, any>>(resolve => { fetched = resolve; });
@@ -564,30 +564,12 @@ test('shutdown does not advance recovery past fetched messages it has not receiv
   } finally { await adapter.close(); store.close(); }
 });
 
-test('restart reuses an existing Discord thread when its channel is not cached', async () => {
-  const store = new Store(':memory:');
-  const config = { guildId: 'guild', channelId: 'parent', allowedUserIds: ['alice'], approverUserIds: ['alice'],
-    autoDiscover: false, projectRoots: [], socketPath: '/unused', stateDir: '/unused' } as Config;
-  const adapter = new DiscordAdapter(config, store);
-  let starts = 0;
-  store.setMeta('starter:t1', 'saved-starter');
-  adapter.client.channels.fetch = (async () => ({ isThread: () => true, guildId: 'guild', parentId: 'parent' })) as any;
-  (adapter as any).parent = { messages: { fetch: async () => ({
-    id: 'saved-starter', hasThread: true, thread: null, startThread: async () => { starts++; },
-  }) } };
-  try {
-    expect(await adapter.createThread({ id: 't1', cwd: '/work' })).toBe('saved-starter');
-    expect(starts).toBe(0);
-  } finally { await adapter.close(); store.close(); }
-});
-
 function recoveryFixture() {
   const store = new Store(':memory:');
-  const config: Config = { guildId: 'guild', channelId: 'parent', allowedUserIds: ['alice'], approverUserIds: ['alice'],
+  const config: Config = { guildId: 'guild', channelId: 'text', sessionForumId: 'parent', allowedUserIds: ['alice'], approverUserIds: ['alice'],
     autoDiscover: false, projectRoots: ['/work'], socketPath: '/unused', stateDir: '/unused' };
   const adapter = new DiscordAdapter(config, store);
   const thread = { id: 't1', cwd: '/work', status: { type: 'idle' } };
-  const messages = new Map<string, any>();
   const channels = new Map<string, any>();
   const sends: any[] = [];
   const reads: { id: string; force: boolean }[] = [];
@@ -598,73 +580,36 @@ function recoveryFixture() {
     return channels.get(id);
   };
   adapter.client.channels.fetch = fetchChannel as any;
-  const parent = {
-    send: async (payload: any) => {
-      sends.push(payload);
-      const id = String(100 + sends.length);
-      const message = { id, hasThread: false, startThread: async () => {
-        message.hasThread = true;
-        channels.set(id, { id, isThread: () => true, guildId: 'guild', parentId: 'parent',
-          messages: { fetch: async () => new Map() } });
-        return { id };
-      } };
-      messages.set(id, message); return message;
-    },
-    messages: { fetch: async ({ message }: { message: string }) => {
-      if (!messages.has(message)) throw missing(10008);
-      return messages.get(message);
-    } },
-  };
-  (adapter as any).parent = parent;
-  return { adapter, store, config, thread, messages, channels, sends, reads, parent, fetchChannel };
+  // Each created post is a session's forum thread; `sends` records the creations.
+  const forum = { id: 'parent', threads: { create: async (options: any) => {
+    sends.push(options);
+    const id = String(100 + sends.length);
+    channels.set(id, { id, isThread: () => true, guildId: 'guild', parentId: 'parent', messages: { fetch: async () => new Map() } });
+    return { id };
+  } } };
+  (adapter as any).sessionForum = forum;
+  return { adapter, store, config, thread, channels, sends, reads, forum, fetchChannel };
 }
 
-test('replacement creation survives a lost binding commit and rotates the nonce when its starter is deleted', async () => {
+test('a replacement post survives a lost binding commit, and a deleted post is replaced by a new one', async () => {
   const f = recoveryFixture();
   let restarted: DiscordAdapter | undefined;
   try {
     const replacement = await f.adapter.createThread(f.thread, 'deleted-channel');
     await f.adapter.close();
     restarted = new DiscordAdapter(f.config, f.store);
-    (restarted as any).parent = f.parent;
+    (restarted as any).sessionForum = f.forum;
     restarted.client.channels.fetch = f.fetchChannel as any;
     expect(await restarted.createThread(f.thread, 'deleted-channel')).toBe(replacement);
     expect(f.sends).toHaveLength(1);
     expect(f.reads).toContainEqual({ id: replacement, force: true });
-    f.messages.delete(replacement);
-    expect(await restarted.createThread(f.thread, 'deleted-channel')).toBe(replacement);
-    expect(f.sends).toHaveLength(1);
     f.channels.delete(replacement);
     const next = await restarted.createThread(f.thread, 'deleted-channel');
     expect(next).not.toBe(replacement);
     expect(f.sends).toHaveLength(2);
-    expect(f.store.getMeta('starter:t1:replacement:deleted-channel:generation')).toBe(
-      `starter:t1:replacement:deleted-channel:after:${replacement}`);
-    expect(f.sends[1].nonce).not.toBe(f.sends[0].nonce);
     expect(await restarted.createThread(f.thread, 'deleted-channel')).toBe(next);
     expect(f.sends).toHaveLength(2);
   } finally { await restarted?.close(); await f.adapter.close(); f.store.close(); }
-});
-
-test('saved starter flags cannot resurrect a deleted thread, and a lost create response reuses its surviving thread', async () => {
-  const f = recoveryFixture();
-  try {
-    const original = await f.adapter.createThread(f.thread);
-    f.channels.delete(original); // The starter still reports hasThread.
-    const next = await f.adapter.createThread(f.thread);
-    expect(next).not.toBe(original);
-    expect(f.sends).toHaveLength(2);
-    const send = f.parent.send;
-    f.parent.send = async payload => {
-      const starter = await send(payload);
-      const start = starter.startThread;
-      starter.startThread = async () => { await start(); throw new Error('Response lost'); };
-      return starter;
-    };
-    await expect(f.adapter.createThread(f.thread, next)).rejects.toThrow('Response lost');
-    expect(await f.adapter.createThread(f.thread, next)).toBe('103');
-    expect(f.sends).toHaveLength(3);
-  } finally { await f.adapter.close(); f.store.close(); }
 });
 
 test('startup polling and duplicate deletion events repair an idle thread even while Codex is offline', async () => {

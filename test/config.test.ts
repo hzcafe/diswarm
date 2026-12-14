@@ -37,10 +37,13 @@ test('fresh installs use Diswarm paths and upgrades reuse their original config,
 test('configuration requires explicit identities and rejects approvers outside the contributor list', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'discordex-config-')); dirs.push(dir);
   const path = join(dir, 'config.json');
-  const value = { guildId: '100000000000000001', channelId: '100000000000000002', allowedUserIds: ['100000000000000003'], approverUserIds: ['100000000000000004'] };
+  const value = { guildId: '100000000000000001', channelId: '100000000000000002', sessionForumId: '100000000000000009', allowedUserIds: ['100000000000000003'], approverUserIds: ['100000000000000004'] };
   await Bun.write(path, JSON.stringify(value));
   await expect(readConfig(path)).rejects.toThrow('Every approver');
   value.approverUserIds = [...value.allowedUserIds];
+  const { sessionForumId: _, ...threadless } = value;
+  await Bun.write(path, JSON.stringify(threadless));
+  await expect(readConfig(path)).rejects.toThrow('sessionForumId must name the Discord forum');
   await Bun.write(path, JSON.stringify(value));
   expect((await readConfig(path)).autoDiscover).toBe(true);
   await Bun.write(path, JSON.stringify({ ...value, verbosity: 'quiet' }));
@@ -52,7 +55,7 @@ test('configuration requires explicit identities and rejects approvers outside t
 test('forum workers require an explicit launcher, pinned repository and finite capacity', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'discordex-config-')); dirs.push(dir);
   const path = join(dir, 'config.json');
-  const base = { guildId: '100000000000000001', channelId: '100000000000000002', allowedUserIds: ['100000000000000003'],
+  const base = { guildId: '100000000000000001', channelId: '100000000000000002', sessionForumId: '100000000000000009', allowedUserIds: ['100000000000000003'],
     approverUserIds: ['100000000000000003'], projectRoots: ['/projects'] };
   const swarm = { launcherUserIds: base.allowedUserIds, repository: '/git/project', revision: 'a'.repeat(40), workspaceRoot: '/projects/workers',
     permissionProfile: 'worker', maxWorkers: 2, timeoutMinutes: 5 };
@@ -191,7 +194,7 @@ test('a failed upgrade rolls back its ownership claim and a dead legacy PID perm
 test('file sharing has its own roots and bounded configurable upload/cache limits', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'discordex-config-')); dirs.push(dir);
   const path = join(dir, 'config.json');
-  const base = { guildId: '100000000000000001', channelId: '100000000000000002', allowedUserIds: ['100000000000000003'],
+  const base = { guildId: '100000000000000001', channelId: '100000000000000002', sessionForumId: '100000000000000009', allowedUserIds: ['100000000000000003'],
     approverUserIds: ['100000000000000003'], projectRoots: ['/root/dev'] };
   await Bun.write(path, JSON.stringify(base));
   expect((await readConfig(path)).artifacts).toMatchObject({ enabled: true, roots: [], maxFiles: 4 });
@@ -207,7 +210,7 @@ test('file sharing has its own roots and bounded configurable upload/cache limit
 test('original media has independent validated size, retention and concurrency limits', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'discordex-config-')); dirs.push(dir);
   const path = join(dir, 'config.json');
-  const base = { guildId: '100000000000000001', channelId: '100000000000000002', allowedUserIds: ['100000000000000003'], approverUserIds: ['100000000000000003'] };
+  const base = { guildId: '100000000000000001', channelId: '100000000000000002', sessionForumId: '100000000000000009', allowedUserIds: ['100000000000000003'], approverUserIds: ['100000000000000003'] };
   await Bun.write(path, JSON.stringify(base));
   expect((await readConfig(path)).inbound).toMatchObject({ maxFiles: 4, concurrency: 2, retentionDays: 7, maxCachedFiles: 4096 });
   for (const inbound of [{ concurrency: 0 }, { maxFiles: 9 }, { cacheBytes: 1 }, { maxTotalBytes: 1 }, { retentionDays: 0 }, { maxCachedFiles: 0 }]) {

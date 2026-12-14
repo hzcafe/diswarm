@@ -25,7 +25,7 @@ const sid = '0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b0c';
 async function host(settings: Partial<ClaudeSdkConfig> = {}, overrides: Partial<Config> = {}, database?: string) {
   const dir = await mkdtemp(join(tmpdir(), 'diswarm-sdk-'));
   cleanup.push(() => rm(dir, { recursive: true, force: true }));
-  const config: Config = { stateDir: dir, guildId: 'guild', channelId: 'parent', projectRoots: [dir], allowedUserIds: ['owner', 'other'],
+  const config: Config = { stateDir: dir, guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', projectRoots: [dir], allowedUserIds: ['owner', 'other'],
     approverUserIds: ['owner', 'other'], autoDiscover: false, socketPath: '/unused', harnesses: { codex: { enabled: false } }, ...overrides };
   const deliveries: Array<{ key?: string; delivery: Delivery }> = [];
   const chat: ChatPort = { createThread: async t => 'discord/' + t.id, checkThread: async () => {}, hasUserInputAfter: async () => false,

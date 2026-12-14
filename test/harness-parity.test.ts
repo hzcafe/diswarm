@@ -21,7 +21,7 @@ const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
 function harnesses(codexSettings: NonNullable<Config['harnesses']>['codex'] = {}) {
-  const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner'],
+  const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner'],
     approverUserIds: ['owner'], autoDiscover: false, socketPath: '/unused', harnesses: { codex: codexSettings } };
   const calls: Array<{ method: string; params: any }> = [];
   const thread = { id: 't1', cwd: '/work/app', status: { type: 'idle' }, threadSource: null as string | null };
@@ -286,7 +286,7 @@ async function sideBySide(autoContinueAtUsageLimit = false) {
   const sent: string[] = [];
   const limit: { usedPercent: number; resetsAt: number | null } = { usedPercent: 35, resetsAt: null };
   const queue: Array<{ id: string; clientUserMessageId: string; input?: Array<{ type: string; text?: string; url?: string }> }> = [], started = { count: 0 };
-  const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner', 'member'],
+  const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner', 'member'],
     approverUserIds: ['owner', 'member'], autoDiscover: false, socketPath: '/unused', harnesses: { codex: { autoContinueAtUsageLimit } } };
   const codex = Object.assign(new EventEmitter(), { epoch: 'e1', connected: true, respond: async () => {},
     request: async (method: string, params: any) => {

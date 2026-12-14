@@ -21,7 +21,7 @@ import { currentPublication } from './board-publication.js';
 import { ApplicationCommandType, ChannelType, Client, ComponentType,
   Events, GatewayDispatchEvents, GatewayIntentBits, MessageFlags, Partials, PermissionFlagsBits, type DMChannel,
   TextInputStyle, type APIMessageComponent, type APIUnfurledMediaItem,
-  type ButtonInteraction, type ChatInputCommandInteraction, type Interaction, type Message, type ModalSubmitInteraction, ThreadAutoArchiveDuration, type ForumChannel, type TextChannel, type ThreadChannel } from 'discord.js';
+  type ButtonInteraction, type ChatInputCommandInteraction, type Interaction, type Message, type ModalSubmitInteraction, ThreadAutoArchiveDuration, type ForumChannel, type ThreadChannel } from 'discord.js';
 import { basename } from 'node:path';
 import { hostname } from 'node:os';
 import { defaultArtifacts, type Config } from './config.js';
@@ -133,7 +133,6 @@ export class DiscordAdapter implements ChatPort {
   private swarm?: Swarm;
   private forumPublisher?: ReturnType<typeof discordPlanPublisher>;
   readonly client:Client;
-  private parent?: TextChannel;
   private sessionForum?: ForumChannel;
   private moved?: Promise<string>;
   private bridge?: Bridge;
@@ -181,7 +180,6 @@ export class DiscordAdapter implements ChatPort {
     }
     const channel = await this.client.channels.fetch(this.config.channelId);
     if (channel?.type !== ChannelType.GuildText || channel.guildId !== this.config.guildId) throw new Error('channelId must identify a text channel in the configured guild');
-    this.parent = channel;
     if (this.config.sessionForumId) {
       const forum = await this.client.channels.fetch(this.config.sessionForumId);
       if (forum?.type !== ChannelType.GuildForum || forum.guildId !== this.config.guildId)
@@ -264,12 +262,7 @@ export class DiscordAdapter implements ChatPort {
         void bridge.serial(() => bridge.recoverChannel(channel.id)).catch(error => console.error(`Discord thread recovery: ${error}`));
         return;
       }
-      if (this.board && channel.parentId === this.config.boardForumId) {
-        if (!this.board.sourceFenced()) this.board.unlink(channel.id);
-        return;
-      }
-      if (channel.parentId !== this.config.channelId) return;
-      void bridge.serial(() => bridge.recoverChannel(channel.id)).catch(error => console.error(`Discord thread recovery: ${error}`));
+      if (this.board && channel.parentId === this.config.boardForumId && !this.board.sourceFenced()) this.board.unlink(channel.id);
     });
     void this.catchUp();
     this.inboxTimer = setInterval(() => {
@@ -881,50 +874,8 @@ export class DiscordAdapter implements ChatPort {
     }
   });
   async createThread(thread: ThreadDescriptor, replacingChannelId?: string): Promise<string> {
-    if (this.sessionForum) return this.createSessionPost(this.sessionForum, thread, replacingChannelId);
-    if (!this.parent) throw new Error('Discord is not ready');
-    // Each deleted channel gets its own durable creation attempt. A crash before
-    // rebinding can reuse the replacement starter without creating another thread.
-    const base = `starter:${thread.id}${replacingChannelId ? `:replacement:${replacingChannelId}` : ''}`;
-      for (let attempt = 0; ; attempt++) {
-      const key = this.store.getMeta(`${base}:generation`) ?? base;
-      let id = this.store.getMeta(key);
-      if (id) {
-        // Deleting a starter message need not delete its thread. Reuse the
-        // surviving thread even if fetching that message would now return 404.
-        try { await this.checkThread(id); return id; }
-        catch (error) { if (!(error instanceof MissingThreadError) || error.channelId !== id) throw error; }
-      }
-      if (!id) {
-        const starter = await this.parent.send({ ...discordPayload(card(`**Project**\n\`${thread.cwd}\`\n\nOpen the thread below to follow this session or send instructions.`, {
-                title: thread.name || basename(thread.cwd),
-                subtitle: `Local session · ${hostname()}`,
-                tone: 'info'
-        }), [], [], this.config.artifacts), nonce: deliveryNonce(key), enforceNonce: true });
-        id = starter.id; this.store.setMeta(key, id);
-      }
-      try {
-        const starter = await this.parent.messages.fetch({ message: id, force: true });
-        // A message-created thread has the starter's ID; cached flags can outlive it.
-        if (starter.hasThread) { await this.checkThread(id); return id; }
-        try {
-          const nativeId = thread.id.split('/').at(-1)!;
-          const created = await starter.startThread({ name: compact(`${thread.name || basename(thread.cwd)} · ${nativeId.slice(0, 8)}`, 100), autoArchiveDuration: 1440 });
-          return created.id;
-        } catch (error) {
-          // The thread may have been created just before a lost response/restart.
-          if (typeof error === 'object' && error !== null && 'code' in error && error.code === 160004) {
-            await this.checkThread(id); return id;
-          }
-          throw error;
-        }
-      } catch (error) {
-        if (!discordNotFound(error, 10008) && !(error instanceof MissingThreadError && error.channelId === id)) throw error;
-        // A new nonce is needed even if the saved starter was deleted immediately.
-        this.store.setMeta(`${base}:generation`, `${base}:after:${id}`);
-        if (attempt >= 1) throw error;
-      }
-    }
+    if (!this.sessionForum) throw new Error('Discord is not ready, or sessionForumId is not configured.');
+    return this.createSessionPost(this.sessionForum, thread, replacingChannelId);
   }
   /** A session's forum post. A forum thread takes no nonce, so the post ID is saved and reused before any retry creates another. */
   private async createSessionPost(forum: ForumChannel, thread: ThreadDescriptor, replacingChannelId?: string): Promise<string> {
@@ -978,13 +929,10 @@ export class DiscordAdapter implements ChatPort {
     return result;
   }
   async checkThread(channelId: string): Promise<void> { await this.channel(channelId, false, true); }
-  /** A linked session lives in a thread of `channelId` or a post of `sessionForumId`; other parents are named explicitly. */
-  private async channel(id: string, activate = true, force = false, parentId?: string): Promise<ThreadChannel> {
+  /** A linked session lives in a post of `sessionForumId`; other parents are named explicitly. */
+  private async channel(id: string, activate = true, force = false, parentId = this.config.sessionForumId): Promise<ThreadChannel> {
     let channel;
-    try {
-      const fetched = await this.client.channels.fetch(id, { force });
-      channel = parentId ? threadIn(fetched, parentId) : threadIn(fetched, this.config.channelId) ?? threadIn(fetched, this.config.sessionForumId);
-    }
+    try { channel = threadIn(await this.client.channels.fetch(id, { force }), parentId); }
     catch (error) {
       if (discordNotFound(error, 10003)) throw new MissingThreadError(id);
       throw error;
@@ -994,10 +942,8 @@ export class DiscordAdapter implements ChatPort {
     return channel;
   }
   private async runSessionAccess(member: string, id: string, mode:'read'|'write'='read') {
-    if (!/^\d{1,20}$/.test(id) || id === this.config.channelId || id === this.config.sessionForumId) return false;
-    return !!(await discordThreadAccess(this.client, this.config, this.config.channelId, ChannelType.GuildText, member, id, mode)) ||
-      !!(this.config.sessionForumId &&
-        await discordThreadAccess(this.client, this.config, this.config.sessionForumId, ChannelType.GuildForum, member, id, mode));
+    if (!/^\d{1,20}$/.test(id) || id === this.config.sessionForumId) return false;
+    return !!(await discordThreadAccess(this.client, this.config, this.config.sessionForumId, ChannelType.GuildForum, member, id, mode));
   }
   private async deliveryChannel(id: string, delivery: Delivery): Promise<ThreadChannel> {
     if (delivery.swarmRun) {

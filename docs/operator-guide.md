@@ -91,6 +91,7 @@ Diswarm runs a linked Claude Code session itself, through the Claude Agent SDK, 
 {
   "guildId": "100000000000000001",
   "channelId": "100000000000000002",
+  "sessionForumId": "100000000000000004",
   "allowedUserIds": ["100000000000000003"],
   "approverUserIds": ["100000000000000003"],
   "projectRoots": ["/srv/projects/app"],
@@ -115,6 +116,7 @@ A swarm runs a task with two agents: an implementer that works in its own checko
 {
   "guildId": "100000000000000001",
   "channelId": "100000000000000002",
+  "sessionForumId": "100000000000000004",
   "allowedUserIds": ["100000000000000003"],
   "approverUserIds": ["100000000000000003"],
   "projectRoots": ["/srv/projects/date-parser", "/srv/agent-workers"],
