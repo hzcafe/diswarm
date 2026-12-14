@@ -1,74 +1,24 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { sha256Json } from './digest.js';
+import { context, ReplyStopped } from './forum-chat.js';
 import { missing, scanConcurrency, type Discussion, type ForumAgent } from './forum-agent.js';
 import { chatTagged } from './session-post.js';
 import { SessionPost } from './forum-discussion.js';
 import { chatPrompt } from './forum-prompt.js';
 import { whileCurrent } from './forum-inference.js';
-import { attachmentVersion, type ForumMessage, type ForumThread } from './forum-api.js';
+import type { ForumThread } from './forum-api.js';
 import { nativeReply, type Harness, type Respond } from './forum-native.js';
-import { compareIds, controlText, replyTo } from './forum-task.js';
+import { compareIds } from './forum-task.js';
 
 type Options = {
-  harness: Harness; actors: Set<string>; bot: boolean; images?: boolean; limit: number; seconds: number; signal?: AbortSignal;
+  harness: Harness; actors: Set<string>; bot: boolean; mentioned?: boolean; images?: boolean; limit: number; seconds: number; signal?: AbortSignal;
 } & ({ post: string } | { after: string });
-type Audience = Pick<Options, 'actors' | 'bot'> & { me: string };
 type Receipt = { post: string; input: string; reply: string };
 type Head = { last: string; until: number };
-class ReplyStopped extends Error {}
 const checkActive = (options: Options) => options.signal?.throwIfAborted();
 
 function candidate(thread: ForumThread, options: Options) {
   if (thread.thread_metadata?.archived || !options.actors.has(thread.owner_id)) return false;
   return 'post' in options ? thread.id === options.post : compareIds(thread.id, options.after) > 0;
-}
-
-function incoming(m: ForumMessage, audience: Audience) {
-  return !m.webhook_id && !!m.author.bot === audience.bot && audience.actors.has(m.author.id) &&
-    !controlText(m.content.trimStart()) && (!!m.content.trim() || m.attachments.length > 0);
-}
-
-function canStop(m: ForumMessage, owner: string, author: string | undefined, answered: boolean) {
-  return !m.edited_timestamp && !answered && (owner === m.author.id || author === m.author.id);
-}
-
-function assistantReply(m: ForumMessage, me: string, stopped: boolean) {
-  return m.author.id === me && !m.webhook_id && !stopped && !controlText(m.content);
-}
-
-function historyOf({ thread, messages }: Discussion, audience: Audience) {
-  const inputs = new Map<string, string>();
-  const answered = new Set<string>(), stopped = new Set<string>();
-  const replies = new Set<string>();
-  for (const m of messages) {
-    const sender = incoming(m, audience);
-    if (sender && m.content.trim() !== '!stop') {
-      inputs.set(m.id, m.author.id);
-      continue;
-    }
-    const id = replyTo(m, thread);
-    if (!id || !inputs.has(id)) continue;
-    if (sender && canStop(m, thread.owner_id, inputs.get(id), answered.has(id))) stopped.add(id);
-    else if (assistantReply(m, audience.me, stopped.has(id))) {
-      answered.add(id);
-      replies.add(m.id);
-    }
-  }
-  const visible = messages.filter(m => replies.has(m.id) || (inputs.has(m.id) && !stopped.has(m.id)));
-  return { inputs, answered, stopped, visible };
-}
-
-function context(view: Discussion, audience: Audience, target?: string) {
-  const { thread, messages } = view;
-  const starter = messages[0];
-  if (!starter || thread.thread_metadata?.archived || !incoming(starter, audience)) return undefined;
-  if (messages.some(m => m.author.id === thread.owner_id && controlText(m.content.trimStart()))) return undefined;
-  const { inputs, answered, stopped, visible } = historyOf(view, audience);
-  if (target && stopped.has(target)) throw new ReplyStopped();
-  const input = visible.find(m => inputs.has(m.id) && (target ? m.id === target : !answered.has(m.id)));
-  if (!input) return undefined;
-  const history = visible.slice(0, visible.indexOf(input) + 1);
-  return { input, history, digest: sha256Json(history.map(attachmentVersion)) };
 }
 
 async function conversation(agent: ForumAgent, id: string, known?: ForumThread) {

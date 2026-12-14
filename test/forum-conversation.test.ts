@@ -155,8 +155,12 @@ test('the restart probe checks both identities and the destination before openin
   expect(await d.run(alice, 'whoami')).toEqual({ me: alice, guild, forum });
   expect(d.reads.size).toBe(0);
   await expect(restartTrial(site, bob, 'codex', async () => {})).rejects.toThrow('distinct responder');
-  for (const invalid of [{ me: bob }, { guild: other }, { forum: other }])
-    await expect(restartTrial(site, alice, 'codex', async () => ({ me: alice, guild, forum, ...invalid })))
+  d.tags.push({ name: 'Diswarm chat', id: other });
+  const tagged = await d.run(alice, 'whoami');
+  expect(tagged).toEqual({ me: alice, guild, forum, chatTags: [other] });
+  expect((await restartTrial(site, alice, 'codex', async () => tagged)).worker).toBe(alice);
+  for (const invalid of [{ me: bob }, { guild: other }, { forum: other }, { chatTags: ['wrong'] }])
+    await expect(restartTrial(site, alice, 'codex', async () => ({ ...tagged, ...invalid })))
       .rejects.toThrow('Wrong worker');
   expect(d.posts.size).toBe(0);
 });

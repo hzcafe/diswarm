@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
+import { z } from 'zod';
 import type { Harness } from '../../src/forum-native.js';
 import type { Site, Trial } from '../forum-conversation.js';
 
@@ -23,7 +24,11 @@ export function workerProcess(dir: string, { forum, bot, file, preload }: Option
 export async function verifyWorker(site: Pick<Site, 'actor' | 'guild' | 'forum'>, worker: string, run: Caller) {
   const { actor, guild, forum } = site;
   assert.notEqual(worker, actor, 'Choose a distinct responder');
-  assert.deepEqual(await run(['whoami']), { me: worker, guild, forum }, 'Wrong worker, guild or forum');
+  const identity = z.strictObject({
+    me: z.literal(worker), guild: z.literal(guild), forum: z.literal(forum),
+    chatTags: z.array(z.string().regex(/^[1-9]\d{16,19}$/)).optional()
+  });
+  assert(identity.safeParse(await run(['whoami'])).success, 'Wrong worker, guild or forum');
 }
 
 export async function restartTrial(site: Site, worker: string, harness: Harness, run: Caller): Promise<Extract<Trial, { mode: 'automatic' }>> {

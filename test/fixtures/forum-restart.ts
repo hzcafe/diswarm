@@ -11,6 +11,8 @@ type State = {
   fileMessage?: string;
   loseHandoffResponses?: boolean;
   scope?: 'identity' | 'post' | 'upload';
+  tags?: { id: string; name: string }[];
+  replyOffset?: number;
   neighbors?: ForumThread[]; files?: Record<string, string>; confirm?: boolean;
 };
 const readState = (): State => JSON.parse(readFileSync('discord.json', 'utf8'));
@@ -60,7 +62,8 @@ const makeRequest: typeof DefaultRestOptions.makeRequest = async (url, init) => 
   const path = target.pathname.replace('/api/v10', '');
   if (path === Routes.user('@me')) return json({ id: bot, bot: true });
   if (path === Routes.currentApplication()) return json({ id: bot, flags: ApplicationFlags.GatewayMessageContentLimited });
-  if (path === Routes.channel(thread.parent_id!)) return json({ id: thread.parent_id, guild_id: thread.guild_id, type: ChannelType.GuildForum });
+  if (path === Routes.channel(thread.parent_id!)) return json({ id: thread.parent_id, guild_id: thread.guild_id,
+    type: ChannelType.GuildForum, available_tags: state.tags });
   if (state.fileMessage) {
     assert.equal(init.method, 'GET');
     if (path === Routes.channel(thread.id)) return json(thread);
@@ -96,7 +99,7 @@ const makeRequest: typeof DefaultRestOptions.makeRequest = async (url, init) => 
     assert(body.content.endsWith(body.nonce + '`'));
   } else assert.equal(body.message_reference.channel_id, thread.id);
   const high = (state.neighbors ?? []).reduce((n, t) => BigInt(t.id) > n ? BigInt(t.id) : n, BigInt(messages.at(-1)!.id));
-  const id = String(high + 1n);
+  const id = String(high + BigInt(state.replyOffset ?? 1));
   const attachments = [];
   if (form) {
     const file = form.get('files[0]');

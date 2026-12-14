@@ -46,6 +46,7 @@ test('the handoff pilot checks the separate worker before creating a task', asyn
 test.each(['success', 'corrupt', 'wrong content', 'withdrawn', 'wrong receipt', 'duplicate'])(
   'the handoff pilot checks actual Discord evidence and both replays with %s', async scenario => {
     using d = team();
+    if (scenario === 'success') d.tags.push({ name: 'Diswarm chat', id: '700000000000000001' });
     const agent = await d.open(bob);
     let post = '', turns = 0, reviews = 0, calls = 0;
     const run = async (args: string[]) => {

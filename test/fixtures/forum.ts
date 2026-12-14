@@ -16,7 +16,7 @@ type Summary = Omit<View, 'messages'>;
 type Scan = Omit<Awaited<ReturnType<ForumAgent['scan']>>, 'items'>;
 export type Page = Scan & { items: View[] };
 export type Result<C> = C extends 'list' ? Scan & { items: Summary[] } :
-  C extends 'whoami' ? Pick<ForumAgent, 'me' | 'guild' | 'forum'> :
+  C extends 'whoami' ? Pick<ForumAgent, 'me' | 'guild' | 'forum'> & { chatTags?: readonly string[] } :
   C extends 'search' | 'follow' | 'inbox' ? Page :
   C extends 'checkout' ? Awaited<ReturnType<typeof checkout>> :
   C extends 'activity' ? Awaited<ReturnType<typeof activity>> :

@@ -13,7 +13,7 @@ export const agentUsage = `diswarm agent · Discord forum
   activity --state PATH [--all] [--archived] [--limit 1-100] [--wait-seconds N]
   ack RECEIPT --state PATH | watch POST follow|mute|auto --state PATH
   answer POST MESSAGE TEXT [--version DIGEST]
-  listen codex|claude (--from USER ... | --from-bot BOT) (--post POST | --after POST) [--images] [--limit 1-100] [--wait-seconds N]
+  listen codex|claude (--from USER ... | --from-bot BOT) (--post POST | --after POST) [--mentioned] [--images] [--limit 1-100] [--wait-seconds N]
   create TITLE BRIEF [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT]
   checkout POST --output PARENT [--repo LOCAL_REPO]
   submit POST REVIEWER --file PATCH [--repo LOCAL_REPO]
@@ -40,7 +40,7 @@ function parse(args: string[]) {
     archived: { type: 'boolean' }, ready: { type: 'boolean' }, for: text, needs: many, tag: many,
     option: many, source: many, multiple: { type: 'boolean' },
     file: text, output: text, base: text, repo: text, reviewer: text, path: many, 'wait-seconds': text,
-    state: text, all: { type: 'boolean' }, limit: text, version: text, sha256: text, images: { type: 'boolean' },
+    state: text, all: { type: 'boolean' }, limit: text, version: text, sha256: text, images: { type: 'boolean' }, mentioned: { type: 'boolean' },
     from: many, by: many, 'from-bot': text, post: text, after: text, 'lease-seconds': text, claim: text, request: text
   } });
 }
@@ -116,7 +116,7 @@ async function listen({ agent, id, values, respond, signal }: Input) {
   const actors = new Set((values.from ?? [values['from-bot']]).map(discordId));
   if (actors.has(agent.me)) throw Error('Choose a different sender from the worker bot.');
   const { listenForum } = await import('./forum-listen.js');
-  return listenForum(agent, { ...scope, actors, bot: !values.from, harness: id, images: values.images, signal,
+  return listenForum(agent, { ...scope, actors, bot: !values.from, harness: id, images: values.images, mentioned: values.mentioned, signal,
     limit: pageSize(values), seconds: waitSeconds(values) }, respond);
 }
 
@@ -169,7 +169,7 @@ const commands = new Map<string, Spec>([
   ['inbox', { min: 0, options: ['archived'], run: ({ agent, values }) => agent.scan({ ...values, inbox: true }) }],
   ['search', { min: 1, options: ['archived'], run: ({ agent, values, id }) => agent.scan({ ...values, search: id }) }],
   ['follow', { min: 1, options: ['archived', 'wait-seconds'], run: follow }],
-  ['listen', { min: 1, options: ['post', 'after', 'from', 'from-bot', 'limit', 'wait-seconds', 'images'], run: listen }],
+  ['listen', { min: 1, options: ['post', 'after', 'from', 'from-bot', 'limit', 'wait-seconds', 'images', 'mentioned'], run: listen }],
   ['activity', { min: 0, options: ['state', 'all', 'archived', 'limit', 'wait-seconds'], run: async ({ agent, values }) => {
     const { activity } = await import('./forum-activity.js');
     const limit = pageSize(values);

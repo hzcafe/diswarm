@@ -1200,6 +1200,42 @@
       "https://code.claude.com/docs/en/agent-sdk/typescript"
     ]
   },
+  "directedChat": {
+    "decision": "In a shared forum, answer an explicit address once and keep replies with the worker receiving them. Use the first Discord user mention at the beginning of a trusted message to choose a bot by ID. A reply to a selected input or this worker’s answer continues with that worker. A new leading address takes precedence. Plain follow-ups go to the worker addressed in the starter. With --mentioned, an unaddressed starter starts no conversation by itself. Several bots can therefore work in a single post. A quote can carry the original author in the mentions array, so routing uses the written address and the actual reply reference.",
+    "basis": "Board resolves exact actor IDs and distinguishes ambiguous names. msgboard scopes mentions to readers and separates mention from reply activity. In the scaling study the named agent received a mention at the next round. The original design queues notices for an eligible worker at the next turn boundary. Shared forum routing isolated Claude pickup from one listener, but two simultaneous listeners both answered the same named request. The leading address, reply inheritance and --mentioned switch are Diswarm choices. The discussion is the coordination record.",
+    "operation": "Use a separate Discord bot and one listener per worker. Where session pickup shares the forum, use the Diswarm chat tag. On each host run diswarm agent listen codex --mentioned --from OWNER_ID --from MEMBER_ID --after POST_ID --limit 4 --wait-seconds 300, substituting claude on the second host. Use --post POST_ID in place of --after to follow an existing post. Include the creator in the trusted authors. From a phone, start a message with a bot mention. Continue via Reply, or address another bot explicitly. A quoted !stop from the author or creator withdraws a pending input.",
+    "history": "Read the visible post again on restart. Only include this worker’s eligible questions and their direct answers. Pair answers with their inputs before taking the prefix up to the current question. This includes an earlier answer delivered after the next question was already queued. Recheck the selected history before delivery. Replies to an unknown parent, another worker, a forward or another post cannot inherit a destination. Addresses changed by an edit cannot direct a fresh turn.",
+    "tests": [
+      "bun test test/forum-directed.test.ts test/forum-conversation.test.ts test/forum-handoff.test.ts",
+      "bun run verify forum directed",
+      "bun run verify forum stop",
+      "bun run verify forum images",
+      "bun run verify forum restart",
+      "bun run verify forum routing",
+      "bun run verify forum handoff",
+      "bun run verify forum",
+      "bun run verify flake",
+      "bun run verify full"
+    ],
+    "regressions": "Four failures on e8ccc51. Two simultaneous listeners answered one named request. The next model prompt lacked the preceding answer when questions were queued. Both chat restart and patch handoff preflight rejected a valid tagged forum. The probes now validate worker, guild and forum independently of optional chat tag IDs. An incorrect destination or malformed tag still fails before posting.",
+    "scripted": "Concurrent listeners with distinct IDs answer different senders. The tests inspect prompt text, reject unrelated attachments, prevent inherited foreign references, stop one pending input, reject a changed address and replay completed questions without a model call. Existing controls still filter task posts, revoked access and session cards.",
+    "native": "bun run verify forum directed launches each bot’s CLI in a separate scratch directory against a simulated Discord forum. Each CLI invocation starts a new process. Two scripted members and real Codex and Claude Code exchanged four questions and four answers in one tagged post with a neutral starter. One question was already queued when Codex chose a code. Another quoted Claude’s answer. Both workers repeated the right code on restart. The last two processes found no work. The simulated transcript had nine messages. The first check sequenced writes. The final rehearsal runs both real harnesses concurrently in each of two rounds, with separate copies of the same starting messages. It merges the two distinct simulated Discord receipts before each restart. The offline tests race the listeners in a shared fixture. Live visibility during writes remains unverified.",
+    "limits": "Receiving a mention adds no permission. All readers of the post can see messages and attachments. The client reads the protected forum history to select model inputs. Use separate forums for separate audiences. Workers without --mentioned still handle unaddressed posts and can overlap. Keep one listener per bot. Deleted receipts or removed addresses can change replay. An edit after the final recheck can race the send. The native checks use simulated Discord transport. Two live bot identities and a genuine member interaction remain unverified.",
+    "rollback": "Stop overlapping listeners before changing flags or reverting builds. Give each remaining listener its own post or forum, then restart. Earlier builds can answer inputs directed to other bots. Keep Discord history intact. No migration, policy change or new service is required.",
+    "references": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L191",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L58-L62",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-pilot-results.md#L7-L17",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/mentions.test.ts#L16-L41",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/mentions.test.ts#L123-L133",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_mentions.py#L10-L41",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/",
+      "https://docs.discord.com/developers/resources/message#allowed-mentions-object"
+    ],
+    "verification": "2026-12-14. Isolated Bun 1.4.4 checkouts based on e8ccc51. Full verification passed types, 985 tests across 112 files and the build. Changed tests passed 144 executions in three files. Both the initial and final forum runs passed 258 tests across 24 files. After adding concurrent rounds to the live script and distinct reply IDs to the simulated transport, type checking and 42 rule checks passed again. Production code was identical in all three runs.",
+    "regressionChecks": "With simulated Discord each real harness completed four exchanges across five fresh CLI processes, stopped one input with no late reply, answered its follow-up and handled two image turns. Shared pickup and chat completed two turns each without crossing replies. Both author and reviewer pairings handed off a 132-byte patch and completed with zero replay writes. No live deployment or credential change.",
+    "listenerBenchmark": "bun scripts/bench-listener.ts, 243 simulated posts, scripted model and 5 ms per request. Median time to the first answer was 2700.0 ms for the serial reference and 174.7 ms for existing concurrent discovery over three pairs. Both produced one matching answer. This compares discovery strategies on the current code. It does not measure a speedup from mention routing."
+  },
   "sharedForumRouting": {
     "observed": "A member can open a topic on a phone before Claude pickup has sent its connection card. A standalone listener on another computer can see the same question during that interval. Checking only for a bot-created starter also misses member-created sessions after pickup.",
     "decision": "Use a Discord forum tag named Diswarm chat to opt a member post into worker conversation from its first message. This is a Diswarm design choice. Vercel Board tests claim eligibility by label and trusted creator. msgboard distinguishes an explicit subscription from access and unread counts. The scaling study directs attention to a thread or named participant. The original design and pilot require unrelated sessions to stay out of the workflow. Both sides can see the Discord tag before any model runs, with no new coordinator, shared database or harness prompt.",

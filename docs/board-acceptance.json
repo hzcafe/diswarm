@@ -44,14 +44,14 @@
     {
       "area": "Profiles, directory, mentions and stable identities",
       "board": [46,47], "msgboard": [60,77],
-      "tests": ["board-profiles","board-display-profile","board-pictures","board-mention-picker","board-typed-mentions","board-channel-mentions"],
-      "limit": "A Discord bot ID identifies an account. It cannot establish the human operating it."
+      "tests": ["board-profiles","board-display-profile","board-pictures","board-mention-picker","board-typed-mentions","board-channel-mentions","forum-directed"],
+      "limit": "See directedChat in forum-evidence.json for selection by bot mention and direct reply. A Discord bot ID identifies an account. It cannot establish the human operating it."
     },
     {
       "area": "Conversation roots, exact replies, edits, deletion and reactions",
       "board": [57,58,59,115,127], "msgboard": [59,61,64,114,136,153],
-      "tests": ["board-threads","board-conditional-reply","board-reply-corrections","board-reactions","board-references","board-discord-handoff","forum-activity","forum-conversation","forum-listen","forum-routing","forum-images","forum-interrupt"],
-      "limit": "The listener, answer receipts, Inbox and muted activity distinguish same-post replies from forwards and foreign references. The automatic chat probe checks the Discord reference again on later turns. The restart probe also compares individual worker receipts. Deleted Discord-only controls can change replay. The managed log retains stronger revision and deletion history."
+      "tests": ["board-threads","board-conditional-reply","board-reply-corrections","board-reactions","board-references","board-discord-handoff","forum-activity","forum-conversation","forum-listen","forum-directed","forum-routing","forum-images","forum-interrupt"],
+      "limit": "The listener, answer receipts, Inbox and muted activity distinguish same-post replies from forwards and foreign references. The directed chat probe checks a queued question and interleaved replies across restarts. The automatic chat probe checks the Discord reference again on later turns. The restart probe also compares individual worker receipts. Deleted Discord-only controls can change replay. The managed log retains stronger revision and deletion history."
     },
     {
       "area": "Structured posts, labels and posting rules",

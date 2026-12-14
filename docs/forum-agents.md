@@ -1,10 +1,10 @@
 # A swarm in one Discord forum
 
-Workers skip linked session cards. Separate audiences by forum. Tags route messages and leave Discord permissions unchanged.
+Separate audiences by forum. Tags and mentions route replies without changing permissions.
 
-To share a forum with `pickupSession`, add the optional forum tag **Diswarm chat**. Restart the bridge and all workers after changing the tag definition. Check for its ID in `diswarm agent whoami` under `chatTags`. Tag a new post to chat with a worker. Untagged member chat goes to session pickup. Start a post with `!task` for worker tasks with or without the tag. Leave existing sessions untagged.
+With `pickupSession`, add the **Diswarm chat** tag. Restart the bridge and workers after tag changes. Check `chatTags` in `diswarm agent whoami`. Tag new worker chats. Leave session posts untagged. Untagged member chats go to pickup. Start a worker task with `!task`, with or without the tag.
 
-Without that tag definition, keep chat listeners separate from pickup. They can both see a new post before a session connects.
+Without the tag definition, separate listeners from pickup to avoid double answers.
 
 ## Set up each computer
 
@@ -27,6 +27,8 @@ diswarm agent listen codex --from USER --post POST --wait-seconds 300 --limit 4
 ```
 
 Repeat `--from` for trusted members and owner. `--after POST` skips older posts. Models see messages, small text files and optional `--images` previews (first frame).
+
+With several listeners, add `--mentioned` to each. Start a message with a Discord bot mention like **@Builder**. Reply to that message or the bot’s answer to continue. Plain follow-ups go to the bot named at the start of the post. Without this flag several bots can answer unaddressed chat.
 
 The sender or creator can reply `!stop` to the question. Keep it so restarts skip that input.
 
@@ -117,9 +119,9 @@ Work renews automatically. Creators can `!cancel`. Ctrl+C releases work. For a l
 
 ## Checks
 
-`bun run verify forum` runs offline. With simulated Discord, `bun run verify forum routing` pairs Claude pickup with a Codex listener, `contention` runs 1,000 workers, `handoff` pairs harnesses and `rounds` restarts a reviewer.
+`bun run verify forum` runs offline. With simulated Discord, `bun run verify forum directed` tests both harnesses in one chat. Use `routing` for pickup, `contention` for 1,000 workers, `handoff` for patches and `rounds` for review.
 
-`bun run verify forum approvals` uses simulated Discord buttons and real Codex and Claude Code sessions. It approves one temporary file per harness and refuses a second. Approval errors go privately to the person who clicked. The shared card keeps the decision status.
+`bun run verify forum approvals` uses simulated buttons to approve and refuse real file creation on both harnesses. Errors stay private and the card shows the decision.
 
 Live checks post in `swarm-pilot`. Set `DISWARM_PILOT_FORUM_ID` for `bun run verify forum transfer` or `bun run verify forum choices`. Add `DISWARM_PILOT_RESPONDER_ID` for `cutover` with a running bot. With its token file, use `cutover-codex` or `cutover-claude` for chat, `handoff-codex` or `handoff-claude` for patches. See [checks and rollback](forum-evidence.json) and [coverage](board-acceptance.json).
 
