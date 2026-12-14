@@ -1,14 +1,12 @@
 import { checked } from './validation.js';
 import { z } from 'zod';
 import { sha256Json } from './digest.js';
-import { linearSources, type LinearSource } from './board-linear.js';
-import { factoryConfig, type FactoryConfig } from './factory-config.js';
 import { configPath, defaultStateDirectory } from './install.js';
 import { readHarnessConfig, type HarnessConfig } from './harness-config.js';
 import { homedir } from 'node:os';
 import { constants } from 'node:fs';
 import { access, realpath, stat } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 const absolute = z.string().refine(isAbsolute);
 const paths = z.array(absolute);
@@ -58,47 +56,17 @@ export interface SwarmConfig {
   workspaceRoot: string;
   permissionProfile?: string;
   codexExecutable?: string;
-  /** Run read-only workers (Review run roles and issue triage) on Claude Code through the Agent SDK. Without it they run on Codex. */
+  /** Run read-only Review run workers on Claude Code through the Agent SDK. Without it they run on Codex. */
   reviewProvider?: 'claude';
-  /** Run writable workers (implementers, independent reviewers, planners, issue and revision work) on Claude Code. Without it they run on Codex. */
+  /** Run writable workers (implementers, independent reviewers and planners) on Claude Code. Without it they run on Codex. */
   implementerProvider?: 'claude';
   maxWorkers: number;
   timeoutMinutes: number;
-  pullRequests?: PullRequestConfig;
 }
 const positive = z.int().positive();
-const branch = z.string().regex(/^[a-zA-Z0-9_][a-zA-Z0-9._/-]*$/).refine(name => {
-  const parts = name.split('/');
-  return !name.includes('..') && !name.endsWith('.') && !['diswarm', 'discordex'].includes(parts[0]!)
-    && parts.every(part => part.length > 0 && !part.startsWith('.') && !part.endsWith('.lock'));
-});
-const pullRequestSettings = z.object({
-  repository: z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/).refine(name => !/\/\.{1,2}$/.test(name)),
-  repositoryId: positive, baseBranch: branch, appId: positive, installationId: positive, botUserId: positive, privateKeyFile: absolute
-});
-export type PullRequestConfig = z.output<typeof pullRequestSettings>;
-export function pullRequestTarget(c: PullRequestConfig) {
-  return sha256Json([
-    c.repository,
-    c.repositoryId,
-    c.baseBranch,
-    c.appId,
-    c.installationId,
-    c.botUserId,
-    c.privateKeyFile
-  ]).slice(0, 24);
-}
 function containsPath(root: string, path: string) {
   const part = relative(resolve(root), resolve(path));
   return part !== '..' && !part.startsWith('..' + sep) && !isAbsolute(part);
-}
-async function resolvedDirectory(path: string): Promise<string> {
-  try {
-    return await realpath(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    return join(await resolvedDirectory(dirname(path)), basename(path));
-  }
 }
 export function swarmLaunchVersion(config: SwarmConfig): string {
   return sha256Json(['recorded-discussion-v1', config.repository, config.revision, config.workspaceRoot,
@@ -113,11 +81,8 @@ export interface Config {
   boardForumId?: string;
   boardNotes?: boolean;
   boardSpaces?: boolean;
-  boardLinearWebhookPort?: number;
-  boardLinearSources?: LinearSource[];
   boardRequireEnrollmentInvite?: boolean;
   boardDirectMessages?: boolean;
-  factory?: FactoryConfig;
   boardOperatorUserIds?: string[];
   swarm?: SwarmConfig;
   allowedUserIds: string[];
@@ -144,8 +109,6 @@ export async function readConfig(path = configPath()): Promise<Config> {
   };
   const boardDirectMessages = flag('boardDirectMessages', 'Board direct messages');
   const boardRequireEnrollmentInvite = flag('boardRequireEnrollmentInvite', 'Enrollment invitations');
-  const boardLinearWebhookPort = checked(z.int().min(0).max(65535).optional(), value.boardLinearWebhookPort,
-    'Use a valid loopback TCP port for boardLinearWebhookPort.');
   const boardSpaces = flag('boardSpaces', 'Named Boards'), boardNotes = flag('boardNotes');
   const boardForumId = checked(snowflake.refine(id => id !== channelId).optional(), value.boardForumId,
     'boardForumId must be a separate Discord forum channel ID');
@@ -154,7 +117,6 @@ export async function readConfig(path = configPath()): Promise<Config> {
   const permitted = (ids: string[]) => ids.every(id => allowedUserIds.includes(id));
   const boardOperatorUserIds = checked(z.array(snowflake).refine(ids => !!boardForumId && permitted(ids)).optional(),
     value.boardOperatorUserIds, 'boardOperatorUserIds requires a boardForumId and permitted contributor IDs');
-  const factory = factoryConfig(value.factory, boardForumId, boardOperatorUserIds);
   if (!permitted(approverUserIds)) throw Error('Every approver must also appear in allowedUserIds');
   const rawSwarm = fields.safeParse(value.swarm).data;
   const swarmNeedsCodex = !!value.swarm && !(rawSwarm?.implementerProvider === 'claude' && rawSwarm.reviewProvider === 'claude');
@@ -173,14 +135,6 @@ export async function readConfig(path = configPath()): Promise<Config> {
     const revision = checked(z.object({
       revision: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/), permissionProfile: z.string().regex(/^[a-zA-Z0-9_-]+$/).optional()
     }), rawSwarm, 'swarm requires a full Git commit ID and a valid permissionProfile when supplied');
-    const publication = checked(z.object({ pullRequests: pullRequestSettings.loose().optional() }), rawSwarm,
-      'Configure a GitHub repository and numeric identity, base branch, App and installation IDs, bot user ID and absolute private key path.');
-    if (publication.pullRequests) {
-      const key = resolve(publication.pullRequests.privateKeyFile);
-      const directories = await Promise.all([roots.repository, roots.workspaceRoot].map(root => resolvedDirectory(resolve(root))));
-      if (directories.some(root => containsPath(root, key)))
-        throw Error('Keep the GitHub App signing key outside the registered repository and worker checkouts.');
-    }
     const provider = (key: 'reviewProvider' | 'implementerProvider') =>
       checked(z.literal('claude').refine(() => !!harnesses?.claudeSdk).optional(), rawSwarm[key],
         `swarm.${key} "claude" requires harnesses.claudeSdk, which supplies the Claude Code executable and sign-in.`);
@@ -195,28 +149,14 @@ export async function readConfig(path = configPath()): Promise<Config> {
     }
     const limits = checked(z.object({ maxWorkers: positive, timeoutMinutes: positive.max(Math.floor(0x7fffffff / 60000)) }),
       rawSwarm, 'Supply positive swarm.maxWorkers and timeoutMinutes within the timer range');
-    swarm = { ...rawSwarm, launcherUserIds, ...roots, ...revision, ...publication, ...limits,
+    swarm = { ...rawSwarm, launcherUserIds, ...roots, ...revision, ...limits,
       ...(reviewProvider && { reviewProvider }), ...(implementerProvider && { implementerProvider }), ...(codexExecutable && { codexExecutable }) };
   }
   const socketPath = checked(absolute, value.socketPath ?? defaultSocket(), 'socketPath must be absolute');
   const stateDir = checked(absolute, value.stateDir ?? defaultStateDirectory(), 'stateDir must be absolute');
   const artifacts = mediaSettings('artifacts', artifactSettings.loose(), value.artifacts);
   const inbound = mediaSettings('inbound', inboundSettings.loose(), value.inbound);
-  const triageRoots = factory?.repositories.flatMap(repo => repo.triageCheckout ? [repo.triageCheckout.repository] : []) ?? [];
-  if (triageRoots.length && !swarm) throw Error('Factory issue triage requires a configured swarm worker.');
-  if (factory && swarm) {
-    const roots=await Promise.all([swarm.repository,swarm.workspaceRoot,...triageRoots].map(p=>resolvedDirectory(resolve(p))));
-    for(const repo of factory.repositories) {
-      for (const file of [repo.webhookSecretFile, ...(repo.replyApp ? [repo.replyApp.privateKeyFile] : []),
-        ...(swarm.pullRequests ? [swarm.pullRequests.privateKeyFile] : [])]) {
-        const secretPath = await resolvedDirectory(resolve(file));
-        if(roots.some(root => containsPath(root, secretPath)))
-          throw Error('Keep Factory webhook secrets and signing keys outside the registered repository and worker checkouts.');
-      }
-    }
-  }
-  return { harnesses, guildId, channelId, boardForumId, factory, boardNotes, boardSpaces, boardLinearWebhookPort,
-    boardLinearSources: linearSources(value.boardLinearSources), boardRequireEnrollmentInvite, boardDirectMessages,
+  return { harnesses, guildId, channelId, boardForumId, boardNotes, boardSpaces, boardRequireEnrollmentInvite, boardDirectMessages,
     boardOperatorUserIds, swarm, allowedUserIds, approverUserIds, autoDiscover,
     projectRoots: projectRoots.map(path => resolve(path)), socketPath, stateDir, artifacts, inbound };
 }

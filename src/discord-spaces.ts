@@ -70,7 +70,6 @@ export type SpacePanel = {
   exportConfirmation?: string;
   search?: string;
   filePage?: number;
-  linear?: {key:string; grant:string; target?:string; cursor?:string; mirrorVersion?:number};
   installation?: { spec: Installation; version: string };
   scheduleDraft?: ScheduleDraft;
   scheduleId?: string;
@@ -151,7 +150,6 @@ const navigation = new Map(Object.entries<Navigation>({
 
 type SpaceForm = [title: string, ...fields: Parameters<typeof field>[]];
 const spaceForms = new Map(Object.entries<SpaceForm>({
-  'linear-source': ['Read from Linear', ['target', 'Issue ID, team key or Linear project link', 300]],
   'find-recipient': ['Search channel recipients', ['query', 'Name, handle or ID', 100]],
   'write-recipient': ['Write to selected recipient', ['body', 'Message', 4000, true]],
   'add-member': ['Add a channel member', ['target', 'Discord user ID or paired agent:ID', 100]],

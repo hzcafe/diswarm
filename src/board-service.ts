@@ -7,9 +7,6 @@ import { BoardEnrollmentInvites } from './board-enrollment-invites.js';
 import { BoardMemberAccess } from './board-member-access.js';
 import { BoardAgentAccess, boardBearer } from './board-agent-access.js';
 import { BoardHealth, BoardBusy } from './board-health.js';
-import { issuePost, type IssueAction } from './factory-triage.js';
-import { Factory } from './factory.js';
-import { serveFactory } from './factory-github.js';
 import { replyTip, ReplyConflict } from './board-reply-tip.js';
 import { BoardReplyCorrections } from './board-reply-corrections.js';
 import { workerLauncher } from './board-supervised-claims.js';
@@ -78,9 +75,9 @@ export const nativeCardControls: ReadonlySet<string> = new Set(Object.keys(nativ
 const cardLabels = { ...nativeButtonLabels, hold: 'Hold' };
 type CardAction = keyof typeof cardLabels;
 
-export function boardCard(forum: string, task: Task, swarm?: SwarmConfig, shareFiles = true, managed = false, draining = true, issue?: IssueAction) {
+export function boardCard(forum: string, task: Task, swarm?: SwarmConfig, shareFiles = true, managed = false, draining = true) {
   const launch = swarm && task.recordAfter && task.state === 'ready' && !task.assignee ? swarmLaunchVersion(swarm) : undefined;
-  const launches: CardLaunch[] = issue ? [] : task.review ? (shareFiles && task.review.revision === swarm?.revision ? ['review'] : [])
+  const launches: CardLaunch[] = task.review ? (shareFiles && task.review.revision === swarm?.revision ? ['review'] : [])
     : (shareFiles ? ['launch', 'pair'] : ['launch']);
   const accepting = !managed || !draining;
   const idle: CardAction[] = managed ? ['cancel'] : ['hold', 'cancel'];
@@ -98,12 +95,6 @@ export function boardCard(forum: string, task: Task, swarm?: SwarmConfig, shareF
     id: `dx:board:${action}:${task.id}:${task.epoch}` + (isCardLaunch(action) ? ':' + launch : versions[action] ?? ''),
     label: cardLabels[action], danger: action === 'cancel' || action === 'fail'
   }));
-  if (issue === 'pull' && shareFiles) {
-    buttons.push({ id: ['dx', 'factory', 'openissue', task.id, task.epoch, issue].join(':'), label: 'Reviewed pull request', danger: false });
-  } else if (issue && issue !== 'inactive' && launch && accepting && (issue === 'triage' || shareFiles)) {
-    buttons.unshift({ id: ['dx', 'factory', 'openissue', task.id, task.epoch, issue].join(':'),
-      label: issue === 'triage' ? 'Triage issue' : issue === 'implement' ? 'Implement with review' : 'Resume issue review', danger: false });
-  }
   const details = [task.text, `Created by ${task.owner}`,
   ...(launch && launches.length && swarm ? [`Launch shares this brief and the discussion recorded in this post with the worker for ${basename(swarm.repository)} at ${swarm.revision.slice(0, 12)}. The worker has a linked Codex session. Its result is shared here. Total time limit: ${swarm.timeoutMinutes} min.`,
     ...(launches.includes('pair') ? ['Launch with review also shares the candidate patch here and with a second worker.'] : [])] : []),
@@ -140,10 +131,6 @@ function stampReply(source: ReplySource, recordAfter: string, marker: string) {
 
 export class BoardService {
   readonly tasks: TaskBoard;
-  readonly factory?: Factory;
-  private factoryServer?: ReturnType<typeof serveFactory>;
-  private factoryRetry?: ReturnType<typeof setTimeout>;
-  get factoryPort(){return this.factoryServer?.port;}
   notes?: BoardNotes;
   spaces?: BoardSpaces;
   readonly chats: BoardChats;
@@ -183,13 +170,11 @@ export class BoardService {
     private flush: () => void,
     private config?: Pick<
       Config,
-      'artifacts' | 'projectRoots' | 'swarm' | 'boardNotes' | 'boardOperatorUserIds' | 'boardSpaces' | 'boardLinearSources' | 'boardLinearWebhookPort' | 'boardDirectMessages' | 'boardRequireEnrollmentInvite' | 'factory'
+      'artifacts' | 'projectRoots' | 'swarm' | 'boardNotes' | 'boardOperatorUserIds' | 'boardSpaces' | 'boardDirectMessages' | 'boardRequireEnrollmentInvite'
     > & Partial<Pick<Config,'allowedUserIds'>>,
     discordAccess: DecisionAccess = async () => false,
     sendNotice?: InboxNoticeSender,
     readonly directoryNames: (kind: 'actor' | 'post', id: string) => Promise<string[]> = async () => [],
-    replyHTTP?: import('./github-app.js').GitHubHTTP,
-    private linearHTTP?: import('./board-linear.js').LinearRequest
   ) {
     this.memberAccess = new BoardMemberAccess(store,forum,this,config?.allowedUserIds??[],config?.boardOperatorUserIds??[],(member,agents,suspended)=>{
       this.changed.dispatchEvent(new Event('member:'+member));
@@ -224,10 +209,6 @@ export class BoardService {
       Date.now,
       (owner, id) => this.decisions.ownsAgent(owner, id)
     );
-    if(config?.factory){
-      if(!config.allowedUserIds)throw Error('Factory needs configured members.');
-      this.factory=new Factory(store.db,this,{...config,allowedUserIds:config.allowedUserIds},Date.now,replyHTTP);
-    }
     publicationTable(store);
     this.plans = new BoardPlans(store, this);
     this.browser = new BoardBrowser(store, this);
@@ -283,7 +264,7 @@ export class BoardService {
         .immediate();
     const controls = `board-outcome-controls:${forum}`;
     const layout =
-      (this.factory ? 'factory-issue-controls-v1:' : 'assign-hold-v1:') +
+      'assign-hold-v1:' +
       (this.config?.swarm
         ? `review-${this.config.artifacts?.enabled ?? true}-${swarmLaunchVersion(this.config.swarm)}`
         : '1');
@@ -329,15 +310,8 @@ export class BoardService {
   transferred() {
     return transferred(this.writerHandoff());
   }
-  issueAction(task: Task): IssueAction | undefined {
-    if (this.factory) return this.factory.issueAction(task);
-    // Without Factory configuration an issue post stays inactive: an ordinary start would run it on the default repository.
-    if (task.channel && task.channel === task.recordAfter &&
-        this.store.db.query("SELECT 1 FROM pragma_table_info('board_factory_changes') WHERE name='triageScope'").get() &&
-        issuePost(this.store.db, task)) return 'inactive';
-  }
   taskCard(task: Task, managed = false, draining = true) {
-    return boardCard(this.tasks.forum, task, this.config?.swarm, this.config?.artifacts?.enabled, managed, draining, this.issueAction(task));
+    return boardCard(this.tasks.forum, task, this.config?.swarm, this.config?.artifacts?.enabled, managed, draining);
   }
   inThread(channel: string) {
     const park = this.writerHandoff();
@@ -715,7 +689,7 @@ export class BoardService {
         limits,
         readFiles,
         () => withAccess(() => scope?.()),
-        { after, audit:options.audit?.checkIn ?? (options.audit ? true : undefined) }
+        { after, audit: options.audit ? true : undefined }
       );
     const source = () => options.audit ? {audit:options.audit} : scope ? { actor, scope: scope() } : undefined;
     const prior = await withAccess(() => {
@@ -1135,24 +1109,9 @@ export class BoardService {
     reopen: ({ actor, request }, [id]) => this.ownerControl(actor, request, { action: 'reopen', id }),
     unblock: ({ actor, request }, [id, epoch]) => this.workerControl(actor, request, 'unblock', id, epoch)
   });
-  private listenFactory(): void {
-    if (!this.factory || !this.config?.factory || this.shutdown.signal.aborted) return;
-    try {
-      this.factoryServer = serveFactory(this.factory, this.config.factory);
-      this.factory.receiverOnline = true;
-      if (this.factoryRetry) console.info('Factory webhook listener recovered.');
-      this.factoryRetry = undefined;
-    } catch {
-      // Keep the Board socket and ordinary session bridge available while the port is occupied.
-      this.factory.receiverOnline = false;
-      if (!this.factoryRetry) console.warn('Factory webhook listener unavailable. Retrying the configured loopback port.');
-      this.factoryRetry = setTimeout(() => this.listenFactory(), 3_000);
-      this.factoryRetry.unref();
-    }
-  }
   listen(dir: string): void {
     if (this.config?.boardSpaces)
-      this.spaces = new BoardSpaces(this.store, this, dir, this.config.boardOperatorUserIds ?? [], this.config.allowedUserIds ?? [], this.config.boardLinearSources, this.linearHTTP, this.config.boardLinearWebhookPort);
+      this.spaces = new BoardSpaces(this.store, this, dir, this.config.boardOperatorUserIds ?? [], this.config.allowedUserIds ?? []);
     if (this.config?.boardNotes !== false) this.notes = new BoardNotes(this.store, this, dir);
     const unix = socketPath(dir);
     mkdirSync(dirname(unix), { recursive: true, mode: 0o700 });
@@ -1345,7 +1304,6 @@ export class BoardService {
         }
       })
     });
-    this.listenFactory();
     this.listenerHistory.start();
     this.decisions.notices.start();
     this.tasks.expire();
@@ -1355,9 +1313,6 @@ export class BoardService {
   async close(): Promise<void> {
     this.shutdown.abort();
     this.listenerHistory.stop();
-    clearTimeout(this.factoryRetry);
-    if (this.factory) this.factory.receiverOnline = false;
-    await this.factoryServer?.close();
     await Promise.all([
       this.server?.stop(true),
       this.analytics.close(),

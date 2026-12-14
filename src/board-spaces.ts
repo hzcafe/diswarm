@@ -4,9 +4,6 @@ import { KeyedQueue } from './keyed-queue.js';
 import { z } from 'zod';
 import { commandRoute } from './validation.js';
 import { sha256Hex, sha256Json } from './digest.js';
-import { LinearProjection } from './board-linear-events.js';
-import { LinearMirrors, type MirrorBinding } from './board-linear-mirror.js';
-import { readLinearSource, type LinearRequest, type LinearSource } from './board-linear.js';
 import { displayHeader, displayProfile, type DisplayProfile } from './board-display-profile.js';
 import { ProfileActivity, profileActor } from './board-profiles.js';
 import type { EnrollmentRole } from './board-agent-access.js';
@@ -283,7 +280,6 @@ export class BoardSpaces {
   queueStatus() {
     return {read:{...this.operations.read},write:{...this.operations.write},maintenance:{...this.operations.maintenance}};
   }
-  readonly linearMirrors?: LinearMirrors;
   private closed = false;
   private policyEpoch = new Map<string, number>();
   constructor(
@@ -292,9 +288,6 @@ export class BoardSpaces {
     private dir: string,
     private operators: readonly string[],
     private allowedPeople: readonly string[] = [],
-    private linearSources: readonly LinearSource[] = [],
-    private linearHTTP?: LinearRequest,
-    linearPort=9187
   ) {
     this.forum = board.tasks.forum;
     this.guests = new BoardGuests(store,this.forum);
@@ -350,23 +343,6 @@ export class BoardSpaces {
       );
       this.board.spaceChanged(id);
     });
-    if (linearSources.some(s=>s.webhookSecretEnv)) {
-      const projection = new LinearProjection(store);
-      this.linearMirrors = new LinearMirrors(store,this.forum,linearSources,{
-        known:(source,job,issue,comment)=>projection.known(job.space,source,issue,comment),
-        authorize:(source,binding)=>this.useMirror(source,binding,async scope=>this.mirrorAudience(scope)),
-        apply:(source,job,event,view)=>this.useMirror(source,job,async scope=>{
-          if(!this.linearMirrors?.matches(source,job)||this.mirrorAudience(scope)!==job.audience)throw denied();
-          await this.settle(scope,'');
-          const {watchers} = await scope.api<{watchers:{owner:string;watch:Record<string,unknown>;sync:{key:string;platform:string}[]}[]}>('/watchers');
-          const registered = watchers.find(w=>w.owner===boardPrincipal(scope.who.actor));
-          if(!registered?.sync.some(s=>s.key===source.installation&&s.platform==='linear'))
-            await scope.api('/watchers',{watch:registered?.watch??{},sync:[{key:source.installation,platform:'linear'}]});
-          await projection.apply(scope.space.id,source,event,view,scope.api,id=>exactMessage(scope.api,source.channel,id,true));
-        })
-      },linearHTTP);
-      this.linearMirrors.listen(linearPort);
-    }
   }
   private who(reader: CheckedReader): Who {
     if (this.closed) throw denied();
@@ -2070,67 +2046,16 @@ export class BoardSpaces {
       return this.installations.list(scope.space.id, channel).map((spec) => {
         const current = grants.find((g) => serviceGrant(g)?.key === spec.key);
         const actor = current && serviceGrant(current)!.actor;
-        const source = spec.platform==='linear' ? this.linearSource(scope.space.name,spec) : undefined;
         const reg = actor && watchers.find((w) => w.owner === boardPrincipal(actor));
         return {
           ...spec,
           grant: current?.id ?? null,
-          linearSource: !!source,
-          linearMirror: source && this.linearMirrors?.status(source,scope.space.id,current?.id??null),
           watch: reg ? reg.watch : {},
           sync: reg ? reg.sync : [],
           history: this.installations.history(scope.space.id, spec.key)
         };
       });
     });
-  }
-  private mirrorAudience(scope:Scoped){return JSON.stringify([scope.space.id,scope.service?.grant,scope.who.member,scope.who.version]);}
-  private useMirror<T>(source:LinearSource,binding:MirrorBinding,work:(scope:Scoped)=>Promise<T>){
-    return this.use({installationAgent:binding.agent},source.board,'write',async scope=>{
-      if(scope.space.id!==binding.space||scope.service?.installation.platform!=='linear'||this.archives.state(scope.space.id,source.channel).archived)throw denied();
-      return work(scope);
-    },{key:source.installation,channel:source.channel,grant:binding.grant});
-  }
-  changeLinearMirror(reader:SpaceReader,name:string,binding:Required<IntegrationBinding>,version:number,action:'start'|'stop'|'retry'){
-    if(!reader.member)throw denied();
-    return this.use(reader,name,'write',async scope=>{
-      if (!scope.me.can['*']?.includes('manage')) throw denied();
-      await channelAccess(scope.api, binding.channel, 'manage');
-      const active=await this.activeIntegration(scope.authority,scope.space,binding);
-      const source=this.linearSource(scope.space.name,active.installation);
-      if(active.installation.platform!=='linear'||!source?.webhookSecretEnv||!this.linearMirrors)throw denied();
-      if(action==='retry')this.linearMirrors.retry(source,scope.space.id,active.grant,version);
-      else this.linearMirrors.change(source,scope.space.id,active.grant,active.installation.agent,version,action==='start');
-      return this.linearMirrors.status(source,scope.space.id,active.grant)!;
-    });
-  }
-  private linearSource(name: string, spec: Installation) {
-    return this.linearSources.find(s => s.board === name && s.channel === spec.channel && s.installation === spec.key);
-  }
-  async linearRead(reader: SpaceReader, name: string, binding: IntegrationBinding, target: string, cursor?: string) {
-    const authorize = () => this.use(reader, name, 'read', async scope => {
-      let service = scope.service;
-      if (reader.member) {
-        if (!scope.me.can['*']?.includes('manage')) throw denied();
-        await channelAccess(scope.api, binding.channel, 'manage');
-        if (this.guests.isGuest(scope.space.id, scope.who.actor)) throw denied();
-        service = await this.activeIntegration(scope.authority,scope.space,binding);
-      }
-      if (service?.installation.platform !== 'linear') throw denied();
-      const { installation: spec, grant } = service;
-      const source = this.linearSource(scope.space.name,spec);
-      if (!source) throw denied();
-      const worker = this.board.agentAccess.enabledWorker(spec.agent);
-      if (!worker || this.guests.isGuest(scope.space.id,'agent:'+spec.agent) ||
-        !await this.board.postAccess(worker.owner,this.forum,'read')) throw denied();
-      const audience = JSON.stringify([scope.space.id,grant,scope.who.actor,scope.who.version,worker.owner,worker.accessVersion]);
-      return {source,audience};
-    },reader.member ? undefined : binding);
-    const initial = await authorize();
-    // The provider may take seconds. Release the Board lock so withdrawal can take effect while it runs.
-    const page = await readLinearSource(initial.source,initial.audience,target,cursor,this.linearHTTP);
-    if ((await authorize()).audience !== initial.audience) throw denied();
-    return page;
   }
   integrationAccess(reader: SpaceReader, name: string, key: string, channel: string) {
     return this.use(
@@ -2201,7 +2126,6 @@ export class BoardSpaces {
           }
           await scope.api('/grants/' + id + '/revoke', {});
         }
-        this.linearMirrors?.withdraw(scope.space.id,id);
         return { revoked: id };
       });
     });
@@ -2547,7 +2471,6 @@ export class BoardSpaces {
   }
   async close() {
     this.closed = true;
-    await this.linearMirrors?.close();
     await this.watchers.close();
     await this.timers.close();
     await this.queues.settled();
@@ -2649,7 +2572,6 @@ const spaceCommands = new Map(Object.entries({
   }),
   'cancel-schedule': worker(one, ({ spaces, reader }, args) => spaces.cancelSchedule(reader, ...args)),
   integrations: worker(channel, ({ spaces, reader }, args) => spaces.integrationStatus(reader, ...args)),
-  'linear-read': worker(two, ({ spaces, reader, cursor }, [name, channel, key, query]) => spaces.linearRead(reader, name, { channel, key }, query, cursor)),
   'integration-access': worker(one, ({ spaces, reader }, [name, channel, key]) => spaces.integrationAccess(reader, name, key, channel)),
   install: worker(z.tuple([...scope, text, text, text, text]), ({ spaces, reader, request }, [name, channel, key, platform, agent, destination]) =>
     spaces.install(reader, name, { channel, key, platform, agent, destination }, request)),

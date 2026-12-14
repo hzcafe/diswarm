@@ -3,15 +3,13 @@ import {
   SlashCommandBuilder, SlashCommandSubcommandBuilder, SlashCommandSubcommandGroupBuilder
 } from 'discord.js';
 import type { Database } from 'bun:sqlite';
-import { defaultArtifacts, pullRequestTarget, type Config, type PullRequestConfig } from './config.js';
+import { defaultArtifacts, type Config } from './config.js';
 import { hasRecoveredMemberFiles } from './board-recovered-files.js';
 import { taskStates } from './board.js';
 import { sessionMode, type SessionMode } from './harness-config.js';
 import { activityViews } from './board-activity.js';
 import { agentAccessActions, type AgentAccessAction } from './board-agent-access.js';
 import { guestActions, type GuestAction } from './board-guests.js';
-import { factoryDetailChoices, factoryViews } from './factory-overview.js';
-import { compact } from './render.js';
 
 type Option = (sub: SlashCommandSubcommandBuilder) => void;
 type Commands = Record<string, [description: string, ...options: Option[]]>;
@@ -197,66 +195,6 @@ const boardCommands = {
   operations: ['Inspect work, drain claims or reopen the Board'],
 } satisfies Commands;
 
-const repository = text('repository', 'GitHub owner/name', { required: true });
-const itemNumber = integer('number', 'Issue or PR number', { required: true, min: 1 });
-const publishedNumber = integer('number', 'Published PR number', { required: true, min: 1 });
-const resultsPage = integer('page', 'Results page', { min: 1, max: 100000 });
-
-const factory = {
-  triage: ['Preview read-only issue triage'],
-  'pull-request': ['Preview a draft PR for the reviewed patch'],
-  'follow-pr': ['Manage check-ins on this task’s PR',
-    publishedNumber],
-  'retry-ci': ['Inspect or retry a flaky Actions run',
-    publishedNumber,
-    integer('run', 'Actions run ID', { required: true, min: 1 }),
-    text('reason', 'Reason for retry (omit to view receipt)', { max: 300 })],
-  'revise-pr': ['Address PR feedback with paired workers',
-    publishedNumber,
-    text('scope', 'Fix needed at the PR head', { required: true, max: 500 }),
-    text('check', 'Regression command for both workers', { required: true, max: 240 })],
-  'resume-review': ['Resume an unblocked issue review'],
-  implement: ['Review a triaged issue’s scope and test',
-    text('scope', 'Agreed change', { required: true, max: 500 }),
-    text('check', 'Local test command', { required: true, max: 240 })],
-  'reply-access': ['Review a member’s GitHub reply access',
-    repository,
-    itemNumber,
-    member('author', 'Member allowed to reply', true),
-    text('access', 'Change to review', { required: true, choices: { 'Allow replies': 'allow', 'Withdraw permission': 'withdraw' } })],
-  reply: ['Preview a reply to GitHub',
-    repository,
-    itemNumber,
-    text('text', 'Reply text', { required: true, max: 1200 }),
-    integer('inline', 'Inline review comment ID', { min: 1 })],
-  receipt: ['Check GitHub reply delivery',
-    text('id', 'Preview’s reply ID', { required: true })],
-  'deployment-access': ['Review deployment access',
-    repository,
-    text('access', 'Change to preview', { required: true, choices: { 'Include deployment events': 'enable', 'Withdraw deployment access': 'withdraw' } })],
-  onboard: ['Propose importing new GitHub work into this post',
-    text('repository', 'GitHub owner/name or URL', { required: true }),
-    text('destination', 'Import destination', { choices: {
-      'Private detail in this post': 'setup',
-      'One forum post per issue or PR': 'posts',
-      'One post per item, with worker triage for issues': 'triage',
-    } })],
-  revoke: ['Propose withdrawing a repository mapping',
-    text('repository', 'GitHub owner/name or URL', { required: true })],
-  overview: ['Browse recent GitHub activity',
-    text('view', 'Work to display', { choices: choices(factoryViews) }),
-    resultsPage],
-  status: ['View this post’s mappings and activity',
-    resultsPage],
-  review: ['Review a proposed mapping',
-    text('id', 'ID from Factory status', { required: true })],
-  item: ['Inspect an issue or PR',
-    repository,
-    itemNumber,
-    text('view', 'Detail to display', { choices: factoryDetailChoices }),
-    integer('page', 'Activity page', { min: 1, max: 100000 })],
-} satisfies Commands;
-
 const runId = text('id', 'Run ID', { required: true });
 const workers = integer('workers', 'Max concurrent workers', { min: 1 });
 const launchOptions = [
@@ -266,10 +204,7 @@ const launchOptions = [
   text('budget-usd', 'Observed USD limit on priced routes', { max: 18 }),
 ];
 
-export function runCommands(group: SlashCommandSubcommandGroupBuilder, target?: PullRequestConfig) {
-  const publication = target ? [text('publish', 'Publish branches, draft PRs and reviews to GitHub', {
-    choices: { [compact(target.repository + ' → ' + target.baseBranch, 100)]: pullRequestTarget(target) },
-  })] : [];
+export function runCommands(group: SlashCommandSubcommandGroupBuilder) {
   const commands = {
     review: ['Review pinned code with independent verification',
       workers,
@@ -284,14 +219,12 @@ export function runCommands(group: SlashCommandSubcommandGroupBuilder, target?: 
     plan: ['Plan, publish and review tasks for a goal',
       workers,
       integer('minutes', 'Pipeline time limit in minutes', { min: 1 }),
-      ...publication,
       ...launchOptions],
     start: ['Run tasks with independent reviews',
       text('tasks', 'Space-separated task IDs (default: this task)', { max: 1900 }),
       text('agent', 'Agent to invite to the first checkout'),
       workers,
       integer('minutes', 'Time limit in minutes', { min: 1 }),
-      ...publication,
       ...launchOptions],
     add: ['Add tasks to your Pipeline',
       text('id', 'Run ID from its card', { required: true }),
@@ -308,14 +241,11 @@ export function runCommands(group: SlashCommandSubcommandGroupBuilder, target?: 
   return addCommands(group.setName('run').setDescription('Run agents in this task post'), commands);
 }
 
-export function factoryCommands() {
-  return addCommands(new SlashCommandSubcommandGroupBuilder().setName('factory').setDescription('Manage this post’s GitHub work'), factory);
-}
 export function decisionCommands() {
   return addCommands(new SlashCommandSubcommandGroupBuilder().setName('board').setDescription('Board agents and decisions'), decisions);
 }
 
-export type BoardSlashRoute = `task/${keyof typeof taskCommands}` | `board/${keyof typeof decisions | keyof typeof boardCommands}` | `factory/${keyof typeof factory}`;
+export type BoardSlashRoute = `task/${keyof typeof taskCommands}` | `board/${keyof typeof decisions | keyof typeof boardCommands}`;
 
 export function diswarmCommand(config: Config, db: Database) {
   const command = addCommands(new SlashCommandBuilder().setName('diswarm').setDescription('Manage coding agent sessions and swarms'), sessionCommands);
@@ -323,8 +253,7 @@ export function diswarmCommand(config: Config, db: Database) {
   const task = new SlashCommandSubcommandGroupBuilder().setName('task').setDescription('Manage tasks');
   command.addSubcommandGroup(addCommands(task, taskCommands, { notes: config.boardNotes !== false }));
   if (config.swarm || hasTable(db, 'board_runs'))
-    command.addSubcommandGroup(runCommands(new SlashCommandSubcommandGroupBuilder(), config.swarm?.pullRequests));
-  if (config.factory) command.addSubcommandGroup(factoryCommands());
+    command.addSubcommandGroup(runCommands(new SlashCommandSubcommandGroupBuilder()));
   const operators = !!config.boardOperatorUserIds?.length;
   command.addSubcommandGroup(addCommands(decisionCommands(), boardCommands, {
     'member-access': operators, operations: operators,

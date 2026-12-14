@@ -204,10 +204,9 @@ export async function interactRun(
         const model = input.options.getString('model'),
           effort = input.options.getString('effort');
         if (effort && !model) throw new Error('Choose a model before selecting its reasoning effort.');
-        const publish = () => input.options.getString('publish') ?? undefined;
         const start: RunStart = action === 'review' ? { mode: action } : action === 'plan'
-          ? { mode: action, publish: publish() }
-          : { mode: action, tasks: tasks(), agent: input.options.getString('agent') ?? undefined, publish: publish() };
+          ? { mode: action }
+          : { mode: action, tasks: tasks(), agent: input.options.getString('agent') ?? undefined };
         id = await runs.start(member, input.id, channel, start, {
           slots: input.options.getInteger('workers') ?? undefined,
           minutes: input.options.getInteger('minutes') ?? undefined,
@@ -269,12 +268,9 @@ export async function interactRun(
         ? `Last usage report <t:${view.lastReport}:R>`
         : `Oldest usage report <t:${view.firstReport}:R> · latest <t:${view.lastReport}:R>`);
     }
-    if (view.publication) lines.push('GitHub · '+view.publication.repository+' → '+view.publication.base);
     if (view.reason) lines.push(view.reason);
     for (const t of view.tasks) {
       lines.push('<#' + t.channel + '> · ' + t.state + ' · ' + compact(escapeMarkdown(t.title), 100));
-      if (t.pull) lines.push('[View pull request]('+t.pull+')');
-      if (t.pendingPublication) lines.push(t.pendingPublication);
       if (t.sessions.length) lines.push(t.sessions.map((s) => s.role + ' · <#' + s.channel + '>').join(' · '));
     }
     if (confirm && view.canStop) {

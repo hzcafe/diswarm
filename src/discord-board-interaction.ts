@@ -129,7 +129,7 @@ export const menuPanel = accepts((input): input is Exclude<PanelInput, ModalSubm
 export const formPanel = accepts((input): input is Exclude<PanelInput, StringSelectMenuInteraction> =>
   input.isChatInputCommand() || input.isButton() || input.isModalSubmit());
 export const componentForm = accepts(input => input.isButton() || input.isModalSubmit());
-type PanelKey = BoardSlashRoute | `${'board' | 'task' | 'factory' | 'run'}/*` | `dx:${string}`;
+type PanelKey = BoardSlashRoute | `${'board' | 'task' | 'run'}/*` | `dx:${string}`;
 export function panelRoutes(entries: [keys: PanelKey[], handle: Handler][]) {
   return new Map<string, Handler>(entries.flatMap(([keys, handle]) => keys.map(key => [key, handle] as const)));
 }

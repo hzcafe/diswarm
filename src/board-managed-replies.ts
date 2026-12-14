@@ -14,7 +14,7 @@ import type { MessageView } from '@vercel/board';
 import type { Store } from './store.js';
 import type { ArtifactConfig } from './config.js';
 import { assignmentGrant, type BoardEntry, type Task, type TaskScope } from './board.js';
-import type { Artifact, Delivery, PRCheckDelivery } from './types.js';
+import type { Artifact, Delivery } from './types.js';
 import { boardAuthor, boardPrincipal } from './board-authority.js';
 import {
   nativeAttachment,
@@ -31,7 +31,7 @@ export type ReplyDestination = { scope?: TaskScope } & (
   | { incoming?: undefined; channel: string | null; boundary?: string }
 );
 export type ManagedReply = ReplyDestination & {
-  audit?:true | PRCheckDelivery;
+  audit?:true;
   after?: { entry: number; native: string };
   action: 'post';
   id: string;
@@ -223,7 +223,7 @@ export function replyDelivery(
   return taskReplyCard(actor, c.text, c.files.map(f => f.artifact), {
     forum, id: c.id, state: task.state, entry: seq, scopedNonce: true,
     managedReply: { origin, native, recordAfter, marker },
-    ...(c.audit && member && { audit: { member, recordAfter, marker, ...(c.audit !== true && { checkIn: c.audit }) } }),
+    ...(c.audit && member && { audit: { member, recordAfter, marker } }),
     ...(c.after && member && { contributor: { member, recordAfter, marker } }),
     ...(c.scope && { assigned: { actor, scope: c.scope, recordAfter, marker } })
   });

@@ -1,6 +1,6 @@
 # Operator guide
 
-This guide lists what you do outside the code: steps in Discord, GitHub, Linear and on the host, and choices only you can make. Settings are not explained here. The schema is `src/config.ts`, `src/harness-config.ts` and `src/factory-config.ts`, and `diswarm.config.example.json` shows a working file. `readConfig` rejects invalid values at startup with a message that names the key. In Discord, the `/diswarm` command list shows every command.
+This guide lists what you do outside the code: steps in Discord and on the host, and choices only you can make. Settings are not explained here. The schema is `src/config.ts` and `src/harness-config.ts`, and `diswarm.config.example.json` shows a working file. `readConfig` rejects invalid values at startup with a message that names the key. In Discord, the `/diswarm` command list shows every command.
 
 ## Discord
 
@@ -99,28 +99,6 @@ Choices: whether to set `autoContinueAtUsageLimit`, whether to set `autoContinue
 ```
 
 Choices: who may launch and so incur cost, `maxWorkers`, `timeoutMinutes`, and which permission profile workers use. On Linux, if the Codex daemon lives outside the standard directories and workers fail with a Bubblewrap error naming it, set `swarm.codexExecutable`. To run writable workers on Claude, set `swarm.implementerProvider` to `"claude"`. To run read-only workers on Claude, set `swarm.reviewProvider` to `"claude"`. Both need `harnesses.claudeSdk`. To turn launching off, finish or cancel active workers, remove `swarm` and restart.
-
-## GitHub App and Factory
-
-1. Create a GitHub App and install it on the repository. Note the numeric repository ID and installation ID.
-2. Give the App a webhook secret. Save the secret in a file outside source trees and worker checkouts, owned by the bridge account with mode `0600`.
-3. Add a `factory` section with the `port`, `repository`, `repositoryId`, `installationId` and `webhookSecretFile`. See `src/factory-config.ts`. Factory needs `boardForumId` and at least one entry in `boardOperatorUserIds`.
-4. Forward the App webhook from your HTTPS endpoint to `POST /github` on `127.0.0.1` at that port. Keep the request body and GitHub headers unchanged.
-5. Subscribe the App to issues and pull requests. For PR feedback, add pull request reviews, review comments and issue comments. For CI, add workflow runs and grant Actions read permission. Forward installation and repository-access events.
-6. Set up redelivery of failed deliveries at your forwarder or on GitHub.
-7. In a forum post, run `/diswarm factory onboard repository:owner/name`. An operator reviews the proposal with `/diswarm factory status` and approves it.
-
-Choices: one forum post per item or a single setup post, and who can see the imported titles and links before you approve. Publishing draft PRs uses its own `swarm.pullRequests` target, so keep its signing key outside worker checkouts. Connecting a real installation is a separate decision from testing with fixtures. To disable, withdraw mappings first, then remove `factory` and restart.
-
-## Linear
-
-1. In Linear, create an API key or OAuth token with read access to the team, and a webhook for Issues and Comments.
-2. Put the token and the webhook signing secret in two environment variables whose names start with `DISWARM_LINEAR_`. Set both for the service.
-3. Enable named Boards (`boardSpaces`), then add a `boardLinearSources` entry with `tokenEnv` and, to mirror, `webhookSecretEnv`. See `src/board-linear.ts`. The webhook listens on `127.0.0.1:9187`, or `boardLinearWebhookPort`.
-4. Forward `/webhooks/linear/<board>/<installation>` through your HTTPS proxy with the body and Linear headers unchanged.
-5. In the named channel, open Integrations and approve the installation. Mirroring makes issue text visible to everyone who can read that channel, so check the audience first.
-
-Use a dedicated Linear identity if you want your own comments mirrored.
 
 ## Upgrading from Discordex
 

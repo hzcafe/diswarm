@@ -11,8 +11,6 @@ import { PipelinePlanner, type PipelineForum } from './pipeline-planner.js';
 import { ReviewScenario } from './review-scenario.js';
 import { reviewAreas, InvalidReview } from './review-evidence.js';
 import { InvalidPipelinePlan } from './pipeline-planner.js';
-import { PipelinePulls } from './pipeline-pulls.js';
-import type { ForgeTransport } from './github-pipeline.js';
 import { RunSteerHistory } from './run-steering.js';
 import { codexWorkers, type WorkerLauncher } from './worker-launcher.js';
 import { holdsLeaseAtEpoch, taskEnded, type Task } from './board.js';
@@ -60,9 +58,9 @@ export type Run = RunPhase & {
 type StepOutcome = 'completed' | 'failed';
 type Work = { task: string; channel: string; boundary: string; position: number; outcome: StepOutcome | null };
 export type RunStart =
-  | { mode: 'start'; tasks: string[]; agent?: string; publish?: string }
-  | { mode: 'plan'; tasks?: never; agent?: never; publish?: string }
-  | { mode: 'review'; tasks?: never; agent?: never; publish?: never };
+  | { mode: 'start'; tasks: string[]; agent?: string }
+  | { mode: 'plan'; tasks?: never; agent?: never }
+  | { mode: 'review'; tasks?: never; agent?: never };
 export type RunWorkerMode = 'pair' | 'review' | 'plan' | 'inspect';
 export type LaunchRunWorker<Mode extends RunWorkerMode = RunWorkerMode> = (
   actor: string,
@@ -91,7 +89,6 @@ export class SwarmRuns {
   readonly participation: RunParticipation;
   readonly reviews: ReviewScenario;
   readonly planner: PipelinePlanner;
-  readonly pulls: PipelinePulls;
   private readonly history: RunSteerHistory;
   private readonly steerChanged = () => this.wake();
   private pending?: Promise<void>;
@@ -106,7 +103,6 @@ export class SwarmRuns {
     private wakeWorkers: () => void,
     private workerEligible: (id: string) => Promise<boolean> = async () => false,
     forumPublisher?: PipelineForum,
-    forge?: ForgeTransport,
     private providers: { of(threadId: string): WorkerLauncher; all(): WorkerLauncher[] } = { of: () => codexWorkers(bridge), all: () => [codexWorkers(bridge)] }
   ) {
     this.db.exec(`CREATE TABLE IF NOT EXISTS board_runs(
@@ -126,7 +122,6 @@ export class SwarmRuns {
     this.budgets = new RunBudgets(this.db, thread => this.providers.of(thread).meter, this.forum);
     this.planner = new PipelinePlanner(this.db, board, forumPublisher);
     this.reviews = new ReviewScenario(this.db, board);
-    this.pulls = new PipelinePulls(this.db, board, () => bridge.config.swarm?.pullRequests, forge);
     this.participation = new RunParticipation(bridge, board, this.launch, () => {
       this.wake();
       this.wakeWorkers();
@@ -238,15 +233,13 @@ export class SwarmRuns {
     );
   }
   private render(r: Run): Delivery {
-    const target = this.pulls.target(r.id),
-      workerModel = this.model(r);
+    const workerModel = this.model(r);
     return {
       ...card(
         [
           compact(r.objective, 600),
           '',
           'Repository · ' + r.repository + ' @ ' + r.revision.slice(0, 12),
-          ...(target ? ['Draft PRs and review comments · ' + target.repository + ' → ' + target.base] : []),
           ...(workerModel
             ? ['Requested model · ' + workerModel.model + (workerModel.effort ? ' · ' + workerModel.effort : '')]
             : []),
@@ -343,7 +336,7 @@ export class SwarmRuns {
       workerModel?: WorkerModel;
     } = {}
   ) {
-    const { agent, publish, mode } = start;
+    const { agent, mode } = start;
     const { workerModel, limits } = options;
     const config = this.bridge.config.swarm;
     const review = mode === 'review';
@@ -379,8 +372,7 @@ export class SwarmRuns {
       ...(review ? { scenario: mode } : {}),
       workerModel: workerModel && { model: workerModel.model, effort: workerModel.effort, provider: workerModel.provider },
       budgetTokens: limits?.tokens,
-      budgetUsdMicros: limits?.usdMicros,
-      publish
+      budgetUsdMicros: limits?.usdMicros
     });
     const prior = () => {
       const r = this.db
@@ -403,7 +395,6 @@ export class SwarmRuns {
     if (mode !== 'start') await this.planner.canStart(channel, actor);
     const areas = review ? await reviewAreas(config.repository, config.revision, Math.min(20, slots)) : undefined;
     const steps = await this.selected(actor, tasks);
-    if (publish !== undefined) await this.pulls.preflight(publish, config.revision);
     if (!(await this.board.postAccess(actor, channel, 'write'))) throw denied();
     const id = this.db
       .transaction(() => {
@@ -449,7 +440,6 @@ export class SwarmRuns {
           );
         this.appendWork(id, steps, 0);
         if (limits) this.budgets.register(id, limits);
-        if (publish !== undefined) this.pulls.register(id, publish);
         if (mode === 'plan') this.planner.register(id);
         if (areas) this.reviews.register(id, origin.id, areas);
         if (agent) this.participation.offer(id, steps[0]!.id, agent, actor, request);
@@ -861,7 +851,6 @@ export class SwarmRuns {
     if (!r) return null;
     const exhausted = this.budgets.reached(r.id);
     if (exhausted) return exhausted;
-    if (!this.pulls.current(r.id)) return 'The registered GitHub publication target changed.';
     if (r.phase !== 'active' || r.deadline <= Date.now() || !this.board.boundTask(r.task, r.channel, r.boundary))
       return r.reason ?? 'Run ended or its original post is unavailable.';
     if (!task) return null;
@@ -891,7 +880,6 @@ export class SwarmRuns {
     const r = id && this.get(id);
     if (!r) throw denied();
     await this.access(r, member, channel);
-    const publication = this.pulls.target(r.id);
     const limits = this.budgets.limits(r.id);
     const meter = { tokens: 0, usdMicros: 0, tokenWorkers: 0, dollarWorkers: 0, estimated: 0, workers: 0, settled: 0 };
     let oldest = Infinity,
@@ -902,8 +890,6 @@ export class SwarmRuns {
       channel: string;
       title: string;
       state: Task['state'];
-      pull?: string;
-      pendingPublication?: string;
       workers: number;
       tokens: number;
       measured: number;
@@ -997,7 +983,6 @@ export class SwarmRuns {
           channel: step.channel,
           title: compact(t.text, 96),
           state: step.outcome ?? t.state,
-          ...(publication ? this.pulls.status(publication.repository, r.id, t.id) : {}),
           workers: jobs.length,
           tokens,
           measured,
@@ -1013,7 +998,6 @@ export class SwarmRuns {
       objective: r.objective,
       repository: r.repository,
       revision: r.revision,
-      publication,
       workerModel: this.model(r),
       budget: limits ? { limits, ...meter } : undefined,
       scenario: this.reviews.active(r.id) ? 'Review' : 'Pipeline',
@@ -1135,7 +1119,7 @@ export class SwarmRuns {
        WHERE l.run=? AND w.id=? AND w.task=? AND w.epoch=? AND json_extract(w.spec,'$.candidate.hash')=?
        AND json_extract(w.spec,'$.candidate.entry')=? AND json_extract(w.spec,'$.candidate.revision')=?`
     ).get(run, reviewer, task.id, task.epoch, patch.hash, patch.entry, patch.revision);
-    return !!receipt && (!this.pulls.target(run) || this.pulls.confirmed(run, task.id, reviewer, patch));
+    return !!receipt;
   }
   private async tick(r: Run) {
     if (!this.board.writerAvailable()) return;
@@ -1170,7 +1154,6 @@ export class SwarmRuns {
     if (
       !config ||
       !this.allowed(r.actor) ||
-      !this.pulls.current(r.id) ||
       r.version !== swarmLaunchVersion(config) ||
       !(await this.canPublish(r.id, r.channel))
     )

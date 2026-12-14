@@ -10,7 +10,6 @@ import { interactMemberAccess } from './discord-member-access.js';
 import { interactAgentAccess, autocompleteAgentAccess } from './discord-agent-access.js';
 import { discordBotId, discordDirectoryNames } from './discord-directory.js';
 import { autocompleteSpaceRecipient } from './discord-mention-picker.js';
-import { interactFactory, interactIssueControl, interactWorkflowRetry } from './discord-factory.js';
 import { interactRun, autocompleteRun } from './discord-runs.js';
 import { discordPlanPublisher } from './discord-plan-post.js';
 import { attachmentReceiptKey } from './board-publication.js';
@@ -260,14 +259,8 @@ export class DiscordAdapter implements ChatPort {
       if (channel.parentId !== this.config.channelId) return;
       void bridge.serial(() => bridge.recoverChannel(channel.id)).catch(error => console.error(`Discord thread recovery: ${error}`));
     });
-    const publishFactory = () => {
-      if (!this.closed) void this.deliverFactoryPosts().catch(error => console.error('Factory forum posts:',error));
-      if (!this.closed) void this.board?.factory?.replies.reconcile().catch(error => console.error('Factory reply receipts:',error));
-    };
-    publishFactory();
     void this.catchUp();
     this.inboxTimer = setInterval(() => {
-      publishFactory();
       void this.catchUp();
       void this.deliverNativeCards().catch(error => console.error('Native task card:', error));
       void this.boardInbox?.checkHandoff().catch(error => console.error('Board writer recovery:', error));
@@ -448,10 +441,6 @@ export class DiscordAdapter implements ChatPort {
   }
   private readonly panels = panelRoutes([
     [['board/recovered-file'], commandPanel(i => this.recoveredFile(i))],
-    [['factory/retry-ci', 'dx:factory:retryci', 'dx:factory:withdrawci', 'dx:factory:cireason'], formPanel(i =>
-      interactWorkflowRetry(i, this.board?.factory, this.config.boardForumId, this.swarm?.followups))],
-    [['dx:factory:openissue'], componentForm(i => interactIssueControl(i, this.board?.factory, this.config.boardForumId, this.swarm))],
-    [['factory/*', 'dx:factory'], buttonPanel(i => interactFactory(i, this.board?.factory, this.config.boardForumId, this.swarm))],
     [['run/*', 'dx:run'], i => interactRun(i, this.swarm?.runs, this.config, (member, id, mode) => this.runSessionAccess(member, id, mode))],
     [['board/guest', 'dx:guest'], buttonPanel(i => interactGuests(i, this.board))],
     [['board/member-access', 'dx:member-access'], buttonPanel(i => interactMemberAccess(i, this.board))],
@@ -622,9 +611,6 @@ export class DiscordAdapter implements ChatPort {
   }
   private taskPostPublisher() {
     return this.forumPublisher ??= discordPlanPublisher(this.client,this.config);
-  }
-  deliverFactoryPosts(): Promise<void> {
-    return this.board?.factory?.posts.deliver(this.taskPostPublisher().publish) ?? Promise.resolve();
   }
   deliverNativeCards(): Promise<void> {
     if (this.nativeCards) return this.nativeCards;
@@ -984,8 +970,6 @@ export class DiscordAdapter implements ChatPort {
     if (author) {
       const {member,recordAfter} = author;
       const allowed = this.config.allowedUserIds.includes(member) && await this.board.postAccess(member,id,'write');
-      if (task.audit?.checkIn && !(await this.swarm?.followups?.mayDeliver(member,id,task.id,task.audit.checkIn)))
-        throw new InactiveBoardPost('The PR check-in permission or original publication changed.');
       const current = this.board.inThread(id);
       if (
         !allowed ||
@@ -1272,8 +1256,6 @@ export class DiscordAdapter implements ChatPort {
       await this.recovery;
       await Promise.allSettled(this.incoming.values());
       await this.swarm?.close();
-      await this.board?.factory?.posts.settled();
-      await this.board?.factory?.replies.settled();
       await this.board?.close();
     })();
   }

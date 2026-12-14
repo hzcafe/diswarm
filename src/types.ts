@@ -151,8 +151,7 @@ export interface Button {
   danger?: boolean;
   style?: 'primary' | 'secondary' | 'success' | 'danger';
 }
-export type PRCheckDelivery = {number:number; generation:number; scope:string};
-export type BoardAuditSource = {member:string;recordAfter:string;checkIn?:PRCheckDelivery};
+export type BoardAuditSource = {member:string;recordAfter:string};
 export interface Delivery {
   content: string;
   swarmRun?: {id:string;forum:string};

@@ -7,7 +7,6 @@ import { join } from 'node:path';
 import type { CanUseTool, Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { Bridge } from '../src/bridge.js';
 import { BoardService } from '../src/board-service.js';
-import { regressionReceipt } from '../src/issue-implementation.js';
 import { seededUuid } from '../src/claude-query.js';
 import { ClaudeWorkers, implementerSettings, workerSession, type ClaudeWorkerSdk } from '../src/claude-workers.js';
 import { defaultArtifacts, readConfig, swarmLaunchVersion, type Config, type SwarmConfig } from '../src/config.js';
@@ -142,7 +141,7 @@ test('a Review run on Claude uses only read-only tools, confirms them, and compl
   board.listen(state);
   const swarm = new Swarm(bridge, board, { check: async () => {}, publish: async (step, begin, authorize) => {
     await authorize(); if (begin()) posts.set(step.marker, String(1000 + posts.size)); return posts.get(step.marker)!;
-  } }, undefined, Date.now, sdk.port);
+  } }, sdk.port);
   bridge.start();
   const phone = async (command: string, args: Record<string, string>, channel = post) => {
     let response: any;
@@ -359,7 +358,7 @@ test('a Claude implementer edits its checkout, asks Discord for other commands, 
   const store = new Store(join(state, 'discordex.sqlite')), bridge = new Bridge(config, offline(), store, chat, () => {});
   const board = new BoardService(store, forum, () => {}, config, async () => true);
   board.listen(state);
-  const swarm = new Swarm(bridge, board, undefined, undefined, Date.now, sdk.port);
+  const swarm = new Swarm(bridge, board, undefined, sdk.port);
   bridge.start();
   type Live = { id: string; thread: string; turn: string; cwd: string; stage: string; outcome: string | null };
   const job = () => store.db.query<Live, []>("SELECT id,thread,turn,stage,json_extract(spec,'$.cwd') cwd FROM board_workers ORDER BY rowid DESC").get();
@@ -619,53 +618,6 @@ test('a run model reaches a Claude worker, Claude must confirm it, and usage is 
     await until(() => events.filter(e => e.status === 'failed').length === 2);
     expect((await workers.turns(cappedThread.id)).data[0]?.error?.message).toBe('The run’s USD budget ran out during this turn.');
     expect(await workers.meter.usage(cappedThread.id)).toEqual({ threadId: cappedThread.id, estimatedUsageUsdMicros: 260_000, groups: [{ totalTokens: 10 }] });
-    workers.close();
-  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
-}, 30000);
-
-test('a Claude worker records its shell commands, so a regression receipt reads the failing and passing runs', async () => {
-  const dir = mkdtempSync('/tmp/dx-claude-commands-');
-  const store = new Store(join(dir, 'state.sqlite'));
-  try {
-    const sdk = fakeSdk();
-    const host = { store, eligible: () => true, flush: async () => {},
-      bindSession: async (harness: string, s: { id: string; cwd: string; name: string }) => {
-        const binding = { threadId: harness + '/' + s.id, channelId: 'session-1', cwd: s.cwd, label: s.name, harness: { id: harness, nativeId: s.id } } as never;
-        store.saveBinding(binding); return binding;
-      } } as never;
-    const workers = new ClaudeWorkers(host, sdk.port, () => false, () => {});
-    const spec = { id: 'w5', cwd: join(dir, 'w5'), repository: '/r', revision: 'x', provider: 'claude' as const };
-    const thread = await workers.open(spec);
-    const done: string[] = [];
-    workers.on('notification', p => { if (p.method === 'turn/completed') done.push(p.params?.turn?.status); });
-    await workers.start(thread, { clientId: 'w5', spec, outputSchema: { type: 'object' }, text: 'Fix the bug' });
-    const q = sdk.queries[0]!;
-    // Every command starts in the checkout root, which is what lets a record name where it ran.
-    expect((q.options.env as Record<string, string>).CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR).toBe('1');
-    q.init(implementerInit);
-    const command = 'bun test tests/totals.test.ts';
-    const bash = (id: string, input: Record<string, unknown>) => q.emit({ type: 'assistant', parent_tool_use_id: null, message: { id: 'msg-' + id, content: [{ type: 'tool_use', id, name: 'Bash', input }] } });
-    const result = (id: string, content: unknown, is_error = false, tool_use_result: unknown = { stdout: '', stderr: '', interrupted: false }) =>
-      q.emit({ type: 'user', parent_tool_use_id: null, tool_use_result, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, is_error }] } });
-    bash('t1', { command }); result('t1', 'Exit code 1\n1 fail', true, 'Error: Exit code 1\n1 fail');
-    bash('t2', { command: 'cd tests && ' + command }); result('t2', '1 pass');
-    bash('t3', { command, run_in_background: true }); result('t3', 'Command running in background');
-    bash('t4', { command }); result('t4', [{ type: 'text', text: 'stopped' }], true, { stdout: '', stderr: '', interrupted: true });
-    bash('t5', { command }); result('t5', [{ type: 'text', text: '1 pass' }]);
-    q.answer({ status: 'completed', summary: 'Fixed' });
-    await until(() => done.includes('completed'));
-    const turn = (await workers.turns(thread.id)).data[0]!;
-    const commands = turn.items!.filter(i => i.type === 'commandExecution');
-    expect(commands.map(c => [c.id, c.command, c.cwd, c.status, c.exitCode])).toEqual([
-      ['t1', command, spec.cwd, 'failed', 1],
-      ['t2', 'cd tests && ' + command, spec.cwd, 'completed', 0],
-      ['t4', command, spec.cwd, 'failed', null],
-      ['t5', command, spec.cwd, 'completed', 0],
-    ]);
-    expect(regressionReceipt({ kind: 'bug', command }, turn, spec.cwd)).toEqual({ command, turn: turn.id, red: { item: 't1', exit: 1 }, green: { item: 't5', exit: 0 } });
-    // A different command, or the same one from another directory, is no receipt.
-    expect(() => regressionReceipt({ kind: 'bug', command: 'bun test' }, turn, spec.cwd)).toThrow('did not finish the approved regression command');
-    expect(() => regressionReceipt({ kind: 'bug', command }, turn, spec.cwd + '/tests')).toThrow();
     workers.close();
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 }, 30000);

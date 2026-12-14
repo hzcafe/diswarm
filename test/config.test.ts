@@ -84,16 +84,6 @@ test('forum workers require an explicit launcher, pinned repository and finite c
   await Bun.write(path, JSON.stringify({ ...config, swarm: { ...swarm, permissionProfile: undefined } }));
   const ordinary = (await readConfig(path)).swarm!;
   expect(ordinary.permissionProfile).toBeUndefined();
-  const pullRequests = {repository:'owner/repo',repositoryId:100,baseBranch:'release/next',appId:10,installationId:21,botUserId:32,privateKeyFile:join(dir,'app.pem')};
-  await Bun.write(path,JSON.stringify({...config,swarm:{...ordinary,pullRequests}}));
-  const publication=(await readConfig(path)).swarm!;
-  expect(publication.pullRequests).toEqual(pullRequests);
-  expect(swarmLaunchVersion(publication)).toBe(swarmLaunchVersion(ordinary));
-  for (const change of [{repository:'../repo'},{repository:'owner/..'},{baseBranch:'discordex/work'},{baseBranch:'diswarm/work'},{baseBranch:'release//next'},
-    {baseBranch:'release/lock.lock'},{installationId:0},{botUserId:'32'},{privateKeyFile:join(swarm.workspaceRoot,'key')}]) {
-    await Bun.write(path,JSON.stringify({...config,swarm:{...ordinary,pullRequests:{...pullRequests,...change}}}));
-    await expect(readConfig(path)).rejects.toThrow();
-  }
   const runtime = join(dir, 'codex'), alias = join(dir, 'current-codex');
   await Bun.write(runtime, 'test executable'); chmodSync(runtime, 0o700); symlinkSync(runtime, alias);
   await Bun.write(path, JSON.stringify({ ...config, swarm: { ...ordinary, codexExecutable: alias } }));
@@ -222,23 +212,5 @@ test('original media has independent validated size, retention and concurrency l
   expect((await readConfig(path)).inbound).toMatchObject({ maxFiles: 4, concurrency: 2, retentionDays: 7, maxCachedFiles: 4096 });
   for (const inbound of [{ concurrency: 0 }, { maxFiles: 9 }, { cacheBytes: 1 }, { maxTotalBytes: 1 }, { retentionDays: 0 }, { maxCachedFiles: 0 }]) {
     await Bun.write(path, JSON.stringify({ ...base, inbound })); await expect(readConfig(path)).rejects.toThrow();
-  }
-});
-
-test('Factory configuration keeps webhook credentials outside worker repositories and resolves host path aliases',async()=>{
-  const dir=mkdtempSync(join(tmpdir(),'dx-factory-config-'));dirs.push(dir);
-  const member='100000000000000003',path=join(dir,'config.json'),alias=join(dir,'checkout-alias');
-  const registered={repository:'https://github.com/Example/Repo.git',repositoryId:12,installationId:13,webhookSecretFile:join(dir,'host.key')};
-  const config={guildId:'100000000000000001',channelId:'100000000000000002',boardForumId:'100000000000000005',
-    allowedUserIds:[member],approverUserIds:[member],boardOperatorUserIds:[member],
-    swarm:{repository:join(dir,'repo'),workspaceRoot:join(dir,'workers'),launcherUserIds:[member],revision:'a'.repeat(40),maxWorkers:1,timeoutMinutes:10},
-    factory:{repositories:[registered],port:37500}};
-  await Bun.write(path,JSON.stringify(config));
-  expect((await readConfig(path)).factory?.repositories[0]?.repository).toBe('example/repo');
-  const {mkdirSync}=await import('node:fs');
-  mkdirSync(config.swarm.workspaceRoot);symlinkSync(config.swarm.workspaceRoot,alias);
-  for(const secret of [join(config.swarm.repository,'secret'),join(alias,'future.key')]){
-    await Bun.write(path,JSON.stringify({...config,factory:{...config.factory,repositories:[{...registered,webhookSecretFile:secret}]}}));
-    await expect(readConfig(path)).rejects.toThrow('outside');
   }
 });

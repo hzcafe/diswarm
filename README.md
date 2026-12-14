@@ -28,6 +28,6 @@ To link a Claude Code session instead, follow [Claude Code through the SDK harne
 
 ## Next
 
-- [Operator guide](docs/operator-guide.md): setup steps in Discord, GitHub, Linear and on the host, and the choices you make.
+- [Operator guide](docs/operator-guide.md): setup steps in Discord and on the host, and the choices you make.
 
 Report bugs and requests in [GitHub Issues](https://github.com/hzcafe/diswarm/issues).

@@ -23,10 +23,7 @@ test('Board routes match the component type and the full action segment in custo
     const unlinked = 'Use the configured Diswarm channel or a linked thread.';
     for (const [kind, customId, expected] of [
       ['button', 'dx:board/guest:open', unlinked], ['select', 'dx:guest:open', unlinked],
-      ['modal', 'dx:history:open', unlinked], ['button', 'dx:guest', unlinked],
-      ['select', 'dx:factory:retryci:token', unlinked], ['modal', 'dx:factory:retryci', unlinked],
-      ['button', 'dx:factory:retryci', 'Open an adopted post in the configured Factory forum.'],
-      ['modal', 'dx:factory:retryci:token', 'Workflow retries are unavailable in this post.']
+      ['modal', 'dx:history:open', unlinked], ['button', 'dx:guest', unlinked]
     ] as const) {
       const replies: string[] = [];
       const record = async ({ content }: { content: string }) => { replies.push(content); };
@@ -285,7 +282,7 @@ test('usage is an ephemeral Components V2 card and an account read never occupie
   } finally { await adapter.close(); await bridge.stop(); store.close(); }
 });
 
-test('the full guild slash command fits Discord’s registration limit with a maximum-length PR target', async () => {
+test('the full guild slash command fits Discord’s registration limit', async () => {
   const store = new Store(':memory:');
   store.db.exec(
     "CREATE TABLE board_native_files(forum TEXT, owner TEXT); INSERT INTO board_native_files VALUES('forum','discord:123')"
@@ -299,8 +296,7 @@ test('the full guild slash command fits Discord’s registration limit with a ma
       boardSpaces: true,
       boardDirectMessages: true,
       boardOperatorUserIds: ['operator'],
-      factory: {},
-      swarm: { pullRequests: { repository: 'owner/' + 'r'.repeat(85), baseBranch: 'release/long-branch-name' } }
+      swarm: {}
     } as Config,
     store
   );
@@ -348,7 +344,7 @@ test('the full guild slash command fits Discord’s registration limit with a ma
       expect.arrayContaining(['guest', 'invitations', 'recovered-file', 'operations'])
     );
     expect(payload?.options?.map((group) => group.name)).toEqual(
-      expect.arrayContaining(['run', 'factory', 'task'])
+      expect.arrayContaining(['run', 'task'])
     );
     expect(characters(payload!)).toBeLessThanOrEqual(8000);
   } finally {
