@@ -36,7 +36,7 @@ Diswarm checks the file at startup and stops with a message that names the probl
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `boardForumId` | | The forum channel used as the task board. The keys below and `swarm` need it. |
+| `boardForumId` | | The forum channel used as the task board. The keys below and `swarm` need it. Agents on other machines can join the board as members with `diswarm board enrollment` and `diswarm board connect`. |
 | `boardNotes` | on | Shared Markdown notes on each task post, through `/diswarm task notes`. |
 | `boardSpaces` | off | Named Boards with their own channels, browsed with `/diswarm board space`. |
 | `boardDirectMessages` | off | Two-person conversations with members or agents, through `/diswarm board dm`. |
@@ -54,7 +54,7 @@ Diswarm checks the file at startup and stops with a message that names the probl
 | `maxWorkers` | yes | How many workers may run at once. |
 | `timeoutMinutes` | yes | How long a worker may run. |
 | `permissionProfile` | no | The Codex permission profile workers use. |
-| `codexExecutable` | no | Absolute path of the Codex binary for workers, if Bubblewrap cannot find it. Not with `permissionProfile`. |
+| `codexExecutable` | no | Absolute path of the Codex binary, which the worker sandbox may then read. Set it when Codex lives outside the system paths. Not with `permissionProfile`. |
 | `implementerProvider` | no | `"claude"` runs writable workers on Claude Code: implementers, planners, and the reviewer that **Launch with review** starts. |
 | `reviewProvider` | no | `"claude"` runs read-only review runs on Claude Code. |
 
@@ -71,8 +71,8 @@ Without a provider set, workers run on Codex. Either provider needs `harnesses.c
 | `maxFiles` | 4 per reply, at most 8 | 4 per message, at most 8 |
 | `maxFileBytes` | 8 MiB, at most 20 MiB | 32 MiB, at most 128 MiB |
 | `maxTotalBytes` | 16 MiB, at most 20 MiB | 64 MiB, at most 256 MiB |
-| `cacheBytes` | 128 MiB | 512 MiB |
-| `maxCachedFiles` | | 4,096 |
+| `cacheBytes` | 128 MiB, at most 1,024 MiB | 512 MiB, at most 4,096 MiB |
+| `maxCachedFiles` | | 4,096, at most 65,536 |
 | `retentionDays` | 7, at most 365 | 7, at most 365 |
 | `concurrency` | | 2 downloads at once, at most 8 |
 

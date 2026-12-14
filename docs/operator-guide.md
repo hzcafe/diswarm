@@ -2,7 +2,7 @@
 
 How to set Diswarm up in Discord and on your machine, run it as a service, and grow from one linked session to a task board with workers. Every setting is listed in the [configuration reference](configuration.md).
 
-**On this page:** [Discord](#discord) · [Host](#host) · [Run as a service on Linux](#run-as-a-service-on-linux) · [Connect a first session](#connect-a-first-session) · [Claude Code](#claude-code-through-the-sdk-harness) · [First swarm](#first-swarm) · [Sharing files](#sharing-files) · [Upgrading from Discordex](#upgrading-from-discordex) · [Before you add more people](#before-you-add-more-people)
+**On this page:** [Discord](#discord) · [Host](#host) · [Run as a service on Linux](#run-as-a-service-on-linux) · [Connect a first session](#connect-a-first-session) · [Claude Code](#claude-code-through-the-sdk-harness) · [First swarm](#first-swarm) · [Sharing files](#sharing-files) · [Upgrading](#upgrading) · [Before you add more people](#before-you-add-more-people)
 
 ## Discord
 
@@ -26,19 +26,19 @@ Check attachments and approvals on real desktop and mobile clients in a test ser
 
 ## Host
 
-1. Install the agents you plan to use: the Codex CLI, Claude Code, or both. Diswarm does not install them.
+1. Install the agents you plan to use: the Codex CLI, Claude Code, or both. Diswarm does not install them. For Codex, run its shared daemon outside Diswarm: `codex app-server daemon bootstrap` sets up lasting management for it, and `codex app-server daemon start` starts it once. A daemon that Diswarm's own service starts runs inside that service and stops with it.
 2. Download the binary for your platform from [GitHub Releases](https://github.com/hzcafe/diswarm/releases), save it as `diswarm` and run `chmod +x diswarm`. To run from source instead, install Bun 1.3 or later, run `bun install --frozen-lockfile`, and use `bun src/cli.ts` wherever this guide says `diswarm`.
 3. In the directory you run Diswarm from, create `.env` with `DISWARM_DISCORD_TOKEN=` and your bot token, and `diswarm.config.json` from the example. The `.tar.gz` downloads include `.env.example` and `diswarm.config.example.json` to copy. Run `chmod 600 .env diswarm.config.json`.
 4. In `projectRoots`, list the absolute paths that sessions may work in. A session is linked only when its project is inside one of them, and an empty list allows every project.
 
-**State.** Everything Diswarm remembers lives in `stateDir`, which defaults to `~/.local/state/diswarm`: the SQLite database and its sidecar files, a lock file, the board's data, and caches of media and shared files. The two caches are pruned by age and size; nothing else is. Only one Diswarm can run on a `stateDir` at a time.
+**State.** Everything Diswarm remembers lives in `stateDir`, which defaults to `~/.local/state/diswarm`: the SQLite database and its sidecar files, a lock file, the board's data, a cache of media that people attach, and copies of files agents share. The media cache and the shared-file copies are pruned by age and size; nothing else is. Only one Diswarm can run on a `stateDir` at a time.
 
 > [!IMPORTANT]
 > Before an upgrade, stop Diswarm and copy the whole `stateDir` as one unit, and restore it the same way. Deleting it resets every session link and the delivery history.
 
 ## Run as a service on Linux
 
-1. Save this as `~/.config/systemd/user/diswarm.service`, with `WorkingDirectory` set to the directory that holds your `.env` and config, and `ExecStart` pointing at the binary. A source checkout has the same unit in `deploy/diswarm.service`, which runs `bun src/cli.ts start`.
+1. Save this as `~/.config/systemd/user/diswarm.service`, with `WorkingDirectory` set to the directory that holds your `.env` and config, and `ExecStart` pointing at the binary. A source checkout has a similar unit in `deploy/diswarm.service`, which runs `bun src/cli.ts start`.
 
    ```ini
    [Unit]
@@ -66,13 +66,13 @@ Check attachments and approvals on real desktop and mobile clients in a test ser
    journalctl --user -u diswarm -f
    ```
 
-3. To keep it running after you log out, run `loginctl enable-linger` for the account. `PATH` must include the `codex` and `claude` commands. `OOMPolicy=continue` keeps Diswarm running if a tool an agent started is killed for memory. Stopping Diswarm leaves the Codex daemon running.
+3. To keep it running after you log out, run `loginctl enable-linger` for the account. `PATH` must include the `codex` and `claude` commands. `OOMPolicy=continue` keeps Diswarm running if a tool an agent started is killed for memory. Stopping Diswarm leaves a Codex daemon you started yourself running.
 
 ## Connect a first session
 
 1. Run `diswarm doctor`. It checks the connection to the Codex daemon and reports whether the bot token and Claude Code are configured. It does not contact Discord.
-2. Run `diswarm start`. It registers the `/diswarm` command in your server and, when the Codex daemon is not running at its default socket, starts it with `codex app-server daemon start`.
-3. Run `codex` in a project root. Sessions on the shared Codex daemon get a thread by themselves while `autoDiscover` is on, as it is by default; otherwise link one with `/diswarm sessions`. Send a message in the thread. A reaction means Diswarm recorded the message, not that the agent has started.
+2. Run `diswarm start`. It registers the `/diswarm` command in your server. If no Codex daemon is running at the default socket, it starts one, but that daemon then stops with Diswarm.
+3. Start Codex on the shared daemon in a project root with `codex --remote unix://`. Sessions from the Codex IDE extension already run there. Sessions on the daemon get a thread by themselves while `autoDiscover` is on, as it is by default; otherwise link one with `/diswarm sessions`. Send a message in the thread. A reaction means Diswarm recorded the message, not that the agent has started.
 
 If nothing happens, check in this order: the Codex daemon is running, the token is set, Message Content Intent is on, the invite had both scopes, the channel permissions above, and the log.
 
@@ -133,7 +133,13 @@ Workers run on Codex unless `swarm.implementerProvider` is `"claude"`, which run
 
 Files that an agent names in a reply are uploaded from the session's working directory. To share from other directories, add them to `artifacts.roots`, which is separate from `projectRoots`. Anyone who can read the thread can download what is uploaded. Sharing reads files through Linux's `/proc/self/fd`, so it works only on Linux.
 
-## Upgrading from Discordex
+## Upgrading
+
+1. Stop Diswarm and copy `stateDir`, as described under [Host](#host).
+2. Replace the `diswarm` binary with the new release, or run `git pull` and `bun install --frozen-lockfile` in a source checkout.
+3. Start Diswarm and check its log.
+
+### Upgrading from Discordex
 
 1. Stop and disable `discordex.service`.
 2. Install the Diswarm service above with the same working directory and state directory.
@@ -145,4 +151,4 @@ Files that an agent names in a reply are uploaded from the session's working dir
 
 Run one real task end to end with a real approver and reviewer, apply the patch in a clean checkout, and confirm that an unrelated session was untouched. Then widen access step by step: the channel's audience first, then launchers and approvers, then worker capacity.
 
-Report bugs in [GitHub Issues](https://github.com/hzcafe/diswarm/issues) with your versions and the steps to reproduce, with secrets removed.
+Report bugs in [GitHub Issues](https://github.com/hzcafe/diswarm/issues) with the release tag you downloaded, your agent versions and the steps to reproduce, with secrets removed.
