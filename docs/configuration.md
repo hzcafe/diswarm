@@ -10,6 +10,7 @@ Diswarm checks the file at startup and stops with a message that names the probl
 | --- | --- | --- | --- |
 | `guildId` | yes | | Your Discord server's ID. |
 | `channelId` | yes | | The text channel where session threads open. |
+| `sessionForumId` | no | | A forum channel whose posts hold linked sessions, instead of threads in `channelId`. It may be the board forum; a session post's messages go to the session, a task post's to the board. When set, existing session threads move into posts once at startup, and each old thread is locked with a link to its post. The bot needs to create posts in this forum, and Manage Threads in `channelId` to lock the old threads. |
 | `allowedUserIds` | yes | | People who can message agents and use `/diswarm`. |
 | `approverUserIds` | yes | | People who can answer approval prompts. Each must also be in `allowedUserIds`. |
 | `projectRoots` | no | `[]` | Absolute paths. A session is linked only when its project is inside one. An empty list allows every project. |
