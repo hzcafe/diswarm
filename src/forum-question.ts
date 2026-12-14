@@ -1,9 +1,14 @@
+import { z } from 'zod';
 import { sha256Json } from './digest.js';
 import type { RecordView } from './forum-agent.js';
 import { attachmentVersion, messageVersion, type ForumMessage } from './forum-api.js';
 import { discordId, inboxReply } from './forum-task.js';
 
-type Request = { question: string; options?: string[]; multiple?: boolean; sources?: string[] };
+export const questionSchema = z.strictObject({
+  question: z.string().trim().min(1), options: z.array(z.string()).optional(), multiple: z.boolean().optional(),
+  sources: z.array(z.string()).optional()
+});
+type Request = z.infer<typeof questionSchema>;
 const marker = '\n\n**Inbox · ';
 const single = 'Choose one**';
 const many = 'Choose any**';

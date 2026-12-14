@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { RecordView } from './forum-agent.js';
 import type { ForumMessage } from './forum-api.js';
+import { readQuestion } from './forum-question.js';
 import { controlText, inboxReply } from './forum-task.js';
 
 export const textLimit = 65536;
@@ -20,14 +21,26 @@ export function stagedDiff(cwd: string) {
   return gitBytes(cwd, ['diff', '--cached', '--binary', '--no-ext-diff', '--no-textconv', 'HEAD', '--']);
 }
 
-export function discussion({ thread, task, messages, accepted }: RecordView, reviewer = task.review?.reviewer) {
+function discussionControl(view: RecordView, message: ForumMessage) {
+  if (!view.accepted.has(message.id)) return false;
+  const text = message.content.trim();
+  const body = /^!(?:ask|block)\s+([\s\S]+)$/.exec(text)?.[1];
+  if (body) {
+    readQuestion(view, body);
+    return true;
+  }
+  return /^!(task|clarify|reject|handoff)(?:\s|$)/.test(text);
+}
+
+export function discussion(view: RecordView, reviewer = view.task.review?.reviewer) {
+  const { thread, task, messages, accepted } = view;
   const start = messages.findIndex(m => accepted.has(m.id));
   const authors = new Set([thread.owner_id, task.holder, reviewer]);
   return messages.slice(start).filter(m => {
     if (m.webhook_id) return false;
     if (!controlText(m.content)) return authors.has(m.author.id);
     // A new holder needs the question that gave meaning to the creator's reply.
-    return accepted.has(m.id) && /^!(task|ask|clarify|block|reject|handoff)(?:\s|$)/.test(m.content.trimStart());
+    return discussionControl(view, m);
   });
 }
 

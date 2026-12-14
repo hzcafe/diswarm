@@ -36,6 +36,15 @@ export async function saveAttachment(id: string, destination: FileTarget, read: 
   return { path: output, bytes: data.length, sha256 };
 }
 
+export async function downloadPatch(view: RecordView, message: string, hash: string) {
+  const submission = view.messages.find(m => m.id === message);
+  const file = submission?.attachments[0];
+  if (!file || !view.accepted.has(message)) throw Error('Missing patch evidence.');
+  const data = await attachmentBytes(file, view.thread.id);
+  if (sha256Hex(data) !== hash) throw Error('Discord patch digest mismatch.');
+  return { hash, data };
+}
+
 export type CheckoutEvidence = { base: string; submission?: string };
 
 export function checkoutEvidence(view: RecordView): CheckoutEvidence {

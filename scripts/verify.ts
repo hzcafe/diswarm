@@ -60,6 +60,8 @@ export const tiers = {
     ? [{ name: 'concurrent author and reviewer', command: ['bun', 'scripts/live/forum-rounds.ts'] }]
     : mode === 'contention'
     ? [{ name: 'concurrent pickup and recovery', command: ['bun', 'scripts/stress-forum.ts'] }]
+    : mode === 'decision'
+    ? [{ name: 'reviewer choices through the personal Inbox', command: ['bun', 'scripts/live/forum-decision.ts'] }]
     : mode === 'review'
     ? [{ name: 'native forum review', command: ['bun', 'scripts/live/forum-review.ts'] }]
     : mode === 'images'
@@ -87,7 +89,7 @@ export const tiers = {
     : mode
     ? [{ name: 'live forum conversation', command: ['bun', 'scripts/live/forum.ts', mode] }]
     : [{ name: 'forum conversations', command: ['bun', 'test', 'test/forum-agent.test.ts', 'test/forum-approvals.test.ts', 'test/session-permissions.test.ts', 'test/forum-routing.test.ts', 'test/forum-directed.test.ts', 'test/forum-long.test.ts', 'test/forum-brief.test.ts', 'test/forum-project.test.ts', 'test/forum-claims.test.ts', 'test/forum-listen.test.ts', 'test/forum-activity.test.ts', 'test/forum-review.test.ts', 'test/forum-verdict.test.ts', 'test/forum-work.test.ts', 'test/forum-lease.test.ts', 'test/forum-interrupt.test.ts', 'test/forum-conversation.test.ts',
-        'test/forum-rounds.test.ts', 'test/forum-handoff.test.ts', 'test/forum-questions.test.ts', 'test/forum-answers.test.ts', 'test/forum-choices.test.ts', 'test/forum-images.test.ts', 'test/forum-evidence.test.ts', 'test/forum-download.test.ts', 'test/forum-upload.test.ts', 'test/inbound-discord.test.ts', timeout] }],
+        'test/forum-rounds.test.ts', 'test/forum-handoff.test.ts', 'test/forum-questions.test.ts', 'test/forum-answers.test.ts', 'test/forum-choices.test.ts', 'test/forum-review-decision.test.ts', 'test/forum-images.test.ts', 'test/forum-evidence.test.ts', 'test/forum-download.test.ts', 'test/forum-upload.test.ts', 'test/inbound-discord.test.ts', timeout] }],
   live: (name?: string) => [{ name: 'live checks', command: ['bun', 'scripts/live/run.ts', ...(name ? [name] : [])] }],
 } satisfies Record<string, (argument?: string) => Step[]>;
 

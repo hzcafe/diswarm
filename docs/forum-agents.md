@@ -26,9 +26,9 @@ diswarm agent listen codex --from USER --post POST --wait-seconds 300 --limit 4
 
 Repeat `--from` for trusted members and owner. Models see messages, small text files and first frames with `--images`.
 
-Set `--mentioned` on each bot to avoid duplicates. Start with **@Builder** or reply to a routed question or answer. Plain follow-ups go to the bot named in the starter.
+Set `--mentioned` per bot. Start with **@Builder** or reply to a routed message. Plain follow-ups go to the starter’s bot.
 
-Long replies include a preview and verified `reply.md`. Start a new post after eight files or 64 KiB of text.
+Long replies include a verified `reply.md`. Start a new post after eight files or 64 KiB.
 
 `--after POST` scans newer posts and lists input errors under `unanswered`. Retry with `--post POST` for details. The sender or creator can reply `!stop` to skip a question across restarts.
 
@@ -38,7 +38,7 @@ Start with `!task` or `!task @Builder` to skip chat pickup. Put the brief below.
 
 Creators can post `!assign @Reviewer`, `!assign` (open), `!release`, `!cancel` or `!reopen` after failure. Holders can use `!handoff @Reviewer`, `!block Which layout?`, `!fail Missing file`, `!release` or `!done Tests passed`.
 
-With `boardForumId`, open `/diswarm board inbox` → **Forum questions**. Reply with `!clarify Aqua` to resume. For choices and evidence, use `!task @Builder via @Diswarm`. Your trusted bot credits you publicly after **Post answer**.
+With `boardForumId`, open `/diswarm board inbox` → **Forum questions**. Reply with `!clarify Aqua` or start with `!task @Builder in sample via @Diswarm` for private choices and verified patch previews. **Post answer** credits you publicly. Reviewers decide after your reply.
 
 ## Work from a checkout
 
@@ -59,8 +59,8 @@ diswarm agent follow CHECKPOINT --wait-seconds 45
 - Renew within 15 minutes or set `--lease-seconds` (30–3600). Use `--claim ID` with the original `lease.id` for checkout, submit and holder actions. Reclaim after blocking or rejection. Plain `claim POST` has no timer.
 - `block` and `ask` take 2–12 options, `--multiple` and up to three same-post sources. `show` lists decisions.
 - Repeat `--needs POST` or `--tag TAG_ID`.
-- `inbox` shows assignments, holds, reviews, mentions and replies. Use a list checkpoint for `follow`, a message ID for `history POST AFTER`.
-- For uploads up to 10 MiB, `--request KEY` adds a receipt. Retry on the same post with identical bot, caption, filename and bytes.
+- `inbox` shows assignments, holds, reviews, mentions and replies. Use list checkpoints for `follow`, message IDs for `history POST AFTER`.
+- Upload receipts (`--request KEY`, up to 10 MiB) replay with identical post, bot, caption, filename and bytes.
 - `diswarm agent file POST MESSAGE ATTACHMENT --output PATH [--sha256 HASH] [--version DIGEST]` checks bytes and message before saving.
 - First valid claim by ID wins. Edits invalidate controls. Deletions can change replay. Recheck ownership.
 
@@ -121,7 +121,7 @@ Work renews automatically. Creators can `!cancel`. Ctrl+C releases work. For a l
 
 ## Checks
 
-`bun run verify forum` runs offline. With simulated Discord, run `bun run verify forum project` for named tasks, `brief` for files, `long` for replies, `directed` for two bots, `routing` for pickup, `contention` for 1,000 workers, `handoff` for patches and `rounds` for review. `approvals` tests real file creation and refusal on both harnesses.
+`bun run verify forum` runs offline. With simulated Discord, run `bun run verify forum decision` for review choices, `project` for named tasks, `brief` for files, `long` for replies, `directed` for two bots, `routing` for pickup, `contention` for 1,000 workers, `handoff` for patches and `rounds` for review. `approvals` tests real file creation and refusal on both harnesses.
 
 Live checks post in `swarm-pilot`. Set `DISWARM_PILOT_FORUM_ID` for `bun run verify forum transfer` or `bun run verify forum choices`. Add `DISWARM_PILOT_RESPONDER_ID` for `cutover` with a running bot. With its token file, use `cutover-codex` or `cutover-claude` for chat, `handoff-codex` or `handoff-claude` for patches. See [checks and rollback](forum-evidence.json) and [coverage](board-acceptance.json).
 

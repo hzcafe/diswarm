@@ -604,16 +604,24 @@ export class Swarm {
     }
     return true;
   }
+  private releaseOnStop(j: Job, reason: string) {
+    if (this.review(j.id)?.candidate) return null;
+    if (this.runs.participation.guest(j.id)) return j.id + '-external-release';
+    const spec: LaunchSpec = JSON.parse(j.spec);
+    if (j.stage === 'sent' || j.retriedDispatch || spec.candidate) return null;
+    const run = this.runs.ownerOf(j.id);
+    return run?.ending === 'stopped' && run.reason === reason ? j.id + '-unused-release' : null;
+  }
   private async stopJob(j: Job, reason: string): Promise<void> {
     if (!j.stop) {
       this.db.query('UPDATE board_workers SET stop=? WHERE id=?').run(reason, j.id);
       if (j.thread) for (const launcher of this.launchers()) launcher.expireStopped(j.thread);
       if ((!j.ticket && !this.runs.ownerOf(j.id)) || (await this.launcherAccess(j))) await this.note(j, 'stop', reason);
     }
-    if(this.runs.participation.guest(j.id) && !this.review(j.id)?.candidate){
-      const task=this.board.scopedTask(j.task);
-      if (holdsLease(j, task))
-        await this.board.workerControl(principal(j.id),j.id+'-external-release','release',j.task,j.epoch);
+    const release = this.releaseOnStop(j, reason);
+    if (release) {
+      if (holdsLease(j, this.board.scopedTask(j.task)))
+        await this.board.workerControl(principal(j.id), release, 'release', j.task, j.epoch);
       this.end(j);
       return;
     }
@@ -693,7 +701,7 @@ export class Swarm {
         task.assignee ||
         task.epoch !== (task.holder === actor ? j.epoch : j.epoch - 1)
       ) {
-        if (task.holder===actor && stop && this.runs.participation.guest(j.id)) await this.stopJob(j,stop);
+        if (task.holder === actor && stop) await this.stopJob(j, stop);
         else if (task.holder === actor) await this.finish(j, 'fail', stop ?? 'Launch eligibility changed.');
         else this.end(j);
         return;

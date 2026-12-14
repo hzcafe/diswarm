@@ -8,7 +8,7 @@ import { checkClaim } from './forum-claims.js';
 import { nativeReply, type Harness, type Respond } from './forum-native.js';
 import { underLease } from './forum-lease.js';
 import { nextReady, takeReady } from './forum-pickup.js';
-import { questionText } from './forum-question.js';
+import { questionSchema, questionText } from './forum-question.js';
 import { checkout, submit } from './forum-review.js';
 import { matchesSource, validateSource, verifyLocalBase } from './forum-project.js';
 import { controlText } from './forum-task.js';
@@ -24,11 +24,7 @@ type Claimed = { post: string; claim: string };
 type Queue = { request: string; seconds: number; lease: number; limit?: number; only?: string };
 type Target = Claimed | Queue;
 const edit = z.strictObject({ path: z.string(), text: z.string().nullable() });
-const question = z.strictObject({
-  question: z.string().trim().min(1), options: z.array(z.string()).optional(), multiple: z.boolean().optional(),
-  sources: z.array(z.string()).optional()
-});
-const answer = z.union([z.strictObject({ files: z.array(edit).min(1) }), question]);
+const answer = z.union([z.strictObject({ files: z.array(edit).min(1) }), questionSchema]);
 
 const invalidPart = (part: string) => !part || part === '.' || part === '..' || part.toLowerCase() === '.git';
 function validatePaths(paths: string[]) {

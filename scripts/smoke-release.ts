@@ -27,7 +27,8 @@ try {
   await mkdir(cwd);
   const id = '100000000000000000';
   await Bun.write(join(cwd, 'diswarm.config.json'), JSON.stringify({
-    guildId: id, channelId: id, boardForumId:'200000000000000000', boardSpaces:true, stateDir:socketDir, allowedUserIds: [id], approverUserIds: [id], socketPath: socket,
+    guildId: id, channelId: id, sessionForumId:'200000000000000000', boardForumId:'200000000000000000',
+    boardSpaces:true, stateDir:socketDir, allowedUserIds: [id], approverUserIds: [id], socketPath: socket,
   }));
   await Bun.write(join(cwd, '.env'), 'DISWARM_DISCORD_TOKEN=smoke-test\n');
   const peer = Bun.serve({

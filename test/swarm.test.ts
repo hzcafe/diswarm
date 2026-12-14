@@ -1,4 +1,4 @@
-import { boardCommands } from '../scripts/board-cli-fixture.js';
+import { boardCommands, releaseBoardCommands } from '../scripts/board-cli-fixture.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { interactRun } from '../src/discord-runs.js';
 import { attachmentReceiptKey } from '../src/board-publication.js';
@@ -1818,7 +1818,7 @@ for (const writer of ['source', 'native'])
       const dir = mkdtempSync('/tmp/dx-joined-'),
         state = join(dir, 'state'),
         repo = join(dir, 'repo');
-      const forum = '72',
+      const forum = '72000000000000000',
         origin = '81',
         hidden = '82',
         member = other,
@@ -1841,13 +1841,13 @@ for (const writer of ['source', 'native'])
         'seed'
       );
       const config: Config = {
-        guildId: '71',
-        channelId: '73',
-        sessionForumId: '74',
+        guildId: '71000000000000000',
+        channelId: '73000000000000000',
+        sessionForumId: forum,
         boardForumId: forum,
         stateDir: state,
         projectRoots: [dir],
-        socketPath: '',
+        socketPath: join(dir, 'codex.sock'),
         autoDiscover: false,
         allowedUserIds: [actor, member],
         boardOperatorUserIds: [member],
@@ -1912,7 +1912,10 @@ for (const writer of ['source', 'native'])
           await Bun.sleep(15);
         }
       };
-      const cli = boardCommands(state);
+      const binary = process.env.DISWARM_ACCEPTANCE_BINARY ?? process.env.DISCORDEX_ACCEPTANCE_BINARY;
+      const file = join(dir, 'diswarm.config.json');
+      if (binary) writeFileSync(file, JSON.stringify(config));
+      const cli = binary ? releaseBoardCommands(resolve(binary), dir, file) : boardCommands(state);
       const card = async (
         user: string,
         channel: string,
@@ -2080,6 +2083,7 @@ for (const writer of ['source', 'native'])
         await wait(() =>
           f.store.db.query("SELECT 1 FROM board_workers WHERE id=? AND stage='external'").get(reserved.worker)
         );
+        daemon.connected = false;
         writable = false;
         await expect(worker('status', revoked.invitation, reserved.worker)).rejects.toThrow(/unavailable/);
         await expect(worker('submit', revoked.invitation, reserved.worker, hash)).rejects.toThrow(/unavailable/);
@@ -2091,6 +2095,26 @@ for (const writer of ['source', 'native'])
         expect(f.board.scopedTask(revoked.task.id).state).toBe('ready');
         expect((await f.board.history(0, revoked.task.id)).some((e) => e.files?.length)).toBe(false);
         writable = true;
+        daemon.connected = true;
+        const queued = await openOffer('Stop before fallback dispatch', '94');
+        const guestClaim = await worker('claim', queued.invitation);
+        await wait(() =>
+          f.store.db.query("SELECT 1 FROM board_workers WHERE id=? AND stage='external'").get(guestClaim.worker)
+        );
+        daemon.connected = false;
+        try {
+          await card(actor, '94', '', {}, 'dx:run:withdraw:' + queued.invitation);
+          await wait(() =>
+            f.store.db.query("SELECT 1 FROM board_workers WHERE task=? AND id<>? AND stage='reserved'").get(queued.task.id, guestClaim.worker)
+          );
+          expect(f.board.scopedTask(queued.task.id).state).toBe('claimed');
+          await f.swarm.runs.stop(actor, '94', queued.runId);
+          await wait(() =>
+            f.store.db.query("SELECT 1 FROM board_runs WHERE id=? AND phase='stopped'").get(queued.runId)
+          );
+          expect(f.board.scopedTask(queued.task.id).state).toBe('ready');
+          expect(daemon.starts).toBe(1);
+        } finally { daemon.connected = true; }
         const race = await openOffer('Contend with the supervisor', '91');
         const barrier = { entered: Promise.withResolvers<void>(), resume: Promise.withResolvers<void>() };
         hold = barrier;
@@ -2189,9 +2213,7 @@ for (const writer of ['source', 'native'])
           await expect(cli('pair', member, 'sealed', '--credential-file', join(dir, 'sealed.key'))).rejects.toThrow(
             /sealed|parked/
           );
-          const executable = (process.env.DISWARM_ACCEPTANCE_BINARY ?? process.env.DISCORDEX_ACCEPTANCE_BINARY)
-            ? [(process.env.DISWARM_ACCEPTANCE_BINARY ?? process.env.DISCORDEX_ACCEPTANCE_BINARY)]
-            : [process.execPath, join(import.meta.dir, '../src/cli.ts')];
+          const executable = binary ? [binary] : [process.execPath, join(import.meta.dir, '../src/cli.ts')];
           const restored =
             await Bun.$`${executable} board recover-task-delta ${state} ${sealed.stage} ${sealed.writer} ${join(dir, 'restore')}`
               .quiet()

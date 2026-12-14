@@ -7,8 +7,8 @@ import { readSharedFile } from './artifacts.js';
 import { sha256Hex } from './digest.js';
 import { summary, type ForumAgent } from './forum-agent.js';
 import { checkClaim } from './forum-claims.js';
-import { checkEvidence, checkoutEvidence } from './forum-evidence.js';
-import { attachmentBytes, attachmentVersion } from './forum-api.js';
+import { checkEvidence, checkoutEvidence, downloadPatch } from './forum-evidence.js';
+import { attachmentVersion } from './forum-api.js';
 import { compareIds, discordId, fileLimit } from './forum-task.js';
 import { briefLine } from './forum-brief.js';
 import { taskMessage } from './forum-text.js';
@@ -21,18 +21,9 @@ type Commit = { repository: string; revision: string };
 type Patch = { hash: string; data: Buffer };
 const exec = promisify(execFile);
 
-async function download(view: View, message: string, hash: string) {
-  const submission = view.messages.find(m => m.id === message);
-  const file = submission?.attachments[0];
-  if (!file || !view.accepted.has(message)) throw Error('Missing patch evidence.');
-  const data = await attachmentBytes(file, view.thread.id);
-  if (sha256Hex(data) !== hash) throw Error('Discord patch digest mismatch.');
-  return { hash, data };
-}
-
 async function submitted(view: View) {
   const candidate = view.task.review ?? view.task.approved;
-  return candidate && download(view, candidate.message, candidate.hash);
+  return candidate && downloadPatch(view, candidate.message, candidate.hash);
 }
 
 async function rootFor(view: View, repository = process.cwd()): Promise<Commit> {
@@ -54,7 +45,7 @@ function evidence(view: View): Evidence {
   let bytes: Buffer | undefined;
   return { task: view.thread.id, entry: proof.message, hash: proof.hash, base: proof.base,
     async read() {
-      bytes ??= (await download(view, proof.message, proof.hash)).data;
+      bytes ??= (await downloadPatch(view, proof.message, proof.hash)).data;
       return bytes;
     } };
 }
@@ -190,7 +181,7 @@ export async function submit(agent: ForumAgent, id: string, reviewer: string, op
   checkEvidence(fresh, checkoutEvidence(view));
   const message = fresh.messages.find(m => m.id === result.receipt?.revision);
   if (!message || attachmentVersion(message) !== result.receipt?.version) throw Error('The submitted patch evidence changed.');
-  await download(fresh, message.id, hash);
+  await downloadPatch(fresh, message.id, hash);
   return { ...summary(fresh), receipt: result.receipt };
 }
 
@@ -206,7 +197,7 @@ export async function verifyReview(agent: ForumAgent, id: string, message: strin
   if (view.task.state !== 'review' || review?.reviewer !== agent.me || revision !== discordId(message)) throw Error('This review is unavailable or stale.');
   options.check?.(view);
   const root = await rootFor(view, options.repo);
-  const candidate = await download(view, review.message, review.hash);
+  const candidate = await downloadPatch(view, review.message, review.hash);
   await scratch(async cwd => {
     await build(cwd, { root, view, read, candidate });
     await options.inspect?.(cwd, candidate.data);

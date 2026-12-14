@@ -1,6 +1,7 @@
 import { ButtonStyle, MessageFlags, TextInputStyle, codeBlock, escapeMarkdown, type InteractionEditReplyOptions } from 'discord.js';
 import type { BoardService } from './board-service.js';
 import { buttonRows, discordButton, displayText, selectRow, textInput, textModal, type ControlRows } from './components.js';
+import { citedPatch, type CitedPatch } from './discord-forum-evidence.js';
 import { sha256Json } from './digest.js';
 import { deferPanel, type PanelInput } from './discord-board-interaction.js';
 import type { RecordView } from './forum-agent.js';
@@ -56,14 +57,15 @@ function link(reader: Reader, draft: ForumAnswer, message: string) {
   return 'https://discord.com/channels/' + reader.guild + '/' + draft.post + '/' + message;
 }
 
-function evidence(reader: Reader, draft: ForumAnswer, info: Question) {
+function evidence(reader: Reader, draft: ForumAnswer, info: Question, patch: CitedPatch) {
   if (!info.sources.length) return [];
   const lines = info.sources.map((source, i) => {
+    const header = '[Source ' + (i + 1) + '](' + link(reader, draft, source.id) + ') · <@' + source.author.id + '>\n';
+    if (patch?.message === source.id) return header + patch.body;
     const files = source.attachments.map(file => file.filename).join(', ');
     const excerpt = displayText(source.content, 280);
     const label = files ? '\nFiles · ' + displayText(files, 140) : '';
-    return '[Source ' + (i + 1) + '](' + link(reader, draft, source.id) + ') · <@' + source.author.id + '>\n' +
-      (excerpt || 'Open the source to inspect it.') + label;
+    return header + (excerpt || 'Open the source to inspect it.') + label;
   });
   return [{ title: 'Evidence', description: lines.join('\n\n') }];
 }
@@ -75,7 +77,9 @@ function heading(reader: Reader, draft: ForumAnswer, view: RecordView, question:
     displayText(question, 1000);
 }
 
-function choose(reader: Reader, draft: ForumAnswer, view: RecordView, info: Question) {
+type Detail = { view: RecordView; info: Question; patch: CitedPatch };
+
+function choose(reader: Reader, draft: ForumAnswer, { view, info, patch }: Detail) {
   if (!info.detailed) throw Error(unavailable);
   const token = reader.board.browser.save(reader.owner, reader.channel, draft);
   const components: ControlRows = [];
@@ -88,13 +92,13 @@ function choose(reader: Reader, draft: ForumAnswer, view: RecordView, info: Ques
   ]));
   return {
     content: heading(reader, draft, view, info.question) + '\n\nYou’ll preview your public reply before posting.',
-    embeds: evidence(reader, draft, info), components
+    embeds: evidence(reader, draft, info, patch), components
   };
 }
 
-function preview(reader: Reader, draft: ForumAnswer, view: RecordView, input: PanelInput) {
-  const info = validate(view, reader, draft);
-  if (input.isButton()) return choose(reader, draft, view, info);
+function preview(reader: Reader, draft: ForumAnswer, input: PanelInput, detail: Detail) {
+  if (input.isButton()) return choose(reader, draft, detail);
+  const { view, info, patch } = detail;
   if (input.isChatInputCommand()) throw Error(unavailable);
   const text = input.isStringSelectMenu() ? pickAnswer(info, input.values) : input.fields.getTextInputValue('answer').trim();
   if (!text || text.length > maxLength) throw Error(unavailable);
@@ -102,7 +106,7 @@ function preview(reader: Reader, draft: ForumAnswer, view: RecordView, input: Pa
   return {
     content: '**Public reply preview** · ' + heading(reader, draft, view, info.question) +
       '\n\n<@' + draft.bot + '> will reply in that post and credit <@' + reader.owner + '>. This resumes the task.',
-    embeds: [{ description: codeBlock(text.replaceAll('`', '`\u200b')) }, ...evidence(reader, draft, info)],
+    embeds: [{ description: codeBlock(text.replaceAll('`', '`\u200b')) }, ...evidence(reader, draft, info, patch)],
     components: buttonRows([
       discordButton(reader.prefix + 'fPost:' + token, 'Post answer', ButtonStyle.Primary),
       discordButton(reader.prefix + 'fDraft:' + token, 'Edit'),
@@ -116,10 +120,13 @@ async function respond(input: PanelInput, reader: Reader, draft: ForumAnswer, ac
   const { ForumAgent } = await import('./forum-agent.js');
   const agent = await ForumAgent.connect(input.client.rest, reader.board.tasks.forum);
   if (agent.guild !== reader.guild || agent.me !== draft.bot) throw Error(unavailable);
-  const view = await agent.snapshot(reader.exclude)(draft.post);
+  const read = () => agent.snapshot(reader.exclude)(draft.post);
+  const view = await read();
   if (action !== 'fPost') {
+    const patch = await citedPatch(view, validate(view, reader, draft));
+    const fresh = patch ? await read() : view;
     await access(reader, draft);
-    return preview(reader, draft, view, input);
+    return preview(reader, draft, input, { view: fresh, info: validate(fresh, reader, draft), patch });
   }
   if (!draft.text) throw Error(unavailable);
   const content = inboxReply(reader.owner, draft.text);
@@ -127,7 +134,7 @@ async function respond(input: PanelInput, reader: Reader, draft: ForumAnswer, ac
     m.content === content && m.message_reference?.message_id === draft.question);
   let receipt = previous?.id;
   if (!receipt) {
-    validate(view, reader, draft);
+    await citedPatch(view, validate(view, reader, draft));
     const result = await agent.change(draft.post, content, {
       owner: reader.owner, expected: draft.question, exclude: reader.exclude,
       check: async fresh => {

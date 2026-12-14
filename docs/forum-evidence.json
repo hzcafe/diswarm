@@ -39,6 +39,28 @@
     "previous": "Before adding automatic review and parallel prerequisite reads, GOMAXPROCS=2 VERIFY_BASE=HEAD bun run verify full passed types, lint at the existing baseline, 766 tests in 91 files and the build. bun run verify forum passed 84 tests. bun run verify performance passed all comparisons. bun run verify forum listener used both real harnesses with simulated Discord.",
     "retry": "During concurrent host memory pressure a separate type check was killed, three scheduling and worker tests timed out and two CLI subprocesses missed their deadlines. The four affected suites passed all 39 tests on retry. The subsequent full run passed with unchanged timeouts."
   },
+  "unusedClaims": {
+    "decision": "Withdrawal removes a guest’s access. The supervisor may still reserve a replacement. If the launcher stops the run before that replacement dispatches, release its unused claim so the task becomes ready. An active turn still requires interruption and reconciliation. A submitted patch keeps its existing recovery path.",
+    "basis": "Board distinguishes releasing an unfinished claim from failing work and fences later owners by epoch. msgboard checks the current audience and who can act. The scaling study recovered work after losing instances. The original Diswarm run checks separated withdrawing a guest from stopping the run. Returning an unused replacement lease on an explicit stop is a Diswarm decision.",
+    "evidence": "The first full run exposed a failed task after revocation. A trace showed the guest releasing epoch one, then the supervisor reserving epoch two before Stop run. A deterministic check withdrew the invitation while the harness was disconnected and waited for that exact reservation. Both Board writers failed before the fix. After the fix the task returned to ready without starting a turn. The run tests separately interrupt a dispatched turn and leave an unrelated one running. In an extra disposable check we reconnected the harness after reservation and waited for the replacement turn to start before stopping. Both writers passed twice. Each interrupted exactly one turn, kept the active task failed, preserved the earlier completed task and left the sibling waiting.",
+    "operation": "Choose Withdraw to close the invitation. Choose Stop run and confirm to stop the supervisor. Recheck the task and its newest lease before retrying. The unused release uses a stable worker receipt and checks the current holder and epoch. A dispatched or retried launch, a pending submission or an unrelated failure keeps its existing recovery path.",
+    "checks": [
+      "bun test test/swarm.test.ts -t 'enrolled worker joins'",
+      "bun test test/swarm.test.ts -t 'mobile Pipeline runs fence'",
+      "bun run verify package linux-x64",
+      "DISWARM_ACCEPTANCE_BINARY=$PWD/dist/releases/diswarm-linux-x64 bun test test/swarm.test.ts -t 'enrolled worker joins'"
+    ],
+    "release": "The Linux x64 build succeeded and the original smoke fixture failed because it omitted sessionForumId. The updated fixture checked both standalone and archived executables. Using the standalone executable for the worker commands also exposed a timing assumption. A replacement could already have dispatched while the simulated member was checking revoked access. The revised fixture keeps the harness disconnected for the pre-dispatch cases. Both writers passed with the packaged worker CLI against an in-process Board and simulated Discord and harness. The run tests also passed the three repeats with the in-process CLI.",
+    "rollback": "Stop new runs, settle outstanding leases and inspect any pending candidate before switching builds. No schema change. On an older build, check for a task marked failed after stopping. Verify no worker or submission is outstanding before reopening it.",
+    "references": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L67-L75",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/conformance/index.ts#L1128-L1137",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L48-L98",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-delivery.md#L967-L975",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/configuration.md#L1327-L1329"
+    ]
+  },
   "forumClaims": {
     "command": "bun run verify forum",
     "decision": "Only take work from the bot itself or named creators. Time automatic claims. Use the claim message ID as a stable public identifier, the Discord author as the identity and a native reply to the current control as the predecessor. The owner can release stuck work.",
@@ -429,6 +451,111 @@
       "https://huggingfaceswarms-scaling-swarms.hf.space/",
       "https://docs.discord.com/developers/resources/message#message-reference-types",
       "https://docs.discord.com/developers/interactions/receiving-and-responding"
+    ]
+  },
+  "reviewDecisions": {
+    "decision": "An independent reviewer can ask the creator for a choice about a specific patch. The private Inbox shows a verified excerpt and previews one attributed reply to the original question. Answering returns the same submission to review. Only the reviewer can accept it. Tool requests still use their own approval cards.",
+    "basis": "Board gives each review a specific predecessor. msgboard checks source visibility, preserves the option text and returns one answer receipt on retry. The scaling study keeps review discussion in the topic and requires a separate agent to review the current change. The original plan bound a review hold to the candidate, base and digest. The forum pilot verified a downloaded patch. Reusing that verifier in the phone view and automatically citing the patch are Diswarm design choices.",
+    "operation": [
+      "Set boardForumId. In the worker forum use !task @Builder in sample via @Diswarm, with real mentions. Use the project queues in forum-agents.md. The reviewer can provide one or several choices and up to two additional messages from its discussion. A manual reviewer can use agent ask POST REVIEW_ID QUESTION --source SUBMISSION_ID --option Aqua --option Teal.",
+      "Open /diswarm board inbox and choose Forum questions. Open Answer, inspect the evidence, choose an option or write your own, then check the destination. Post answer publishes in that forum. Other members with access can read the reply. A review still needs its own verdict.",
+      "Restart a waiting review with the same bot, project, base, creator and author. For a post starting with !task, use --post POST --after POST --limit 2 to count the question and verdict across restarts. Set the limit to 3 to allow a verdict on a corrected patch after rejection. Use agent show POST to inspect decisions, the answer and the approved message."
+    ],
+    "verification": "The picker, preview and confirmation each read the cited candidate through the same Discord attachment and SHA-256 check as checkout. The Inbox rechecks the task and audience before disclosure or publication. After a lost response it finds the exact credited answer. A resumed automatic worker rechecks cited message versions, and the reviewer independently verifies the patch before deciding.",
+    "limits": "Excerpts are private views of an existing forum attachment. The digest checks bytes against the submission. It cannot identify the operator behind an account. UTF-8 text diffs up to 64 KiB show up to 720 characters with mentions and code fences neutralized. Large or binary files link to the original. Use the source for the full diff. Unavailable or changed evidence can require a fresh submission or manual inspection. Anyone with access to the forum can see published questions and answers.",
+    "rollback": "Pause the review queue. Finish pending decisions on a compatible reader or inspect the original post and reply directly to the question with !clarify TEXT. Recheck checkout and review ID before resuming. Existing Inbox controls, stored answers, manual ask and the plain text verdict format remain usable without a schema or credential change. Earlier readers lack the verified excerpt.",
+    "checks": [
+      "bun test test/forum-review-decision.test.ts --timeout=20000",
+      "bun run verify forum decision",
+      "bun scripts/live/forum-decision.ts --correction",
+      "bun run verify forum approvals",
+      "bun run verify forum bridge",
+      "bun run verify forum contention",
+      "bun run verify forum",
+      "bun run verify flake",
+      "bun run verify full"
+    ],
+    "scripted": "The private reviewer menu and patch verification tests initially failed on b2d15a2. The five cases cover an attributed choice, a restarted Inbox, a lost response, identical-size byte substitution, an unseen source, ambiguous controls, a changed source after reply, access revoked during download and a long diff containing mentions and Markdown fences. A separate disposable 248-message conversation replayed 12 confirmations per question after each restart. Two questions produced two answer writes and two decision records. The approved digest matched the native trials.",
+    "method": "Real Codex and Claude Code alternated roles in separate CLI processes with two local clones and simulated Discord. The scripted owner selected aqua in the private interaction. After restart the Inbox posted one credited answer despite losing the acknowledgement. A fresh reviewer process made the verdict. The dependent checkout verified the approved submission, hash and resulting file. The unrelated topic belonged to another owner.",
+    "native": [
+      {
+        "discord": "simulated",
+        "author": "codex",
+        "reviewer": "claude",
+        "messages": 6,
+        "scriptedChoice": "aqua",
+        "inboxRestarts": 1,
+        "lostResponses": 1,
+        "answerWrites": 1,
+        "sha256": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      {
+        "discord": "simulated",
+        "author": "claude",
+        "reviewer": "codex",
+        "messages": 6,
+        "scriptedChoice": "aqua",
+        "inboxRestarts": 1,
+        "lostResponses": 1,
+        "answerWrites": 1,
+        "sha256": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      }
+    ],
+    "correctionMethod": "The second run chose teal after previewing aqua. The reviewer rejected the original submission against the answer. The author reclaimed it with a new request key and produced a different patch. A new review checked the replacement, and the dependent read teal. The same pairings and hashes also passed in a disposable rehearsal with the built CLI.",
+    "correction": [
+      {
+        "discord": "simulated",
+        "author": "codex",
+        "reviewer": "claude",
+        "messages": 9,
+        "scriptedChoice": "teal",
+        "inboxRestarts": 1,
+        "lostResponses": 1,
+        "answerWrites": 1,
+        "rejected": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      {
+        "discord": "simulated",
+        "author": "claude",
+        "reviewer": "codex",
+        "messages": 9,
+        "scriptedChoice": "teal",
+        "inboxRestarts": 1,
+        "lostResponses": 1,
+        "answerWrites": 1,
+        "rejected": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      }
+    ],
+    "retry": "One native correction run returned an ambiguous verdict and stopped. A scripted test verifies that no verdict is posted and the same candidate can be reviewed again. Rerunning the native exercise from fresh fixtures passed both role orders. An ambiguous verdict still requires a retry.",
+    "suite": "Bun 1.4.4 on 2026-12-14 in isolated copies based on b2d15a2. Type checking, 1017 tests across 116 files and build passed. Forum checks passed 290 tests. The two changed test files passed 105 executions over three repeats. Lint matched the existing baseline. The decision, review, rounds, work, project, brief, handoff, approvals and routing rehearsals used simulated Discord. Both harnesses accepted and denied a separate file operation with scripted actors.",
+    "coexistence": "The linked session check used the real Codex daemon and Claude Code SDK through a scripted Discord gateway. Both retained context across two turns in one binding. In each of two simulated races, 1,000 scripted actors competed across 25 tasks. All 25 tasks had one winner, recovered a lost question acknowledgement and verified one distinct patch. Open tasks produced 1,000 initial claim writes. Assigned tasks produced 25. No unrelated post was read.",
+    "liveReadBack": {
+      "checkedAt": {
+        "choices": "2026-12-14T22:37:57.024Z",
+        "transfer": "2026-12-14T22:38:00.003Z",
+        "receipt": "2026-12-14T22:38:08.492Z"
+      },
+      "scope": "Read-only checks of forumChoices.archive, uploadRecovery.archive and managedBoard.receipt matched all returned values apart from the check time with zero production routing matches. The existing managed pilot used a scripted approval, independent Codex review and a 170-byte patch. The new private picker and distinct worker identities have not been exercised together in the live forum."
+    },
+    "references": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/lib/scenarios.ts#L110-L120",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/test/run.test.ts#L126-L143",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L315-L345",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L55-L109",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L32",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L36-L40",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-pilot-results.md#L12-L15"
     ]
   },
   "forumChoices": {
