@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
-import { messageVersion } from './forum-api.js';
+import { attachmentVersion } from './forum-api.js';
 import { checkClaim } from './forum-claims.js';
 import { nativeReply, type Harness, type Respond } from './forum-native.js';
 import { underLease } from './forum-lease.js';
@@ -12,11 +12,12 @@ import { questionText } from './forum-question.js';
 import { checkout, submit } from './forum-review.js';
 import { controlText, gitCommit } from './forum-task.js';
 import { patch, sources, type Source } from './forum-files.js';
-import { discussion, textHistory, textLimit } from './forum-text.js';
+import { taskBrief, type Brief } from './forum-brief.js';
+import { discussion, textLimit } from './forum-text.js';
 import { temporaryDirectory } from './temporary-directory.js';
 
 type Work = {
-  harness: Harness; respond?: Respond; signal?: AbortSignal; repo?: string; from: string[]; reviewer: string; commit: string; paths: string[];
+  harness: Harness; images?: boolean; respond?: Respond; signal?: AbortSignal; repo?: string; from: string[]; reviewer: string; commit: string; paths: string[];
 };
 type Claimed = { post: string; claim: string };
 type Queue = { request: string; seconds: number; lease: number; limit?: number; only?: string };
@@ -42,8 +43,8 @@ function validatePaths(paths: string[]) {
     throw Error('Use distinct repository-relative file paths.');
 }
 
-function promptFor(view: RecordView, files: Map<string, Source>, reviewer: string) {
-  const data = { title: view.thread.name, creator: view.thread.owner_id, reviewer, history: textHistory(view, reviewer),
+function promptFor(view: RecordView, files: Map<string, Source>, reviewer: string, history: Brief['history']) {
+  const data = { title: view.thread.name, creator: view.thread.owner_id, reviewer, history,
     files: Array.from(files.values(), ({ path, text }) => ({ path, text })) };
   const prompt = [
     'Implement the task using the latest creator instructions and review feedback. Only the listed files are available.',
@@ -76,7 +77,7 @@ function version(view: RecordView, me: string, scope: Work, claim: string) {
       task.state !== 'claimed' || view.waitingFor.length) throw Error('Work is outside the selected scope.');
   // Renewal changes only the control pointer and deadline within this claim.
   const held = { ...task, revision: claim, lease: claim };
-  return sha256Json([thread.name, thread.owner_id, held, view.prerequisiteVersion, discussion(view, scope.reviewer).map(messageVersion)]);
+  return sha256Json([thread.name, thread.owner_id, held, view.prerequisiteVersion, discussion(view, scope.reviewer).map(attachmentVersion)]);
 }
 
 export async function work(agent: ForumAgent, scope: Work, target: Target) {
@@ -116,11 +117,13 @@ async function implement(agent: ForumAgent, scope: Work, { post, claim }: Claime
     const options = { repo: scope.repo, claim, check };
     const { cwd, base } = await checkout(agent, post, dir.path, options);
     const files = await sources(cwd, scope.paths);
-    const prompt = promptFor(view, files, scope.reviewer);
+    const brief = await taskBrief(view, { reviewer: scope.reviewer, images: scope.images, signal });
+    const prompt = promptFor(view, files, scope.reviewer, brief.history);
     check(await agent.snapshot()(post));
-    const text = await (scope.respond ?? nativeReply)(scope.harness, prompt, signal);
+    const text = await (scope.respond ?? nativeReply)(scope.harness, prompt, signal, brief.pngs);
     signal.throwIfAborted();
     const response = parse(text);
+    await brief.recheck(agent, check);
     if ('question' in response) {
       if (controlText(response.question)) throw Error('Expected a question for the creator.');
       const messages = discussion(view, scope.reviewer);
@@ -129,6 +132,6 @@ async function implement(agent: ForumAgent, scope: Work, { post, claim }: Claime
       return await agent.change(post, '!block ' + body, { claim, check });
     }
     const bytes = await patch(cwd, files, response.files);
-    return await submit(agent, post, scope.reviewer, { ...options, bytes, base, finish });
+    return await submit(agent, post, scope.reviewer, { ...options, bytes, base, finish, brief: brief.hash });
   });
 }

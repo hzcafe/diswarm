@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { MessageFlags } from 'discord.js';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { textHistory } from '../src/forum-text.js';
+import { taskBrief } from '../src/forum-brief.js';
 import { temporaryDirectory } from '../src/temporary-directory.js';
 import { alice, bob, discord, guild, inboxBot, other, owner } from './fixtures/forum.js';
 import { phone } from './fixtures/forum-phone.js';
@@ -58,7 +58,7 @@ test('the creator previews, edits and publishes one visibly credited answer to t
   const observed = await d.run(bob, 'show', post);
   expect(observed).toMatchObject({ state: 'claimed', holder: alice, revision: answer.id });
   expect(observed.messages.at(-1)).toMatchObject({ author: inboxBot, applied: true, replyTo: question.id });
-  const history = textHistory(await (await d.open(bob)).snapshot()(post));
+  const { history } = await taskBrief(await (await d.open(bob)).snapshot()(post));
   expect(history.at(-1)).toEqual({ id: answer.id, author: inboxBot, text: credit + 'First frame',
     creatorClarification: { creator: owner, authorizedInboxBot: inboxBot, question: question.id } });
   expect((await f.interact(sent.press('Forum questions'))).content).toContain('1 waiting');
@@ -88,7 +88,7 @@ test('an opted-in task trusts only its named bot and only an intact, attributed 
   for (const invalid of ['!cancel', '!resume', '!clarify First frame', answer.replace(owner, other), credit + ' '])
     d.send(post, inboxBot, invalid, reply);
   expect((await d.run(alice, 'show', post)).revision).toBe(question.id);
-  expect(JSON.stringify(textHistory(await (await d.open(alice)).snapshot()(post)))).not.toContain('creatorClarification');
+  expect(JSON.stringify((await taskBrief(await (await d.open(alice)).snapshot()(post))).history)).not.toContain('creatorClarification');
   await using wrong = phone(d, { ...settings, bot: bob });
   expect((await wrong.interact()).buttons.map(b => b.label)).not.toContain('Answer 1');
   const { confirm } = await compose(f);

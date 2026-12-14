@@ -1,8 +1,9 @@
 import { checkoutEvidence } from './forum-evidence.js';
-import { discussion, stagedDiff, textHistory, textLimit } from './forum-text.js';
+import { taskBrief, type Brief } from './forum-brief.js';
+import { discussion, stagedDiff, textLimit } from './forum-text.js';
 import { sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
-import { messageVersion } from './forum-api.js';
+import { attachmentVersion } from './forum-api.js';
 import { whileCurrent } from './forum-inference.js';
 import { nativeReply, type Harness, type Respond } from './forum-native.js';
 import { waitForReady } from './forum-pickup.js';
@@ -13,7 +14,7 @@ import { controlText, gitCommit } from './forum-task.js';
 type Selection = { post: string; review: string };
 type Queue = { creators: string[]; authors: string[]; commit: string; seconds: number; limit?: number; only?: string; after?: string };
 type ActiveQueue = Queue & { history?: ReturnType<typeof reviewWindow> };
-type Runner = { harness: Harness; respond?: Respond; repo?: string; signal?: AbortSignal };
+type Runner = { harness: Harness; images?: boolean; respond?: Respond; repo?: string; signal?: AbortSignal };
 
 function eligible({ thread, task }: RecordView, me: string, scope: Queue) {
   return task.state === 'review' && task.review?.reviewer === me && !thread.thread_metadata?.archived &&
@@ -49,12 +50,11 @@ async function canonical(cwd: string, bytes: Buffer) {
 function evidence(view: RecordView) {
   const { thread, task } = view;
   if (thread.thread_metadata?.archived || task.state !== 'review') throw Error('Review unavailable or archived.');
-  return sha256Json([thread.name, thread.owner_id, task, checkoutEvidence(view), discussion(view).map(messageVersion)]);
+  return sha256Json([thread.name, thread.owner_id, task, checkoutEvidence(view), discussion(view).map(attachmentVersion)]);
 }
 
-function input(view: RecordView, bytes: Buffer) {
+function input(view: RecordView, bytes: Buffer, history: Brief['history']) {
   const { thread, task } = view;
-  const history = textHistory(view);
   const data = { title: thread.name, creator: thread.owner_id, author: task.holder, review: task.review, history,
     patch: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
   const prompt = [
@@ -121,11 +121,14 @@ async function decide(agent: ForumAgent, runner: Runner, { post, review }: Selec
     if (evidence(fresh) !== version) throw Error('The review changed during verification.');
   };
   const refresh = async () => check(await agent.snapshot()(post));
+  const brief = await taskBrief(view, runner);
+  const prompt = input(view, candidate.data, brief.history);
   await refresh();
   const answer = await whileCurrent(runner.signal, refresh, signal =>
-    (runner.respond ?? nativeReply)(runner.harness, input(view, candidate.data), signal));
+    (runner.respond ?? nativeReply)(runner.harness, prompt, signal, brief.pngs));
   runner.signal?.throwIfAborted();
   const command = verdict(answer, review, candidate.hash);
+  await brief.recheck(agent, check);
   await verifyReview(agent, post, review, { repo: runner.repo, check });
   const approved = command.startsWith('!accept ');
   return agent.change(post, command, { expected: review, check, evidence: approved ? checkoutEvidence(view) : undefined });

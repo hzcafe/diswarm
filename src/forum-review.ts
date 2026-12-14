@@ -10,6 +10,7 @@ import { checkClaim } from './forum-claims.js';
 import { checkEvidence, checkoutEvidence } from './forum-evidence.js';
 import { attachmentBytes, attachmentVersion } from './forum-api.js';
 import { compareIds, discordId, fileLimit } from './forum-task.js';
+import { briefLine } from './forum-brief.js';
 import { taskMessage } from './forum-text.js';
 import { prepareWorkerCheckout, reviewerFile } from './swarm-provider.js';
 
@@ -157,7 +158,7 @@ export async function checkout(agent: ForumAgent, id: string, output: string, op
 }
 
 type Submission = { repo?: string; claim?: string } & (
-  { file: string; check?: never; finish?: never } | { bytes: Buffer; base: string; check: (view: View) => void; finish: () => Promise<void> }
+  { file: string; brief?: never; check?: never; finish?: never } | { bytes: Buffer; base: string; brief?: string; check: (view: View) => void; finish: () => Promise<void> }
 );
 
 async function verifiedPatch(view: View, read: Read, options: Submission) {
@@ -179,7 +180,8 @@ export async function submit(agent: ForumAgent, id: string, reviewer: string, op
   if (target === agent.me || view.task.holder !== agent.me || view.task.state !== 'claimed')
     throw Error('Only the holder can submit to an independent reviewer.');
   const { base, bytes, hash } = await verifiedPatch(view, read, options);
-  const command = `!submit <@${target}> ${base} ${hash}`;
+  const extra = briefLine(options.brief);
+  const command = `!submit <@${target}> ${base} ${hash}` + extra;
   // Drain a renewal before replying to the latest control, including one confirmed during verification.
   if (finish) await finish();
   const expected = check ? undefined : view.task.revision;

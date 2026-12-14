@@ -40,10 +40,3 @@ export function taskMessage({ task, thread, accepted }: RecordView, message: For
     creator, authorizedInboxBot: entry.author, question: message.message_reference?.message_id
   } };
 }
-
-export function textHistory(view: RecordView, reviewer?: string) {
-  return discussion(view, reviewer).map(m => {
-    if (m.attachments.length || m.components.length || m.embeds.length) throw Error('Review non-text discussion with checkout.');
-    return taskMessage(view, m);
-  });
-}

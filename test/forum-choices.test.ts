@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { choiceTrial } from '../scripts/live/forum-choices.js';
 import { forumCommand } from '../src/forum-cli.js';
-import { textHistory } from '../src/forum-text.js';
+import { taskBrief } from '../src/forum-brief.js';
 import { temporaryDirectory } from '../src/temporary-directory.js';
 import { alice, bob, discord, forum, guild, inboxBot, other, owner } from './fixtures/forum.js';
 import { phone } from './fixtures/forum-phone.js';
@@ -94,7 +94,7 @@ test('a phone selects a cited example privately, then a restarted Inbox posts on
   expect((await d.run(alice, 'claim', post)).state).toBe('claimed');
   await d.run(alice, 'handoff', post, bob);
   await d.run(bob, 'claim', post);
-  const history = textHistory(await (await d.open(bob)).snapshot()(post));
+  const { history } = await taskBrief(await (await d.open(bob)).snapshot()(post));
   expect(history).toContainEqual({ id: answer.id, author: inboxBot, text: answer.content,
     creatorClarification: { creator: owner, authorizedInboxBot: inboxBot, question: question.revision } });
   expect(history.some(m => m.id === question.revision && m.text.includes(url + d.first.id))).toBe(true);

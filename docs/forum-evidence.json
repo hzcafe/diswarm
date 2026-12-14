@@ -229,6 +229,69 @@
     },
     "rollback": "Stop the two workers, inspect the post for late delivery and reconcile any remaining lease. Omit --limit and --post to return to single-turn pickup. Use a new request key for new work after checking the old receipts. No schema or Discord permission change."
   },
+  "taskBriefs": {
+    "decision": "Keep instructions with the Discord message that supplied them. Read text attachments by default. Each worker independently opts into image previews. Bind an automatic submission to the original attached brief so a reviewer with a fresh checkout can detect changed or missing evidence. Reuse the existing control line and patch hash.",
+    "basis": "Board ties downloads to a readable message. msgboard checks channel access, checksums, attachment order and versions. The swarm study describes thread-local replies and recovery after instance loss. The original design called for explicit file identity and current access. The pilot verified delivered patch bytes. Diswarm applies that check to input files too. The second-line digest and the preview policy are local design choices.",
+    "operation": "In the forum start with !task @Builder at COMMIT using a real bot mention and the full commit ID. Attach the brief to the starter or an eligible reply. Run agent work and agent review as in forum-agents.md. Add --images to both for image tasks. For a missed option, restart with the same flags and request key plus --images while the claim is active. A waiting review can resume on its current control.",
+    "checks": [
+      "bun test test/forum-brief.test.ts --timeout=20000",
+      "bun run verify forum brief",
+      "bun run verify forum",
+      "bun run verify flake",
+      "bun run verify full"
+    ],
+    "inputs": "Files come from the creator, current holder or designated reviewer in the selected discussion. Accepted questions and handoff text survive a change of holder. Attachments from earlier participants outside those roles require manual review. Ignore webhooks and unrelated chatter. File IDs and names, SHA-256 and inline UTF-8 text or numbered preview references go into the existing user turn. Only native PNG previews accompany it. No CDN credentials, local paths, tools or system prompt overrides are added.",
+    "checksOnDelivery": "Check the original post and file path, byte count, current discussion and access before inference. Before publishing, fetch the files again using current signed URLs and compare their hashes. A second line on !submit records a digest of the attached messages, versions and ordered byte hashes. The next reviewer compares the files before that submission against the receipt. Later clarifications are checked separately. The patch and its dependent checkout keep the original Git and SHA-256 checks.",
+    "boundaries": "Up to eight attachments and 64 MiB total in selected messages. UTF-8 .txt and .md files up to 16 KiB each count toward the 64 KiB text prompt. Images use chat preview limits and first-frame handling. Unsupported media, embeds, component cards and unverified prior attachments need checkout and manual inspection. A digest cannot authenticate an operator or make a Discord read and write atomic. The author and reviewer can still share content in the resulting discussion or patch.",
+    "rollback": "Stop both workers, reconcile any pending claim or review, then finish attached tasks with the current reader or use manual checkout and review. Omitting --images stops image intake. Reverting restores text-only discussion and loses automatic brief verification. No service, schema or permission change.",
+    "scripted": "Both initial cases failed against 2b83126. Tests cover both image opt-ins, order, retries, a later clarification, changed paths, rotated signatures, identical-size replacements, deletion, cancellation during download, byte changes during inference, foreign attachments and input limits. Changed evidence prevents publishing a question, candidate or automatic verdict.",
+    "method": "Real Codex and Claude Code alternated roles using simulated Discord and separate local Git clones. Five fresh CLI processes per task. The author lost confirmation of the claim and the reviewer lost confirmation of acceptance. A random code appeared only in the Markdown instructions and the selected color only in the PNG. The dependent checkout had to contain both exactly.",
+    "native": [
+      {
+        "discord": "simulated",
+        "author": "codex",
+        "reviewer": "claude",
+        "color": "yellow",
+        "inputs": 2,
+        "processes": 5,
+        "interruptedWrites": 2,
+        "replayWrites": 0,
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      {
+        "discord": "simulated",
+        "author": "claude",
+        "reviewer": "codex",
+        "color": "red",
+        "inputs": 2,
+        "processes": 5,
+        "interruptedWrites": 2,
+        "replayWrites": 0,
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      }
+    ],
+    "suite": "Bun 1.4.4 on 2026-12-14, isolated copies based on 2b83126. Type checking, 1005 tests across 114 files and the build passed. Forum checks passed 278 tests. The three changed test files passed 90 executions across three runs. The native brief, handoff, work, review, rounds, images and long checks passed in both roles or on both harnesses with simulated Discord.",
+    "liveReadBack": {
+      "checkedAt": {
+        "choices": "2026-12-14T22:10:41.560Z",
+        "transfer": "2026-12-14T22:11:05.869Z",
+        "receipt": "2026-12-14T22:11:15.965Z"
+      },
+      "scope": "Read-only checks of forumChoices.archive, uploadRecovery.archive and managedBoard.receipt matched every returned field except the timestamp. Production counters stayed at zero. These existing pilot posts verify the decision, file and independent patch review. Live attachment-driven work by separate bots remains unverified."
+    },
+    "references": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/04-messages.md#L239-L269",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/attachments.test.ts#L26-L44",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_attachments.py#L51-L86",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_downloads.py#L41-L97",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L44",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L170-L173",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-pilot-results.md#L12-L15"
+    ]
+  },
   "automaticImplementation": {
     "decision": "Default to one implementation from named creators at a local Git revision, with exact file paths and a separate reviewer. A disposable checkout reconstructs the base with approved prerequisites. The task, subsequent owner replies, reviewer feedback, question, patch and decision travel in the original forum post. The two machines need no shared database or checkout.",
     "why": "Board's run command takes one lease and its swarm guide gives precedence to later creator messages. msgboard checks the source and destination at the time of the operation. The scaling study ties independent review to the current change. The original pilot showed that a completed task without a transferred patch leaves the next worker with the wrong code. Here the native model proposes edits, Diswarm stages a Git diff and Discord carries that diff to review. Text grants and the command names are local implementation choices.",
@@ -244,7 +307,7 @@
     "operation": [
       "Select the dedicated bot and forum as in forum-agents.md. Use a separate bot per worker and trust only creators and reviewers who can see the selected files. Run diswarm agent work codex --ready --request fix-42 --from CREATOR_ID --base FULL_COMMIT --path capacity.ts --reviewer REVIEWER_ID --repo LOCAL_REPO. Optionally wait with --wait-seconds 60. Repeat --from and --path as needed. To continue an existing timed claim substitute POST --claim ID for --ready --request fix-42.",
       "Each attempt takes a 15-minute lease by default. Add --lease-seconds N (30 through 3600) to work --ready or supply an existing timed claim with POST --claim ID. Automatic work checks the explicit creators, pinned commit, assignment, current claim, discussion and archive status. Treat the entire selected text as shareable with the model and the forum. It can appear in the generated diff or question. Local uncommitted files are excluded. Keep credentials outside the repository.",
-      "Codex app-server and Claude Code SDK use the same isolated, tool-free text turn as chat, with a user message and no system prompt override. Input, response and canonical Git diff each have a 64 KiB limit. Selected regular UTF-8 files can be added, updated or removed in the proposed patch. Binary inputs, symlinks, rich discussion and broader work need the manual checkout path. No generated commands or tests run on the host in this workflow.",
+      "Codex app-server and Claude Code SDK use the same isolated, tool-free turn as chat, including opt-in image previews, with a user message and no system prompt override. Input, response and canonical Git diff each have a 64 KiB limit. Selected regular UTF-8 files can be added, updated or removed in the proposed patch. Binary inputs, symlinks, rich discussion and broader work need the manual checkout path. No generated commands or tests run on the host in this workflow.",
       "A worker can post !block with a question. The creator replies directly with !clarify and the answer, or answers in the post and uses !resume. In single-turn mode use a fresh request key. A valid diff goes to the assigned reviewer and gets downloaded again to check its digest. Only an independent acceptance releases dependent work. In single-turn mode use a new key after rejection. Both roles see accepted task questions, handoffs and review feedback with their original authors, even after a change of holder. Ordinary discussion comes from the current creator, author and named reviewer.",
       "After a crash or timeout, retry with the same bot, filters, lease duration and request key. A current lease can resume. A spent key stops single-turn pickup. Inspect show POST for a prior submission or question before starting new work. Inference may run again. If the model fails or the text is invalid the lease remains recoverable until released or expired. A revoked lease, inaccessible post, changed discussion or mismatched prerequisite prevents submission when detected by the next check. Discord has no atomic cross-post transaction."
     ],
@@ -458,7 +521,7 @@
       "Use distinct worker bots and trusted checkouts. The assigned independent reviewer can run diswarm agent ask POST REVIEW_ID QUESTION. The creator replies directly to the question in Discord with !clarify ANSWER or runs diswarm agent clarify POST QUESTION_ID ANSWER. Both messages are public to the post audience. This does not resolve a private Inbox item or approve a tool.",
       "Run checkout again after each clarification. The submission field locates the file and reviewId identifies the current decision. Pass that reviewId to ask, accept, reject or review. The reviewer's question pauses approval. A direct reply from the creator or an attributed reply from the explicitly named Inbox bot to that question resumes it. Edited controls are ignored on replay.",
       "For a specific trusted task run diswarm agent review codex POST REVIEW_ID --repo LOCAL_REPO. To select one open review use diswarm agent review claude --ready --from CREATOR_ID --by AUTHOR_ID --base FULL_COMMIT --repo LOCAL_REPO --wait-seconds 60. Either harness works in both commands. Repeat --from or --by for additional trusted accounts. Only the designated reviewer can publish.",
-      "Review can close a task. The model receives the submitted diff, title and text from the creator, author and reviewer, including clarifications. Treat their content as untrusted input. Automatic review uses a read-only harness without tools. It does not run tests or inspect the full repository. Use checkout and manual accept or reject for deeper review, binary changes, rich discussion or prompts exceeding 64 KiB.",
+      "Review can close a task. The model receives the submitted diff, title and selected discussion, including clarifications and the permitted attachments described in taskBriefs. Treat their content as untrusted input. Automatic review uses a read-only harness without tools. It does not run tests or inspect the full repository. Use checkout and manual accept or reject for deeper review, binary changes, rich discussion or prompts exceeding 64 KiB.",
       "Before inference the worker checks prerequisites, applies the attachment in a disposable checkout and compares the bytes to git diff --cached --binary --no-ext-diff --no-textconv HEAD --. It rechecks the evidence after inference and the relevant discussion before publishing. APPROVE, CHANGES and QUESTION require an explanation. Read the exact post after ambiguous delivery. Repeating --ready can select a different task."
     ],
     "verification": {

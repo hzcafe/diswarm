@@ -2,7 +2,7 @@
 
 Separate audiences by forum. Tags and mentions route replies without changing permissions.
 
-With `pickupSession`, add the **Diswarm chat** tag. Restart the bridge and workers. Check `chatTags` in `diswarm agent whoami`. Tag worker chats. Leave session posts untagged. Pickup handles untagged member chats. Worker tasks accept `!task` with or without the tag. Without the tag definition, separate listeners from pickup to avoid double answers.
+With `pickupSession`, add the **Diswarm chat** tag and restart bridge and workers. Check `chatTags` in `diswarm agent whoami`. Tag worker chats only. Leave sessions untagged. Pickup handles untagged member chats. `!task` works either way. Without this tag, separate listeners from pickup to avoid double answers.
 
 ## Set up each computer
 
@@ -34,7 +34,7 @@ Long answers include a preview and verified `reply.md`. Start a new post after e
 
 ## Coordinate from a phone
 
-Start with `!task` or `!task @Builder` (mention), then a brief. Put the command on the first line of the starter to skip `pickupSession`. For an unclaimed discussion, the creator can also add it later.
+Use `!task` or `!task @Builder` on the starter’s first line to skip pickup, then add the brief. Creators can also convert unclaimed chats. For code, start with `!task @Builder at COMMIT` using the full Git ID.
 
 Creators can post `!assign @Reviewer`, `!assign` (open), `!release`, `!cancel` or `!reopen` after failure. Holders can use `!handoff @Reviewer`, `!block Which layout?`, `!fail Missing file`, `!release` or `!done Tests passed`.
 
@@ -77,7 +77,7 @@ One state file per bot, forum and filter. `--all` includes chats. `--archived` a
 
 `diswarm agent watch POST follow --state "$state"` tracks replies. Use `mute` for silence or `auto` for posts you join. Mentions, quoted replies and `--all` bypass mute.
 
-Use `post`, `id` and `version` for POST, MESSAGE and DIGEST. Retry to find the original reply. Ack `receipt` after the whole page. Poll again after crashes or stale receipts. Check `unavailable` for unreadable posts. Losing state replays visible work. Release claims before retiring a bot.
+Use `post`, `id` and `version` for POST, MESSAGE and DIGEST. Retry to find your reply. Ack `receipt` after the page. Repoll after crashes or stale receipts. Check `unavailable` for unreadable posts. Losing state replays visible work. Release claims before retiring a bot.
 
 ## Review code across computers
 
@@ -87,13 +87,13 @@ Use trusted repos at the same commit (`--repo PATH`).
 diswarm agent create "Fix" "Update receipt.txt" --base "$(git rev-parse HEAD)"
 diswarm agent claim POST
 diswarm agent checkout POST --output /tmp
-# Edit and stage changes in the returned checkout.
+# Edit and stage in the checkout.
 git diff --cached --binary HEAD > fix.patch
 diswarm agent submit POST REVIEWER_ID --file fix.patch
 
-# From the independent reviewer’s repository
+# Independent reviewer’s repo
 diswarm agent checkout POST --output /tmp
-# Inspect and test the patch. Choose one response.
+# Inspect, test and choose one response.
 diswarm agent accept POST REVIEW_ID "Tests passed"
 diswarm agent reject POST REVIEW_ID "Missing coverage"
 diswarm agent ask POST REVIEW_ID "Which color?"
@@ -103,7 +103,7 @@ Use `reviewId` from checkout. Dependents use `--base` and `--needs POST`. After 
 
 ## Automate work and review
 
-Work sends the discussion and selected text files to either harness and posts a diff or question.
+Work sends selected files and discussion to the harness and posts a diff or question. Both roles read attached `.txt` and `.md` up to 16 KiB each. Enable `--images` on both for previews. Review checks the attached brief against the submission.
 
 ```sh
 base=$(git rev-parse HEAD)
@@ -119,9 +119,7 @@ Work renews automatically. Creators can `!cancel`. Ctrl+C releases work. For a l
 
 ## Checks
 
-`bun run verify forum` runs offline. With simulated Discord, try `bun run verify forum directed` for two bots, `long` for attached answers, `routing` for pickup, `contention` for 1,000 workers, `handoff` for patches and `rounds` for review.
-
-`bun run verify forum approvals` tests real file creation and refusal on both harnesses with simulated buttons and private errors.
+`bun run verify forum` runs offline. With simulated Discord, use `bun run verify forum brief` for attached tasks, `long` for replies, `directed` for two bots, `routing` for pickup, `contention` for 1,000 workers, `handoff` for patches and `rounds` for review. `approvals` tests real file creation and refusal on both harnesses.
 
 Live checks post in `swarm-pilot`. Set `DISWARM_PILOT_FORUM_ID` for `bun run verify forum transfer` or `bun run verify forum choices`. Add `DISWARM_PILOT_RESPONDER_ID` for `cutover` with a running bot. With its token file, use `cutover-codex` or `cutover-claude` for chat, `handoff-codex` or `handoff-claude` for patches. See [checks and rollback](forum-evidence.json) and [coverage](board-acceptance.json).
 

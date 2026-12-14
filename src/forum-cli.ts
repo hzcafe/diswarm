@@ -18,9 +18,9 @@ export const agentUsage = `diswarm agent · Discord forum
   checkout POST --output PARENT [--repo LOCAL_REPO]
   submit POST REVIEWER --file PATCH [--repo LOCAL_REPO]
   work codex|claude (POST --claim ID | --ready --request KEY [--lease-seconds N] [--wait-seconds N] [--post POST] [--limit 1-100])
-    --from CREATOR ... --base COMMIT --reviewer ID --path FILE ... [--repo LOCAL_REPO]
-  review codex|claude POST REVIEW_ID [--repo LOCAL_REPO]
-  review codex|claude --ready --from CREATOR --by AUTHOR --base COMMIT [--repo LOCAL_REPO] [--wait-seconds N] [--post POST] [--limit 1-100] [--after CONTROL]
+    --from CREATOR ... --base COMMIT --reviewer ID --path FILE ... [--repo LOCAL_REPO] [--images]
+  review codex|claude POST REVIEW_ID [--repo LOCAL_REPO] [--images]
+  review codex|claude --ready --from CREATOR --by AUTHOR --base COMMIT [--repo LOCAL_REPO] [--wait-seconds N] [--post POST] [--limit 1-100] [--after CONTROL] [--images]
   With --post and --limit, --after counts your accepted review decisions after that task control across restarts.
   accept POST REVIEW_ID [NOTE] [--repo LOCAL_REPO] | reject POST REVIEW_ID REASON
   ask POST REVIEW_ID QUESTION | clarify POST QUESTION_ID ANSWER
@@ -139,7 +139,7 @@ async function implement({ agent, id, arg, values, respond, signal }: Input) {
   if (id !== 'codex' && id !== 'claude') throw Error(agentUsage);
   if (!values.from || !values.base || !values.path) throw Error(agentUsage);
   const { work } = await import('./forum-work.js');
-  return work(agent, { harness: id, respond, signal, repo: values.repo, commit: values.base, paths: values.path,
+  return work(agent, { harness: id, respond, signal, images: values.images, repo: values.repo, commit: values.base, paths: values.path,
     reviewer: discordId(values.reviewer), from: values.from.map(discordId) }, workTarget(arg, values));
 }
 
@@ -153,7 +153,7 @@ async function review({ agent, id, arg, note, values, respond, signal }: Input) 
   if (id !== 'codex' && id !== 'claude') throw Error(agentUsage);
   const after = reviewAnchor(values);
   const { reviewPatch } = await import('./forum-verdict.js');
-  const options = { harness: id, repo: values.repo, respond, signal } as const;
+  const options = { harness: id, images: values.images, repo: values.repo, respond, signal } as const;
   if (values.ready) {
     if (arg || !values.from || !values.by || !values.base) throw Error(agentUsage);
     return reviewPatch(agent, options, { creators: values.from.map(discordId), authors: values.by.map(discordId),
@@ -207,8 +207,8 @@ const commands = new Map<string, Spec>([
     const { submit } = await import('./forum-review.js');
     return submit(agent, id, arg, { file: values.file, repo: values.repo, ...proof(values) });
   } }],
-  ['work', { min: 1, max: 2, options: ['repo', 'ready', 'from', 'reviewer', 'base', 'path', 'claim', 'request', 'wait-seconds', 'lease-seconds', 'post', 'limit'], run: implement }],
-  ['review', { min: 1, max: 3, options: ['repo', 'ready', 'from', 'by', 'base', 'wait-seconds', 'post', 'limit', 'after'], run: review }],
+  ['work', { min: 1, max: 2, options: ['repo', 'ready', 'from', 'reviewer', 'base', 'path', 'claim', 'request', 'wait-seconds', 'lease-seconds', 'post', 'limit', 'images'], run: implement }],
+  ['review', { min: 1, max: 3, options: ['repo', 'ready', 'from', 'by', 'base', 'wait-seconds', 'post', 'limit', 'after', 'images'], run: review }],
   ['accept', { min: 2, max: 3, options: ['repo'], run: async ({ agent, id, arg, note, values }) => {
     const { accept } = await import('./forum-review.js');
     return accept(agent, id, arg, { note, repo: values.repo });
