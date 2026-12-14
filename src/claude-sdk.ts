@@ -31,6 +31,8 @@ export interface ClaudeSdkPort {
   openElsewhere(sessionId: string): Promise<boolean>;
   /** The uuids of the user messages in a session's saved history. */
   received(sessionId: string, cwd: string): Promise<Set<string>>;
+  /** Copy a saved session into a new one, as Claude Code's own fork does. No model turn runs. */
+  fork(sessionId: string, cwd: string, title: string): Promise<string>;
 }
 
 /** Claude's own process registry: `<config dir>/sessions/<pid>.json`. Undocumented, so used only as a guard. */
@@ -59,6 +61,7 @@ export function claudeSdkPort(config: ClaudeSdkConfig): ClaudeSdkPort {
       const messages = await (await load()).getSessionMessages(sessionId, { dir: cwd });
       return new Set(messages.filter(m => m.type === 'user').map(m => m.uuid));
     },
+    async fork(sessionId, cwd, title) { return (await (await load()).forkSession(sessionId, { dir: cwd, title })).sessionId; },
   };
 }
 
@@ -398,6 +401,13 @@ export class ClaudeSdkSessions implements SessionHarness {
     if (!info?.cwd) throw Error('No saved Claude session has this ID.');
     if (await this.sdk.openElsewhere(nativeId)) throw Error('This Claude session is open in another Claude process. Close it there first.');
     return this.host.bindSession(this.id, { id: nativeId, cwd: info.cwd, name: info.customTitle || compact(info.summary, 80) });
+  }
+
+  /** A new session forked from a linked one, bound to an existing Discord post. */
+  async forkInto(base: Binding, channel: string, title: string): Promise<Binding> {
+    if (!this.owns(base)) throw Error('The pickup session is not a Claude Code SDK session.');
+    const nativeId = await this.sdk.fork(this.nativeIn(base), base.cwd, title);
+    return this.host.bindSession(this.id, { id: nativeId, cwd: base.cwd, name: title }, { channel });
   }
 
   private ensure(binding: Binding): Promise<Live> {

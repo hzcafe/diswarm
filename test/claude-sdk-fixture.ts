@@ -58,11 +58,18 @@ export function fakeSdk() {
   const open = new Set<string>();
   /** Message uuids the saved session history holds. */
   const history = new Set<string>();
+  const forks: { from: string; cwd: string; title: string }[] = [];
   const port: ClaudeSdkPort = {
     async query(prompt, options) { const q = new FakeQuery(options, prompt); queries.push(q); return q.asQuery(); },
     async listSessions() { return sessions; },
     async openElsewhere(id) { return open.has(id); },
     async received() { return history; },
+    async fork(id, cwd, title) {
+      const forked = id.slice(0, -4) + String(forks.length).padStart(4, '0');
+      forks.push({ from: id, cwd, title });
+      sessions.push({ sessionId: forked, summary: title, lastModified: Date.now(), cwd });
+      return forked;
+    },
   };
-  return { port, queries, sessions, open, history };
+  return { port, queries, sessions, open, history, forks };
 }

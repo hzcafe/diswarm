@@ -68,7 +68,7 @@ export class Bridge {
       return path === '' || (path !== '..' && !path.startsWith('../') && !isAbsolute(path));
     });
   }
-  async bindSession(id: string, thread: ThreadDescriptor, history: { parent?: Binding; initialTurnId?: string; checkpoint?: string } = {}): Promise<Binding> {
+  async bindSession(id: string, thread: ThreadDescriptor, history: { parent?: Binding; initialTurnId?: string; checkpoint?: string; channel?: string } = {}): Promise<Binding> {
     if (this.stopped) throw Error('Diswarm is shutting down.');
     const provider = this.runtimes.provider(id);
     if (!this.eligible(thread)) throw Error('This project is outside the configured projectRoots');
@@ -84,7 +84,7 @@ export class Bridge {
       return this.store.binding(key)!;
     }
     return shareInFlight(this.linking, key, async () => {
-      const channelId = parent?.channelId ?? await this.chat.createThread({ ...thread, id: key });
+      const channelId = history.channel ?? parent?.channelId ?? await this.chat.createThread({ ...thread, id: key });
       if (this.stopped || this.runtimes.provider(id) !== provider) throw Error('The harness changed while linking the session.');
       const binding: Binding = { threadId: key, channelId, cwd: thread.cwd,
         label: thread.name || basename(thread.cwd) || provider.name, parentThreadId: parent?.threadId ?? null,

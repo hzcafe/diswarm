@@ -80,6 +80,8 @@ export interface Config {
   channelId: string;
   /** The forum whose posts carry linked sessions. It may be the board forum. `readConfig` requires it. */
   sessionForumId?: string;
+  /** A linked Claude Code SDK session, such as `claude-sdk/<id>`. New topics in the board forum are forked from it and answered there. */
+  pickupSession?: string;
   boardForumId?: string;
   boardNotes?: boolean;
   boardSpaces?: boolean;
@@ -160,7 +162,11 @@ export async function readConfig(path = configPath()): Promise<Config> {
   const stateDir = checked(absolute, value.stateDir ?? defaultStateDirectory(), 'stateDir must be absolute');
   const artifacts = mediaSettings('artifacts', artifactSettings.loose(), value.artifacts);
   const inbound = mediaSettings('inbound', inboundSettings.loose(), value.inbound);
-  return { harnesses, guildId, channelId, sessionForumId, boardForumId, boardNotes, boardSpaces, boardRequireEnrollmentInvite, boardDirectMessages,
+  const pickupSession = checked(z.string().regex(/^claude-sdk\/[0-9a-f-]{36}$/).optional(), value.pickupSession,
+    'pickupSession must be a linked Claude Code session key, claude-sdk/<session-id>.');
+  if (pickupSession && (!boardForumId || boardForumId !== sessionForumId))
+    throw Error('pickupSession needs boardForumId, and sessionForumId set to the same forum.');
+  return { harnesses, guildId, channelId, sessionForumId, pickupSession, boardForumId, boardNotes, boardSpaces, boardRequireEnrollmentInvite, boardDirectMessages,
     boardOperatorUserIds, swarm, allowedUserIds, approverUserIds, autoDiscover,
     projectRoots: projectRoots.map(path => resolve(path)), socketPath, stateDir, artifacts, inbound };
 }

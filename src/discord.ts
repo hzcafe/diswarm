@@ -1,3 +1,5 @@
+import { TopicPickup } from './topic-pickup.js';
+import { ClaudeSdkSessions, claudeSdkHarness } from './claude-sdk.js';
 import { shareInFlight } from './keyed-queue.js';
 import { hasTable } from './sqlite-columns.js';
 import { diswarmCommand, type BoardSlashRoute } from './discord-commands.js';
@@ -134,6 +136,7 @@ export class DiscordAdapter implements ChatPort {
   private forumPublisher?: ReturnType<typeof discordPlanPublisher>;
   readonly client:Client;
   private sessionForum?: ForumChannel;
+  private pickup?: TopicPickup;
   private moved?: Promise<string>;
   private bridge?: Bridge;
   private boardInbox?: BoardInbox;
@@ -196,6 +199,13 @@ export class DiscordAdapter implements ChatPort {
     if (old && !current) await commands.edit(old.id, command.toJSON());
     else await commands.create(command);
   }
+  private startPickup(bridge: Bridge, board: BoardService, key: string): TopicPickup {
+    const sessions = bridge.runtimes.provider(claudeSdkHarness.id);
+    if (!(sessions instanceof ClaudeSdkSessions)) throw new Error('pickupSession needs harnesses.claudeSdk.');
+    const pickup = new TopicPickup(bridge, board, { base: () => this.store.binding(key), fork: (base, post, title) => sessions.forkInto(base, post, title) });
+    pickup.start();
+    return pickup;
+  }
   private connectBoard(bridge: Bridge, forum: string): void {
     this.board = new BoardService(this.store, forum, () => { void bridge.flush(); }, this.config,
       (owner,channel,mode,message) => discordDecisionAccess(this.client,this.config,owner,channel,mode,message),
@@ -203,6 +213,7 @@ export class DiscordAdapter implements ChatPort {
       (kind,id)=>discordDirectoryNames(this.client,this.config.guildId,forum,kind,id));
     this.board.onNativeCard = () => { void this.deliverNativeCards().catch(error => console.error('Native task card:',error)); };
     this.board.listen(this.config.stateDir);
+    this.pickup = this.config.pickupSession ? this.startPickup(bridge, this.board, this.config.pickupSession) : undefined;
     if (this.config.swarm || hasTable(this.store.db, 'board_workers'))
       this.swarm = new Swarm(bridge, this.board, this.taskPostPublisher());
     this.board.onMemberReinstated=()=>{void this.boardInbox?.retryPending().catch(error=>console.error('Board pending messages:',error));};
@@ -359,6 +370,10 @@ export class DiscordAdapter implements ChatPort {
     if (this.closed || !this.bridge || msg.guildId !== this.config.guildId || msg.author.bot || msg.webhookId) return Promise.resolve();
     // A session post can share the board forum; it is not a task, so the session gets its messages.
     const binding = this.store.byChannel(msg.channelId);
+    // A forum post's starter message has the post's ID: a new topic, which the pickup session may take.
+    if (!binding && this.pickup && msg.id === msg.channelId && this.config.allowedUserIds.includes(msg.author.id) && threadIn(msg.channel, this.config.boardForumId))
+      return this.pickup.pick({ post: msg.channelId, message: msg.id, author: msg.author.id, name: msg.member?.displayName ?? msg.author.username, text: msg.content })
+        .then(async picked => { if (!picked) await this.boardInbox?.receive(msg); });
     if (!binding && this.boardInbox && threadIn(msg.channel, this.config.boardForumId)) return this.boardInbox.receive(msg);
     if (!binding || !this.permitsInput(binding, msg.author.id)) return Promise.resolve();
     const input = this.store.inputPreparation(msg.id);
@@ -1276,6 +1291,7 @@ export class DiscordAdapter implements ChatPort {
     return this.quiet ??= (async () => {
       this.approvalReviews.close();
       this.closed = true; clearInterval(this.inboxTimer);
+      this.pickup?.stop();
       await this.boardInbox?.close();
       await this.recovery;
       await Promise.allSettled(this.incoming.values());

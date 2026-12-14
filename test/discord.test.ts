@@ -1144,6 +1144,15 @@ test('with a session forum, a session gets a forum post, its messages reach it t
     await (adapter as any).receive(message('task-post'));
     expect(routed).toEqual(['session:claude-sdk/0b4f3c2a-1', 'board:task-post']);
 
+    // A new topic's starter from an allowed member goes to pickup; anyone else's stays with the board.
+    const picked: string[] = [];
+    (adapter as any).pickup = { pick: async (topic: any) => { picked.push(topic.post + ':' + topic.text); return true; }, stop: () => {} };
+    const starter = (post: string, author: string) => ({ ...message(post), id: post, author: { id: author, bot: false }, content: 'New question' });
+    await (adapter as any).receive(starter('topic-2', 'alice'));
+    await (adapter as any).receive(starter('topic-3', 'mallory'));
+    expect(picked).toEqual(['topic-2:New question']);
+    expect(routed.at(-1)).toBe('board:topic-3');
+
     // Moving replaces a session's channel thread with a post, points the old thread to it and locks it.
     const notes: string[] = [];
     let retired: any;
