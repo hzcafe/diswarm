@@ -1,6 +1,7 @@
 import { sha256Hex, sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import { attachmentVersion } from './forum-api.js';
+import { submissionBrief } from './forum-evidence.js';
 import { checkFiles, mediaFile, previews } from './forum-media.js';
 import { discussion, taskMessage } from './forum-text.js';
 
@@ -45,7 +46,7 @@ function authorProof(view: RecordView, proofs: Proof[]) {
   const prior = new Set(view.messages.slice(0, index).map(m => m.id));
   const files = proofs.filter(p => prior.has(p.message));
   const expected = files.length ? briefLine(sha256Json(files)) : '';
-  const saved = submission.content.replace(/^[^\n]*/, '');
+  const saved = submissionBrief(view, submission);
   if ((expected || saved.includes('Brief SHA-256')) && saved !== expected)
     throw Error('The attached brief differs from the submission. Inspect the task before reviewing.');
   return undefined;

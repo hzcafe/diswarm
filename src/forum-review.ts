@@ -7,7 +7,7 @@ import { readSharedFile } from './artifacts.js';
 import { sha256Hex } from './digest.js';
 import { summary, type ForumAgent } from './forum-agent.js';
 import { checkClaim } from './forum-claims.js';
-import { checkEvidence, checkoutEvidence, downloadPatch } from './forum-evidence.js';
+import { checkEvidence, checkoutEvidence, downloadPatch, resultsLine } from './forum-evidence.js';
 import { attachmentVersion } from './forum-api.js';
 import { compareIds, discordId, fileLimit } from './forum-task.js';
 import { briefLine } from './forum-brief.js';
@@ -122,7 +122,7 @@ async function build(cwd: string, { root, view, read, candidate }: Plan) {
   const expected = view.task.review?.base ?? approved?.base;
   if (expected && base !== expected) throw Error('Patch was submitted against a different checkout.');
   if (candidate) await apply(cwd, candidate);
-  return { cwd, base, commit: root.revision, ...details(view),
+  return { cwd, base, commit: root.revision, ...details(view), prerequisiteResults: view.prerequisiteResults,
     sha256: candidate?.hash, prerequisites: inputs.map(({ task, entry, hash }) => ({ task, message: entry, sha256: hash })) };
 }
 
@@ -171,7 +171,7 @@ export async function submit(agent: ForumAgent, id: string, reviewer: string, op
   if (target === agent.me || view.task.holder !== agent.me || view.task.state !== 'claimed')
     throw Error('Only the holder can submit to an independent reviewer.');
   const { base, bytes, hash } = await verifiedPatch(view, read, options);
-  const extra = briefLine(options.brief);
+  const extra = briefLine(options.brief) + resultsLine(view);
   const command = `!submit <@${target}> ${base} ${hash}` + extra;
   // Drain a renewal before replying to the latest control, including one confirmed during verification.
   if (finish) await finish();

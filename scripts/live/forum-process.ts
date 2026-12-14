@@ -156,40 +156,49 @@ export function recoverFile(d: Fixture, post: string, message: string, hash: str
   return { withheldOnHistoryLoss: true, retrySha256: hash, bytes: file.size };
 }
 
-export function dependentCheckout(d: Fixture, post: string, child: string): Result<'checkout'> {
-  const dependent = d.posts.get(child);
-  assert(dependent);
+function relatedPosts(d: Fixture, posts: string[]) {
+  return posts.map(id => {
+    const post = d.posts.get(id);
+    assert(post);
+    return post;
+  });
+}
+
+export function dependentCheckout(d: Fixture, post: string, child: string, parents: string[] = []): Result<'checkout'> {
+  const related = relatedPosts(d, [child, ...parents]);
   const args = ['checkout', child, '--output', d.output, ...d.repo];
   const before = readdirSync(d.output);
-  const denied = invoke(d, post, args, { dependent, loseHistoryOnDownload: true });
+  const denied = invoke(d, post, args, { related, loseHistoryOnDownload: true });
   assert.equal(denied.exitCode, 1);
   assert.match(denied.stderr.toString(), /evidence changed/);
   assert.equal(denied.stdout.length, 0);
   assert.deepEqual(readdirSync(d.output), before);
-  const fresh = invoke(d, post, args, { dependent });
+  const fresh = invoke(d, post, args, { related });
   assert.equal(fresh.exitCode, 0, fresh.stderr.toString());
   return JSON.parse(fresh.stdout.toString());
 }
 
-export async function restartBrief(d: Fixture, post: string, author: string[], reviewer: string[]) {
+export async function restartBrief(d: Fixture & { post: string; gate?: string }, author: string[], reviewer: string[]) {
+  const { post, gate } = d;
   const work = ['work', ...author], review = ['review', ...reviewer];
-  prepare(d, post, { scope: 'post', confirm: false });
+  const reset = (confirm = true) => prepare(d, post, { scope: 'post', related: relatedPosts(d, gate ? [gate] : []), confirm });
+  reset(false);
   await run(d, work, 77);
   restore(d, post, 1);
   const claim = d.posts.get(post)!.messages.at(-1)!;
   assert(claim.content.startsWith('!claim ') && claim.author.id === alice);
-  prepare(d, post, { scope: 'post' });
+  reset();
   const result = await run(d, work);
   restore(d, post, 1);
   const submission = d.posts.get(post)!.messages.at(-1)!;
   assert(submission.content.startsWith('!submit ') && submission.content.includes('Brief SHA-256'));
   assert.deepEqual(result, { reason: 'limit', used: 1, receipts: [{ post, claim: claim.id, turn: 1, revision: submission.id, state: 'review' }] });
-  prepare(d, post, { scope: 'post', confirm: false });
+  reset(false);
   await run(d, review, 77);
   restore(d, post, 1);
   const decision = d.posts.get(post)!.messages.at(-1)!;
   assert(decision.author.id === bob && decision.content.startsWith('!accept '), 'Reviewer did not accept the result');
-  prepare(d, post, { scope: 'post' });
+  reset();
   const spent = { used: 1, reason: 'limit', receipts: [] };
   assert.deepEqual(await run(d, review), { ...spent, decisions: [decision.id] });
   assert.deepEqual(await run(d, work), spent);

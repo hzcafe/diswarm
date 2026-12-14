@@ -6,7 +6,7 @@ import type { ForumMessage, ForumThread } from '../../src/forum-api.js';
 
 type State = {
   thread: ForumThread; messages: ForumMessage[]; bot: string;
-  dependent?: { thread: ForumThread; messages: ForumMessage[] };
+  related?: { thread: ForumThread; messages: ForumMessage[] }[];
   loseHistoryOnDownload?: boolean;
   fileMessage?: string;
   loseHandoffResponses?: boolean;
@@ -72,6 +72,10 @@ const makeRequest: typeof DefaultRestOptions.makeRequest = async (url, init) => 
     const message = messages.find(m => m.id === id);
     return message ? json(message) : json({ message: 'Unknown message', code: 10008 }, 404);
   }
+  if (init.method === 'GET') for (const related of state.related ?? []) {
+    if (path === Routes.channel(related.thread.id)) return json(related.thread);
+    if (path === Routes.channelMessages(related.thread.id)) return json(related.messages.toReversed());
+  }
   if (state.scope) {
     if (state.scope === 'upload' && path === Routes.channelMessage(thread.id, thread.id)) return json(messages[0]);
     assert(state.scope === 'post' || state.scope === 'upload');
@@ -79,11 +83,6 @@ const makeRequest: typeof DefaultRestOptions.makeRequest = async (url, init) => 
   }
   if (path === Routes.channelThreads(thread.parent_id!, 'public')) return json({ threads: [], has_more: false });
   if (path === Routes.guildActiveThreads(thread.guild_id)) return json({ threads: [thread, ...state.neighbors ?? []] });
-  if (state.dependent && init.method === 'GET') {
-    const child = state.dependent;
-    if (path === Routes.channel(child.thread.id)) return json(child.thread);
-    if (path === Routes.channelMessages(child.thread.id)) return json(child.messages.toReversed());
-  }
   if (path === Routes.channel(thread.id)) return json(thread);
   assert.equal(path, Routes.channelMessages(thread.id));
   if (init.method === 'GET') return json(messages.toReversed());
@@ -98,7 +97,10 @@ const makeRequest: typeof DefaultRestOptions.makeRequest = async (url, init) => 
     assert.match(body.nonce, /^[a-f0-9]{24}$/);
     assert(body.content.endsWith(body.nonce + '`'));
   } else assert.equal(body.message_reference.channel_id, thread.id);
-  const high = (state.neighbors ?? []).reduce((n, t) => BigInt(t.id) > n ? BigInt(t.id) : n, BigInt(messages.at(-1)!.id));
+  const high = (state.neighbors ?? []).reduce((n, t) => {
+    const last = BigInt(t.last_message_id ?? t.id);
+    return last > n ? last : n;
+  }, BigInt(messages.at(-1)!.id));
   const id = String(high + BigInt(state.replyOffset ?? 1));
   const attachments = [];
   if (form) {

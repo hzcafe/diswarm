@@ -34,11 +34,11 @@ Long replies include a verified `reply.md`. Start a new post after eight files o
 
 ## Coordinate from a phone
 
-Start with `!task` or `!task @Builder` to skip chat pickup. Put the brief below. Creators can convert unclaimed chats. For code, use `!task @Builder in sample` or `!task @Builder at COMMIT` (full Git ID).
+Start with `!task` or `!task @Builder`, then the brief on the next line. Creators can convert unclaimed chats. For code, add `in sample` or `at COMMIT` (full Git ID).
 
 Creators can post `!assign @Reviewer`, `!assign` (open), `!release`, `!cancel` or `!reopen` after failure. Holders can use `!handoff @Reviewer`, `!block Which layout?`, `!fail Missing file`, `!release` or `!done Tests passed`.
 
-With `boardForumId`, open `/diswarm board inbox` → **Forum questions**. Reply with `!clarify Aqua` or start with `!task @Builder in sample via @Diswarm` for private choices and verified patch previews. **Post answer** credits you publicly. Reviewers decide after your reply.
+With `boardForumId`, use `/diswarm board inbox` → **Forum questions**. Reply with `!clarify Aqua` or start with `!task @Builder in sample via @Diswarm` for private choices and verified patches. **Post answer** credits you publicly. Reviewers decide after your reply.
 
 ## Work from a checkout
 
@@ -81,7 +81,7 @@ Use `post`, `id` and `version` for POST, MESSAGE and DIGEST. Retry to find your 
 
 ## Review code across computers
 
-Use trusted repos at the same commit (`--repo PATH`).
+Use the same trusted commit (`--repo PATH`).
 
 ```sh
 diswarm agent create "Fix" "Update receipt.txt" --base "$(git rev-parse HEAD)"
@@ -99,11 +99,13 @@ diswarm agent reject POST REVIEW_ID "Missing coverage"
 diswarm agent ask POST REVIEW_ID "Which color?"
 ```
 
-Use `reviewId` from checkout. Dependents use `--base` and `--needs POST`. After changes or answers, use `show POST` and check out again.
+Refresh `reviewId` via checkout after changes or answers.
+
+Use `!task @Builder in sample after #POST` (mention the post). Both roles, `show` and `checkout` get direct results once all prerequisites finish. Checkout includes approved patches.
 
 ## Automate work and review
 
-Work reads selected files and discussion, then posts a diff or question. Both roles read attached `.txt` and `.md` up to 16 KiB each. Add `--images` for previews.
+Work uses selected files and discussion to post a diff or question. Both roles read `.txt` and `.md` up to 16 KiB each. Add `--images` for previews.
 
 ```sh
 base=$(git rev-parse HEAD)
@@ -115,14 +117,14 @@ For `in sample`, add `--project sample` to both commands. The first claim pins t
 
 Use `--post POST` for one task. Add `--limit 3 --wait-seconds 60` for corrections (1–100 turns, default 1). Check `receipt` for your write and `revision` for current state.
 
-Restart with the same bot and flags. Work counts claims per KEY. Review counts per process. With `--post` and `--limit`, add `--after ID` to count this bot’s visible reviews since the `!task` or another applied control.
+Restart with the same bot and flags. Work counts claims per KEY. Review counts per process. Add `--after ID` with `--post` and `--limit` to count reviews since an applied control.
 
 Work renews automatically. Creators can `!cancel`. Ctrl+C releases work. For a lease replace `--ready --request KEY` with `POST --claim ID`.
 
 ## Checks
 
-`bun run verify forum` runs offline. With simulated Discord, run `bun run verify forum decision` for review choices, `project` for named tasks, `brief` for files, `long` for replies, `directed` for two bots, `routing` for pickup, `contention` for 1,000 workers, `handoff` for patches and `rounds` for review. `approvals` tests real file creation and refusal on both harnesses.
+`bun run verify forum` runs offline. Use simulated Discord with `bun run verify forum results` for prerequisites, `decision` for choices, `project` for named tasks, `brief` for files, `long` for replies, `directed` for two bots, `routing` for pickup, `contention` for 1,000 workers, `handoff` for patches and `rounds` for review. `approvals` tests both harnesses.
 
-Live checks post in `swarm-pilot`. Set `DISWARM_PILOT_FORUM_ID` for `bun run verify forum transfer` or `bun run verify forum choices`. Add `DISWARM_PILOT_RESPONDER_ID` for `cutover` with a running bot. With its token file, use `cutover-codex` or `cutover-claude` for chat, `handoff-codex` or `handoff-claude` for patches. See [checks and rollback](forum-evidence.json) and [coverage](board-acceptance.json).
+Live checks post in `swarm-pilot`. Set `DISWARM_PILOT_FORUM_ID` for `transfer` or `choices`. Pass the archived `choices` post as `DISWARM_PILOT_RESULT_POST` for `result-link`. Add `DISWARM_PILOT_RESPONDER_ID` for `cutover`. With its token file use `cutover-codex` or `cutover-claude` for chat, `handoff-codex` or `handoff-claude` for patches. See [checks and rollback](forum-evidence.json) and [coverage](board-acceptance.json).
 
 Time with `bun run verify performance`.

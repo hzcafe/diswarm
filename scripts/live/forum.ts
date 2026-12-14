@@ -13,10 +13,11 @@ import { restartTrial, workerProcess } from './forum-cutover.js';
 import { handoffTrial } from './forum-handoff.js';
 import { transferTrial } from './forum-transfer.js';
 import { choiceTrial } from './forum-choices.js';
+import { linkTrial } from './forum-result-link.js';
 
 async function live(mode: string) {
-  assert(['codex', 'claude', 'transfer', 'choices', 'cutover', 'cutover-codex', 'cutover-claude', 'handoff-codex', 'handoff-claude'].includes(mode),
-    'Choose codex, claude, transfer, choices, cutover, cutover-codex, cutover-claude, handoff-codex or handoff-claude');
+  assert(['codex', 'claude', 'transfer', 'choices', 'result-link', 'cutover', 'cutover-codex', 'cutover-claude', 'handoff-codex', 'handoff-claude'].includes(mode),
+    'Choose codex, claude, transfer, choices, result-link, cutover, cutover-codex, cutover-claude, handoff-codex or handoff-claude');
   assert(process.env.DISWARM_PILOT_FORUM_ID, 'Set DISWARM_PILOT_FORUM_ID to the ID of swarm-pilot');
   const launch = mode.startsWith('cutover-') || mode.startsWith('handoff-');
   if (launch || mode === 'cutover') assert(process.env.DISWARM_PILOT_RESPONDER_ID, 'Set DISWARM_PILOT_RESPONDER_ID for the separate worker bot');
@@ -41,6 +42,12 @@ async function live(mode: string) {
     console.log('Scripted actor · https://discord.com/channels/' + site.guild + '/' + id);
   };
   try {
+    if (mode === 'result-link') {
+      const source = discordId(process.env.DISWARM_PILOT_RESULT_POST);
+      const trial = await linkTrial(rest, { actor: agent.me, forum, source, created });
+      console.log(JSON.stringify({ ...trial, discord: 'swarm-pilot', scriptedUser: true, bots: 1 }));
+      return;
+    }
     if (mode === 'choices') {
       const trial = await choiceTrial(rest, forum, agent.me, created);
       console.log(JSON.stringify({ ...trial, discord: 'swarm-pilot', scriptedUser: true, bots: 1 }));

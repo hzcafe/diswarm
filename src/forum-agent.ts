@@ -11,7 +11,7 @@ import { answer } from './forum-answer.js';
 import { prepareReply } from './forum-reply.js';
 import { decisions } from './forum-question.js';
 import { readUpload, uploadFile } from './forum-upload.js';
-import { prerequisiteVersion, saveAttachment, type FileTarget } from './forum-evidence.js';
+import { prerequisiteEvidence, saveAttachment, type FileTarget, type PrerequisiteResult } from './forum-evidence.js';
 
 export function missing(error: unknown) {
   return error instanceof MissingPost || (error instanceof Error && 'status' in error && (error.status === 403 || error.status === 404));
@@ -25,6 +25,7 @@ export type RecordView = {
   waitingFor: string[];
   readyAfter: string | null;
   prerequisiteVersion?: string;
+  prerequisiteResults?: PrerequisiteResult[];
   prerequisiteBase?: string | null;
 };
 export const scanConcurrency = 16;
@@ -96,7 +97,7 @@ function messageBody(content: string) {
   return { content, allowed_mentions: mentions };
 }
 
-type Dependencies = Pick<RecordView, 'waitingFor' | 'readyAfter' | 'prerequisiteVersion' | 'prerequisiteBase'>;
+type Dependencies = Pick<RecordView, 'waitingFor' | 'readyAfter' | 'prerequisiteVersion' | 'prerequisiteResults' | 'prerequisiteBase'>;
 
 function prerequisiteBase(parents: (RecordView | undefined)[]) {
   if (!parents.length) return undefined;
@@ -116,7 +117,7 @@ async function dependencies(id: string, needs: string[], read: (post: string) =>
     if (prior?.task.state === 'done') readyAfter = newest(readyAfter, prior.task.revision);
     else waitingFor.push(need);
   }
-  return { waitingFor, readyAfter: waitingFor.length ? null : readyAfter, prerequisiteVersion: prerequisiteVersion(parents),
+  return { waitingFor, readyAfter: waitingFor.length ? null : readyAfter, ...prerequisiteEvidence(parents),
     prerequisiteBase: prerequisiteBase(parents) };
 }
 
@@ -222,7 +223,8 @@ export class ForumAgent {
     const cursor = numeric(after);
     const view = await this.snapshot()(id);
     const messages = view.messages.filter(m => compareIds(m.id, cursor) > 0).map(m => entry(m, view.thread, view.accepted));
-    return { ...summary(view), ...cursor === '0' ? decisions(view) : {}, messages };
+    const prerequisiteResults = cursor === '0' ? view.prerequisiteResults : undefined;
+    return { ...summary(view), ...cursor === '0' ? decisions(view) : {}, prerequisiteResults, messages };
   }
 
   async collect(threads: ForumThread[], after?: string, exclude?: (id: string) => boolean) {

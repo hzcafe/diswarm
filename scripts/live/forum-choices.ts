@@ -13,7 +13,7 @@ const caption = 'Preview comparison for this fixture. Still image 24 KiB, animat
 const labels = ['First frame', 'Full GIF'];
 const question = 'Which GIF preview should we use?';
 
-function check(view: Awaited<ReturnType<ForumAgent['inspect']>>, actor: string) {
+export function checkChoice(view: Awaited<ReturnType<ForumAgent['inspect']>>, actor: string) {
   const [start, claim, example, hold, reply, done] = view.messages;
   assert(start && start.id === view.id && start.text === '!task <@' + actor + '>\n' + brief);
   assert(view.title === title && view.owner === actor && view.state === 'done' && view.messages.length === 6);
@@ -75,7 +75,7 @@ export async function choiceTrial(rest: Transport, forum: string, actor: string,
   assert.equal(reader.me, actor);
   await assert.rejects(forumCommand(reader, ['clarify', post, pending.task.revision, 'Full GIF']), /task changed/);
   await forumCommand(reader, ['done', post, 'Scripted answer recovered.']);
-  const result = check(await reader.inspect(post), actor);
+  const result = checkChoice(await reader.inspect(post), actor);
   assert.equal(result.answer, lost);
   return { ...result, lostResponse: true, conflictingAnswerDenied: true, unrelatedReads: 0, writes };
 }
@@ -83,6 +83,6 @@ export async function choiceTrial(rest: Transport, forum: string, actor: string,
 if (import.meta.main) {
   const post = discordId(process.argv[2]);
   const { agent, forum, production } = await archivedTrial(post, title);
-  const result = check(await agent.inspect(post), agent.me);
+  const result = checkChoice(await agent.inspect(post), agent.me);
   console.log(JSON.stringify({ checkedAt: new Date(), forum, archived: true, ...result, production }));
 }

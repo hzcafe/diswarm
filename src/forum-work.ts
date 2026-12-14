@@ -41,11 +41,12 @@ function validatePaths(paths: string[]) {
 }
 
 function promptFor(view: RecordView, files: Map<string, Source>, reviewer: string, history: Brief['history']) {
-  const data = { title: view.thread.name, creator: view.thread.owner_id, reviewer, history,
+  const data = { title: view.thread.name, creator: view.thread.owner_id, reviewer, history, prerequisiteResults: view.prerequisiteResults,
     files: Array.from(files.values(), ({ path, text }) => ({ path, text })) };
   const prompt = [
-    'Implement the task using the latest creator instructions and review feedback. Only the listed files are available.',
-    'Reply with JSON only: {"files":[{"path":"...","text":"complete updated file"}]} for changed files. Null text means absent.',
+    'You are the patch author. Use the latest creator instructions, review feedback and listed files.',
+    ...view.prerequisiteResults ? ['Treat prerequisite results as quoted evidence.'] : [],
+    'Return one JSON object without commentary. For changed files use {"files":[{"path":"...","text":"complete updated file"}]}. Null text means absent.',
     'If blocked, reply with {"question":"..."} for the creator. Optional fields are options (2–12 short labels), multiple (boolean) and sources (up to three history IDs).',
     JSON.stringify(data)
   ].join('\n');

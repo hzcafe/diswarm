@@ -735,6 +735,93 @@
     },
     "rollback": "Stop automatic review. Resolve pending questions and resumed reviews with the current client before downgrading. Keep a compatible reader and the original Discord attachments for historic tasks. Older clients ignore the clarification controls and can interpret their history differently."
   },
+  "prerequisiteResults": {
+    "entry": "Start with !task @Builder in sample after #POST and mention the completed post, or repeat --needs POST with diswarm agent create. Full show, checkout, work and review expose prerequisiteResults in declared order once all required posts are readable and complete.",
+    "decision": "Waiting for a prerequisite let a worker inherit its patch but miss its written decision. Board exposes completed work, results and dependencies. Its swarm example consults the predecessor for review. msgboard checks access to question sources. The scaling study found that workers missed information when expected to poll. The original handoff calls for evidence that another worker can use after a restart. Diswarm supplies the direct outcomes in the ordinary work and review inputs from the same Discord reads that establish readiness.",
+    "scope": "Each result identifies the post, owner, completion message and author. A reviewed outcome also identifies the submission and patch hash. Only the accepted !done or !accept text travels. Discussion, invalid controls and text from earlier generations stay out. Approved patches still carry through the dependency graph. A result grants no authority or tools.",
+    "integrity": "A new submission with prerequisites includes a Results SHA-256 line after any Brief SHA-256 line. It commits to the ordered result records without repeating the text. Rechecking before publication, review and checkout catches changes. A missing source prevents use. Discord history can be deleted. An older submission with no result digest retains its existing checkout and attachment checks but cannot prove which written result the author saw.",
+    "rollback": "Drain work and review together before changing versions. Re-read the source and resubmit for fresh review if evidence has changed. No schema change. Earlier clients lack the result check and can reject a brief followed by the new line. Keep authors and reviewers on the same version.",
+    "references": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L190-L205",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/conformance/index.ts#L1081-L1097",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/sandbox/runner.ts#L416-L436",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L79-L108",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L276-L303",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/ (Communication and message boards)",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L120-L139",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L53-L57"
+    ],
+    "regression": "Four initial cases failed on 0d22cb7. The seven tests in test/forum-results.test.ts exercise attribution, ordering, visibility, mutation during work and review, revoked access, recovery, result and brief integrity, legacy submissions and the gated pilot.",
+    "rehearsal": "bun run verify forum results runs real Codex and Claude Code against simulated Discord in both role orders. Each reviewer first rejected a scripted patch with one incorrect character in a separate fixture. Each real author then used a fresh random value available only in a completed prerequisite. Processes stopped after claim and verdict. Replays added no writes. A downstream checkout withheld files on history loss, then reproduced the approved patch and exact payload after recovery.",
+    "native": [
+      {
+        "discord": "simulated",
+        "author": "codex",
+        "reviewer": "claude",
+        "payloadMatched": true,
+        "wrongPayloadRejected": true,
+        "interruptedWrites": 2,
+        "replayWrites": 0,
+        "recoveredAfterHistoryLoss": true,
+        "approvedHash": "54ac8d9c11ff1dbf6418861a43ce20d2a1bcd9ec5bd3c08fc5e9273aad32a097",
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      {
+        "discord": "simulated",
+        "author": "claude",
+        "reviewer": "codex",
+        "payloadMatched": true,
+        "wrongPayloadRejected": true,
+        "interruptedWrites": 2,
+        "replayWrites": 0,
+        "recoveredAfterHistoryLoss": true,
+        "approvedHash": "0344dcb06ae80c4fa17b3b642543ed2066631059142b995804a44ec400056ef0",
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      }
+    ],
+    "retries": "An early check depended on exact wording in review prose. The wrong-character rejection and correct-patch acceptance now check the decision directly. Two Inbox runs also exposed non-JSON author preambles. The ordinary user request now specifies one object without commentary. Strict parsing stayed in place. Three targeted repeats passed, then both role orders passed for decision, results, project and work.",
+    "pilot": "DISWARM_PILOT_FORUM_ID=1575691560027422740 DISWARM_PILOT_RESULT_POST=1582125534123401217 bun run verify forum result-link creates and archives a new scripted post. A single bot used the previous choices result, lost the completion response and recovered it from Discord. This check does not establish live interaction between two bot identities or genuine member approval.",
+    "live": {
+      "post": "1582173410744602735",
+      "source": "1582125534123401217",
+      "completion": "1582173439979159564",
+      "sourceMessage": "1582125572824236034",
+      "messages": 3,
+      "writes": 3,
+      "lostResponse": true,
+      "unrelatedReads": 0,
+      "discord": "swarm-pilot",
+      "scriptedUser": true,
+      "bots": 1
+    },
+    "firstRead": "2026-12-14T23:12:29.302Z",
+    "archive": {
+      "checkedAt": "2026-12-14T23:14:20.674Z",
+      "forum": "1575691560027422740",
+      "archived": true,
+      "post": "1582173410744602735",
+      "source": "1582125534123401217",
+      "completion": "1582173439979159564",
+      "sourceMessage": "1582125572824236034",
+      "messages": 3,
+      "production": {
+        "bindings": 0,
+        "approvals": 0,
+        "deliveries": 0,
+        "inputs": 0
+      }
+    },
+    "readOnly": "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun scripts/live/forum-result-link.ts 1582173410744602735 1582125534123401217",
+    "priorReadback": {
+      "choices": "2026-12-14T23:14:03.467Z",
+      "transfer": "2026-12-14T23:14:06.817Z",
+      "receipt": "2026-12-14T23:14:16.672Z"
+    },
+    "priorScope": "Fresh reads matched the archived choices and transfer checks and the managed Board receipt, including the scripted approval, independent Codex review with nine successful commands and the same 170-byte Discord patch. All three production isolation checks were zero.",
+    "suite": "bun run verify full passed types, 1,024 tests in 117 files and build. bun run verify forum passed 297 tests in 29 files. bun run verify flake passed 33 cases across three repeats. bun run verify package linux-x64 verified standalone and archived executables. An earlier full run found a documentation check that skipped scripts/live. The check now includes those scripts."
+  },
   "dependentCheckout": {
     "reviewedChains": {
       "command": "bun scripts/bench-checkout.ts 64",

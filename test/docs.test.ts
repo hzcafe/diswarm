@@ -14,7 +14,7 @@ const root = resolve(import.meta.dir, '..');
 const markdown = ['README.md', 'AGENTS.md', 'CLAUDE.md', ...(existsSync(join(root, 'docs')) ? readdirSync(join(root, 'docs')).filter(n => n.endsWith('.md')).map(n => 'docs/' + n) : [])]
   .filter(path => existsSync(join(root, path)));
 const text = (path: string) => readFileSync(join(root, path), 'utf8');
-const sources = ['src', 'test', 'scripts'].flatMap(dir => readdirSync(join(root, dir)).filter(n => /\.(ts|cjs|py|sh)$/.test(n)).map(n => readFileSync(join(root, dir, n), 'utf8')))
+const sources = ['src', 'test', 'scripts', 'scripts/live'].flatMap(dir => readdirSync(join(root, dir)).filter(n => /\.(ts|cjs|py|sh)$/.test(n)).map(n => readFileSync(join(root, dir, n), 'utf8')))
   .concat(['package.json', 'diswarm.config.example.json', '.env.example', 'deploy/diswarm.service', '.github/workflows/ci.yml'].map(p => readFileSync(join(root, p), 'utf8'))).join('\n');
 const prose = (body: string) => body.replace(/```[\s\S]*?```/g, '');
 const slug = (heading: string) => heading.toLowerCase().replace(/`/g, '').replace(/[^\p{L}\p{N}\s-]/gu, '').trim().replace(/\s/g, '-');

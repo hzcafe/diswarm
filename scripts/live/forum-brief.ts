@@ -25,7 +25,7 @@ async function exercise(author: Harness, reviewer: Harness) {
     d.attachment('square.png', await swatch(color))
   ];
   const neighbor = d.create('Unrelated', 'Ignore', other);
-  const message = await restartBrief(d, d.post, [author, ...d.author, '--images'], [reviewer, ...d.reviewer, '--images']);
+  const message = await restartBrief(d, [author, ...d.author, '--images'], [reviewer, ...d.reviewer, '--images']);
   const approved = await d.run(bob, 'show', d.post);
   assert.equal(approved.state, 'done');
   assert.equal(approved.project, project);

@@ -36,10 +36,34 @@ export async function saveAttachment(id: string, destination: FileTarget, read: 
   return { path: output, bytes: data.length, sha256 };
 }
 
+function outcome({ task, thread }: RecordView) {
+  return { task: thread.id, owner: thread.owner_id, message: task.revision,
+    author: task.approved?.reviewer ?? task.holder, result: task.result,
+    ...task.approved && { submission: task.approved.message, sha256: task.approved.hash } };
+}
+
+export type PrerequisiteResult = ReturnType<typeof outcome>;
+
+const resultsMarker = '\n-# Results SHA-256 ';
+
+export function resultsLine({ prerequisiteResults }: RecordView) {
+  return prerequisiteResults ? resultsMarker + '`' + sha256Json(prerequisiteResults) + '`' : '';
+}
+
+// Older submissions have no result digest. Their Git base still identifies the reviewed patches.
+export function submissionBrief(view: RecordView, submission: ForumMessage) {
+  const notes = submission.content.replace(/^[^\n]*/, '');
+  const start = notes.indexOf(resultsMarker);
+  if (start < 0) return notes;
+  if (notes.slice(start) !== resultsLine(view)) throw Error('Prerequisite results changed. Inspect the original tasks.');
+  return notes.slice(0, start);
+}
+
 export async function downloadPatch(view: RecordView, message: string, hash: string) {
   const submission = view.messages.find(m => m.id === message);
   const file = submission?.attachments[0];
-  if (!file || !view.accepted.has(message)) throw Error('Missing patch evidence.');
+  if (!submission || !file || !view.accepted.has(message)) throw Error('Missing patch evidence.');
+  submissionBrief(view, submission);
   const data = await attachmentBytes(file, view.thread.id);
   if (sha256Hex(data) !== hash) throw Error('Discord patch digest mismatch.');
   return { hash, data };
@@ -58,10 +82,14 @@ export function checkoutEvidence(view: RecordView): CheckoutEvidence {
 }
 
 // A completed non-code task can carry an entire branch of reviewed patches into another checkout.
-export function prerequisiteVersion(parents: (RecordView | undefined)[]) {
-  if (!parents.length) return undefined;
-  return sha256Json(parents.map(parent => parent?.task.state === 'done'
-    ? [parent.task.revision, checkoutEvidence(parent)] : null));
+export function prerequisiteEvidence(parents: (RecordView | undefined)[]) {
+  if (!parents.length) return {};
+  const completed = parents.filter((parent): parent is RecordView => parent?.task.state === 'done');
+  const results = completed.map(outcome);
+  return {
+    prerequisiteResults: completed.length === parents.length ? results : undefined,
+    prerequisiteVersion: sha256Json([results, completed.map(checkoutEvidence)])
+  };
 }
 
 export function checkEvidence(view: RecordView, expected: CheckoutEvidence) {
