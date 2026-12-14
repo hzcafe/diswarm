@@ -45,7 +45,7 @@
   "src typescript(no-unnecessary-type-conversion)": 10,
   "src typescript(no-unnecessary-type-parameters)": 4,
   "src typescript(no-unsafe-enum-assignment)": 1,
-  "src typescript(no-unsafe-type-assertion)": 121,
+  "src typescript(no-unsafe-type-assertion)": 120,
   "src typescript(restrict-template-expressions)": 23,
   "src typescript(switch-exhaustiveness-check)": 2,
   "src typescript(unbound-method)": 13,

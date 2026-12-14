@@ -32,7 +32,7 @@ export class PilotForum {
     return thread.id;
   }
 
-  async openPlanning(goal:string, scenario:'plan a change'|'review a repository'|'run with a token budget'|'review a Factory mapping'|'triage a GitHub issue'='plan a change') {
+  async openPlanning(goal:string, scenario:'plan a change'|'review a repository'|'run with a token budget'='plan a change') {
     const t=await this.rest.post(Routes.threads(this.forum),{body:{
       name:'Automated swarm pilot · '+scenario,message:{content:goal,allowed_mentions:mentions}
     }}) as APIThreadChannel;

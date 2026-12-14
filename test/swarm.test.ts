@@ -190,7 +190,7 @@ class Daemon extends EventEmitter {
     if (method === 'turn/start') {
       expect(p.approvalPolicy).toBe(readOnly ? 'never' : 'on-request');
       if(readOnly) expect(p.outputSchema.properties).toHaveProperty(
-        p.input[0].text.includes('Triage this GitHub issue') ? 'citations' : p.input[0].text.includes('issues in priority order') ? 'issues' : p.input[0].text.includes('one verdict') ? 'verdicts' : 'findings');
+        p.input[0].text.includes('issues in priority order') ? 'issues' : p.input[0].text.includes('one verdict') ? 'verdicts' : 'findings');
       expect(this.subscriptions.get(p.threadId)).toBe(this.epoch);
       expect(p.permissions).toBe(this.profiles.get(p.threadId));
       expect(p.approvalsReviewer).toBe('user');

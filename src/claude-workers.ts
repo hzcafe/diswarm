@@ -1,7 +1,7 @@
 import { withDeadline } from './deadline.js';
 import { addColumns } from './sqlite-columns.js';
 import { progressText } from './render.js';
-import { claudeSdkModule, Inbox, liveUsage, recordResponse, responseTokens, restartSettledMs, resultFailure, saidText, seededUuid, toolActivity, toolCalls, toolResultText, totalResponseTokens, validCost } from './claude-query.js';
+import { claudeSdkModule, Inbox, liveUsage, recordResponse, responseTokens, restartSettledMs, resultFailure, saidText, seededUuid, toolActivity, toolCalls, totalResponseTokens, validCost } from './claude-query.js';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -96,8 +96,6 @@ interface WorkerState {
   cwd: string;
   /** What the turn had cost before a bridge restart, when this process picked it up again. */
   baseUsdMicros: number;
-  /** Shell commands of this turn by tool call ID, recorded like Codex `commandExecution` items. */
-  commands: Map<string, Item>;
   /** What the worker last said, and the step its card names, shown as on a session's card. */
   said?: string;
   step?: { id: string; name: string; input: Record<string, unknown> };
@@ -262,13 +260,13 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
     const inbox = new Inbox();
     const readOnly = Boolean(r.spec.readOnly);
     const state: WorkerState = { thread: row.thread, turn: id, inbox, interrupting: false, readOnly, approvals: new PermissionRelay(this.host.store, this.epoch),
-      steers: new Set(), settledTokens: used.tokens, responses: new Map(), cwd: row.cwd, baseUsdMicros: used.usdMicros, commands: new Map() };
+      steers: new Set(), settledTokens: used.tokens, responses: new Map(), cwd: row.cwd, baseUsdMicros: used.usdMicros };
     const access: Options = readOnly
       ? { tools: [...reviewerTools], disallowedTools: deniedTools, permissionMode: 'dontAsk',
           canUseTool: async (): Promise<PermissionResult> => ({ behavior: 'deny', message: 'Review workers are read-only and cannot request permissions.' }) }
       : { tools: [...implementerTools], disallowedTools: deniedTools.filter(t => !(implementerTools as readonly string[]).includes(t)),
           permissionMode: 'acceptEdits', settings: implementerSettings(row.cwd) as Options['settings'],
-          // Every shell command starts in the checkout root, so a recorded command names where it ran.
+          // Every shell command starts in the checkout root, so a `cd` in one command does not carry the worker out of it.
           env: { ...process.env, CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1' },
           canUseTool: (tool, input, options) => this.permission(state, tool, input, options) };
     if (r.selection) {
@@ -327,7 +325,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
     this.endApprovals(run, 'The worker turn ended.');
     // After shutdown, the next start reports this turn as interrupted.
     if (this.closed) return;
-    const items: Item[] = [user, ...run.commands.values(), ...(outcome.text !== undefined ? [{ id: run.turn + '-result', type: 'agentMessage', phase: 'final_answer', text: outcome.text }] : [])];
+    const items: Item[] = [user, ...(outcome.text !== undefined ? [{ id: run.turn + '-result', type: 'agentMessage', phase: 'final_answer', text: outcome.text }] : [])];
     this.finishTurn(run.thread, run.turn, outcome.status, items, outcome.error);
     let summary = '';
     try { summary = outcome.text ? String(JSON.parse(outcome.text).summary ?? '') : ''; } catch { /* Not JSON. */ }
@@ -357,10 +355,6 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
     if (message.type === 'assistant' && recordResponse(run.responses, message.message)) this.meterTurn(run);
     if (message.type === 'assistant' && message.parent_tool_use_id === null) {
       const calls = toolCalls(message);
-      for (const block of calls) {
-        if (block.name === 'Bash' && block.id && typeof block.input.command === 'string' && !block.input.run_in_background)
-          run.commands.set(block.id, { id: block.id, type: 'commandExecution', command: block.input.command, cwd: run.cwd, status: 'inProgress', exitCode: null, startedAtMs: Date.now() });
-      }
       const tool = calls.findLast(b => b.name !== outputTool);
       // What the worker says between steps stays on its card above the step it is on, as on a session's card.
       run.said = saidText(message) || run.said;
@@ -376,13 +370,6 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
           this.show(run, 'working', progressText(run.said, run.steers.size ? 'Steering…' : toolActivity(run.step.name, run.step.input, block.is_error ? 'failed' : 'finished')));
           run.step = undefined;
         }
-        const command = run.commands.get(block.tool_use_id);
-        if (command?.status !== 'inProgress') continue;
-        const text = toolResultText(block, '');
-        const interrupted = (message as { tool_use_result?: { interrupted?: unknown } }).tool_use_result?.interrupted === true;
-        // Claude Code reports a failed command as "Exit code N" and a successful one without an error.
-        const exit = block.is_error ? /^Exit code (\d+)\b/.exec(text)?.[1] : interrupted ? undefined : '0';
-        Object.assign(command, { status: exit === '0' ? 'completed' : 'failed', exitCode: exit === undefined ? null : Number(exit), completedAtMs: Date.now() });
       }
       return;
     }
