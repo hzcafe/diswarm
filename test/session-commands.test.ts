@@ -41,7 +41,7 @@ for (const autoDiscover of [true, false]) {
       expect(commands.map(command => command.name).sort()).toEqual(['goal', 'mode', 'model', 'sessions', 'status', 'steer', 'stop', 'usage']);
       const sessions = commands.find(command => command.name === 'sessions');
       if (sessions?.type !== ApplicationCommandOptionType.Subcommand) throw new Error('Missing sessions command');
-      expect(sessions.options).toHaveLength(1);
+      expect(sessions.options?.map((o: { name: string }) => o.name)).toEqual(["link", "move"]);
       const link = sessions.options![0]!;
       expect(link.name).toBe('link');
       expect(link.type).toBe(ApplicationCommandOptionType.String);
@@ -103,7 +103,7 @@ function sessionCommands() {
     const response = new Promise<string>((resolve, reject) => {
       const interaction = { commandName: 'diswarm', guildId: 'guild', channelId: 'index', user: { id: 'alice' },
         isChatInputCommand: () => true, isButton: () => false, isModalSubmit: () => false,
-        options: { getSubcommand: () => subcommand, getString: (name: string) => options[name] ?? null },
+        options: { getSubcommand: () => subcommand, getString: (name: string) => options[name] ?? null, getBoolean: () => null },
         deferred: false, replied: false,
         deferReply: async (payload: { flags: number }) => { flags = payload.flags; interaction.deferred = true; },
         editReply: async (payload: unknown) => { resolve(JSON.stringify(payload)); },

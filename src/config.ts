@@ -78,6 +78,8 @@ export interface Config {
   harnesses?: HarnessConfig;
   guildId: string;
   channelId: string;
+  /** A forum whose posts carry linked sessions. Without it each session gets a thread in `channelId`. It may be the board forum. */
+  sessionForumId?: string;
   boardForumId?: string;
   boardNotes?: boolean;
   boardSpaces?: boolean;
@@ -112,6 +114,8 @@ export async function readConfig(path = configPath()): Promise<Config> {
   const boardSpaces = flag('boardSpaces', 'Named Boards'), boardNotes = flag('boardNotes');
   const boardForumId = checked(snowflake.refine(id => id !== channelId).optional(), value.boardForumId,
     'boardForumId must be a separate Discord forum channel ID');
+  const sessionForumId = checked(snowflake.refine(id => id !== channelId).optional(), value.sessionForumId,
+    'sessionForumId must be a Discord forum channel ID other than channelId');
   const users = (name: 'allowedUserIds' | 'approverUserIds') => checked(contributors, value[name], name + ' must contain at least one Discord user ID');
   const allowedUserIds = users('allowedUserIds'), approverUserIds = users('approverUserIds');
   const permitted = (ids: string[]) => ids.every(id => allowedUserIds.includes(id));
@@ -156,7 +160,7 @@ export async function readConfig(path = configPath()): Promise<Config> {
   const stateDir = checked(absolute, value.stateDir ?? defaultStateDirectory(), 'stateDir must be absolute');
   const artifacts = mediaSettings('artifacts', artifactSettings.loose(), value.artifacts);
   const inbound = mediaSettings('inbound', inboundSettings.loose(), value.inbound);
-  return { harnesses, guildId, channelId, boardForumId, boardNotes, boardSpaces, boardRequireEnrollmentInvite, boardDirectMessages,
+  return { harnesses, guildId, channelId, sessionForumId, boardForumId, boardNotes, boardSpaces, boardRequireEnrollmentInvite, boardDirectMessages,
     boardOperatorUserIds, swarm, allowedUserIds, approverUserIds, autoDiscover,
     projectRoots: projectRoots.map(path => resolve(path)), socketPath, stateDir, artifacts, inbound };
 }

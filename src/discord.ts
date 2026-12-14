@@ -21,7 +21,7 @@ import { currentPublication } from './board-publication.js';
 import { ApplicationCommandType, ChannelType, Client, ComponentType,
   Events, GatewayDispatchEvents, GatewayIntentBits, MessageFlags, Partials, PermissionFlagsBits, type DMChannel,
   TextInputStyle, type APIMessageComponent, type APIUnfurledMediaItem,
-  type ButtonInteraction, type ChatInputCommandInteraction, type Interaction, type Message, type ModalSubmitInteraction, type TextChannel, type ThreadChannel } from 'discord.js';
+  type ButtonInteraction, type ChatInputCommandInteraction, type Interaction, type Message, type ModalSubmitInteraction, ThreadAutoArchiveDuration, type ForumChannel, type TextChannel, type ThreadChannel } from 'discord.js';
 import { basename } from 'node:path';
 import { hostname } from 'node:os';
 import { defaultArtifacts, type Config } from './config.js';
@@ -134,6 +134,7 @@ export class DiscordAdapter implements ChatPort {
   private forumPublisher?: ReturnType<typeof discordPlanPublisher>;
   readonly client:Client;
   private parent?: TextChannel;
+  private sessionForum?: ForumChannel;
   private bridge?: Bridge;
   private boardInbox?: BoardInbox;
   private nativeCards?: Promise<void>;
@@ -180,6 +181,12 @@ export class DiscordAdapter implements ChatPort {
     const channel = await this.client.channels.fetch(this.config.channelId);
     if (channel?.type !== ChannelType.GuildText || channel.guildId !== this.config.guildId) throw new Error('channelId must identify a text channel in the configured guild');
     this.parent = channel;
+    if (this.config.sessionForumId) {
+      const forum = await this.client.channels.fetch(this.config.sessionForumId);
+      if (forum?.type !== ChannelType.GuildForum || forum.guildId !== this.config.guildId)
+        throw new Error('sessionForumId must identify a forum channel in the configured guild');
+      this.sessionForum = forum;
+    }
     const command = diswarmCommand(this.config, this.store.db);
     const commands = channel.guild.commands;
     const registered = await commands.fetch();
@@ -252,6 +259,10 @@ export class DiscordAdapter implements ChatPort {
     this.client.on(Events.Error, error => console.error(`Discord: ${error.message}`));
     this.client.on(Events.ThreadDelete, channel => {
       if (this.closed || channel.guildId !== this.config.guildId) return;
+      if (this.store.byChannel(channel.id)) {
+        void bridge.serial(() => bridge.recoverChannel(channel.id)).catch(error => console.error(`Discord thread recovery: ${error}`));
+        return;
+      }
       if (this.board && channel.parentId === this.config.boardForumId) {
         if (!this.board.sourceFenced()) this.board.unlink(channel.id);
         return;
@@ -345,8 +356,9 @@ export class DiscordAdapter implements ChatPort {
   }
   private receive(msg: Message): Promise<void> {
     if (this.closed || !this.bridge || msg.guildId !== this.config.guildId || msg.author.bot || msg.webhookId) return Promise.resolve();
-    if (this.boardInbox && threadIn(msg.channel, this.config.boardForumId)) return this.boardInbox.receive(msg);
+    // A session post can share the board forum; it is not a task, so the session gets its messages.
     const binding = this.store.byChannel(msg.channelId);
+    if (!binding && this.boardInbox && threadIn(msg.channel, this.config.boardForumId)) return this.boardInbox.receive(msg);
     if (!binding || !this.permitsInput(binding, msg.author.id)) return Promise.resolve();
     const input = this.store.inputPreparation(msg.id);
     if (input && input.threadId !== binding.threadId) return Promise.resolve();
@@ -554,7 +566,8 @@ export class DiscordAdapter implements ChatPort {
         else if (sub === 'mode') result = await bridge.serial(() => bridge.permissionMode(channelId, interaction.user.id, interaction.options.getString('mode', true)));
         else if (sub === 'sessions') {
           const id = interaction.options.getString('link')?.trim();
-          if (id) {
+          if (interaction.options.getBoolean('move')) result = await bridge.serial(() => this.moveSessions(interaction.user.id));
+          else if (id) {
             const binding = await bridge.serial(() => bridge.linkSession(id, interaction.user.id));
             result = `Connected to <#${binding.channelId}>`;
           } else {
@@ -867,6 +880,7 @@ export class DiscordAdapter implements ChatPort {
     }
   });
   async createThread(thread: ThreadDescriptor, replacingChannelId?: string): Promise<string> {
+    if (this.sessionForum) return this.createSessionPost(this.sessionForum, thread, replacingChannelId);
     if (!this.parent) throw new Error('Discord is not ready');
     // Each deleted channel gets its own durable creation attempt. A crash before
     // rebinding can reuse the replacement starter without creating another thread.
@@ -911,10 +925,60 @@ export class DiscordAdapter implements ChatPort {
       }
     }
   }
+  /** A session's forum post. A forum thread takes no nonce, so the post ID is saved and reused before any retry creates another. */
+  private async createSessionPost(forum: ForumChannel, thread: ThreadDescriptor, replacingChannelId?: string): Promise<string> {
+    const key = `session-post:${thread.id}${replacingChannelId ? `:replacement:${replacingChannelId}` : ''}`;
+    const saved = this.store.getMeta(key);
+    if (saved) {
+      try { await this.checkThread(saved); return saved; }
+      catch (error) { if (!(error instanceof MissingThreadError) || error.channelId !== saved) throw error; }
+    }
+    const nativeId = thread.id.slice(thread.id.lastIndexOf('/') + 1);
+    const post = await forum.threads.create({
+      name: compact(`${thread.name || basename(thread.cwd)} · ${nativeId.slice(0, 8)}`, 100), autoArchiveDuration: ThreadAutoArchiveDuration.OneDay,
+      message: discordPayload(card(`**Project**\n\`${thread.cwd}\`\n\nSend instructions in this post to reach the session.`, {
+        title: thread.name || basename(thread.cwd), subtitle: `Local session · ${hostname()}`, tone: 'info'
+      }), [], [], this.config.artifacts),
+    });
+    this.store.setMeta(key, post.id);
+    return post.id;
+  }
+  /**
+   * The cutover from session threads: each linked session's thread in `channelId` is replaced by a post in the
+   * session forum, which carries over its cards, goal and pending approvals. The old thread points to the post and is locked.
+   */
+  async moveSessions(actor: string): Promise<string> {
+    if (!this.config.approverUserIds.includes(actor)) throw new Error('You are not configured as an approver');
+    const bridge = this.bridge;
+    if (!this.sessionForum || !bridge) throw new Error('Configure sessionForumId to move sessions into a forum.');
+    let moved = 0, failed = 0;
+    for (const binding of this.store.bindings()) {
+      if (binding.parentThreadId || !bridge.eligible(binding)) continue;
+      try {
+        // Sessions already in a post, and threads Discord no longer has, are left as they are.
+        const old = threadIn(await this.client.channels.fetch(binding.channelId, { force: true }).catch(() => null), this.config.channelId);
+        if (!old) continue;
+        const post = await this.createSessionPost(this.sessionForum, { id: binding.threadId, name: binding.label, cwd: binding.cwd }, binding.channelId);
+        this.store.replaceChannel(binding.channelId, post);
+        await old.send({ content: `This session moved to <#${post}>. Send instructions there.`, allowedMentions: { parse: [] } });
+        await old.edit({ archived: true, locked: true });
+        moved++;
+      } catch (error) {
+        failed++;
+        console.error(`Moving session ${binding.threadId}: ${String(error)}`);
+      }
+    }
+    void bridge.flush();
+    return `Moved ${moved} session${moved === 1 ? '' : 's'} into <#${this.sessionForum.id}>.` + (failed ? ` ${failed} could not move; see the bridge log.` : '');
+  }
   async checkThread(channelId: string): Promise<void> { await this.channel(channelId, false, true); }
-  private async channel(id: string, activate = true, force = false, parentId = this.config.channelId): Promise<ThreadChannel> {
+  /** A linked session lives in a thread of `channelId` or a post of `sessionForumId`; other parents are named explicitly. */
+  private async channel(id: string, activate = true, force = false, parentId?: string): Promise<ThreadChannel> {
     let channel;
-    try { channel = threadIn(await this.client.channels.fetch(id, { force }), parentId); }
+    try {
+      const fetched = await this.client.channels.fetch(id, { force });
+      channel = parentId ? threadIn(fetched, parentId) : threadIn(fetched, this.config.channelId) ?? threadIn(fetched, this.config.sessionForumId);
+    }
     catch (error) {
       if (discordNotFound(error, 10003)) throw new MissingThreadError(id);
       throw error;
@@ -924,18 +988,10 @@ export class DiscordAdapter implements ChatPort {
     return channel;
   }
   private async runSessionAccess(member: string, id: string, mode:'read'|'write'='read') {
-    return (
-      /^\d{1,20}$/.test(id) && id !== this.config.channelId &&
-      !!(await discordThreadAccess(
-        this.client,
-        this.config,
-        this.config.channelId,
-        ChannelType.GuildText,
-        member,
-        id,
-        mode
-      ))
-    );
+    if (!/^\d{1,20}$/.test(id) || id === this.config.channelId || id === this.config.sessionForumId) return false;
+    return !!(await discordThreadAccess(this.client, this.config, this.config.channelId, ChannelType.GuildText, member, id, mode)) ||
+      !!(this.config.sessionForumId &&
+        await discordThreadAccess(this.client, this.config, this.config.sessionForumId, ChannelType.GuildForum, member, id, mode));
   }
   private async deliveryChannel(id: string, delivery: Delivery): Promise<ThreadChannel> {
     if (delivery.swarmRun) {

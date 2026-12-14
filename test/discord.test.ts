@@ -1157,3 +1157,62 @@ test('a card coalesced before its first send completes in one request', async ()
     expect(JSON.stringify(payloads[0].components)).toContain('Complete');
   } finally { await bridge.stop(); await f.adapter.close(); f.store.close(); }
 });
+
+test('with a session forum, a session gets a forum post, its messages reach it there, and move replaces channel threads with posts', async () => {
+  const store = new Store(':memory:');
+  const config = { guildId: 'guild', channelId: 'parent', sessionForumId: 'forum', boardForumId: 'forum', allowedUserIds: ['alice'],
+    approverUserIds: ['alice'], autoDiscover: false, projectRoots: ['/work'], socketPath: '/unused', stateDir: '/unused' } as Config;
+  const adapter = new DiscordAdapter(config, store);
+  const channels = new Map<string, any>();
+  const created: any[] = [];
+  let next = 500;
+  const forum = { id: 'forum', threads: { create: async (options: any) => {
+    const id = String(next++);
+    created.push(options);
+    channels.set(id, { id, isThread: () => true, guildId: 'guild', parentId: 'forum', archived: false });
+    return { id };
+  } } };
+  adapter.client.channels.fetch = (async (id: string) => {
+    if (!channels.has(id)) throw Object.assign(new Error('Not found'), { code: 10003, status: 404 });
+    return channels.get(id);
+  }) as any;
+  (adapter as any).sessionForum = forum;
+  const routed: string[] = [];
+  (adapter as any).bridge = { eligible: () => true, flush: async () => {}, runtimes: { canUse: () => true } };
+  (adapter as any).boardInbox = { receive: async (msg: any) => { routed.push('board:' + msg.channelId); }, close: async () => {} };
+  try {
+    // A new session gets a post, and a retry reuses the saved post instead of creating another.
+    const post = await adapter.createThread({ id: 'claude-sdk/0b4f3c2a-1', name: 'Parser', cwd: '/work' });
+    expect(await adapter.createThread({ id: 'claude-sdk/0b4f3c2a-1', name: 'Parser', cwd: '/work' })).toBe(post);
+    expect(created).toHaveLength(1);
+    expect(created[0].name).toBe('Parser · 0b4f3c2a');
+    expect(JSON.stringify(created[0].message)).toContain('Send instructions in this post');
+
+    // In a forum shared with the board, a session post's messages go to the session and a task post's to the board.
+    store.saveBinding({ threadId: 'claude-sdk/0b4f3c2a-1', parentThreadId: null, channelId: post, label: 'Parser', cwd: '/work',
+      initialTurnId: null, checkpoint: null });
+    const message = (channelId: string) => ({ id: '900', guildId: 'guild', channelId, author: { id: 'alice', bot: false }, content: 'hi',
+      attachments: new Map(), channel: { isThread: () => true, parentId: 'forum' } });
+    (adapter as any).runInput = async (_id: string, thread: string) => { routed.push('session:' + thread); };
+    await (adapter as any).receive(message(post));
+    await (adapter as any).receive(message('task-post'));
+    expect(routed).toEqual(['session:claude-sdk/0b4f3c2a-1', 'board:task-post']);
+
+    // Moving replaces a session's channel thread with a post, points the old thread to it and locks it.
+    const notes: string[] = [];
+    let retired: any;
+    channels.set('old', { id: 'old', isThread: () => true, guildId: 'guild', parentId: 'parent',
+      send: async (m: any) => { notes.push(m.content); }, edit: async (state: any) => { retired = state; } });
+    store.saveBinding({ threadId: 'codex-1', parentThreadId: null, channelId: 'old', label: 'Refactor', cwd: '/work', initialTurnId: null, checkpoint: null });
+    store.saveBinding({ threadId: 'codex-1-child', parentThreadId: 'codex-1', channelId: 'old', label: 'Helper', cwd: '/work', initialTurnId: null, checkpoint: null });
+    await expect(adapter.moveSessions('mallory')).rejects.toThrow('approver');
+    expect(await adapter.moveSessions('alice')).toBe('Moved 1 session into <#forum>.');
+    const moved = store.binding('codex-1')!.channelId;
+    expect(channels.get(moved).parentId).toBe('forum');
+    expect(store.binding('codex-1-child')!.channelId).toBe(moved);
+    expect(store.binding('claude-sdk/0b4f3c2a-1')!.channelId).toBe(post);
+    expect(notes).toEqual([`This session moved to <#${moved}>. Send instructions there.`]);
+    expect(retired).toEqual({ archived: true, locked: true });
+    expect(await adapter.moveSessions('alice')).toBe('Moved 0 sessions into <#forum>.');
+  } finally { await adapter.close(); store.close(); }
+});
