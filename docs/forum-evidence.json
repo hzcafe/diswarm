@@ -1225,6 +1225,56 @@
   "linkedSessions": {
     "command": "bun run verify forum bridge",
     "evidence": "A real Codex and Claude Code session each answered two turns with duplicated inputs through a simulated Discord gateway. The final cards retained the random code from the previous turn.",
+    "approvals": {
+      "decision": "Keep the shared approval card current. Send any failure from a decision button or its modal only to the person who tapped it. A public stale click used to emit another public message. Provider response failures also went through that path. A forum task hold, a human reply and permission for one harness action have different owners and consequences.",
+      "basis": "Vercel Board models awaiting_approval as a task hold. The msgboard race test commits a single answer and its access tests protect private content when a source changes. The scaling study ties review to a specific change and keeps discussion in the work thread. The original Diswarm pilot used a separate scripted permission receipt. Keeping decision errors private is a Diswarm choice. No forum task reply grants a harness permission.",
+      "command": "bun run verify forum approvals",
+      "setup": "Run from a checkout with a working Codex daemon and authenticated Claude Code on a Unix host. The script starts temporary sessions with Discord simulated. For Codex it checks the read-only sandbox, on-request policy and user reviewer. For Claude Code it uses default permissions with no preapproved tools. It checks each exact touch command in a disposable working directory before clicking a rendered button. The fixture archives its Codex thread and removes its temporary directory. No live bot token or change to guild settings is required.",
+      "sessionChecks": "With simulated Discord, bun run verify forum stop interrupted both real harnesses with no late reply. Each answered one follow-up. bun run verify forum restart ran four turns in five CLI processes per harness with no duplicate replies and no reads of the unrelated post.",
+      "configuration": "A separate disposable Claude fixture used acceptEdits with allowedTools set to [Bash]. A temporary touch command created its marker with zero permission requests and the SDK emitted CLAUDE_SDK_CAN_USE_TOOL_SHADOWED. The bridge can only relay prompts the harness sends. To exercise the approval callback, the committed rehearsal uses default mode and no preapproved tools. The configuration reference distinguishes tool rules from the approval controls.",
+      "method": "Duplicate gateway deliveries for each message. The Discord adapter creates a forum post and emits an approval card. A scripted actor clicks the control IDs from the rendered components through InteractionCreate. An allowed non-approver and an approver using a different channel cannot act. Only the accepted command creates its marker file. Codex offered Cancel turn and Claude Code offered Decline. The harnesses ended their turns, the buttons disappeared and a duplicate interaction and a competing click each received a private refusal. SQLite held one receipt per request.",
+      "native": [
+        {
+          "harness": "codex",
+          "discord": "simulated",
+          "approval": "scripted",
+          "approvedMarker": true,
+          "refusedMarker": false,
+          "refused": "cancel",
+          "receipts": 2,
+          "wrongActor": "refused",
+          "wrongChannel": "refused",
+          "replay": "refused",
+          "stale": "refused"
+        },
+        {
+          "harness": "claude",
+          "discord": "simulated",
+          "approval": "scripted",
+          "approvedMarker": true,
+          "refusedMarker": false,
+          "refused": "decline",
+          "receipts": 2,
+          "wrongActor": "refused",
+          "wrongChannel": "refused",
+          "replay": "refused",
+          "stale": "refused"
+        }
+      ],
+      "scripted": "bun test test/forum-approvals.test.ts test/discord.test.ts uses a simulated daemon to cover commands and terminal input, changes and permissions, both legacy methods, provider URL and form requests, secret multi-page questions, unsupported request rejection, a race, reused interaction IDs, reconnect, missing attachments and a lost acknowledgement. After a lost acknowledgement the public card is unconfirmed, the diagnostic is private and the old click cannot be replayed after the daemon reissues the request. The provider form rejects invalid input and accepts one corrected answer.",
+      "verification": "2026-12-14. Isolated Bun 1.4.4 checkouts based on bfe5b3c. Both existing attachment-recovery cases failed the new private-error assertion on the old adapter. bun run verify full passed types, 974 tests in 110 files, lint at the existing baseline and the build. bun run verify forum passed 249 tests in 22 files. VERIFY_BASE=HEAD bun run verify flake passed 150 executions in 2 changed files over three runs. An earlier run failed lint on an unbound fixture method. After binding it, the same baseline passed. The approvals, bridge and routing rehearsals passed with the same runtime and scripts. bun run verify live request also passed a real Claude session approval and managed Claude worker cancellation with simulated Discord. The live codex and usage checks passed for the Codex catalog, usage and permission mode and Claude usage after restart. The final configuration wording was checked separately.",
+      "limits": "The native proof covers the two command decisions on each harness with simulated Discord transport. Real Discord display, permission changes in a live guild, provider-specific external confirmations, live member sign-off and a second bot are separate. Unknown requests can be rejected through Discord. Their acceptance would need an explicit provider contract. Earlier live patch evidence remains in managedBoard.receipt.",
+      "rollback": "No configuration or schema change. Keep the existing registry with the bridge. Reverting this change makes public-card diagnostics public again. Review the forum audience before doing so.",
+      "references": [
+        "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L11-L14",
+        "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L30-L32",
+        "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-pilot-results.md#L7-L17",
+        "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/tasks.test.ts#L926-L933",
+        "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L189-L207",
+        "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L276-L305",
+        "https://huggingfaceswarms-scaling-swarms.hf.space/"
+      ]
+    },
     "topicPickup": {
       "observed": "A failed SDK fork left a renewable claim without an input. An obsolete lease could interrupt renewal of another post. Stopping after task creation, claim or binding stranded an unsubmitted starter. With a slow fork, the gateway dropped the first follow-up. These cases reproduced before the respective fixes.",
       "decision": "Vercel Board uses an epoch and lease to reject writes by a former holder. msgboard stores a receipt for the exact operation across restarts. The scaling study describes restoring durable workspaces. The original bridge plan binds a worker before sending input and the pilot checked the delivered result again after restart. For a topic, preserve the task, epoch, post, input ID and known child across a restart. Check the saved result first. The SDK chooses its own fork ID, so if the bridge dies before that ID is confirmed the task fails visibly instead of creating another fork.",

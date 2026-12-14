@@ -29,7 +29,7 @@ Diswarm checks the file at startup and stops with a message that names the probl
 | `claudeSdk.ownerUserId` | | Turns on Claude Code. The only person who can message its sessions; must be in `allowedUserIds`. |
 | `claudeSdk.permissionMode` | `default` | The mode a session starts in: `default`, `acceptEdits`, `plan`, `dontAsk` or `bypassPermissions`. |
 | `claudeSdk.allowBypassPermissions` | off | Required for `bypassPermissions`, which Claude Code refuses when run as root. |
-| `claudeSdk.allowedTools` | none | Up to 100 tool rules, such as `Bash(git status:*)`, that Claude may use without asking. |
+| `claudeSdk.allowedTools` | none | Up to 100 preapproved rules. A bare `Bash` allows all shell commands without a Discord prompt. For narrower access use a rule such as `Bash(git status:*)`. |
 | `claudeSdk.autoContinueAtUsageLimit` | off | Continue a Claude turn once the usage limit resets. |
 | `claudeSdk.autoContinueAfterRestart` | off | Continue a Claude turn that a Diswarm restart cut short. Codex turns keep running in their daemon. |
 | `claudeSdk.executable` | `claude` on `PATH` | Absolute path of the `claude` binary. A source run otherwise uses the SDK's own copy. |

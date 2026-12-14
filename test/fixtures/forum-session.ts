@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import { Events, MessageFlags, type ClientEvents } from 'discord.js';
+import type { DiscordAdapter } from '../../src/discord.js';
+import { owner, forum, guild, other as post } from './forum.js';
+
+export const member = '111111111111111111';
+
+export function gateway(adapter: DiscordAdapter) {
+  const cards = new Map<string, string>();
+  let next = 300000000000000000n, edits = 0, starters = 0;
+  function write(id: string, payload: { components: unknown[] }) {
+    if (cards.has(id)) edits++;
+    cards.set(id, JSON.stringify(payload.components));
+    return { id, attachments: new Map(), components: [] };
+  }
+  const channel = {
+    id: post, guildId: guild, parentId: forum, archived: false, isThread: () => true,
+    send: async (payload: { components: unknown[] }) => write(String(++next), payload),
+    messages: { fetch: async () => new Map(), edit: async (id: string, payload: { components: unknown[] }) => write(id, payload) }
+  };
+  const create = async ({ message }: { message: unknown }) => {
+    assert(JSON.stringify(message).includes('Local session'));
+    assert.equal(++starters, 1);
+    return channel;
+  };
+  Object.assign(adapter, { sessionForum: { id: forum, threads: { create } } });
+  adapter.client.channels.fetch = (async (id: string) => {
+    assert.equal(id, post);
+    return channel;
+  }) as unknown as typeof adapter.client.channels.fetch;
+  return {
+    cards,
+    completed: () => [...cards].filter(([, body]) => body.includes(' · Complete')),
+    edits: () => edits,
+    say(content: string) {
+      const id = String(++next);
+      const message = { id, channelId: post, channel, guildId: guild, author: { id: owner, bot: false, username: 'Tester' },
+        content, attachments: new Map(), webhookId: null, react: async () => {}, reply: async () => {} };
+      for (let i = 0; i < 2; i++) adapter.client.emit(Events.MessageCreate, message as unknown as ClientEvents[Events.MessageCreate][0]);
+      return id;
+    }
+  };
+}
+
+let sequence = 400000000000000000n;
+type Options = { actor?: string; channel?: string; id?: string; fields?: string[]; privateSource?: boolean };
+type Response = { flags?: number; content?: string; components?: unknown[] };
+
+export function press(adapter: DiscordAdapter, customId: string, options: Options = {}) {
+  const response = { id: options.id ?? String(++sequence), messages: [] as Response[], modal: '', deferred: false };
+  const record = async (payload: Response) => { response.messages.push(payload); };
+  const interaction = {
+    id: response.id, customId, channelId: options.channel ?? post, guildId: guild, user: { id: options.actor ?? owner },
+    message: { flags: { has: (f: MessageFlags) => f === MessageFlags.Ephemeral && !!options.privateSource } },
+    isChatInputCommand: () => false, isButton: () => !options.fields, isModalSubmit: () => !!options.fields, isFromMessage: () => true,
+    get deferred() { return response.deferred; },
+    deferUpdate: async () => { response.deferred = true; },
+    reply: record, followUp: record, editReply: record, update: record,
+    showModal: async (modal: { toJSON(): { custom_id: string } }) => { response.modal = modal.toJSON().custom_id; },
+    fields: { getTextInputValue: (i: string) => options.fields?.[Number(i)] }
+  };
+  adapter.client.emit(Events.InteractionCreate, interaction as unknown as ClientEvents[Events.InteractionCreate][0]);
+  return response;
+}
+
+type Component = { components?: Component[]; label?: string; custom_id?: string };
+
+export function buttonId(card: string, label: string) {
+  const find = (value: Component): string | undefined => {
+    if (value.label === label) return value.custom_id;
+    return value.components?.map(find).find(Boolean);
+  };
+  const id = find({ components: JSON.parse(card) });
+  assert(id, 'Missing button ' + label);
+  return id;
+}

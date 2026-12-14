@@ -655,9 +655,10 @@ export class DiscordAdapter implements ChatPort {
       const content = compactError(error);
       const failure = card(content, { title: 'Unable to complete that action', tone: 'warning' });
       if (!slash) {
-        const privateSource = interaction.message?.flags.has(MessageFlags.Ephemeral) ?? true;
-        const payload = { ...discordPayload(failure), flags: privateSource
-          ? MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral : MessageFlags.IsComponentsV2 };
+        const shared = ['dx:goal', 'dx:model', 'dx:cancel-continue'].includes(component) &&
+          interaction.message?.flags.has(MessageFlags.Ephemeral) === false;
+        const payload = { ...discordPayload(failure), flags: shared
+          ? MessageFlags.IsComponentsV2 : MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral };
         if (interaction.deferred || interaction.replied) await interaction.followUp(payload);
         else await interaction.reply(payload);
       } else if (interaction.deferred || interaction.replied) await interaction.editReply(discordEditPayload(failure));

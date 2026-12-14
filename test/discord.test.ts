@@ -938,7 +938,7 @@ test.each(['service', 'network'])('temporary %s upload failure recovers approval
     const stale = { ...click, deferred: false, message: { flags: { has: () => false } },
       deferUpdate: async () => { stale.deferred = true; }, followUp: async (payload: any) => { failure = payload; } };
     await (f.adapter as any).interact(stale);
-    expect(failure.flags).toBe(MessageFlags.IsComponentsV2);
+    expect(failure.flags).toBe(MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral);
     expect(JSON.stringify(failure.components)).toContain('This prompt is no longer active');
     expect(responses).toEqual([{ decision: 'accept' }]);
   } finally { await bridge.stop(); await f.adapter.close(); f.store.close(); }

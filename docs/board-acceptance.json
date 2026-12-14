@@ -14,8 +14,8 @@
     {
       "area": "Session routing, tools, model, usage and goals",
       "board": [25,26,27,28,29,30,33,34], "msgboard": [11,15,30,31,32,33,35],
-      "tests": ["bridge","discord","session-commands","permission-relay","inbound-discord","goals","models","usage","forum-conversation","topic-pickup","forum-routing"],
-      "limit": "Real harnesses with simulated Discord, including Claude topic pickup alongside Codex chat. See sharedForumRouting for the tag setup and limitations. The gateway test holds a fork open during a reply, preserves order and leaves a second conversation live. Real Claude Code completed the original task after a restart before submission. See linkedSessions.topicPickup in forum-evidence.json for recovery and its limits. Live member interactions, two distinct live bots and all approval types still need cutover evidence."
+      "tests": ["bridge","discord","session-commands","permission-relay","inbound-discord","goals","models","usage","forum-conversation","topic-pickup","forum-routing","forum-approvals"],
+      "limit": "Real harnesses with simulated Discord, including Claude topic pickup alongside Codex chat. See sharedForumRouting for the tag setup and limitations. The gateway test holds a fork open during a reply, preserves order and leaves a second conversation live. Real Claude Code completed the original task after a restart before submission. See linkedSessions.topicPickup in forum-evidence.json for recovery and its limits. Real Codex and Claude Code issued command prompts through the simulated gateway. See linkedSessions.approvals for the remaining scripted cases. Live member interactions, two distinct live bots and provider-specific approval flows still need cutover evidence."
     },
     {
       "area": "Forum adoption, task ownership, leases, holds and recovery",

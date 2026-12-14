@@ -119,6 +119,8 @@ Work renews automatically. Creators can `!cancel`. Ctrl+C releases work. For a l
 
 `bun run verify forum` runs offline. With simulated Discord, `bun run verify forum routing` pairs Claude pickup with a Codex listener, `contention` runs 1,000 workers, `handoff` pairs harnesses and `rounds` restarts a reviewer.
 
+`bun run verify forum approvals` uses simulated Discord buttons and real Codex and Claude Code sessions. It approves one temporary file per harness and refuses a second. Approval errors go privately to the person who clicked. The shared card keeps the decision status.
+
 Live checks post in `swarm-pilot`. Set `DISWARM_PILOT_FORUM_ID` for `bun run verify forum transfer` or `bun run verify forum choices`. Add `DISWARM_PILOT_RESPONDER_ID` for `cutover` with a running bot. With its token file, use `cutover-codex` or `cutover-claude` for chat, `handoff-codex` or `handoff-claude` for patches. See [checks and rollback](forum-evidence.json) and [coverage](board-acceptance.json).
 
 Time locally with `bun run verify performance`.
