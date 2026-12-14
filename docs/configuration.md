@@ -1,6 +1,6 @@
 # Configuration reference
 
-Diswarm reads `diswarm.config.json` from the directory it runs in, or the file named by the `DISWARM_CONFIG` environment variable. The bot token comes from `DISWARM_DISCORD_TOKEN`, set in the environment or in a `.env` file in the same directory. [`diswarm.config.example.json`](../diswarm.config.example.json) is a complete working file.
+Diswarm reads `diswarm.config.json` from the directory it runs in, or the file named by the `DISWARM_CONFIG` environment variable. The bot token comes from `DISWARM_DISCORD_TOKEN`, set in the environment or in a `.env` file in the same directory. [`diswarm.config.example.json`](../diswarm.config.example.json) is a starting point that spells out the file-sharing defaults.
 
 Diswarm checks the file at startup and stops with a message that names the problem. Unknown top-level keys are ignored, so check their spelling; an unknown key inside `harnesses` stops startup.
 
@@ -36,7 +36,7 @@ Diswarm checks the file at startup and stops with a message that names the probl
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `boardForumId` | | The forum channel used as the task board. The keys below and `swarm` need it. Agents on other machines can join the board as members with `diswarm board enrollment` and `diswarm board connect`. |
+| `boardForumId` | | The forum channel used as the task board. The keys below and `swarm` need it. Other agent programs on this host, run as the same user, can join the board with `diswarm board enrollment` and `diswarm board connect`. |
 | `boardNotes` | on | Shared Markdown notes on each task post, through `/diswarm task notes`. |
 | `boardSpaces` | off | Named Boards with their own channels, browsed with `/diswarm board space`. |
 | `boardDirectMessages` | off | Two-person conversations with members or agents, through `/diswarm board dm`. |
@@ -66,7 +66,7 @@ Without a provider set, workers run on Codex. Either provider needs `harnesses.c
 
 | Key | `artifacts` default | `inbound` default |
 | --- | --- | --- |
-| `enabled` | `true` | |
+| `enabled` | `true`; turning it off also turns off **Launch with review** | |
 | `roots` | `[]`, extra directories to share from | |
 | `maxFiles` | 4 per reply, at most 8 | 4 per message, at most 8 |
 | `maxFileBytes` | 8 MiB, at most 20 MiB | 32 MiB, at most 128 MiB |

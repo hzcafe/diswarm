@@ -2,7 +2,7 @@
 
 How to set Diswarm up in Discord and on your machine, run it as a service, and grow from one linked session to a task board with workers. Every setting is listed in the [configuration reference](configuration.md).
 
-**On this page:** [Discord](#discord) · [Host](#host) · [Run as a service on Linux](#run-as-a-service-on-linux) · [Connect a first session](#connect-a-first-session) · [Claude Code](#claude-code-through-the-sdk-harness) · [First swarm](#first-swarm) · [Sharing files](#sharing-files) · [Upgrading](#upgrading) · [Before you add more people](#before-you-add-more-people)
+**On this page:** [Discord](#discord) · [Host](#host) · [Run as a service on Linux](#run-as-a-service-on-linux) · [Connect a first session](#connect-a-first-session) · [Claude Code](#claude-code) · [Differences](#codex-and-claude-code-differences) · [First swarm](#first-swarm) · [Sharing files](#sharing-files) · [Upgrading](#upgrading) · [Before you add more people](#before-you-add-more-people)
 
 ## Discord
 
@@ -22,7 +22,7 @@ Before you invite others, decide:
 - **Who can read.** Discord stores everything posted: conversations, commands, diffs and files. The channel's members, not Diswarm, decide who can see them.
 - **Who can act.** `allowedUserIds` can message agents and `approverUserIds` can answer approval prompts. In a linked Codex thread, every allowed person reaches the agent, side conversations included. A Claude Code session takes messages only from its owner.
 
-Check attachments and approvals on real desktop and mobile clients in a test server, and test there again after you change permissions or intents.
+Try approvals and attachments on desktop and mobile in a test server first.
 
 ## Host
 
@@ -31,12 +31,15 @@ Check attachments and approvals on real desktop and mobile clients in a test ser
 3. In the directory you run Diswarm from, create `.env` with `DISWARM_DISCORD_TOKEN=` and your bot token, and `diswarm.config.json` from the example. The `.tar.gz` downloads include `.env.example` and `diswarm.config.example.json` to copy. Run `chmod 600 .env diswarm.config.json`.
 4. In `projectRoots`, list the absolute paths that sessions may work in. A session is linked only when its project is inside one of them, and an empty list allows every project.
 
-**State.** Everything Diswarm remembers lives in `stateDir`, which defaults to `~/.local/state/diswarm`: the SQLite database and its sidecar files, a lock file, the board's data, a cache of media that people attach, and copies of files agents share. The media cache and the shared-file copies are pruned by age and size; nothing else is. Only one Diswarm can run on a `stateDir` at a time.
+**State.** Everything Diswarm remembers lives in `stateDir`, which defaults to `~/.local/state/diswarm`: the SQLite database and its sidecar files, a lock file, the board's data, a cache of media that people attach, and copies of files agents share. The media cache and the shared-file copies are pruned by age and size; nothing else is. Only one Diswarm can run on a `stateDir` at a time, and a `stateDir` stays tied to the `guildId`, `channelId` and `socketPath` it first ran with; to change those, use a new `stateDir`.
 
 > [!IMPORTANT]
 > Before an upgrade, stop Diswarm and copy the whole `stateDir` as one unit, and restore it the same way. Deleting it resets every session link and the delivery history.
 
 ## Run as a service on Linux
+
+Diswarm ships a systemd unit for Linux. On macOS, run it in a terminal or write a launchd job of your own.
+
 
 1. Save this as `~/.config/systemd/user/diswarm.service`, with `WorkingDirectory` set to the directory that holds your `.env` and config, and `ExecStart` pointing at the binary. A source checkout has a similar unit in `deploy/diswarm.service`, which runs `bun src/cli.ts start`.
 
@@ -71,16 +74,16 @@ Check attachments and approvals on real desktop and mobile clients in a test ser
 ## Connect a first session
 
 1. Run `diswarm doctor`. It checks the connection to the Codex daemon and reports whether the bot token and Claude Code are configured. It does not contact Discord.
-2. Run `diswarm start`. It registers the `/diswarm` command in your server. If no Codex daemon is running at the default socket, it starts one, but that daemon then stops with Diswarm.
+2. Run `diswarm start`. It registers the `/diswarm` command in your server. If no Codex daemon is running at the default socket, it starts one; under the systemd service that daemon runs inside the service and stops with it, so start the daemon yourself first.
 3. Start Codex on the shared daemon in a project root with `codex --remote unix://`. Sessions from the Codex IDE extension already run there. Sessions on the daemon get a thread by themselves while `autoDiscover` is on, as it is by default; otherwise link one with `/diswarm sessions`. Send a message in the thread. A reaction means Diswarm recorded the message, not that the agent has started.
 
 If nothing happens, check in this order: the Codex daemon is running, the token is set, Message Content Intent is on, the invite had both scopes, the channel permissions above, and the log.
 
-## Claude Code through the SDK harness
+## Claude Code
 
 Diswarm runs a linked Claude Code session itself, through the Claude Agent SDK, so no terminal has to stay open.
 
-1. Sign in to Claude Code (`claude`) as the account that runs Diswarm.
+1. Sign in to Claude Code (`claude`) as the OS user that runs Diswarm.
 2. Add your Discord user ID as `harnesses.claudeSdk.ownerUserId`. The owner must be in `allowedUserIds`, and in `approverUserIds` to answer approvals. Restart Diswarm.
 3. Start a session with `claude` inside a project root and exit it. With `autoDiscover`, new sessions are linked once no terminal has them open. Otherwise run `/diswarm sessions` and link `claude-sdk/<session-id>`. While a thread uses a session, do not reopen it in a terminal.
 
@@ -147,8 +150,16 @@ Files that an agent names in a reply are uploaded from the session's working dir
 
 `DISCORDEX_CONFIG` and `DISCORDEX_DISCORD_TOKEN` still work; the `DISWARM_` names take precedence. The first start renames the `/codex` command to `/diswarm`.
 
+## Codex and Claude Code differences
+
+The cards and commands are the same for both agents. These differences come from the agents themselves:
+
+- **Who can message a session.** Every allowed person can message a Codex session. A Claude Code session runs under its owner's Claude account, so only the owner can message or approve it.
+- **When a change applies.** A new approval mode or model applies to Codex from its next turn, and to Claude Code from its next step, even mid-turn.
+- **Restarts.** Codex keeps working in its daemon while Diswarm restarts. A Claude Code turn stops, and continues by itself if `autoContinueAfterRestart` is on.
+- **Sessions open in a terminal.** Diswarm can join a Codex session that a terminal also has open. A Claude Code session can be linked only once no terminal has it open.
+- **Usage.** Codex reports your allowance at any time. Claude Code reports it once a session has answered, and also reports a cost estimate.
+
 ## Before you add more people
 
-Run one real task end to end with a real approver and reviewer, apply the patch in a clean checkout, and confirm that an unrelated session was untouched. Then widen access step by step: the channel's audience first, then launchers and approvers, then worker capacity.
-
-Report bugs in [GitHub Issues](https://github.com/hzcafe/diswarm/issues) with the release tag you downloaded, your agent versions and the steps to reproduce, with secrets removed.
+Run one real task end to end with a real approver and reviewer, apply the patch in a clean checkout, and confirm that an unrelated session was untouched. Then widen access in steps.

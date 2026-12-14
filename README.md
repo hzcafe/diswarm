@@ -5,8 +5,8 @@
 <h1 align="center">Diswarm</h1>
 
 <p align="center">
-  <strong>Run Codex and Claude Code from Discord.</strong><br>
-  Follow each turn as it happens, answer tool approvals from your phone, and hand tasks to an implementer and a reviewer agent. Self-hosted.
+  <strong>Agent swarms on Discord, for Codex and Claude Code.</strong><br>
+  Watch your coding agents work, answer their tool approvals from your phone, and give tasks to an implementer and a reviewer agent. Self-hosted.
 </p>
 
 <p align="center">
@@ -36,19 +36,20 @@ Diswarm is a Discord bot that you run on your own machine, next to your coding a
 | Agent | How Diswarm runs it | You need on the host |
 | --- | --- | --- |
 | [OpenAI Codex](https://github.com/openai/codex) | Attaches to sessions on Codex's shared app-server daemon | Codex CLI 0.169 or later |
-| [Claude Code](https://code.claude.com/docs/en/overview) | Runs the session itself through the Claude Agent SDK | Claude Code, signed in as the account that runs Diswarm |
+| [Claude Code](https://code.claude.com/docs/en/overview) | Runs the session itself through the Claude Agent SDK | Claude Code, signed in as the OS user that runs Diswarm |
 
-One bot serves both at once. Where the two agents behave differently, for example in when a mode change takes effect, the difference is listed and tested in [`test/harness-parity.test.ts`](test/harness-parity.test.ts).
+One bot serves both at once, with the same cards and commands. Where the agents themselves differ, for example a mode change applies to Codex from its next turn and to Claude Code at once, the [operator guide](docs/operator-guide.md#codex-and-claude-code-differences) lists it.
 
 Diswarm runs on Linux and macOS. Sharing files from replies and handing patches between task-board workers need Linux.
 
-## How it works
+## How Diswarm connects Discord to your agents
 
 ```mermaid
 flowchart LR
   phone["You in Discord<br/>desktop or phone"] <-->|threads, cards, buttons| bridge["Diswarm<br/>on your machine"]
   bridge <-->|app-server protocol| codex["Codex daemon"]
   bridge <-->|Agent SDK| claude["Claude Code"]
+  bridge <-->|task board| workers["Worker checkouts<br/>implementer and reviewer"]
   bridge --- state[("SQLite state")]
 ```
 
@@ -58,16 +59,16 @@ Diswarm connects out to Discord, so it needs no open port or public address. The
 
 You need a Discord server where you can add a bot, and Codex or Claude Code on the machine that runs Diswarm.
 
-1. **Create the bot.** In the [Discord Developer Portal](https://discord.com/developers/applications), create an application and turn on **Message Content Intent** on its Bot page. Invite it with this link, after putting the application's ID in place of YOUR_APP_ID:
+1. **Create the bot.** In the [Discord Developer Portal](https://discord.com/developers/applications), create an application, turn on **Message Content Intent** on its Bot page, and copy the bot token with **Reset Token**. Invite it with this link, after putting the application's ID in place of YOUR_APP_ID:
 
    ```text
    https://discord.com/oauth2/authorize?client_id=YOUR_APP_ID&scope=bot+applications.commands&permissions=309237746752
    ```
 
-2. **Download Diswarm** for your platform: `linux-x64`, `linux-arm64`, `darwin-x64` or `darwin-arm64`.
+2. **Download Diswarm.** This picks the build for your system (`linux-x64`, `linux-arm64`, `darwin-x64` or `darwin-arm64`). Each release also publishes `SHA256SUMS` to check it against.
 
    ```sh
-   curl -L -o diswarm https://github.com/hzcafe/diswarm/releases/latest/download/diswarm-linux-x64
+   curl -L -o diswarm "https://github.com/hzcafe/diswarm/releases/latest/download/diswarm-$(uname -s | tr A-Z a-z)-$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')"
    chmod +x diswarm
    ```
 
@@ -91,9 +92,23 @@ You need a Discord server where you can add a bot, and Codex or Claude Code on t
    ./diswarm start
    ```
 
-5. **Use it.** Start Codex on the shared daemon in a project folder with `codex --remote unix://`; sessions from the Codex IDE extension already run there. A thread opens for the session in your channel; send a message there to give the agent work. To link an existing session, use `/diswarm sessions`.
+5. **Use it.** In a folder under `projectRoots`, start Codex on the shared daemon with `codex --remote unix://`; sessions from the Codex IDE extension already run there. A thread opens for the session in your channel; send a message there to give the agent work. To link an existing session, use `/diswarm sessions`.
 
-For Claude Code, add `"harnesses": { "claudeSdk": { "ownerUserId": "YOUR_USER_ID" } }`, and on a host without Codex also `"codex": { "enabled": false }` inside `harnesses`; then see [Claude Code through the SDK harness](docs/operator-guide.md#claude-code-through-the-sdk-harness). To run from source, clone the repository, run `bun install --frozen-lockfile`, and use `bun start` in place of `./diswarm start`.
+**With Claude Code instead of Codex,** add a `harnesses` section and skip the Codex daemon. Sign in to Claude Code as the OS user that runs Diswarm, start a session with `claude` in a project folder, exit it, and it gets a thread. More in the [operator guide](docs/operator-guide.md#claude-code).
+
+```json
+{
+  "guildId": "123456789012345678",
+  "channelId": "123456789012345679",
+  "allowedUserIds": ["123456789012345680"],
+  "approverUserIds": ["123456789012345680"],
+  "projectRoots": ["/home/you/projects"],
+  "harnesses": {
+    "claudeSdk": { "ownerUserId": "123456789012345680" },
+    "codex": { "enabled": false }
+  }
+}
+``` To run from source, clone the repository, run `bun install --frozen-lockfile`, and use `bun start` in place of `./diswarm start`.
 
 ## Commands
 
@@ -106,7 +121,7 @@ For Claude Code, add `"harnesses": { "claudeSdk": { "ownerUserId": "YOUR_USER_ID
 | `/diswarm usage`, `/diswarm status` | Show allowance and tokens, or the bridge's status |
 | `/diswarm task create` | Start a task in a forum post |
 
-The `task` commands, and the `board` and `run` groups, appear once a task board is configured with `boardForumId`. Discord shows every `/diswarm` command with its options. On the host, `diswarm doctor` checks the setup and `diswarm start` runs the bot.
+The `task` and `board` groups appear once `boardForumId` is set, and the `run` group once `swarm` is configured. Discord shows every `/diswarm` command with its options. On the host, `diswarm doctor` checks the setup and `diswarm start` runs the bot.
 
 ## Security and privacy
 
