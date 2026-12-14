@@ -82,8 +82,7 @@ const modeLabels: Record<SessionMode, string> = {
 };
 const sessionCommands = {
   sessions: ['Find or link a session',
-    text('link', 'Session ID to link'),
-    toggle('move', 'Move session threads into the session forum')],
+    text('link', 'Session ID to link')],
   steer: ['Guide the active turn',
     text('message', 'Instructions', { required: true })],
   stop: ['Interrupt this turn'],

@@ -135,6 +135,7 @@ export class DiscordAdapter implements ChatPort {
   readonly client:Client;
   private parent?: TextChannel;
   private sessionForum?: ForumChannel;
+  private moved?: Promise<string>;
   private bridge?: Bridge;
   private boardInbox?: BoardInbox;
   private nativeCards?: Promise<void>;
@@ -280,7 +281,8 @@ export class DiscordAdapter implements ChatPort {
   catchUp(): Promise<void> {
     if (this.recovery) return this.recovery;
     if (this.closed || !this.bridge) return Promise.resolve();
-    this.recovery = this.recoverInbox().finally(() => { this.recovery = undefined; });
+    // Unread messages in a session thread are read before it moves into the session forum.
+    this.recovery = this.recoverInbox().then(() => { this.moved ??= this.moveSessions(); }).finally(() => { this.recovery = undefined; });
     return this.recovery;
   }
   async hasUserInputAfter(channelId: string, cursor: string, owner: string): Promise<boolean> {
@@ -566,8 +568,7 @@ export class DiscordAdapter implements ChatPort {
         else if (sub === 'mode') result = await bridge.serial(() => bridge.permissionMode(channelId, interaction.user.id, interaction.options.getString('mode', true)));
         else if (sub === 'sessions') {
           const id = interaction.options.getString('link')?.trim();
-          if (interaction.options.getBoolean('move')) result = await bridge.serial(() => this.moveSessions(interaction.user.id));
-          else if (id) {
+          if (id) {
             const binding = await bridge.serial(() => bridge.linkSession(id, interaction.user.id));
             result = `Connected to <#${binding.channelId}>`;
           } else {
@@ -944,13 +945,16 @@ export class DiscordAdapter implements ChatPort {
     return post.id;
   }
   /**
-   * The cutover from session threads: each linked session's thread in `channelId` is replaced by a post in the
-   * session forum, which carries over its cards, goal and pending approvals. The old thread points to the post and is locked.
+   * The cutover from session threads, run once after startup recovery when `sessionForumId` is set: each linked session's
+   * thread in `channelId` is replaced by a post in the session forum, which carries over its cards, goal and pending
+   * approvals. The old thread points to the post and is locked.
    */
-  async moveSessions(actor: string): Promise<string> {
-    if (!this.config.approverUserIds.includes(actor)) throw new Error('You are not configured as an approver');
-    const bridge = this.bridge;
-    if (!this.sessionForum || !bridge) throw new Error('Configure sessionForumId to move sessions into a forum.');
+  moveSessions(): Promise<string> {
+    const bridge = this.bridge, forum = this.sessionForum;
+    if (!forum || !bridge) return Promise.resolve('No session forum is configured.');
+    return bridge.serial(() => this.moveInto(forum, bridge));
+  }
+  private async moveInto(forum: ForumChannel, bridge: Bridge): Promise<string> {
     let moved = 0, failed = 0;
     for (const binding of this.store.bindings()) {
       if (binding.parentThreadId || !bridge.eligible(binding)) continue;
@@ -958,7 +962,7 @@ export class DiscordAdapter implements ChatPort {
         // Sessions already in a post, and threads Discord no longer has, are left as they are.
         const old = threadIn(await this.client.channels.fetch(binding.channelId, { force: true }).catch(() => null), this.config.channelId);
         if (!old) continue;
-        const post = await this.createSessionPost(this.sessionForum, { id: binding.threadId, name: binding.label, cwd: binding.cwd }, binding.channelId);
+        const post = await this.createSessionPost(forum, { id: binding.threadId, name: binding.label, cwd: binding.cwd }, binding.channelId);
         this.store.replaceChannel(binding.channelId, post);
         await old.send({ content: `This session moved to <#${post}>. Send instructions there.`, allowedMentions: { parse: [] } });
         await old.edit({ archived: true, locked: true });
@@ -969,7 +973,9 @@ export class DiscordAdapter implements ChatPort {
       }
     }
     void bridge.flush();
-    return `Moved ${moved} session${moved === 1 ? '' : 's'} into <#${this.sessionForum.id}>.` + (failed ? ` ${failed} could not move; see the bridge log.` : '');
+    const result = `Moved ${moved} session${moved === 1 ? '' : 's'} into <#${forum.id}>.` + (failed ? ` ${failed} could not move; see the bridge log.` : '');
+    if (moved || failed) console.log(result);
+    return result;
   }
   async checkThread(channelId: string): Promise<void> { await this.channel(channelId, false, true); }
   /** A linked session lives in a thread of `channelId` or a post of `sessionForumId`; other parents are named explicitly. */

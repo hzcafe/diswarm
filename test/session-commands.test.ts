@@ -41,7 +41,7 @@ for (const autoDiscover of [true, false]) {
       expect(commands.map(command => command.name).sort()).toEqual(['goal', 'mode', 'model', 'sessions', 'status', 'steer', 'stop', 'usage']);
       const sessions = commands.find(command => command.name === 'sessions');
       if (sessions?.type !== ApplicationCommandOptionType.Subcommand) throw new Error('Missing sessions command');
-      expect(sessions.options?.map((o: { name: string }) => o.name)).toEqual(["link", "move"]);
+      expect(sessions.options).toHaveLength(1);
       const link = sessions.options![0]!;
       expect(link.name).toBe('link');
       expect(link.type).toBe(ApplicationCommandOptionType.String);
