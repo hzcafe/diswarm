@@ -26,6 +26,7 @@ Diswarm is a Discord bot that you run on your own machine, next to your coding a
 ## Features
 
 - **[A post per session](docs/operator-guide.md#connect-a-first-session).** Each session gets a post in the [`sessionForumId`](docs/configuration.md#core) forum, which can be the task board's forum. A working card shows the agent's latest remark and the step it is on, such as `Running bun test` or `Editing src/date.ts`, and is replaced by the final answer. Long answers arrive as a Markdown file.
+- **[New topics answered by a persistent agent](docs/configuration.md#core).** With `pickupSession`, open a topic in the board forum and a fork of your persistent Claude Code session claims it, answers in the post and completes the task. No linking.
 - **[Approvals you can answer anywhere](docs/operator-guide.md#discord).** Commands, file edits with their diff, questions and plans appear as cards with buttons such as **Approve once**, **Decline** and **Cancel turn**. Only the people you list as approvers can answer, and in a Claude Code session only its owner.
 - **[Control without a terminal](#commands).** Steer or stop a running turn, switch model and reasoning effort, change the approval mode, set a goal with a token budget, and check usage.
 - **[Picks up after a restart](docs/configuration.md#agents-harnesses).** Messages, cards and approvals are stored in SQLite and delivered in order after a reconnect. A turn cut short by a restart or a usage limit can continue by itself, if you turn that on.

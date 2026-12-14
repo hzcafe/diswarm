@@ -11,7 +11,10 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getSessionMessages, query } from '@anthropic-ai/claude-agent-sdk';
+import { BoardService } from '../../src/board-service.js';
 import { Bridge } from '../../src/bridge.js';
+import { ClaudeSdkSessions, claudeSdkHarness } from '../../src/claude-sdk.js';
+import { TopicPickup } from '../../src/topic-pickup.js';
 import { ClaudeWorkers, claudeWorkerSdk } from '../../src/claude-workers.js';
 import { CodexClient } from '../../src/codex.js';
 import { defaultSocket, type Config } from '../../src/config.js';
@@ -103,6 +106,24 @@ async function claudeSession(claudeSdk: Record<string, unknown> = {}) {
 const finished = (d: Delivery) => /· (Complete|Failed|Interrupted)$/.test(d.card?.footer ?? '');
 
 const claudeChecks: Record<string, () => Promise<void>> = {
+  async 'pickup: a new topic is claimed on the board, answered by a fork of the pickup session and completed with its answer'() {
+    const c = await claudeSession();
+    const board = new BoardService(c.store, 'forum', () => {}, c.settings, async () => true);
+    board.listen(join(c.dir, 'board'));
+    try {
+      const sessions = c.bridge.runtimes.provider(claudeSdkHarness.id);
+      expectThat(sessions instanceof ClaudeSdkSessions, 'The Claude harness is not registered.');
+      const pickup = new TopicPickup(c.bridge, board, { base: () => c.store.binding(c.thread), fork: (base, post, title) => sessions.forkInto(base, post, title) });
+      const post = 'topic-' + Date.now();
+      expectThat(await pickup.pick({ post, message: post, author: owner, name: 'Tester', text: 'Reply with the single word: forked' }), 'The topic was not picked up.');
+      expectThat(board.inThread(post)?.state === 'claimed', 'The topic is not a claimed board task: ' + JSON.stringify(board.inThread(post)));
+      expectThat(c.store.byChannel(post)?.threadId !== c.thread, 'The topic is bound to the pickup session itself, not a fork.');
+      await c.watch('harness-reply:' + post, finished);
+      await pickup.settle();
+      const task = board.inThread(post);
+      expectThat(task?.state === 'completed' && /forked/i.test(task.result ?? ''), 'The task did not complete with the answer: ' + JSON.stringify(task));
+    } finally { await board.close(); await c.close(); }
+  },
   async 'working card: a remark stays above the step, the step is marked finished, the answer replaces both'() {
     const c = await claudeSession();
     try {

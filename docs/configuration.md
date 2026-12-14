@@ -11,6 +11,7 @@ Diswarm checks the file at startup and stops with a message that names the probl
 | `guildId` | yes | | Your Discord server's ID. |
 | `channelId` | yes | | The text channel where `/diswarm` works outside a post. |
 | `sessionForumId` | yes | | The forum channel whose posts hold linked sessions. It may be the board forum; a session post's messages go to the session, a task post's to the board. It must not require a tag on new posts. When upgrading from session threads in `channelId`, each moves into a post once at startup and the old thread is locked with a link to its post, so the bot needs Manage Threads in `channelId` for that. |
+| `pickupSession` | no | | A linked Claude Code session, `claude-sdk/<session-id>`. A new topic that an allowed member opens in the board forum becomes a board task: Diswarm claims it with a lease, forks this session into the topic's post (Claude Code's own fork, no model turn), passes the topic text as written, and completes the task with the agent's answer. Replies in the post continue that fork, on the pickup session's model. Needs `boardForumId` equal to `sessionForumId`. |
 | `allowedUserIds` | yes | | People who can message agents and use `/diswarm`. |
 | `approverUserIds` | yes | | People who can answer approval prompts. Each must also be in `allowedUserIds`. |
 | `projectRoots` | no | `[]` | Absolute paths. A session is linked only when its project is inside one. An empty list allows every project. |

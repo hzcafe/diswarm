@@ -407,7 +407,11 @@ export class ClaudeSdkSessions implements SessionHarness {
   async forkInto(base: Binding, channel: string, title: string): Promise<Binding> {
     if (!this.owns(base)) throw Error('The pickup session is not a Claude Code SDK session.');
     const nativeId = await this.sdk.fork(this.nativeIn(base), base.cwd, title);
-    return this.host.bindSession(this.id, { id: nativeId, cwd: base.cwd, name: title }, { channel });
+    const forked = await this.host.bindSession(this.id, { id: nativeId, cwd: base.cwd, name: title }, { channel });
+    // The fork answers on the model and effort chosen for the pickup session.
+    const chosen = { ...forked, model: base.model ?? null, reasoningEffort: base.reasoningEffort ?? null };
+    this.store.saveBinding(chosen);
+    return chosen;
   }
 
   private ensure(binding: Binding): Promise<Live> {

@@ -35,7 +35,9 @@ async function host() {
   bridge.start();
   cleanup.push(() => bridge.stop().then(() => board.close()).finally(() => store.close()));
   sdk.sessions.push({ sessionId: sid, summary: 'Diswarm', lastModified: 1, cwd: dir });
-  const base = await bridge.linkSession('claude-sdk/' + sid, 'owner');
+  const linked = await bridge.linkSession('claude-sdk/' + sid, 'owner');
+  store.saveBinding({ ...linked, model: 'claude-haiku-5-5', reasoningEffort: 'low' });
+  const base = store.binding(linked.threadId)!;
   let now = 1_000_000;
   const pickup = new TopicPickup(bridge, board, { base: () => store.binding(base.threadId), fork: (b, post, title) => harness.forkInto(b, post, title) }, () => now);
   return { dir, store, sdk, board, base, pickup, tick: (ms: number) => { now += ms; } };
@@ -54,6 +56,7 @@ test('a new topic is claimed on the board, answered by a fork of the pickup sess
   expect(h.sdk.forks).toEqual([{ from: sid, cwd: h.dir, title: 'Which file defines the session forum?' }]);
   const fork = h.store.byChannel('topic-1')!;
   expect(fork.threadId).not.toBe(h.base.threadId);
+  expect(fork).toMatchObject({ model: 'claude-haiku-5-5', reasoningEffort: 'low' });
   expect(fork.harness?.nativeId).toBe(h.sdk.forks.length ? h.sdk.sessions.at(-1)!.sessionId : '');
   const q = h.sdk.queries.at(-1)!;
   expect(q.options.resume).toBe(fork.harness!.nativeId);
