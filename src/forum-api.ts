@@ -1,5 +1,6 @@
 import { ApplicationFlags, ChannelType, ComponentType, Routes, type REST } from 'discord.js';
 import { z } from 'zod';
+import { chatTagIds } from './session-post.js';
 import { sha256Json } from './digest.js';
 import { compareIds, discordId, fileLimit } from './forum-task.js';
 
@@ -7,6 +8,7 @@ export type Transport = Pick<REST, 'get' | 'post'>;
 const user = z.object({ id: z.string(), username: z.string().optional(), bot: z.boolean().optional() });
 const forumChannel = z.object({ id: z.string(), type: z.enum(ChannelType), guild_id: z.string() });
 const app = z.object({ id: z.string(), bot: user.optional(), flags: z.number().default(0) });
+const boardForum = forumChannel.extend({ available_tags: z.array(z.object({ id: z.string(), name: z.string() })).optional() });
 const threadSchema = forumChannel.extend({
   name: z.string(), parent_id: z.string().nullable(), owner_id: z.string(),
   last_message_id: z.string().nullish(), applied_tags: z.array(z.string()).optional(),
@@ -94,12 +96,12 @@ export async function connectForum(rest: Transport, id: string) {
   const [channel, identity, application] = await Promise.all([
     rest.get(Routes.channel(discordId(id))), rest.get(Routes.user('@me')), rest.get(Routes.currentApplication())
   ]);
-  const forum = forumChannel.parse(channel), me = user.parse(identity), client = app.parse(application);
+  const forum = boardForum.parse(channel), me = user.parse(identity), client = app.parse(application);
   if (forum.id !== id || forum.type !== ChannelType.GuildForum) throw Error('Select a Discord forum.');
   if (!me.bot || (client.bot?.id ?? client.id) !== me.id) throw Error('Use a Discord bot token.');
   if (!(client.flags & (ApplicationFlags.GatewayMessageContent | ApplicationFlags.GatewayMessageContentLimited)))
     throw Error('Enable Message Content Intent for the worker bot to read the full discussion.');
-  return { guild: forum.guild_id, forum: id, me: me.id };
+  return { guild: forum.guild_id, forum: id, me: me.id, chatTags: chatTagIds(forum.available_tags) };
 }
 
 export async function getPost(rest: Transport, id: string) {

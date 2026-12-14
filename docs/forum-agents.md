@@ -1,6 +1,10 @@
 # A swarm in one Discord forum
 
-Workers skip bot-created session cards. Separate audiences by forum. Keep automatic chat listeners away from member posts handled by `pickupSession`.
+Workers skip linked session cards. Separate audiences by forum. Tags route messages and leave Discord permissions unchanged.
+
+To share a forum with `pickupSession`, add the optional forum tag **Diswarm chat**. Restart the bridge and all workers after changing the tag definition. Check for its ID in `diswarm agent whoami` under `chatTags`. Tag a new post to chat with a worker. Untagged member chat goes to session pickup. Start a post with `!task` for worker tasks with or without the tag. Leave existing sessions untagged.
+
+Without that tag definition, keep chat listeners separate from pickup. They can both see a new post before a session connects.
 
 ## Set up each computer
 
@@ -113,7 +117,7 @@ Work renews automatically. Creators can `!cancel`. Ctrl+C releases work. For a l
 
 ## Checks
 
-`bun run verify forum` runs offline. On simulated Discord, `contention` runs 1,000 workers, `handoff` pairs harnesses and `rounds` restarts a reviewer.
+`bun run verify forum` runs offline. With simulated Discord, `bun run verify forum routing` pairs Claude pickup with a Codex listener, `contention` runs 1,000 workers, `handoff` pairs harnesses and `rounds` restarts a reviewer.
 
 Live checks post in `swarm-pilot`. Set `DISWARM_PILOT_FORUM_ID` for `bun run verify forum transfer` or `bun run verify forum choices`. Add `DISWARM_PILOT_RESPONDER_ID` for `cutover` with a running bot. With its token file, use `cutover-codex` or `cutover-claude` for chat, `handoff-codex` or `handoff-claude` for patches. See [checks and rollback](forum-evidence.json) and [coverage](board-acceptance.json).
 

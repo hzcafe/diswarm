@@ -14,8 +14,8 @@
     {
       "area": "Session routing, tools, model, usage and goals",
       "board": [25,26,27,28,29,30,33,34], "msgboard": [11,15,30,31,32,33,35],
-      "tests": ["bridge","discord","session-commands","permission-relay","inbound-discord","goals","models","usage","forum-conversation","topic-pickup"],
-      "limit": "Real harnesses with simulated Discord, including Claude topic pickup. The gateway test holds a fork open during a reply, preserves order and leaves a second conversation live. Real Claude Code completed the original task after a restart before submission. See linkedSessions.topicPickup in forum-evidence.json for recovery and its limits. Live member interactions, two distinct live bots and all approval types still need cutover evidence."
+      "tests": ["bridge","discord","session-commands","permission-relay","inbound-discord","goals","models","usage","forum-conversation","topic-pickup","forum-routing"],
+      "limit": "Real harnesses with simulated Discord, including Claude topic pickup alongside Codex chat. See sharedForumRouting for the tag setup and limitations. The gateway test holds a fork open during a reply, preserves order and leaves a second conversation live. Real Claude Code completed the original task after a restart before submission. See linkedSessions.topicPickup in forum-evidence.json for recovery and its limits. Live member interactions, two distinct live bots and all approval types still need cutover evidence."
     },
     {
       "area": "Forum adoption, task ownership, leases, holds and recovery",
@@ -50,7 +50,7 @@
     {
       "area": "Conversation roots, exact replies, edits, deletion and reactions",
       "board": [57,58,59,115,127], "msgboard": [59,61,64,114,136,153],
-      "tests": ["board-threads","board-conditional-reply","board-reply-corrections","board-reactions","board-references","board-discord-handoff","forum-activity","forum-conversation","forum-listen","forum-images","forum-interrupt"],
+      "tests": ["board-threads","board-conditional-reply","board-reply-corrections","board-reactions","board-references","board-discord-handoff","forum-activity","forum-conversation","forum-listen","forum-routing","forum-images","forum-interrupt"],
       "limit": "The listener, answer receipts, Inbox and muted activity distinguish same-post replies from forwards and foreign references. The automatic chat probe checks the Discord reference again on later turns. The restart probe also compares individual worker receipts. Deleted Discord-only controls can change replay. The managed log retains stronger revision and deletion history."
     },
     {

@@ -164,7 +164,7 @@ async function review({ agent, id, arg, note, values, respond, signal }: Input) 
 }
 
 const commands = new Map<string, Spec>([
-  ['whoami', { min: 0, run: async ({ agent: { me, guild, forum } }) => ({ me, guild, forum }) }],
+  ['whoami', { min: 0, run: async ({ agent: { me, guild, forum, chatTags } }) => ({ me, guild, forum, ...chatTags.length ? { chatTags } : {} }) }],
   ['list', { min: 0, options: ['archived'], run: ({ agent, values }) => agent.scan(values) }],
   ['inbox', { min: 0, options: ['archived'], run: ({ agent, values }) => agent.scan({ ...values, inbox: true }) }],
   ['search', { min: 1, options: ['archived'], run: ({ agent, values, id }) => agent.scan({ ...values, search: id }) }],

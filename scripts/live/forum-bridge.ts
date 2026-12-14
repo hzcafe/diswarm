@@ -17,7 +17,7 @@ const owner = '111111111111111111', post = '200000000000000001', forum = '100000
 const model = 'claude-haiku-5-5';
 type Harness = 'codex' | 'claude';
 
-async function until<T>(read: () => T, what: string) {
+export async function until<T>(read: () => T, what: string) {
   const end = Date.now() + 90_000;
   while (Date.now() < end) {
     const value = read();
@@ -63,7 +63,7 @@ function gateway(adapter: DiscordAdapter) {
   };
 }
 
-async function openClaude(cwd: string) {
+export async function openClaude(cwd: string) {
   const { query } = await import('@anthropic-ai/claude-agent-sdk');
   const abortController = new AbortController();
   const timer = setTimeout(() => abortController.abort(), 90_000);
@@ -139,5 +139,7 @@ async function run(harness: Harness) {
   }
 }
 
-await run('codex');
-await run('claude');
+if (import.meta.main) {
+  await run('codex');
+  await run('claude');
+}

@@ -16,3 +16,15 @@ export function isSessionStarter(message: { author: { bot?: boolean }; component
   const cardText = JSON.stringify(message.components);
   return cardText.includes(instructions) || cardText.includes(prefix);
 }
+
+export function chatTagIds(tags: readonly { id: string; name: string }[] = []) {
+  return tags.filter(tag => tag.name.trim().toLowerCase() === 'diswarm chat').map(tag => tag.id);
+}
+
+export function chatTagged(tags: readonly string[], applied?: readonly string[]) {
+  return tags.some(id => applied?.includes(id));
+}
+
+export function taskStarter(text: string) {
+  return /^!task(?:\s|$)/.test(text.trimStart());
+}

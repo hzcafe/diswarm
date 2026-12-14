@@ -1,4 +1,4 @@
-import { sessionStarter } from './session-post.js';
+import { chatTagIds, chatTagged, sessionStarter, taskStarter } from './session-post.js';
 import { TopicPickup } from './topic-pickup.js';
 import { ClaudeSdkSessions, claudeSdkHarness } from './claude-sdk.js';
 import { shareInFlight } from './keyed-queue.js';
@@ -360,9 +360,13 @@ export class DiscordAdapter implements ChatPort {
   private permitsInput(binding: Binding, userId: string): boolean {
     return this.bridge!.runtimes.canUse(binding, userId);
   }
-  private topicStarter(msg: Message) {
+  private workerChat(channel: Message['channel']) {
+    const post = threadIn(channel, this.config.boardForumId);
+    return chatTagged(chatTagIds(this.sessionForum?.availableTags), post?.appliedTags);
+  }
+  private topicStarter(msg: Message, channel = msg.channel) {
     if (msg.id !== msg.channelId || msg.author.bot || msg.webhookId || !this.config.allowedUserIds.includes(msg.author.id)
-        || /^!task(?:\s|$)/.test(msg.content.trimStart())) return undefined;
+        || taskStarter(msg.content) || this.workerChat(channel)) return undefined;
     return { post: msg.channelId, message: msg.id, author: msg.author.id, name: msg.member?.displayName ?? msg.author.username, text: msg.content };
   }
   private unavailableStarter(error: unknown) {
@@ -374,7 +378,7 @@ export class DiscordAdapter implements ChatPort {
       const channel = threadIn(await this.client.channels.fetch(post, { force: true }), this.config.boardForumId);
       if (!channel || channel.guildId !== this.config.guildId || channel.id !== post || channel.archived || channel.locked) return undefined;
       const msg = await channel.messages.fetch({ message: post, force: true });
-      return msg.guildId === this.config.guildId && msg.channelId === post ? this.topicStarter(msg) : undefined;
+      return msg.guildId === this.config.guildId && msg.channelId === post ? this.topicStarter(msg, channel) : undefined;
     } catch (error) {
       if (this.unavailableStarter(error)) return undefined;
       throw error;

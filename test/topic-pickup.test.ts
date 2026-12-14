@@ -356,12 +356,15 @@ test('the Discord gateway preserves starter order during a slow fork, a redelive
   const fork = h.sdk.port.fork.bind(h.sdk.port);
   h.sdk.port.fork = async (...args) => { entered.resolve(); await gate.promise; return fork(...args); };
   const guild = { members: { fetch: async () => ({ isCommunicationDisabled: () => false }) }, roles: { fetch: async () => {} } };
+  const tag = { id: '700000000000000001', name: 'Diswarm chat' };
   const channel = (id: string) => ({
     guildId: 'guild', guild, id, parentId: forum, type: ChannelType.PublicThread, isThread: () => true,
+    appliedTags: id === '700' ? [tag.id] : [],
     messages: { fetch: async () => new Map() }
   });
   Object.defineProperty(adapter.client, 'user', { value: { id: 'bot' }, writable: true });
   const parent = { id: forum, type: ChannelType.GuildForum, guildId: 'guild', permissionsFor: () => ({ has: () => true }) };
+  Object.assign(adapter, { sessionForum: { ...parent, availableTags: [tag] } });
   adapter.client.channels.fetch = (async (id: string) => id === forum ? parent : channel(id)) as unknown as typeof adapter.client.channels.fetch;
   const emit = (id: string, channelId: string, content: string, author = 'owner') =>
     adapter.client.emit(Events.MessageCreate, { id, channelId, channel: channel(channelId), guildId: 'guild',
@@ -374,6 +377,7 @@ test('the Discord gateway preserves starter order during a slow fork, a redelive
     emit('501', '500', 'Additional context');
     emit('502', '500', 'Not my session', 'member');
     emit('600', '600', '!task\nFor the other worker');
+    emit('700', '700', 'For the independent listener');
     emit('101', '100', 'Unrelated parent conversation');
     await until(() => h.store.hasInput('101', h.base.threadId));
     gate.resolve();
@@ -385,6 +389,8 @@ test('the Discord gateway preserves starter order during a slow fork, a redelive
     expect(h.store.inputs(child.threadId).map(i => i.id)).toEqual(['500', '501']);
     expect(h.store.inputs(h.base.threadId).map(i => i.id)).toEqual(['101']);
     expect(h.store.byChannel('600')).toBeUndefined();
+    expect(h.store.byChannel('700')).toBeUndefined();
+    expect(h.store.hasInput('700')).toBe(false);
     const sent = h.sdk.queries.find(q => q.options.resume === child.harness?.nativeId);
     expect(sent?.received.map(msg => msg.uuid)).toEqual([messageUuid('500'), messageUuid('501')]);
   } finally {

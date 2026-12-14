@@ -1,8 +1,8 @@
 import { limitConcurrency } from './keyed-queue.js';
-import { ChannelType, Routes, SnowflakeUtil } from 'discord.js';
-import { connectForum, forumThreads, getMessage, getPost, previousMessages, messageSchema, postReceipt,
+import { ChannelType, Routes } from 'discord.js';
+import { connectForum, forumThreads, getMessage, getPost, messageSchema, postReceipt,
   type ForumMessage, type ForumThread, type Transport } from './forum-api.js';
-import { isSessionStarter } from './session-post.js';
+import { addressedStarter, MissingPost, readDiscussion, SessionPost } from './forum-discussion.js';
 import { compareIds, control, controlText, directReason, discordId, gitCommit, initialTask, patchName, replyTo, taskAt,
   transition, type ForumTask } from './forum-task.js';
 import { sha256Hex } from './digest.js';
@@ -12,16 +12,8 @@ import { decisions } from './forum-question.js';
 import { readUpload, uploadFile } from './forum-upload.js';
 import { prerequisiteVersion, saveAttachment, type FileTarget } from './forum-evidence.js';
 
-class MissingPost extends Error {}
 export function missing(error: unknown) {
   return error instanceof MissingPost || (error instanceof Error && 'status' in error && (error.status === 403 || error.status === 404));
-}
-class SessionPost extends MissingPost {}
-
-function checkStarter(thread: ForumThread, starter?: ForumMessage) {
-  if (starter?.id !== thread.id) throw new MissingPost('Missing forum starter or Read Message History permission.');
-  if (isSessionStarter(starter)) throw new SessionPost('Post outside the worker board.');
-  if (starter.author.id !== thread.owner_id) throw new MissingPost('The original post owner is unavailable.');
 }
 
 export type RecordView = {
@@ -133,10 +125,12 @@ export class ForumAgent {
   readonly guild: string;
   readonly forum: string;
   readonly me: string;
+  readonly chatTags: readonly string[];
   private constructor(private rest: Transport, site: Awaited<ReturnType<typeof connectForum>>, readonly now: () => number) {
     this.guild = site.guild;
     this.forum = site.forum;
     this.me = site.me;
+    this.chatTags = site.chatTags;
   }
 
   static async connect(rest: Transport, id: string, now: () => number = Date.now) {
@@ -164,28 +158,11 @@ export class ForumAgent {
 
   private async starter(id: string) {
     const thread = await this.scopedThread(id);
-    const message = await getMessage(this.rest, id, id);
-    checkStarter(thread, message);
-    return message;
+    return addressedStarter({ rest: this.rest, tags: this.chatTags, thread });
   }
 
-  private async messages(thread: ForumThread, since?: string) {
-    const { id } = thread;
-    const rows: ForumMessage[] = [];
-    const start = since ? SnowflakeUtil.timestampFrom(since) : undefined;
-    for (;;) {
-      const page = await previousMessages(this.rest, id, rows.at(-1)?.id);
-      rows.push(...page);
-      const oldest = rows.at(-1)?.id;
-      if (page.length < 100 || oldest === id) break;
-      // Replies in the same millisecond can have smaller snowflakes than their parent.
-      if (start && oldest && SnowflakeUtil.timestampFrom(oldest) < start) {
-        checkStarter(thread, await getMessage(this.rest, id, id));
-        return rows.toReversed();
-      }
-    }
-    checkStarter(thread, rows.at(-1));
-    return rows.toReversed();
+  private messages(thread: ForumThread, since?: string) {
+    return readDiscussion({ rest: this.rest, tags: this.chatTags, thread }, since);
   }
 
   async discussion(id: string, known?: ForumThread) {
@@ -205,7 +182,7 @@ export class ForumAgent {
       return pending;
     };
     const load = async (id: string, known?: ForumThread): Promise<RecordView> => {
-      if (exclude?.(id)) throw new SessionPost('Post outside the worker board.');
+      if (exclude?.(id)) throw new SessionPost();
       const { thread, messages } = await discussion(id, known);
       const accepted = new Set<string>();
       let task = initialTask(thread);

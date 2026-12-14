@@ -1,6 +1,8 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { sha256Json } from './digest.js';
 import { missing, scanConcurrency, type Discussion, type ForumAgent } from './forum-agent.js';
+import { chatTagged } from './session-post.js';
+import { SessionPost } from './forum-discussion.js';
 import { chatPrompt } from './forum-prompt.js';
 import { whileCurrent } from './forum-inference.js';
 import { attachmentVersion, type ForumMessage, type ForumThread } from './forum-api.js';
@@ -103,7 +105,7 @@ async function reply(agent: ForumAgent, post: string, options: Listener, respond
 export async function respondOnce(agent: ForumAgent, post: string, options: Listener, respond: Respond) {
   try { return await reply(agent, post, options, respond); }
   catch (error) {
-    if (error instanceof ReplyStopped) return undefined;
+    if (error instanceof ReplyStopped || error instanceof SessionPost) return undefined;
     throw error;
   }
 }
@@ -146,7 +148,9 @@ async function poll(agent: ForumAgent, options: Options, heads: Map<string, Head
   const only = 'post' in options ? options.post : undefined;
   const threads = await agent.threads(false, only);
   checkActive(options);
-  const candidates = threads.filter(t => candidate(t, options) && !idle(t, heads));
+  const restricted = !options.bot && agent.chatTags.length;
+  const candidates = threads.filter(t => (!restricted || chatTagged(agent.chatTags, t.applied_tags)) &&
+    candidate(t, options) && !idle(t, heads));
   return { candidates, selected: only ? threads[0] : undefined };
 }
 

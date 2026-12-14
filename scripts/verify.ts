@@ -13,6 +13,7 @@
 //   bun run verify forum review     independent patch reviews with real harnesses and simulated Discord
 //   bun run verify forum stop       chat interruption and recovery with real harnesses and simulated Discord
 //   bun run verify forum listener   automatic chat with real harnesses and simulated Discord
+//   bun run verify forum routing    shared forum with real Claude pickup and a separate Codex listener
 //   bun run verify forum restart    a fresh CLI per turn, real harnesses and simulated Discord
 //   bun run verify performance  paired scans, replies and delivery lookups on local fixtures
 //   DISWARM_PILOT_FORUM_ID=... bun run verify forum codex|claude    relay in swarm-pilot
@@ -64,11 +65,13 @@ export const tiers = {
     ? [{ name: 'native forum listener', command: ['bun', 'scripts/live/forum-listener.ts'] }]
     : mode === 'restart'
     ? [{ name: 'native forum conversations across CLI restarts', command: ['bun', 'scripts/live/forum-restart.ts'] }]
+    : mode === 'routing'
+    ? [{ name: 'shared forum routing with real harnesses', command: ['bun', 'scripts/live/forum-routing.ts'] }]
     : mode === 'bridge'
     ? [{ name: 'linked forum conversations with real harnesses', command: ['bun', 'scripts/live/forum-bridge.ts'] }]
     : mode
     ? [{ name: 'live forum conversation', command: ['bun', 'scripts/live/forum.ts', mode] }]
-    : [{ name: 'forum conversations', command: ['bun', 'test', 'test/forum-agent.test.ts', 'test/forum-claims.test.ts', 'test/forum-listen.test.ts', 'test/forum-activity.test.ts', 'test/forum-review.test.ts', 'test/forum-verdict.test.ts', 'test/forum-work.test.ts', 'test/forum-lease.test.ts', 'test/forum-interrupt.test.ts', 'test/forum-conversation.test.ts',
+    : [{ name: 'forum conversations', command: ['bun', 'test', 'test/forum-agent.test.ts', 'test/forum-routing.test.ts', 'test/forum-claims.test.ts', 'test/forum-listen.test.ts', 'test/forum-activity.test.ts', 'test/forum-review.test.ts', 'test/forum-verdict.test.ts', 'test/forum-work.test.ts', 'test/forum-lease.test.ts', 'test/forum-interrupt.test.ts', 'test/forum-conversation.test.ts',
         'test/forum-rounds.test.ts', 'test/forum-handoff.test.ts', 'test/forum-questions.test.ts', 'test/forum-answers.test.ts', 'test/forum-choices.test.ts', 'test/forum-images.test.ts', 'test/forum-evidence.test.ts', 'test/forum-download.test.ts', 'test/forum-upload.test.ts', 'test/inbound-discord.test.ts', timeout] }],
   live: (name?: string) => [{ name: 'live checks', command: ['bun', 'scripts/live/run.ts', ...(name ? [name] : [])] }],
 } satisfies Record<string, (argument?: string) => Step[]>;

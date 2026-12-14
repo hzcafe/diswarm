@@ -1171,7 +1171,8 @@ test('with a session forum, a session gets a forum post, its messages reach it t
       } } };
     channels.set(read.id, read);
     expect(await router.readStarter(read.id)).toMatchObject({ post: read.id, text: 'Fresh text' });
-    for (const patch of [{ parentId: 'other' }, { guildId: 'other' }, { archived: true }, { locked: true }]) {
+    Object.assign(forum, { availableTags: [{ name: 'Diswarm chat', id: 'chat' }] });
+    for (const patch of [{ parentId: 'other' }, { guildId: 'other' }, { archived: true }, { locked: true }, { appliedTags: ['chat'] }]) {
       channels.set(read.id, { ...read, ...patch });
       expect(await router.readStarter(read.id)).toBeUndefined();
     }

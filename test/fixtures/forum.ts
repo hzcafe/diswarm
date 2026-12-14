@@ -36,6 +36,7 @@ export function discord(step = 1n) {
   const posts = new Map<string, Post>();
   const files = new Map<string,Buffer>();
   const reads = new Set<string>();
+  const tags: { id: string; name: string }[] = [];
   const beforeRead = new Map<string, () => void>();
   const send = (id:string, by:string, content:string, extra: Partial<ForumMessage> = {}) => {
     const {thread,messages} = posts.get(id)!;
@@ -53,10 +54,10 @@ export function discord(step = 1n) {
     send(id,by,text);
     return id;
   };
-  const api = (id:string, flags:number=intent) => {
+  const api = (id:string, flags:number=intent, observed = reads) => {
     const rest: Pick<REST,'get'|'post'> = {
       async get(path,opts) {
-        if (path===Routes.channel(forum)) return {id:forum,guild_id:guild,type:ChannelType.GuildForum};
+        if (path===Routes.channel(forum)) return {id:forum,guild_id:guild,type:ChannelType.GuildForum,available_tags:tags};
         if (path===Routes.user('@me')) return {id,bot:true};
         if (path===Routes.currentApplication()) return {id,flags};
         const before=opts?.query?.get('before');
@@ -70,12 +71,12 @@ export function discord(step = 1n) {
         for (const [post, {thread,messages}] of posts) {
           if (path===Routes.channel(post)) return thread;
           if (path===Routes.channelMessages(post)) {
-            reads.add(post);
+            observed.add(post);
             beforeRead.get(post)?.();
             return messages.filter(m=>!before || m.id<before).toReversed().slice(0,100);
           }
           if (path.startsWith(Routes.channelMessages(post) + '/')) {
-            reads.add(post);
+            observed.add(post);
             const message = messages.find(m => path === Routes.channelMessage(post, m.id));
             if (message) return message;
             throw Object.assign(Error('Unknown message'), { status: 404 });
@@ -109,5 +110,5 @@ export function discord(step = 1n) {
   const open = (id:string, flags?:number) => ForumAgent.connect(api(id,flags),forum,now);
   const run = async <C extends string>(bot: string, command: C, ...args: string[]) =>
     await forumCommand(await open(bot), [command, ...args]) as Result<C>;
-  return { create, send, open, api, run, now, advance, posts, files, reads, beforeRead };
+  return { create, send, open, api, run, now, advance, posts, files, reads, beforeRead, tags };
 }
