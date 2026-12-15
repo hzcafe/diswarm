@@ -1,0 +1,190 @@
+import { sha256Json } from './digest.js';
+import type { Discussion } from './forum-agent.js';
+import type { ForumMessage } from './forum-api.js';
+import { mention, stopRelay } from './forum-delegation.js';
+import { prepare } from './forum-plan.js';
+import { compareIds, controlText, discordId, gitCommit, projectName, references } from './forum-task.js';
+
+export type Route = { from: string; via: string };
+export const changed = 'Check the original plan post, its author and the confirmation from the bridge.';
+export const released = '**Plan published** · ';
+const publicationHeading = '**Plan requested** · ';
+const header = /^!plan\s+(\S+)(?:\s+(in|at)\s+(\S+))?$/;
+const fence = '```';
+const heading = '**Plan draft** · Review in **Forum plan** before publishing.\n' + fence + 'json\n';
+export const declined = '**Draft unavailable** · No tasks created. Start a new plan with a smaller goal or a JSON task list.';
+
+function original(root: ForumMessage) {
+  if (root.author.bot || root.webhook_id || root.edited_timestamp || root.message_reference ||
+      root.attachments.length || root.components.length) throw Error(changed);
+}
+
+function scope(kind?: string, value?: string) {
+  if (!kind) return {};
+  if (!value || !(kind === 'at' ? gitCommit : projectName).test(value)) throw Error(changed);
+  return kind === 'at' ? { base:value } : { project:value };
+}
+
+function document(root: ForumMessage) {
+  original(root);
+  const [first, ...lines] = root.content.trim().split('\n');
+  const match = header.exec(first?.trim() ?? '');
+  if (!match) throw Error(changed);
+  const publisher = discordId(mention.exec(match[1] ?? '')?.[1]);
+  const body = lines.join('\n').trim();
+  if (!body) throw Error(changed);
+  return { publisher, ...scope(match[2], match[3]), body };
+}
+
+function direct(view: Discussion, bot: string, target: string) {
+  const matches = view.messages.filter(m => m.author.id === bot && !m.webhook_id && references(m, view.thread, target));
+  const [reply] = matches;
+  if (matches.length > 1 || (reply && (!reply.author.bot || reply.edited_timestamp || reply.attachments.length || reply.components.length))) throw Error(changed);
+  return reply;
+}
+
+function published(view: Discussion, publisher: string, confirmation: string) {
+  const reply = direct(view, publisher, confirmation);
+  if (!reply) return undefined;
+  const prefix = released + 'https://discord.com/channels/' + view.thread.guild_id + '/';
+  const [plan, release] = reply.content.slice(prefix.length).split('/');
+  if (reply.content !== prefix + discordId(plan) + '/' + discordId(release)) throw Error(changed);
+  return { plan:discordId(plan), release:discordId(release), receipt:reply.id };
+}
+
+function starter(view: Discussion, from: string) {
+  const { thread, messages } = view;
+  const root = messages[0];
+  if (!root || root.id !== thread.id || thread.owner_id !== from || root.author.id !== from ||
+      thread.thread_metadata?.archived || thread.thread_metadata?.locked) throw Error(changed);
+  if (messages.slice(1).some(m => m.author.id === from && controlText(m.content))) throw Error(changed);
+  return root;
+}
+
+function context(view: Discussion, { from, via }: Route) {
+  const { thread } = view;
+  const root = starter(view, from);
+  const { publisher, project, base, body } = document(root);
+  const forum = discordId(thread.parent_id ?? undefined);
+  const identity = [thread.guild_id, forum, thread.id, root.content, publisher, via, from];
+  return { publisher, project, base, body, forum, identity, source:thread.id, from, via };
+}
+
+type Context = ReturnType<typeof context>;
+
+function preparePlan(ctx: Context, rows: unknown, stopVia?: string) {
+  const { publisher, forum, from, via, project, base, source } = ctx;
+  const plan = prepare({ me:publisher, forum }, rows, { stopVia, via, inbox:from, operator:from, project, base, request:'discord-' + source });
+  if (plan.external.size) throw Error('Use keys in this plan for prerequisites.');
+  return plan;
+}
+
+function draftIdentity(draft?: ForumMessage) {
+  return draft ? [draft.message_reference?.message_id, draft.id, draft.content] : [];
+}
+
+function stopBridge(reply: ForumMessage | undefined, via: string) {
+  return !reply || reply.content.includes('\n-# Stop via ') ? via : undefined;
+}
+
+function publication(view: Discussion, ctx: Context, rows: unknown, draft?: ForumMessage) {
+  const { publisher, via, from, source, identity } = ctx;
+  const target = draft?.id ?? source;
+  const reply = direct(view, via, target);
+  const stopVia = stopBridge(reply, via);
+  const relay = stopRelay(publisher, from, stopVia);
+  const plan = preparePlan(ctx, rows, stopVia);
+  if (draft && formatDraft(plan, rows) !== draft.content) throw Error(changed);
+  const digest = sha256Json([...identity, ...draftIdentity(draft), plan.digest]);
+  const content = publicationHeading + '<@' + from + '> confirmed ' + plan.steps.length + ' tasks for <@' + publisher + '>.' + relay + '\n-# SHA-256 ' + digest;
+  if (reply && reply.content !== content) throw Error(changed);
+  const result = reply && published(view, publisher, reply.id);
+  const report = () => direct(view, publisher, source);
+  return { ...ctx, target, plan, digest, content, confirmation:reply?.id, result, report, generated:!!draft };
+}
+
+function parse(body: string): unknown {
+  return JSON.parse(body.trim().replace(/^```(?:json)?\s*\n([\s\S]*)\n```$/, '$1'));
+}
+
+export function draftPreview(plan: ReturnType<typeof prepare>) {
+  return plan.order.map(i => {
+    const row = plan.steps[i];
+    if (!row?.key || row.for !== undefined) throw Error(changed);
+    const after = row.needs.length ? ' · after ' + row.needs.map(k => '`' + k + '`').join(', ') : '';
+    const kind = plan.kinds[i] === 'code' ? 'Code' : 'Text';
+    return '`' + row.key + '` · ' + kind + after + '\n' + fence + '\n' + row.title + '\n' + row.text + '\n' + fence;
+  }).join('\n');
+}
+
+function formatDraft(plan: ReturnType<typeof prepare>, rows: unknown) {
+  if (draftPreview(plan).length > 1600) throw Error(changed);
+  const json = JSON.stringify(rows);
+  const content = heading + json + '\n' + fence;
+  if (content.length > 2000 || json.includes(fence)) throw Error(changed);
+  return content;
+}
+
+export function draftReply(ctx: Context, text: string) {
+  try {
+    const rows = parse(text);
+    const plan = preparePlan(ctx, rows, ctx.via);
+    return { content:formatDraft(plan, rows), tasks:plan.steps.length };
+  } catch {
+    return { content:declined, tasks:0 };
+  }
+}
+
+function stopped(view: Discussion, owner: string, ask: string, confirmed?: string) {
+  return view.messages.some(m => m.author.id === owner && !m.author.bot && !m.webhook_id && !m.edited_timestamp &&
+    m.content.trim() === '!stop' && references(m, view.thread, ask) && (!confirmed || compareIds(m.id, confirmed) < 0));
+}
+
+function orphaned(view: Discussion, ctx: Context, draft?: ForumMessage) {
+  return view.messages.some(m => {
+    if (m.webhook_id || !m.author.bot) return false;
+    if (m.author.id === ctx.via) return !draft && m.content.startsWith(publicationHeading);
+    if (m.author.id !== ctx.publisher) return false;
+    if (m.content.startsWith(released)) return !draft;
+    return m.id !== draft?.id && (m.content.startsWith(heading) || m.content === declined);
+  });
+}
+
+function requests(view: Discussion, ctx: Context) {
+  const { from, via, source, publisher, identity } = ctx;
+  const digest = sha256Json(['draft', ...identity]);
+  const content = '**Draft requested** · <@' + from + '> asked <@' + publisher + '> for a plan. Reply `!stop` here to withdraw before confirmation.\n-# SHA-256 ' + digest;
+  const ask = direct(view, via, source);
+  if (ask && ask.content !== content) throw Error(changed);
+  const draft = ask && direct(view, publisher, ask.id);
+  if (orphaned(view, ctx, draft)) throw Error(changed);
+  const confirmation = draft && direct(view, via, draft.id);
+  const cancelled = !!ask && stopped(view, from, ask.id, confirmation?.id);
+  return { ...ctx, target:source, digest, content, confirmation:ask?.id, cancelled, declined:draft?.content === declined, draft };
+}
+
+function natural(view: Discussion, ctx: Context) {
+  const pending = requests(view, ctx);
+  const { draft, cancelled } = pending;
+  if (!draft || cancelled || pending.declined) return pending;
+  const rows = parse(draft.content.slice(heading.length, -(fence.length + 1)));
+  return publication(view, ctx, rows, draft);
+}
+
+export function draftState(view: Discussion, route: Route) {
+  return requests(view, context(view, route));
+}
+
+export function proposal(view: Discussion, route: Route) {
+  const ctx = context(view, route);
+  if (['[','{','`'].some(start => ctx.body.startsWith(start))) return publication(view, ctx, parse(ctx.body));
+  return natural(view, ctx);
+}
+
+export function planRequest(view: Discussion, route: Route) {
+  const request = proposal(view, route);
+  if (!('plan' in request)) throw Error(changed);
+  return request;
+}
+
+export type DraftRequest = Exclude<ReturnType<typeof proposal>, { plan:unknown }>;

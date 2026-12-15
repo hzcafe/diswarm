@@ -3,33 +3,43 @@ import { buttonRows, discordButton, displayText } from './components.js';
 import { sha256Json } from './digest.js';
 import { access, canPublish, deliveries, link, type Reader } from './discord-forum-inbox.js';
 import type { Discussion, ForumAgent } from './forum-agent.js';
-import { planRequest, planTitle } from './forum-publish.js';
+import { planTitle } from './forum-publish.js';
+import { declined, draftPreview, planRequest, proposal, type DraftRequest } from './forum-proposal.js';
 import { discordId } from './forum-task.js';
 
-type Request = ReturnType<typeof planRequest>;
+type Request = ReturnType<typeof proposal>;
 
 function response(content: string, ...buttons: ButtonBuilder[]): InteractionEditReplyOptions {
   return { content, components:buttonRows(buttons), embeds:[], flags:MessageFlags.SuppressEmbeds, allowedMentions:{ parse:[] } };
 }
 
 function progress(reader: Reader, request: Request) {
-  const { result, confirmation, source, publisher } = request;
-  if (result) return { published:result, publisher, expected:request.plan, digest:request.digest, confirmation };
+  const { confirmation, source, publisher } = request;
+  if (!('plan' in request) && request.cancelled) return response('Draft withdrawn. Start a new proposal to try again.');
+  if (!('plan' in request) && request.declined) return response(declined);
+  if ('plan' in request && request.result) return { published:request.result, publisher, expected:request.plan, digest:request.digest, confirmation };
   const url = link(reader, { post:source }, discordId(confirmation));
   const jump = new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('View request').setURL(url);
-  const status = 'Waiting for <@' + publisher + '> to publish. The release link will appear in this post.';
+  const status = 'plan' in request ? 'Waiting for <@' + publisher + '> to publish. The release link will appear in this post.' :
+    'Waiting for <@' + publisher + '> to draft. Refresh to review. Reply `!stop` to the request to withdraw.';
   return response(status, jump, discordButton(reader.prefix + 'plan:' + source + ':0:0', 'Refresh'));
 }
 
-function stepLabel(plan: Request['plan'], i: number) {
+function stepLabel(plan: ReturnType<typeof planRequest>['plan'], i: number) {
   if (!plan.mixed) return '';
   return plan.kinds[i] === 'text' ? 'Text · ' : 'Code · ';
 }
 
-function preview(reader: Reader, request: Request, token: string, bridge: string) {
-  const { plan, publisher, project, base } = request;
-  const scope = project ?? base ?? 'No checkout';
-  const lines = ['**Publish a forum plan** · ' + scope, 'Release order by dependency'];
+function draftPanel(reader: Reader, request: DraftRequest, token: string) {
+  const scope = request.project ?? request.base ?? 'Written tasks';
+  const details = ['**Request a plan** · ' + scope, displayText(request.body, 950).toWellFormed(), '',
+    'Ask <@' + request.publisher + '> to draft tasks from the full opening message. This uses model tokens. ' +
+    'Your request and the draft will be public. Review the draft before starting work.'];
+  return response(details.join('\n'), discordButton(reader.prefix + 'publish:' + token, 'Request draft', ButtonStyle.Primary));
+}
+
+function summary(plan: ReturnType<typeof planRequest>['plan']) {
+  const lines = [];
   for (const i of plan.order) {
     const row = plan.steps[i];
     if (!row) throw Error();
@@ -37,6 +47,16 @@ function preview(reader: Reader, request: Request, token: string, bridge: string
     const after = row.needs.length ? ' · after ' + row.needs.map(key => '`' + key + '`').join(', ') : '';
     lines.push('**' + (row.key ?? i + 1) + '** · ' + displayText(row.title, 68).toWellFormed() + ' · ' + stepLabel(plan, i) + target + after);
   }
+  return lines;
+}
+
+function preview(reader: Reader, request: Request, token: string, bridge: string) {
+  if (!('plan' in request)) return draftPanel(reader, request, token);
+  const { plan, publisher, project, base } = request;
+  const scope = project ?? base ?? 'No checkout';
+  const lines = ['**Publish a forum plan** · ' + scope, 'Release order by dependency'];
+  if (request.generated) lines.push(draftPreview(plan));
+  else lines.push(...summary(plan));
   lines.push('', 'Confirm publicly as <@' + reader.owner + '>. <@' + publisher + '> will create ' + (plan.steps.length + 1) +
     ' forum posts. Workers can start and spend tokens. You can answer questions and stop unfinished work through <@' + bridge + '>.');
   const body = lines.join('\n');
@@ -47,13 +67,13 @@ function preview(reader: Reader, request: Request, token: string, bridge: string
 async function confirm(agent: ForumAgent, reader: Reader, request: Request, memberVersion: number) {
   const draft = { post:request.source, memberVersion };
   const read = (view: Discussion) => {
-    const current = planRequest(view, { from:reader.owner, via:agent.me });
+    const current = proposal(view, { from:reader.owner, via:agent.me });
     if (current.digest !== request.digest) throw Error();
     return current;
   };
-  const { id } = await agent.answer(draft.post, draft.post, request.content, async view => {
+  const { id } = await agent.answer(draft.post, request.target, request.content, async view => {
     read(view);
-    await access(reader, draft, draft.post);
+    await access(reader, draft, request.target);
   });
   const fresh = read(await agent.discussion(draft.post));
   if (fresh.confirmation !== id) throw Error();
@@ -68,9 +88,9 @@ export async function publishPanel(agent: ForumAgent, reader: Reader, view: Disc
   if (view.thread.owner_id !== owner) throw Error();
   let request: Request;
   try {
-    request = planRequest(view, { from:owner, via:agent.me });
+    request = proposal(view, { from:owner, via:agent.me });
   } catch {
-    return response('Use a new, unedited post with `!plan @Publisher` and a JSON task list on the next line. Use unique keys and local dependencies.');
+    return response('Use a new, unedited post with `!plan @Publisher` and a goal or JSON task list on the next line. Use unique keys and local dependencies.');
   }
   if (!canPublish(reader, request.publisher)) throw Error();
   const token = sha256Json([request.digest, memberVersion]).slice(0, 32);

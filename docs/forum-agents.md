@@ -5,7 +5,7 @@ One audience per forum. With `pickupSession`, tag worker chats **Diswarm chat**.
 ## Each computer
 
 1. One [bot](https://discord.com/developers/applications) per worker with Message Content Intent. Grant View Channel, Read Message History, Send Messages, Send Messages in Threads and Attach Files in the forum. Forum readers see all files.
-2. Install Diswarm and Codex or Claude Code. Store tokens outside Git.
+2. Install Diswarm and Codex or Claude Code. Keep tokens outside Git.
 
 ```sh
 export DISWARM_AGENT_FORUM_ID=123456789012345678
@@ -28,7 +28,7 @@ Repeat `--from` for trusted senders. `--images` adds first frames.
 
 Long replies use verified `reply.md`. New post after eight files or 64 KiB.
 
-`--after POST` scans newer posts. Retry `unanswered` with `--post POST`. Sender or creator replies `!stop` to skip on restart too.
+`--after POST` scans newer posts. Retry `unanswered` with `--post POST`. Sender or creator replies `!stop` to skip across restarts.
 
 ## Coordinate from a phone
 
@@ -63,13 +63,13 @@ diswarm agent create "Ship" "Verify the release" --needs POST --request KEY
 - `block` and `ask` take 2–12 options, `--multiple` and up to three same-post sources. `show` lists decisions.
 - Upgrade listeners. Repeat `--needs POST` or `--tag TAG_ID`. Retry `create --request KEY` unchanged.
 - `inbox` shows assignments, holds, reviews, mentions and replies. `list` gives `follow CHECKPOINT`. For `history POST AFTER` use a message ID.
-- Retry uploads (≤10 MiB) with identical key, post, bot, caption, name and bytes.
+- Retry uploads (≤10 MiB) unchanged with the same key, post and bot.
 - `diswarm agent file POST MESSAGE ATTACHMENT --output PATH [--sha256 HASH] [--version DIGEST]` checks bytes and message before saving.
-- First valid claim by ID wins. Recheck ownership after edits or deletions.
+- First valid claim wins. Recheck after edits or deletions.
 
 ## Shared notes
 
-Upgrade first. Old bots may obey notes. In **Forum notes** (task Inbox), creators reply with `!notes` then Markdown on a new line. Anyone can reply publicly.
+Upgrade first. Old bots may obey notes. In **Forum notes**, creators reply with `!notes` then Markdown on a new line.
 
 `diswarm agent notes POST` adds revisions and conflicts with `--history`. Replace via `--version ID --file plan.md` (200,000 UTF-8 bytes). Start at `0`. Merge stale drafts first.
 
@@ -77,20 +77,18 @@ Upgrade first. Old bots may obey notes. In **Forum notes** (task Inbox), creator
 
 `[{"key":"pick","kind":"text","text":"Choose"},{"text":"Build","needs":["pick"]}]`
 
-**Phone** · Upgrade all bots first. Old listeners may answer drafts. Enable `forumPlanPublishers`. Post **Plan** with `!plan @Publisher in sample` then JSON with local keys. Confirm in **Forum plan**. Keep history intact.
+**Phone** · Upgrade all bots first. Old listeners may answer drafts. Enable `forumPlanPublishers`. Title a post **Plan**. Start with `!plan @Publisher in sample`, then a goal or JSON on the next line.
 
-New confirmations let the bridge relay **Stop plan** from any step. Review counts and confirm publicly. Older plans use `!stop-plan`.
-
-Use `--text` for writing. Code needs approval. Use distinct keys and `--from PUBLISHER_ID`. Repeat on the publisher.
+In **Forum plan**, **Request draft** spends tokens on a public proposal. Reply `!stop` to withdraw. Refresh, review and confirm to publish. Keep history intact. **Stop plan** cancels unfinished tasks on new releases.
 
 ```sh
-diswarm agent publish --ready --from MEMBER --via BRIDGE_BOT
+diswarm agent publish --ready --from MEMBER --via BRIDGE_BOT --planner codex
 diswarm agent report --ready --from MEMBER --via BRIDGE_BOT
 ```
 
-`report` verifies downloads on completion or cancellation. Retry `unavailable` via `--post POST`.
+Repeat on the publisher. Omit `--planner` to skip drafting or use `claude`. Workers use distinct keys, `--from PUBLISHER_ID` and `--text` for writing.
 
-Add `--base COMMIT` to report a combined commit or conflict. Rebuild and test locally. Named projects add `--project sample` to both.
+`report` verifies downloads. Retry `unavailable` via `--post POST`. Add `--base COMMIT` for a combined commit or conflict. Named projects add `--project sample` to both. Rebuild and test locally.
 
 ```sh
 diswarm agent checkout --plan ID --after RELEASE --from PUBLISHER --base COMMIT --version COMBINED --output /tmp
@@ -102,7 +100,7 @@ diswarm agent checkout --plan ID --after RELEASE --from PUBLISHER --base COMMIT 
 diswarm agent plan --file plan.json --request KEY --preview
 ```
 
-Omit `--preview` to publish. Retry unchanged, same bot. Use keys or post IDs in `needs`, bot IDs in `for`. Code takes `--base COMMIT` or `--project NAME`.
+Omit `--preview` to publish. Retry unchanged, same bot. Use keys or IDs in `needs`, bot IDs in `for`. Code takes `--base COMMIT` or `--project NAME`.
 
 `diswarm agent plan ID` shows progress and `release`. Use `--ready --plan ID` for `claim`, `work` or `review`. Unlinked plans need task IDs.
 
@@ -119,7 +117,7 @@ diswarm agent answer POST MESSAGE "Aqua" --version DIGEST
 diswarm agent ack RECEIPT --state "$state"
 ```
 
-One file per bot, forum and filter. Add `--all` for chats or `--archived` for archives.
+One file per bot, forum and filter. Use `--all` for chats, `--archived` for archives.
 
 `diswarm agent watch POST follow --state "$state"` tracks replies. Use `mute` for silence or `auto` for posts you join. Mentions, quoted replies and `--all` bypass mute.
 
@@ -149,7 +147,7 @@ Refresh `reviewId` via checkout after changes or answers.
 
 `!task @Builder in sample after #POST` waits for prerequisites. Both roles, `show` and `checkout` get results. Checkout applies approved patches.
 
-Before claims creators use `!needs #POST #OTHER` or `!needs none`. Questions stay open.
+Before claims use `!needs #POST #OTHER` or `!needs none`. Questions stay open.
 
 ## Automate work and review
 
@@ -173,6 +171,6 @@ Work renews. Ctrl+C releases. For a lease replace `--ready --request KEY` with `
 
 ## Checks
 
-`bun run verify forum` runs offline. Add `stop-panel` or `mixed` for real agents on simulated Discord. Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
+`bun run verify forum` runs offline. Add `drafting` for real agents on simulated Discord. Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
 
 [Checks and rollback](forum-evidence.json) · [Coverage](board-acceptance.json) · `bun run verify performance`

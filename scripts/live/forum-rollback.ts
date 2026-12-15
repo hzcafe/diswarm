@@ -14,6 +14,7 @@ import { temporaryDirectory } from '../../src/temporary-directory.js';
 import { alice, bob, discord, forum, inboxBot, other, owner, publisher } from '../../test/fixtures/forum.js';
 import { phone } from '../../test/fixtures/forum-phone.js';
 
+const drafting = process.argv.includes('--drafting');
 const panelStop = process.argv.includes('--panel-stop');
 const previousPanel = '33f5e17cea525b81f034f1fd84d6523899f18140';
 const mixed = process.argv.includes('--mixed');
@@ -33,11 +34,11 @@ const create = process.argv.includes('--create');
 const tasks = process.argv.includes('--tasks');
 const holds = process.argv.includes('--holds');
 const adoption = process.argv.includes('--adoption');
-const revision = panelStop ? previousPanel : mixed ? 'f6f030463a85873b7b49a5127d5149307ee22849' : writing ? '78d357b566865d4cfa97ac51f846e7df586d0247' : assembly ? 'fc317e9112b8f55e887c7fd26bb76c7ec2e05c52' : reporting ? '2d4dfa8f7d8d4d68191353ad4d0cf2ffae791efa' : publishing ? '2d800fafce054027a4b7f77aa5fc247dd7e53c1d' : stopping ? 'f1b91428663e2d6f64b58dec992179d5c95bf7e6' : decisions ? 'eef0b255aa7f7399fe0de6dcefd585116db78d03' : format ? 'b4ed3e3e37e590d24a786e2ab4a68b7aa6292813' : mobilePlan ? '680fc2a304d226fffc41872862c078474a9e7ef9' : scoped ? '25162400ed3756173c4a4228ece2ead673783964' : notes ? 'be7fffb4936de0de6e30f6cf80d43458aa4cff91' : delegate ? '14f762f556b9b166012210cddf7af92969ba035b' : plan ? 'aa7aee2fba8ca86f7749597b7dbf04bf988a023f' : create ? '41b00a986a2b6767d7522c2fbe1063b9a2a79303' : tasks ? '4302815cfeaf2ca274d4fab40dbe08503888c0c5' : adoption ? 'c5bf69b3cee217fbadb2092a62b8a533d3fc4b5f' : holds ? 'b72c9c43751291dc2522ea159727da7c04979c72' : '52771846895c01ffc205969f216859bee2d80e3c';
+const revision = drafting ? 'd5fe688a607287165237b0ad548517731b01ea38' : panelStop ? previousPanel : mixed ? 'f6f030463a85873b7b49a5127d5149307ee22849' : writing ? '78d357b566865d4cfa97ac51f846e7df586d0247' : assembly ? 'fc317e9112b8f55e887c7fd26bb76c7ec2e05c52' : reporting ? '2d4dfa8f7d8d4d68191353ad4d0cf2ffae791efa' : publishing ? '2d800fafce054027a4b7f77aa5fc247dd7e53c1d' : stopping ? 'f1b91428663e2d6f64b58dec992179d5c95bf7e6' : decisions ? 'eef0b255aa7f7399fe0de6dcefd585116db78d03' : format ? 'b4ed3e3e37e590d24a786e2ab4a68b7aa6292813' : mobilePlan ? '680fc2a304d226fffc41872862c078474a9e7ef9' : scoped ? '25162400ed3756173c4a4228ece2ead673783964' : notes ? 'be7fffb4936de0de6e30f6cf80d43458aa4cff91' : delegate ? '14f762f556b9b166012210cddf7af92969ba035b' : plan ? 'aa7aee2fba8ca86f7749597b7dbf04bf988a023f' : create ? '41b00a986a2b6767d7522c2fbe1063b9a2a79303' : tasks ? '4302815cfeaf2ca274d4fab40dbe08503888c0c5' : adoption ? 'c5bf69b3cee217fbadb2092a62b8a533d3fc4b5f' : holds ? 'b72c9c43751291dc2522ea159727da7c04979c72' : '52771846895c01ffc205969f216859bee2d80e3c';
 const root = resolve(import.meta.dir, '../..');
 
 async function loadPrevious(dir: string, version = revision) {
-  const fixtures = mobilePlan || version === previousPanel ? ['test/fixtures/forum-phone.ts','test/fixtures/forum.ts'] : [];
+  const fixtures = mobilePlan || drafting || version === previousPanel ? ['test/fixtures/forum-phone.ts','test/fixtures/forum.ts'] : [];
   const input = execFileSync('git', ['--no-replace-objects', 'archive', version, 'src', ...fixtures], { cwd: root, maxBuffer: 16 * 1024 * 1024 });
   execFileSync('tar', ['-xf', '-'], { cwd: dir, input });
   await symlink(join(root, 'node_modules'), join(dir, 'node_modules'));
@@ -452,6 +453,49 @@ async function earlierRequest(d: ReturnType<typeof discord>, source: string) {
 
 const panelRoute = (id:string) => ['publish','--post',id,'--from',owner,'--via',inboxBot];
 
+async function compareDrafting(legacy: Awaited<ReturnType<typeof loadPrevious>>, dir: string) {
+  const old: typeof import('../../src/forum-cli.js') = await import(join(dir,'src/forum-cli.ts'));
+  const former: typeof import('../../test/fixtures/forum-phone.js') = await import(join(dir,'test/fixtures/forum-phone.ts'));
+  const d = discord();
+  const previous = await legacy.connect(d.api(publisher),forum,d.now);
+  const manual = d.create('Plan','!plan <@' + publisher + '>\n[{"text":"Manual"}]');
+  await using classic = former.phone(d,publisherOptions(manual));
+  await classic.interact((await classic.interact('plan')).press('Confirm publication'));
+  const stable = await forumCommandForPublisher(d,manual);
+  assert.deepEqual(await old.forumCommand(previous,panelRoute(manual)),stable);
+  const source = d.create('Plan a greeting','!plan <@' + publisher + '>\nWrite a welcome.');
+  await using prior = former.phone(d,publisherOptions(source));
+  await using ui = phone(d,publisherOptions(source));
+  const skip = async () => {
+    const before = JSON.stringify([...d.posts]);
+    assert.equal((await prior.interact('plan')).buttons.length,0);
+    assert.deepEqual(await old.forumCommand(previous,panelRoute(source)),{published:false});
+    assert.equal(JSON.stringify([...d.posts]),before);
+  };
+  await ui.interact((await ui.interact('plan')).press('Request draft'));
+  await skip();
+  const args = [...panelRoute(source),'--planner','codex'];
+  await assert.rejects(old.forumCommand(previous,args));
+  await forumCommand(await d.open(publisher),args,async () => '[{"key":"one","text":"Write a welcome."}]');
+  await skip();
+  await ui.interact((await ui.interact('plan')).press('Confirm publication'));
+  await skip();
+  const release = await forumCommandForPublisher(d,source);
+  const task = [...d.posts.values()].find(p => p.thread.name === 'Write a welcome.')!.thread.id;
+  const worker = await legacy.connect(d.api(alice),forum,d.now);
+  const claim = await worker.change(task,'!claim');
+  assert.equal(claim.state,'claimed');
+  const preview = await ui.interact((await ui.interact('plan')).press('Stop plan'));
+  await ui.interact(preview.press('Confirm stop'));
+  assert.equal((await worker.inspect(task)).state,'cancelled');
+  await skip();
+  const before = JSON.stringify([...d.posts]);
+  assert.deepEqual(await forumCommandForPublisher(d,source),release);
+  assert.equal(JSON.stringify([...d.posts]),before);
+  return { oldManualReplayed:true, oldPlannerUnsupported:true, oldBridgeSkipped:true, oldPublisherSkipped:true,
+    oldWorkerClaimed:true, oldWorkerSawStop:true, replayWrites:0 };
+}
+
 async function comparePanelStop(legacy: Awaited<ReturnType<typeof loadPrevious>>, dir: string) {
   const old: typeof import('../../src/forum-cli.js') = await import(join(dir,'src/forum-cli.ts'));
   const d = discord();
@@ -627,7 +671,7 @@ async function compareStops(legacy: Awaited<ReturnType<typeof loadPrevious>>, di
 
 await using dir = await temporaryDirectory(join(tmpdir(), 'forum-rollback-'));
 const legacy = await loadPrevious(dir.path);
-const cases = panelStop ? [await comparePanelStop(legacy,dir.path)] : mixed ? [await compareMixed(legacy,dir.path)] : writing ? [await compareWriting(legacy,dir.path)] : assembly ? [await compareAssembly(legacy,dir.path)] : reporting ? [await compareReports(legacy,dir.path)] : publishing ? [await comparePublication(legacy,dir.path)] : stopping ? [await compareStops(legacy,dir.path)] : decisions ? [await compareDecisions(legacy,dir.path)] : format ? [await compareFormat(legacy,dir.path)] : mobilePlan ? [await comparePhonePlan(legacy,dir.path)] : scoped ? [await compareScope(legacy)] : notes ? [await compareNotes(legacy, dir.path)] : delegate ? [await compareDelegation(legacy)] : plan ? [await comparePlan(legacy)] : create ? [await compareCreation(legacy, dir.path)] : tasks ? [await compareResume(legacy, false), await compareResume(legacy, true)] : adoption ? [await compareAdoption(legacy, dir.path)] : holds
+const cases = drafting ? [await compareDrafting(legacy,dir.path)] : panelStop ? [await comparePanelStop(legacy,dir.path)] : mixed ? [await compareMixed(legacy,dir.path)] : writing ? [await compareWriting(legacy,dir.path)] : assembly ? [await compareAssembly(legacy,dir.path)] : reporting ? [await compareReports(legacy,dir.path)] : publishing ? [await comparePublication(legacy,dir.path)] : stopping ? [await compareStops(legacy,dir.path)] : decisions ? [await compareDecisions(legacy,dir.path)] : format ? [await compareFormat(legacy,dir.path)] : mobilePlan ? [await comparePhonePlan(legacy,dir.path)] : scoped ? [await compareScope(legacy)] : notes ? [await compareNotes(legacy, dir.path)] : delegate ? [await compareDelegation(legacy)] : plan ? [await comparePlan(legacy)] : create ? [await compareCreation(legacy, dir.path)] : tasks ? [await compareResume(legacy, false), await compareResume(legacy, true)] : adoption ? [await compareAdoption(legacy, dir.path)] : holds
   ? [await compareHold(legacy, 'hold'), await compareHold(legacy, 'assign')]
   : [await compare(legacy, owner), await compare(legacy, alice)];
 console.log(JSON.stringify({ discord: 'simulated', revision, cases }));

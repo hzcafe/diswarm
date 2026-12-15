@@ -14,7 +14,7 @@ const many = { ...text, multiple: true } as const;
 function parse(args: string[]) {
   return parseArgs({ args, allowPositionals: true, options: {
     text: { type: 'boolean' }, history: { type: 'boolean' }, archived: { type: 'boolean' }, ready: { type: 'boolean' }, for: text, needs: many, none: { type: 'boolean' }, tag: many,
-    preview: { type: 'boolean' }, operator: text, inbox: text, via: text, option: many, source: many, multiple: { type: 'boolean' },
+    planner: text, preview: { type: 'boolean' }, operator: text, inbox: text, via: text, option: many, source: many, multiple: { type: 'boolean' },
     file: text, output: text, base: text, project: text, repo: text, reviewer: text, path: many, 'wait-seconds': text,
     state: text, all: { type: 'boolean' }, limit: text, version: text, sha256: text, images: { type: 'boolean' }, 'retry-format': { type: 'boolean' }, mentioned: { type: 'boolean' },
     from: many, by: many, 'from-bot': text, post: text, plan: text, after: text, 'lease-seconds': text, claim: text, request: text
@@ -70,13 +70,14 @@ async function claim({ agent, id, values }: Input) {
 }
 
 function publication(report: boolean): Spec {
-  const options: (keyof Options)[] = ['ready','post','from','via','wait-seconds'];
-  if (report) options.push('base','project','repo');
-  return { min:0, options, run: async ({ agent, values }) => {
+  const options: (keyof Options)[] = ['ready','post','from','via','wait-seconds', ...report ? ['base','project','repo'] as const : ['planner'] as const];
+  return { min:0, options, run: async ({ agent, values, respond, signal }) => {
     if (values.from?.length !== 1 || !!values.ready === (values.post !== undefined)) throw Error(agentUsage);
     const source = ['base','project','repo'].some(key => key in values)
       ? (await import('./forum-assembly.js')).localSource(values) : undefined;
-    return agent.publish({ report, source, from:discordId(values.from[0]), via:discordId(values.via),
+    const harness = values.planner;
+    if (harness !== undefined && harness !== 'codex' && harness !== 'claude') throw Error(agentUsage);
+    return agent.publish({ report, source, signal, planner:harness && { harness, respond }, from:discordId(values.from[0]), via:discordId(values.via),
       post:expectedId(values.post), seconds:waitSeconds(values) });
   } };
 }
@@ -277,7 +278,7 @@ async function workerToken(path: string) {
 }
 
 async function runCommand(agent: ForumAgent, args: string[]) {
-  if (args[0] !== 'work' && args[0] !== 'review' && args[0] !== 'listen') return forumCommand(agent, args);
+  if (!['work','review','listen','publish'].includes(args[0] ?? '')) return forumCommand(agent, args);
   const stop = new AbortController();
   const interrupt = () => stop.abort(Error('SIGINT'));
   const terminate = () => stop.abort(Error('SIGTERM'));

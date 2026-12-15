@@ -11,7 +11,7 @@ type State = {
   loseHistoryOnDownload?: boolean;
   fileMessage?: string;
   loseHandoffResponses?: boolean;
-  scope?: 'identity' | 'post' | 'upload';
+  scope?: 'identity' | 'post' | 'upload' | 'proposal';
   tags?: { id: string; name: string }[];
   replyOffset?: number;
   neighbors?: ForumThread[]; files?: Record<string, string>; confirm?: boolean;
@@ -95,8 +95,8 @@ const makeRequest: typeof DefaultRestOptions.makeRequest = async (url, init) => 
     if (path === Routes.channelMessages(related.thread.id)) return json(related.messages.toReversed());
   }
   if (state.scope) {
-    if (state.scope === 'upload' && path === Routes.channelMessage(thread.id, thread.id)) return json(messages[0]);
-    assert(state.scope === 'post' || state.scope === 'upload');
+    if ((state.scope === 'upload' || state.scope === 'proposal') && path === Routes.channelMessage(thread.id, thread.id)) return json(messages[0]);
+    assert(state.scope === 'post' || state.scope === 'upload' || state.scope === 'proposal');
     assert(path === Routes.channel(thread.id) || path === Routes.channelMessages(thread.id));
   }
   if (path === Routes.channelThreads(thread.parent_id!, 'public')) return json({ threads: [], has_more: false });

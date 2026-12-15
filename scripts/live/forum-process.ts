@@ -74,6 +74,17 @@ async function run(d: Fixture, args: string[], expected = 0, actor?: string) {
   return JSON.parse(stdout);
 }
 
+export async function recoverDraft(d: Fixture, post: string, actor: string, args: string[]) {
+  prepare(d, post, { scope:'proposal', confirm:false });
+  await run(d,args,77,actor);
+  assert.deepEqual(await run(d,args,0,actor),{ published:false });
+  restore(d, post, 1);
+  const message = d.posts.get(post)!.messages.at(-1)!;
+  assert.equal(message.author.id,actor);
+  assert(message.content.startsWith('**Plan draft**'),message.content);
+  return message.id;
+}
+
 export async function recoverCreation(d: Fixture, creator: string, args: string[]) {
   const post = d.create(args[1]!, '', creator);
   d.posts.get(post)!.messages.length = 0;
