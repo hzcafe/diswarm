@@ -14,7 +14,7 @@ import { questionSchema, questionText } from './forum-question.js';
 import { controlText } from './forum-task.js';
 
 type Selection = { post: string; review: string };
-type Queue = { creators: string[]; authors: string[]; commit: string; project?: string; seconds: number; limit?: number; only?: string; after?: string };
+type Queue = { creators: string[]; authors: string[]; commit: string; project?: string; seconds: number; limit?: number; only?: string; plan?: string; after?: string };
 type ActiveQueue = Queue & { history?: ReturnType<typeof reviewWindow> };
 type Runner = { harness: Harness; images?: boolean; respond?: Respond; repo?: string; signal?: AbortSignal };
 
@@ -31,11 +31,10 @@ function exhausted(scope: ActiveQueue, view: RecordView | null | undefined) {
 
 async function select(agent: ForumAgent, scope: ActiveQueue, signal?: AbortSignal) {
   validateSource(scope);
-  return waitForReady<Selection | 'limit' | null>(agent, { ...scope, signal, archived: !!scope.history }, async threads => {
-    const { views } = await agent.collect(threads.filter(t => scope.creators.includes(t.owner_id)));
+  return waitForReady<Selection | 'limit' | null>(agent, { ...scope, signal, archived: !!scope.history }, new Set(scope.creators), async views => {
     if (scope.only && views.includes(undefined)) throw Error('The selected review is unavailable.');
     if (exhausted(scope, views[0])) return { result: 'limit' };
-    if (scope.only && finished(views[0] ?? undefined)) return { result: null };
+    if ((scope.only || scope.plan) && views.every(v => finished(v ?? undefined))) return { result: null };
     const item = views.find(v => v && eligible(v, agent.me, scope));
     return { result: item ? { post: item.thread.id, review: item.task.revision } : undefined };
   });

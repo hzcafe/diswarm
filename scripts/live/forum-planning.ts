@@ -7,6 +7,7 @@ import { alice, bob, forum, inboxBot, other } from '../../test/fixtures/forum.js
 import { reviewFixture } from '../../test/fixtures/forum-review.js';
 import { forumProcess } from './forum-process.js';
 
+const scoped = process.argv.includes('--scoped');
 type Trial = ReturnType<typeof reviewFixture>;
 
 function publish(d: Trial, stop?: number) {
@@ -32,7 +33,8 @@ function publish(d: Trial, stop?: number) {
 
 async function pair(d: Trial, item: { post: string; path: string; related: string[] }, author: Harness, reviewer: Harness) {
   const { post, path, related } = item;
-  const scope = ['--ready', '--post', post, '--from', inboxBot, '--base', d.base];
+  const target = scoped ? ['--plan', related[0]!] : ['--post', post];
+  const scope = ['--ready', ...target, '--from', inboxBot, '--base', d.base];
   const work = await forumProcess(d, post, 'work', { actor: alice, related,
     args: [author, ...scope, '--path', path, '--reviewer', bob, '--request', 'work-' + post, ...d.repo] });
   assert(work.review && work.holder === alice && work.review.reviewer === bob);
@@ -64,7 +66,7 @@ async function verify() {
     const gate = receipt.plan, copy = receipt.tasks[0].id;
     assert.equal(first, receipt.tasks[1].id);
     await assert.rejects(d.run(alice,'claim',copy), /unavailable/);
-    const parent = await pair(d, { post: first, path: 'receipt.txt', related: [gate] }, 'codex', 'claude');
+    const parent = await pair(d, { post: first, path: 'receipt.txt', related: scoped ? [gate, copy] : [gate] }, 'codex', 'claude');
     const child = await pair(d, { post: copy, path: 'copy.txt', related: [gate, first] }, 'claude', 'codex');
     assert.deepEqual(publish(d), receipt);
     d.advance(Date.now() - d.now() + 1000);
@@ -72,7 +74,7 @@ async function verify() {
     assert.deepEqual(checkout.prerequisites.map(item => item.sha256), [parent, child]);
     for (const name of ['receipt.txt', 'copy.txt']) assert.equal(readFileSync(join(checkout.cwd, name), 'utf8'), code + '\n');
     assert(!d.reads.has(neighbor) && d.posts.get(neighbor)?.messages.length === 1);
-    console.log(JSON.stringify({ discord:'simulated', creatorProcesses:5, interruptedWrites:[5,7,8], prematureClaimsDenied:3,
+    console.log(JSON.stringify({ discord:'simulated', scope: scoped ? 'plan' : 'post', creatorProcesses:5, interruptedWrites:[5,7,8], prematureClaimsDenied:3,
       parent:{ author:'codex', reviewer:'claude', sha256:parent }, child:{ author:'claude', reviewer:'codex', sha256:child },
       replayWrites:0, dependentMatched:true, unrelatedReads:0 }));
   } finally { d.cleanup(); }

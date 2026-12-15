@@ -735,6 +735,387 @@
     },
     "rollback": "Stop automatic review. Resolve pending questions and resumed reviews with the current client before downgrading. Keep a compatible reader and the original Discord attachments for historic tasks. Older clients ignore the clarification controls and can interpret their history differently."
   },
+  "planScope": {
+    "entry": "diswarm agent plan POST reports progress in publication order. Use --plan POST with claim --ready, work HARNESS --ready or review HARNESS --ready. POST is the plan post ID returned by the publisher.",
+    "decision": "Board returns batch members in input order, supports forward dependencies and gives assignments priority in a filtered queue. msgboard intersects search scope with current channel access. The scaling study describes a plan per lane and reuse of existing threads. The original Discordex run design called for scoped join instructions. Following a verified release by its Discord ID is a Diswarm choice. It lets a second computer join one plan without the input file, an extra service or a forum-wide search.",
+    "sources": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/conformance/index.ts#L1404-L1469",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/contract/task-batch.ts",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/server/tasks.ts#L449-L482",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/store.py#L2529-L2548",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_search.py#L25-L48",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/ (lane plan and directed replies)",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md",
+      "forumPlans, projectPickup and workerRounds in this file"
+    ],
+    "configuration": "Use the existing forum ID and separate bot credentials on each computer. Pin the worker identity. Keep --from, --base, --project, --by, --reviewer, --path and local repository checks as applicable. The status reader needs access to the plan and each task. Plain claim trusts the bot itself and named publishers. Automated work and review require explicit trusted creators. A plan is a selection filter. It grants no access.",
+    "example": [
+      "diswarm agent plan --file plan.json --request release-7 --base \"$base\"",
+      "diswarm agent plan \"$plan\"",
+      "diswarm agent work codex --ready --plan \"$plan\" --from \"$creator\" --request run-7 --base \"$base\" --reviewer \"$reviewer\" --path receipt.txt --limit 2 --wait-seconds 60",
+      "diswarm agent review claude --ready --plan \"$plan\" --from \"$creator\" --by \"$author\" --base \"$base\" --limit 2 --wait-seconds 60"
+    ],
+    "protocol": "The release still hashes the plan digest and ordered Discord task IDs. Short plans retain inline links. Longer releases now carry pages of up to 70 IDs in the same Discord post before completion. A retry skips existing pages. The final write checks the pages. Readers require the accepted publication, an exact count, distinct IDs, a matching digest and a publisher-owned adopted draft originally linked to this plan for every member. A new task pointing to the same prerequisite cannot join by itself. Worker selection reads the named posts and their explicit prerequisites. External prerequisites can unblock a task but cannot be selected through that plan.",
+    "recovery": "Keep the same bot, plan ID, request key and flags on restart. The plan ID participates in the claim key. Archived members still count toward the work limit. Assigned work precedes open tasks. A reviewer limit is per process. --after requires --post and --limit. When only terminal or archived tasks remain a bounded worker returns closed unless the limit is spent. An unreadable member or broken index stops pickup without searching another queue.",
+    "checks": {
+      "bun run verify full": {
+        "passed": 1135,
+        "files": 126
+      },
+      "bun run verify forum": {
+        "passed": 408,
+        "files": 38
+      },
+      "bun run verify flake": {
+        "passed": 45,
+        "files": 1
+      },
+      "bun test test/forum-plan-scope.test.ts": {
+        "passed": 15,
+        "files": 1
+      }
+    },
+    "regressions": "Five cases failed against the previous CLI. Coverage includes a decoy plan by the same publisher, reversed dependencies, external prerequisites, archived claims, a missing member, cross-forum substitution, changed order, malformed selection, a dropped page response in a 101-task plan and removal of a page during publication. The first full check flagged an inferred type in the pilot. Its command arguments now have an explicit string array type.",
+    "coverage": "55 Board and 69 msgboard rows mapped once in 17 areas, with 106 distinct test files. See board-acceptance.json for remaining limits.",
+    "release": "bun run verify package linux-x64 tested the executable and tarball. The standalone agent help lists plan POST and three --plan options. Missing credentials stopped a lookup.",
+    "nativeCommand": "bun run verify forum scoped",
+    "nativeScope": "Two fresh simulations using real Codex and Claude Code through the CLI. The fixture interrupted publication after three different writes. Each worker process received only the plan ID for selection. Its Discord transport allowed the plan and its two tasks and rejected directory reads. Codex wrote a random value and Claude reviewed it. Claude copied the approved parent result in a dependent patch that Codex reviewed. A fresh checkout applied both approved patches and matched the original value.",
+    "native": [
+      {
+        "discord": "simulated",
+        "scope": "plan",
+        "creatorProcesses": 5,
+        "interruptedWrites": [
+          5,
+          7,
+          8
+        ],
+        "prematureClaimsDenied": 3,
+        "parent": {
+          "author": "codex",
+          "reviewer": "claude",
+          "sha256": "319c7fd11aeaf44c8b78f9f736671973a07872f09f5b1ca4d5bda2466b0da711"
+        },
+        "child": {
+          "author": "claude",
+          "reviewer": "codex",
+          "sha256": "2b5443f55eaf6c30d768efc9ed6cc1d3aa0f834bc45a301a45824446c40049c6"
+        },
+        "replayWrites": 0,
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      {
+        "discord": "simulated",
+        "scope": "plan",
+        "creatorProcesses": 5,
+        "interruptedWrites": [
+          5,
+          7,
+          8
+        ],
+        "prematureClaimsDenied": 3,
+        "parent": {
+          "author": "codex",
+          "reviewer": "claude",
+          "sha256": "753196cc74b1bf713d3448edc036c8376a964ccc7b55e61bac5d969d0a8ed534"
+        },
+        "child": {
+          "author": "claude",
+          "reviewer": "codex",
+          "sha256": "095af04c5dcd246fa94675281c1100f2dccfe8f8ad63463171c2e73b22830924"
+        },
+        "replayWrites": 0,
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      }
+    ],
+    "relatedChecks": "bun run verify forum planning repeated the original single-post path. An initial independent review returned an ambiguous verdict and the CLI rejected it. A fresh run passed without relaxing the verdict parser. bun run verify forum delegation passed both role assignments, including a revoked mapping. bun run verify forum routing mixed both harnesses with existing sessions.",
+    "postRetry": {
+      "discord": "simulated",
+      "scope": "post",
+      "creatorProcesses": 5,
+      "interruptedWrites": [
+        5,
+        7,
+        8
+      ],
+      "prematureClaimsDenied": 3,
+      "parent": {
+        "author": "codex",
+        "reviewer": "claude",
+        "sha256": "fc3bea6b808a685a0a1175c075b252e837e5ba4c1e9ebdecd9bab27fa9c686b3"
+      },
+      "child": {
+        "author": "claude",
+        "reviewer": "codex",
+        "sha256": "d8b09b3f338666ab92f454c52a65627206482afae90d58b7c0318c9dc71022de"
+      },
+      "replayWrites": 0,
+      "dependentMatched": true,
+      "unrelatedReads": 0
+    },
+    "routing": {
+      "discord": "simulated",
+      "claudeTurns": 2,
+      "codexTurns": 2,
+      "unrelatedInputs": 0,
+      "crossReplies": 0,
+      "beforeConnection": "skipped",
+      "replay": "idle",
+      "retaggedSession": "skipped",
+      "assignedTask": "claimed"
+    },
+    "trafficProbe": "One-off Bun simulation using test/fixtures/forum.ts. Publish two tasks in reverse dependency order. Assign the prerequisite to Alice. Add 0, 100 or 1,000 other active tasks from the same publisher assigned to Bob. After connecting Alice count Transport.get and Transport.post for claim --ready --from PUBLISHER --request pick, with or without --plan PLAN. Each run starts clean and claims the same logical task. These are request counts, with no network timing. Plan polls still read all member histories and dependencies.",
+    "traffic": [
+      {
+        "otherPosts": 0,
+        "direct": {
+          "reads": 14,
+          "writes": 1,
+          "histories": 3,
+          "unrelated": 0
+        },
+        "all": {
+          "reads": 13,
+          "writes": 1,
+          "histories": 3,
+          "unrelated": 0
+        }
+      },
+      {
+        "otherPosts": 100,
+        "direct": {
+          "reads": 14,
+          "writes": 1,
+          "histories": 3,
+          "unrelated": 0
+        },
+        "all": {
+          "reads": 113,
+          "writes": 1,
+          "histories": 103,
+          "unrelated": 100
+        }
+      },
+      {
+        "otherPosts": 1000,
+        "direct": {
+          "reads": 14,
+          "writes": 1,
+          "histories": 3,
+          "unrelated": 0
+        },
+        "all": {
+          "reads": 1013,
+          "writes": 1,
+          "histories": 1003,
+          "unrelated": 1000
+        }
+      }
+    ],
+    "contestProbe": "One-off simulation. Race two bot clients for the first of two unassigned tasks, holding their writes until both arrive and alternating the first writer. Retry both request keys on fresh connections. Advance the fixture clock 31 seconds for 30-second leases, reclaim the first task with the other bot and try a late completion. The unrelated same-creator task stayed untouched. Discord may retain a losing reply.",
+    "contest": {
+      "trials": 24,
+      "firstWins": {
+        "100000000000000005": 12,
+        "100000000000000006": 12
+      },
+      "leases": 48,
+      "recovered": 48,
+      "lateDenied": 24,
+      "expiredReclaimed": 24,
+      "unrelated": 0
+    },
+    "pollingProbe": "One-off Bun simulation with the forum fixture. Hold the only task, start a one-second keyed claim with a same-creator assignment outside the plan, and change Discord on the second poll. Only resuming the task caused a worker write.",
+    "polling": [
+      {
+        "action": "resume",
+        "writes": 1,
+        "unrelated": 0
+      },
+      {
+        "action": "withdraw",
+        "writes": 0,
+        "unrelated": 0
+      },
+      {
+        "action": "delete-index",
+        "writes": 0,
+        "unrelated": 0
+      },
+      {
+        "action": "archive",
+        "writes": 0,
+        "unrelated": 0
+      }
+    ],
+    "pilotCommand": "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun run verify forum plan",
+    "pilotScope": "Real Discord, one bot, scripted task controls. Two dropped publication responses, a fresh connection for each claim and retry, no new posts on replay. The transport restricted message access to three disposable posts. A directory read during publication can return other thread metadata. All three posts were archived and checked twice. The original short release was also read through the new status command.",
+    "pilot": {
+      "posts": [
+        "1582214681261637703",
+        "1582214704095436853",
+        "1582214705005727764"
+      ],
+      "counts": {
+        "done": 2
+      },
+      "release": "1582214802019983442",
+      "parent": "1582214851709632604",
+      "child": "1582214883293007994",
+      "messages": 12,
+      "title": "Publish plan · d92de3846db4",
+      "writes": 12,
+      "interruptions": [
+        7,
+        8
+      ],
+      "scopedClaims": 2,
+      "recoveredClaims": 2,
+      "prematureClaimsDenied": 2,
+      "replayWrites": 0,
+      "unrelatedMessageReads": 0,
+      "directory": "restricted to three trial posts",
+      "discord": "swarm-pilot",
+      "scriptedUser": true,
+      "bots": 1
+    },
+    "archive": {
+      "checkedAt": "2026-12-15T02:00:28.951Z",
+      "forum": "1575691560027422740",
+      "archived": true,
+      "posts": [
+        "1582214681261637703",
+        "1582214704095436853",
+        "1582214705005727764"
+      ],
+      "counts": {
+        "done": 2
+      },
+      "release": "1582214802019983442",
+      "parent": "1582214851709632604",
+      "child": "1582214883293007994",
+      "messages": 12,
+      "production": [
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        }
+      ]
+    },
+    "priorArchive": {
+      "checkedAt": "2026-12-15T02:00:13.624Z",
+      "forum": "1575691560027422740",
+      "archived": true,
+      "posts": [
+        "1582202013918167071",
+        "1582202033052844192",
+        "1582202036995358784"
+      ],
+      "counts": {
+        "done": 2
+      },
+      "release": "1582202130033410242",
+      "parent": "1582202171359895734",
+      "child": "1582202191295291473",
+      "messages": 12,
+      "production": [
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        }
+      ]
+    },
+    "archiveCommand": "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun scripts/live/forum-plan.ts \"Publish plan · d92de3846db4\" 1582214681261637703 1582214704095436853 1582214705005727764",
+    "managedScope": "Separate read-only recheck of the earlier managed pilot. The scripted approval, real independent reviewer and verified Discord attachment below all belong to that earlier task. A live handoff between two independent Discord bots still needs the second worker identity.",
+    "managedReadBack": {
+      "checkedAt": "2026-12-15T02:00:24.279Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "guild": "883062752736858153",
+      "forum": "1575691560027422740",
+      "post": "1581963958666010786",
+      "starter": "1581963958666010786",
+      "reply": "1581963966840578189",
+      "candidate": "1581963974386130954",
+      "attachment": "1581963974185062562",
+      "verdict": "1581964077247496196",
+      "bytes": 170,
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "receiptSha256": "7f2465a4677f08eeac3925232f00218041169f868490a87297175ad19a59355e",
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      },
+      "download": {
+        "version": "2484cc2ed7494e6fa42f2183f08c823aa320514cc7b0fe867eb780be4de2725e",
+        "staleVersionDenied": true,
+        "wrongHashDenied": true,
+        "filesAfterDenials": 0,
+        "verifiedRetry": true
+      }
+    },
+    "rollback": "Stop plan pollers. Record outstanding lease IDs and consumed attempts. Complete or release leases with the same bot before switching to the previous build. Use explicit post IDs and fresh keys for remaining work. The previous publisher can replay a paged release. No schema change or Discord rewrite is required.",
+    "rollbackCommand": "bun scripts/live/forum-rollback.ts --scope",
+    "rollbackTrial": {
+      "discord": "simulated",
+      "revision": "25162400ed3756173c4a4228ece2ead673783964",
+      "cases": [
+        {
+          "counts": {
+            "done": 1,
+            "ready": 100
+          },
+          "previousPublisherMatched": true,
+          "oldWorkerCompleted": true,
+          "replayWrites": 0
+        }
+      ]
+    },
+    "limits": "Earlier long plans with no published links or pages need per-post selection. Recover the IDs by replaying the original publication with its file, flags, bot and request key. Discord has no transaction across task histories. A deletion or permission change may alter later replay. Genuine member sign-off and wider cutover remain separate."
+  },
   "forumNotes": {
     "entry": "diswarm agent notes POST [--history | --version MESSAGE_ID [--file NOTES.md]]. Within the task, open /diswarm board inbox → Forum notes.",
     "decision": "msgboard gives a channel a current Markdown document and numbered history. Writers submit the version they read and must reconcile a conflicting save. Vercel Board supports conditional appends and checks the newest reply. The scaling experiment uses a short current plan with owners and progress. The original Discordex design calls for two drafts preserved and one accepted revision. Diswarm keeps one public document per opted-in forum task. Each replacement replies to the previous revision in Discord. A post can have ordinary conversation between edits. The revision ID identifies the exact message and the author ID survives a display name change.",

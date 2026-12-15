@@ -4,8 +4,8 @@ import type { ForumAgent, RecordView } from './forum-agent.js';
 type Receipt = { view: RecordView; claim: string };
 export type Rounds = { limit: number; completed: number };
 
-export function requestKeys(agent: ForumAgent, request: string, limit: number) {
-  const first = sha256Json([agent.guild, agent.forum, agent.me, request]);
+export function requestKeys(agent: ForumAgent, request: string, limit: number, plan?: string) {
+  const first = sha256Json([agent.guild, agent.forum, agent.me, request, ...plan ? [plan] : []]);
   return Array.from({ length: limit }, (_, i) => i ? sha256Json([first, i]) : first);
 }
 

@@ -1,0 +1,30 @@
+export const agentUsage = `diswarm agent · Discord forum
+  Set DISWARM_AGENT_FORUM_ID and DISWARM_AGENT_TOKEN_FILE (one Discord bot per worker)
+  whoami | list [--archived] | inbox [--archived] | show POST | history POST [AFTER] | search TEXT [--archived]
+  follow AFTER [--wait-seconds N] [--archived]
+  activity --state PATH [--all] [--archived] [--limit 1-100] [--wait-seconds N]
+  ack RECEIPT --state PATH | watch POST follow|mute|auto --state PATH
+  answer POST MESSAGE TEXT [--version DIGEST]
+  listen codex|claude (--from USER ... | --from-bot BOT) (--post POST | --after POST) [--mentioned] [--images] [--limit 1-100] [--wait-seconds N]
+  create TITLE BRIEF [--request KEY] [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
+  plan POST | plan --file PLAN.json --request KEY [--preview] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
+  adopt POST --version DIGEST [--for USER] [--needs POST ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
+  notes POST [--history | --version MESSAGE_ID [--file NOTES.md]] (version 0 to start public notes)
+  needs POST (--needs POST ... | --none) [--version REVISION]
+  checkout POST --output PARENT [--repo LOCAL_REPO]
+  submit POST REVIEWER --file PATCH [--repo LOCAL_REPO]
+  work codex|claude (POST --claim ID | --ready --request KEY [--lease-seconds N] [--wait-seconds N] [--post POST | --plan POST] [--limit 1-100])
+    --from CREATOR ... --base COMMIT [--project NAME] --reviewer ID --path FILE ... [--repo LOCAL_REPO] [--images]
+  review codex|claude POST REVIEW_ID [--repo LOCAL_REPO] [--images]
+  review codex|claude --ready --from CREATOR --by AUTHOR --base COMMIT [--project NAME] [--repo LOCAL_REPO] [--wait-seconds N] [--post POST | --plan POST] [--limit 1-100] [--after CONTROL] [--images]
+  With --post and --limit, --after counts your accepted review decisions after that task control across restarts.
+  accept POST REVIEW_ID [NOTE] [--repo LOCAL_REPO] | reject POST REVIEW_ID REASON
+  ask POST REVIEW_ID QUESTION | clarify POST QUESTION_ID ANSWER
+  For ask or block, repeat --option LABEL (2–12) and optionally add --multiple. Cite up to three messages with --source MESSAGE.
+  claim POST [--lease-seconds N] | claim --ready [--plan POST] [--from USER ...] [--wait-seconds N] [--lease-seconds N] [--request KEY]
+  renew POST --claim ID [--lease-seconds N] | fail POST REASON | reopen POST | handoff POST USER [NOTE]
+  assign POST [USER] [--version REVISION] | hold POST REASON [--version REVISION] | resume POST [HOLD_ID]
+  Use --claim ID from lease.id with renew, checkout, handoff, block, release, submit, done or fail for leased work.
+  post POST TEXT [--file PATH [--request KEY]] | file POST MESSAGE ATTACHMENT --output PATH [--sha256 HASH] [--version DIGEST]
+  block POST QUESTION | release POST | done POST [RESULT] | cancel POST [REASON]
+  Use list's checkpoint for follow. Use a message ID for history. IDs are Discord snowflakes.`;

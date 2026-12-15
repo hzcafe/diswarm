@@ -5,6 +5,7 @@ import { sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import type { Transport } from './forum-api.js';
 import { checkDraft, drafts, planEntry, publishDraft, requestFor, requestKey } from './forum-create.js';
+import { checkPages, publication, stagePages } from './forum-plan-scope.js';
 import { starterLine } from './forum-graph.js';
 import { discordId } from './forum-task.js';
 import { dependencyOrder } from './task-dependencies.js';
@@ -79,13 +80,6 @@ function member(plan: Plan, i: number, gate: string, items: Item[]) {
   return plan.request(i, [gate, ...needs]);
 }
 
-function completion(plan: Plan, tasks: Item[]) {
-  const digest = sha256Json([plan.digest, tasks.map(t => t.id)]);
-  const summary = 'Published ' + tasks.length + ' tasks.\n-# Plan receipt ' + digest;
-  const links = tasks.map(({ key, id }, i) => (key ?? i + 1) + ' · <#' + id + '>').join('\n');
-  return summary.length + links.length <= 1990 ? summary + '\n' + links : summary;
-}
-
 function sameOpening(view: RecordView, request: Request, index: Index) {
   const entry = index.get(request.marker);
   if (!entry || entry.thread.id !== view.thread.id) throw Error(conflict);
@@ -152,6 +146,8 @@ async function publish(context: Context, gate: string, revision: string) {
   const current = await agent.snapshot()(gate);
   sameOpening(current, plan.gate, staged);
   if (current.task.revision !== revision) throw Error(conflict);
+  const { result, pages } = publication(plan.digest, tasks);
+  await stagePages(rest, current, pages);
   for (const i of plan.order) {
     const request = member(plan, i, gate, tasks);
     const draft = staged.get(request.marker);
@@ -161,11 +157,10 @@ async function publish(context: Context, gate: string, revision: string) {
   }
   const fresh = await drafts(agent, rest, plan.markers);
   const checked = await verifyMembers({ ...context, index: fresh }, gate, false);
-  const result = completion(plan, tasks);
-  if (result !== completion(plan, checked)) throw Error(conflict);
+  if (result !== publication(plan.digest, checked).result) throw Error(conflict);
   await checkExternal(agent, plan);
   const done = await agent.change(gate, '!done ' + result, {
-    expected: revision, owner: agent.me, check: view => sameOpening(view, plan.gate, fresh)
+    expected: revision, owner: agent.me, check: view => { sameOpening(view, plan.gate, fresh); checkPages(view, pages); }
   });
   return { plan: gate, release: done.revision, tasks };
 }
@@ -174,7 +169,7 @@ async function replay(context: Context, gate: string, revision: string) {
   const tasks = await verifyMembers(context, gate, true);
   const view = await context.agent.snapshot()(gate);
   sameOpening(view, context.plan.gate, context.index);
-  if (view.task.revision !== revision || view.task.result !== completion(context.plan, tasks)) throw Error(conflict);
+  if (view.task.revision !== revision || view.task.result !== publication(context.plan.digest, tasks).result) throw Error(conflict);
   return { plan: gate, release: revision, tasks };
 }
 

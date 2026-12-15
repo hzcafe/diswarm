@@ -5,37 +5,9 @@ import { parseArgs } from 'node:util';
 import type { ForumAgent } from './forum-agent.js';
 import type { Respond } from './forum-native.js';
 import { discordId, leaseLength } from './forum-task.js';
+import { agentUsage } from './forum-usage.js';
 
-export const agentUsage = `diswarm agent · Discord forum
-  Set DISWARM_AGENT_FORUM_ID and DISWARM_AGENT_TOKEN_FILE (one Discord bot per worker)
-  whoami | list [--archived] | inbox [--archived] | show POST | history POST [AFTER] | search TEXT [--archived]
-  follow AFTER [--wait-seconds N] [--archived]
-  activity --state PATH [--all] [--archived] [--limit 1-100] [--wait-seconds N]
-  ack RECEIPT --state PATH | watch POST follow|mute|auto --state PATH
-  answer POST MESSAGE TEXT [--version DIGEST]
-  listen codex|claude (--from USER ... | --from-bot BOT) (--post POST | --after POST) [--mentioned] [--images] [--limit 1-100] [--wait-seconds N]
-  create TITLE BRIEF [--request KEY] [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
-  plan --file PLAN.json --request KEY [--preview] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
-  adopt POST --version DIGEST [--for USER] [--needs POST ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
-  notes POST [--history | --version MESSAGE_ID [--file NOTES.md]] (version 0 to start public notes)
-  needs POST (--needs POST ... | --none) [--version REVISION]
-  checkout POST --output PARENT [--repo LOCAL_REPO]
-  submit POST REVIEWER --file PATCH [--repo LOCAL_REPO]
-  work codex|claude (POST --claim ID | --ready --request KEY [--lease-seconds N] [--wait-seconds N] [--post POST] [--limit 1-100])
-    --from CREATOR ... --base COMMIT [--project NAME] --reviewer ID --path FILE ... [--repo LOCAL_REPO] [--images]
-  review codex|claude POST REVIEW_ID [--repo LOCAL_REPO] [--images]
-  review codex|claude --ready --from CREATOR --by AUTHOR --base COMMIT [--project NAME] [--repo LOCAL_REPO] [--wait-seconds N] [--post POST] [--limit 1-100] [--after CONTROL] [--images]
-  With --post and --limit, --after counts your accepted review decisions after that task control across restarts.
-  accept POST REVIEW_ID [NOTE] [--repo LOCAL_REPO] | reject POST REVIEW_ID REASON
-  ask POST REVIEW_ID QUESTION | clarify POST QUESTION_ID ANSWER
-  For ask or block, repeat --option LABEL (2–12) and optionally add --multiple. Cite up to three messages with --source MESSAGE.
-  claim POST [--lease-seconds N] | claim --ready [--from USER ...] [--wait-seconds N] [--lease-seconds N] [--request KEY]
-  renew POST --claim ID [--lease-seconds N] | fail POST REASON | reopen POST | handoff POST USER [NOTE]
-  assign POST [USER] [--version REVISION] | hold POST REASON [--version REVISION] | resume POST [HOLD_ID]
-  Use --claim ID from lease.id with renew, checkout, handoff, block, release, submit, done or fail for leased work.
-  post POST TEXT [--file PATH [--request KEY]] | file POST MESSAGE ATTACHMENT --output PATH [--sha256 HASH] [--version DIGEST]
-  block POST QUESTION | release POST | done POST [RESULT] | cancel POST [REASON]
-  Use list's checkpoint for follow. Use a message ID for history. IDs are Discord snowflakes.`;
+export { agentUsage };
 
 const text = { type: 'string' } as const;
 const many = { ...text, multiple: true } as const;
@@ -45,7 +17,7 @@ function parse(args: string[]) {
     preview: { type: 'boolean' }, inbox: text, via: text, option: many, source: many, multiple: { type: 'boolean' },
     file: text, output: text, base: text, project: text, repo: text, reviewer: text, path: many, 'wait-seconds': text,
     state: text, all: { type: 'boolean' }, limit: text, version: text, sha256: text, images: { type: 'boolean' }, mentioned: { type: 'boolean' },
-    from: many, by: many, 'from-bot': text, post: text, after: text, 'lease-seconds': text, claim: text, request: text
+    from: many, by: many, 'from-bot': text, post: text, plan: text, after: text, 'lease-seconds': text, claim: text, request: text
   } });
 }
 type Options = ReturnType<typeof parse>['values'];
@@ -89,12 +61,12 @@ async function claim({ agent, id, values }: Input) {
   if (Boolean(id) === Boolean(values.ready)) throw Error(agentUsage);
   const lease = duration(values);
   if (id) {
-    if (['from', 'request', 'wait-seconds'].some(key => key in values)) throw Error(agentUsage);
+    if (['from', 'request', 'wait-seconds', 'plan'].some(key => key in values)) throw Error(agentUsage);
     return agent.change(id, lease ? '!claim ' + lease : '!claim');
   }
   if (values.request !== undefined && !/^[A-Za-z0-9_.-]{1,128}$/.test(values.request)) throw Error(agentUsage);
   const { takeReady } = await import('./forum-pickup.js');
-  return takeReady(agent, { request: values.request, lease: lease ?? 900, from: (values.from ?? []).map(discordId), seconds: waitSeconds(values) });
+  return takeReady(agent, { plan: expectedId(values.plan), request: values.request, lease: lease ?? 900, from: (values.from ?? []).map(discordId), seconds: waitSeconds(values) });
 }
 
 async function follow({ agent, id, values }: Input) {
@@ -130,7 +102,8 @@ async function listen({ agent, id, values, respond, signal }: Input) {
 }
 
 function queueOptions(values: Options) {
-  return { seconds: waitSeconds(values), only: values.post === undefined ? undefined : discordId(values.post),
+  if (values.plan !== undefined && values.post !== undefined) throw Error(agentUsage);
+  return { seconds: waitSeconds(values), only: expectedId(values.post), plan: expectedId(values.plan),
     limit: values.limit === undefined ? undefined : pageSize(values) };
 }
 
@@ -140,7 +113,7 @@ function workTarget(arg: string, values: Options) {
     if (arg || values.claim !== undefined || !request || !/^[A-Za-z0-9_.-]{1,128}$/.test(request)) throw Error(agentUsage);
     return { request, ...queueOptions(values), lease: duration(values) ?? 900 };
   }
-  if (['request', 'wait-seconds', 'lease-seconds', 'limit', 'post'].some(key => key in values)) throw Error(agentUsage);
+  if (['request', 'wait-seconds', 'lease-seconds', 'limit', 'post', 'plan'].some(key => key in values)) throw Error(agentUsage);
   return { post: discordId(arg), claim: discordId(values.claim) };
 }
 
@@ -168,7 +141,7 @@ async function review({ agent, id, arg, note, values, respond, signal }: Input) 
     return reviewPatch(agent, options, { creators: values.from.map(discordId), authors: values.by.map(discordId),
       commit: values.base, project: values.project, after, ...queueOptions(values) });
   }
-  if (['from', 'by', 'base', 'project', 'wait-seconds', 'limit', 'post'].some(key => key in values)) throw Error(agentUsage);
+  if (['from', 'by', 'base', 'project', 'wait-seconds', 'limit', 'post', 'plan'].some(key => key in values)) throw Error(agentUsage);
   return reviewPatch(agent, options, { post: discordId(arg), review: discordId(note) });
 }
 
@@ -198,7 +171,12 @@ const commands = new Map<string, Spec>([
     return agent.answer(id, arg, note, values.version);
   } }],
   ['create', { min: 2, options: ['inbox', 'via', 'for', 'needs', 'tag', 'base', 'project', 'request'], run: ({ agent, id, arg, values }) => agent.create(id, arg, values) }],
-  ['plan', { min: 0, options: ['inbox', 'via', 'file', 'request', 'preview', 'tag', 'base', 'project'], run: ({ agent, values }) => {
+  ['plan', { min: 0, max: 1, options: ['inbox', 'via', 'file', 'request', 'preview', 'tag', 'base', 'project'], run: async ({ agent, id, values }) => {
+    if (id) {
+      if (Object.keys(values).length) throw Error(agentUsage);
+      const { planStatus } = await import('./forum-plan-scope.js');
+      return planStatus(agent, discordId(id));
+    }
     if (!values.file || !values.request) throw Error(agentUsage);
     return agent.plan(values.file, { ...values, request: values.request });
   } }],
@@ -222,8 +200,8 @@ const commands = new Map<string, Spec>([
     const { submit } = await import('./forum-review.js');
     return submit(agent, id, arg, { file: values.file, repo: values.repo, ...proof(values) });
   } }],
-  ['work', { min: 1, max: 2, options: ['repo', 'ready', 'from', 'reviewer', 'base', 'path', 'claim', 'request', 'wait-seconds', 'lease-seconds', 'post', 'limit', 'images', 'project'], run: implement }],
-  ['review', { min: 1, max: 3, options: ['repo', 'ready', 'from', 'by', 'base', 'wait-seconds', 'post', 'limit', 'after', 'images', 'project'], run: review }],
+  ['work', { min: 1, max: 2, options: ['repo', 'ready', 'from', 'reviewer', 'base', 'path', 'claim', 'request', 'wait-seconds', 'lease-seconds', 'post', 'plan', 'limit', 'images', 'project'], run: implement }],
+  ['review', { min: 1, max: 3, options: ['repo', 'ready', 'from', 'by', 'base', 'wait-seconds', 'post', 'plan', 'limit', 'after', 'images', 'project'], run: review }],
   ['accept', { min: 2, max: 3, options: ['repo'], run: async ({ agent, id, arg, note, values }) => {
     const { accept } = await import('./forum-review.js');
     return accept(agent, id, arg, { note, repo: values.repo });
@@ -232,7 +210,7 @@ const commands = new Map<string, Spec>([
   ['block', { min: 2, options: ['claim', 'option', 'multiple', 'source'], run: question }],
   ['clarify', { min: 3, run: ({ agent, id, arg, note }) => agent.change(id, '!clarify ' + note, { expected: discordId(arg) }) }],
   ['reject', { min: 3, run: ({ agent, id, arg, note }) => agent.change(id, '!reject ' + discordId(arg) + ' ' + note) }],
-  ['claim', { min: 0, max: 1, options: ['ready', 'from', 'wait-seconds', 'lease-seconds', 'request'], run: claim }],
+  ['claim', { min: 0, max: 1, options: ['ready', 'from', 'wait-seconds', 'lease-seconds', 'request', 'plan'], run: claim }],
   ['renew', { min: 1, options: ['lease-seconds', 'claim'], run: ({ agent, id, values }) => {
     const seconds = duration(values);
     return agent.change(id, seconds ? '!renew ' + seconds : '!renew', { claim: discordId(values.claim) });

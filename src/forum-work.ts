@@ -21,7 +21,7 @@ type Work = {
   harness: Harness; images?: boolean; respond?: Respond; signal?: AbortSignal; repo?: string; from: string[]; reviewer: string; commit: string; project?: string; paths: string[];
 };
 type Claimed = { post: string; claim: string };
-type Queue = { request: string; seconds: number; lease: number; limit?: number; only?: string };
+type Queue = { request: string; seconds: number; lease: number; limit?: number; only?: string; plan?: string };
 type Target = Claimed | Queue;
 const edit = z.strictObject({ path: z.string(), text: z.string().nullable() });
 const answer = z.union([z.strictObject({ files: z.array(edit).min(1) }), questionSchema]);

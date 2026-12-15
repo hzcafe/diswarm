@@ -1,12 +1,12 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { sha256Json } from './digest.js';
 import { summary, type ForumAgent, type RecordView } from './forum-agent.js';
-import type { ForumThread } from './forum-api.js';
+import { readPlan } from './forum-plan-scope.js';
 import { finished, nextClaim, requestKeys, type Rounds } from './forum-rounds.js';
 import { canPick } from './forum-project.js';
 import { ClaimTaken } from './forum-claims.js';
 
-type Pickup = { from: string[]; seconds: number; lease: number; request?: string; commit?: string; project?: string; signal?: AbortSignal; only?: string };
+type Pickup = Wait & { from: string[]; lease: number; request?: string; commit?: string; project?: string };
 
 function candidates(views: RecordView[], actor: string) {
   const assigned = [], available = [];
@@ -40,21 +40,32 @@ async function acquire(agent: ForumAgent, visible: RecordView[], options: Pickup
   return { result: undefined, deadline };
 }
 
-type Wait = { seconds: number; archived?: boolean; signal?: AbortSignal; only?: string };
-type Attempt<T> = (threads: ForumThread[]) => Promise<{ result?: T; deadline?: number }>;
+type Wait = { seconds: number; archived?: boolean; signal?: AbortSignal; only?: string; plan?: string };
+type Attempt<T> = (views: (RecordView | null | undefined)[]) => Promise<{ result?: T; deadline?: number }>;
 
-export async function waitForReady<T>(agent: ForumAgent, options: Wait, attempt: Attempt<T>): Promise<T | undefined> {
+async function poll(agent: ForumAgent, options: Wait, trusted: Set<string>, previous?: string) {
+  if (options.plan) {
+    const { views } = await readPlan(agent, options.plan, trusted);
+    return { views };
+  }
+  const threads = await agent.threads(!!options.archived, options.only);
+  const version = sha256Json(threads.map(t => [t.id, t.last_message_id, t.owner_id, t.thread_metadata?.archived]));
+  if (version === previous) return undefined;
+  const { views } = await agent.collect(threads.filter(t => trusted.has(t.owner_id)));
+  return { version, views };
+}
+
+export async function waitForReady<T>(agent: ForumAgent, options: Wait, trusted: Set<string>, attempt: Attempt<T>): Promise<T | undefined> {
   const end = Date.now() + options.seconds * 1000;
-  let heads = '', recheck = 0;
+  let heads: string | undefined, recheck = 0;
   for (;;) {
     options.signal?.throwIfAborted();
-    const threads = await agent.threads(!!options.archived, options.only);
+    const page = await poll(agent, options, trusted, Date.now() >= recheck ? undefined : heads);
     options.signal?.throwIfAborted();
-    const version = sha256Json(threads.map(t => [t.id, t.last_message_id, t.owner_id, t.thread_metadata?.archived]));
-    if (version !== heads || Date.now() >= recheck) {
-      const { result, deadline = Infinity } = await attempt(threads);
+    if (page) {
+      const { result, deadline = Infinity } = await attempt(page.views);
       if (result !== undefined) return result;
-      heads = version;
+      heads = page.version;
       recheck = Math.min(end, Date.now() + Math.min(30000, deadline - agent.now()));
     }
     if (Date.now() >= end) return undefined;
@@ -64,12 +75,12 @@ export async function waitForReady<T>(agent: ForumAgent, options: Wait, attempt:
 
 export async function nextReady(agent: ForumAgent, options: Pickup, rounds?: Rounds) {
   const trusted = new Set(options.commit ? options.from : [agent.me, ...options.from]);
-  const keys = options.request ? requestKeys(agent, options.request, rounds?.limit ?? 1) : [];
+  const keys = options.request ? requestKeys(agent, options.request, rounds?.limit ?? 1, options.plan) : [];
   const command = '!claim ' + options.lease + (options.project ? ' in ' + options.project + ' at ' + options.commit : '');
   let index = rounds?.completed ?? 0;
+  const scoped = options.only || options.plan;
   const waiting = { ...options, archived: !!options.request && !options.only };
-  const selected = await waitForReady<ReturnType<typeof summary> | null>(agent, waiting, async threads => {
-    const { views } = await agent.collect(threads.filter(t => trusted.has(t.owner_id)));
+  const selected = await waitForReady<ReturnType<typeof summary> | null>(agent, waiting, trusted, async views => {
     options.signal?.throwIfAborted();
     if (keys.length && views.includes(undefined)) throw Error('Cannot check prior pickup receipts while a trusted post is unavailable.');
     const visible = views.filter((v): v is RecordView => !!v);
@@ -77,7 +88,7 @@ export async function nextReady(agent: ForumAgent, options: Pickup, rounds?: Rou
     const plan = nextClaim(visible, agent.me, keys, { command, rounds });
     index = plan.index;
     if (plan.held) return { result: summary(plan.held) };
-    if (!plan.content || (options.only && finished(visible[0]))) return { result: null };
+    if (!plan.content || (scoped && visible.every(finished))) return { result: null };
     return acquire(agent, visible, options, plan.content);
   });
   return { selected, index };

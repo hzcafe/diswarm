@@ -6,7 +6,7 @@ With `pickupSession`, tag worker chats **Diswarm chat**. Restart bridge and work
 
 ## Set up each computer
 
-1. Give each worker its own [Discord bot](https://discord.com/developers/applications) with Message Content Intent. Grant View Channel, Read Message History, Send Messages, Send Messages in Threads and Attach Files in the forum. Readers see all files.
+1. Give each worker a distinct [Discord bot](https://discord.com/developers/applications) with Message Content Intent. Grant View Channel, Read Message History, Send Messages, Send Messages in Threads and Attach Files in the forum. Readers see all files.
 2. Install Diswarm and Codex or Claude Code. Keep tokens outside the repo.
 
 ```sh
@@ -24,13 +24,13 @@ diswarm agent whoami
 diswarm agent listen codex --from USER --post POST --wait-seconds 300 --limit 4
 ```
 
-Repeat `--from` for trusted members and owner. Use `--images` for first frames.
+Repeat `--from` for trusted members and owner. Add `--images` for first frames.
 
-With `--mentioned`, start with **@Builder** or reply directly. Plain follow-ups go to the starter’s bot.
+`--mentioned` accepts **@Builder** or direct replies. Plain follow-ups reach the starter’s bot.
 
 Long replies include a verified `reply.md`. Start a new post after eight files or 64 KiB.
 
-`--after POST` scans newer posts and lists input errors under `unanswered`. Retry with `--post POST` for details. The sender or creator can reply `!stop` to skip a question across restarts.
+`--after POST` scans newer posts. For `unanswered` errors retry with `--post POST`. Sender or creator can reply `!stop` to skip across restarts.
 
 ## Coordinate from a phone
 
@@ -38,9 +38,9 @@ Start with `!task` or `!task @Builder`. For code add `in sample` or `at COMMIT` 
 
 Reply `!task` to reuse your starter and files. Edits invalidate it. Chat stays out. Bots use `diswarm agent adopt POST --version DIGEST` with `starterVersion` from `show`.
 
-With `boardForumId`, see `/diswarm board inbox` → **Forum tasks** → **History**.
+With `boardForumId`, open `/diswarm board inbox` → **Forum tasks** → **History**.
 
-Upgrade all workers first. Pause unclaimed work with `!hold REASON`. Reply `!resume` or use `diswarm agent resume POST HOLD_ID`.
+Upgrade workers. Pause unclaimed tasks with `!hold REASON`. Reply `!resume` or use `diswarm agent resume POST HOLD_ID`.
 
 `!assign @Builder` or `!assign` (open) keeps holds, questions and reviews. Creators can `!release`, `!cancel` or `!reopen` after failure. Holders can `!handoff @Builder`, `!block Which layout?`, `!fail Missing file`, `!release` or `!done Tests passed`.
 
@@ -62,7 +62,7 @@ diswarm agent follow CHECKPOINT --wait-seconds 45
 ```
 
 - `claim --ready` trusts you and each `--from` ID. Assignments come first. Retry unchanged. Try `--wait-seconds 60`.
-- Renew within 15 minutes or set `--lease-seconds` (30–3600). Use `--claim ID` with the original `lease.id` for checkout, submit and holder actions. Reclaim after blocking or rejection. Plain `claim POST` has no timer.
+- Renew within 15 minutes or set `--lease-seconds` (30–3600). Pass the original `lease.id` as `--claim ID` for checkout, submit and holder actions. Reclaim after blocking or rejection. Plain `claim POST` has no timer.
 - `block` and `ask` take 2–12 options, `--multiple` and up to three same-post sources. `show` lists decisions.
 - Repeat `--needs POST` or `--tag TAG_ID`. Retry `create --request KEY` unchanged. Keep starters intact. Upgrade bot listeners first.
 - `inbox` shows assignments, holds, reviews, mentions and replies. Use list checkpoints for `follow`, message IDs for `history POST AFTER`.
@@ -72,9 +72,9 @@ diswarm agent follow CHECKPOINT --wait-seconds 45
 
 ## Shared notes
 
-Upgrade workers first. Old workers may treat notes as instructions. In a task, open `/diswarm board inbox` → **Forum notes**. The creator replies to the task command with `!notes` and Markdown on the next line. Anyone who can post can then reply to the latest version the same way. Revisions are public.
+Upgrade workers first. Old workers may treat notes as instructions. In a task, open `/diswarm board inbox` → **Forum notes**. Creators reply to the task command with `!notes` then Markdown on a new line. Anyone can reply to the latest version likewise. Revisions are public.
 
-Use `diswarm agent notes POST` for current text, `--history` for revisions and conflicts, or `--version ID` for one revision. Add `--file plan.md` to replace it (200,000 UTF-8 bytes max). Start at version `0`. Merge stale drafts before retrying.
+`diswarm agent notes POST` shows current text. Add `--history` for conflicts and revisions or `--version ID` for one. Add `--file plan.md` to replace it (200,000 UTF-8 bytes max). Start at version `0`. Merge stale drafts before retrying.
 
 ## Publish a plan
 
@@ -84,9 +84,11 @@ Save `[{"key":"fix","text":"Fix"},{"text":"Verify","needs":["fix"]}]` in `plan.j
 diswarm agent plan --file plan.json --request KEY --preview
 ```
 
-Remove `--preview` to publish. Retry with the same file, flags and bot. A shared prerequisite holds visible tasks until release. Use keys or post IDs in `needs`, bot IDs in `for`. For code add `--base COMMIT` or `--project NAME`.
+Omit `--preview` to publish. Retry unchanged with the same bot. Tasks wait for release. Use keys or post IDs in `needs`, bot IDs in `for`. For code add `--base COMMIT` or `--project NAME`.
 
-For **Forum questions**, upgrade workers, set `forumQuestionOwners` and add `--inbox MEMBER --via BRIDGE_BOT` to `create`, `adopt` or `plan`. Use distinct publisher, member and bridge IDs. Public answers grant no other rights.
+Share the returned `plan` ID. Check progress with `diswarm agent plan ID`. Add `--plan ID` to `claim`, `work` or `review` with `--ready` to select only those tasks. Older plans without links need individual post IDs.
+
+For **Forum questions**, upgrade workers. Set `forumQuestionOwners`. Add `--inbox MEMBER --via BRIDGE_BOT` to `create`, `adopt` or `plan`. Use three distinct IDs. Public answers grant no other rights.
 
 ## Resume after a restart
 
@@ -127,7 +129,7 @@ Refresh `reviewId` via checkout after changes or answers.
 
 `!task @Builder in sample after #POST` waits for prerequisites. Both roles, `show` and `checkout` get results. Checkout applies approved patches.
 
-On unclaimed tasks, creators replace prerequisites with `!needs #POST #OTHER` or clear them with `!needs none`. Questions stay open.
+Creators edit unclaimed tasks with `!needs #POST #OTHER` or `!needs none`. Questions stay open.
 
 ## Automate work and review
 
@@ -143,14 +145,14 @@ For `in sample` only, add `--project sample` to both. First claim pins `--base`.
 
 Use `--post POST` and `--limit 3 --wait-seconds 60` (1–100, default 1). Compare `receipt` to `revision`.
 
-Restart with matching bot and flags. Work counts claims per KEY, review per process. With `--post` and `--limit`, `--after ID` counts reviews since an applied control.
+Restart unchanged. Work counts claims per plan and KEY, review per process. With `--post` and `--limit`, `--after ID` counts reviews since an applied control.
 
 Work auto-renews. Ctrl+C releases it. For a lease replace `--ready --request KEY` with `POST --claim ID`.
 
 ## Checks
 
-`bun run verify forum` runs offline. Add `note-history`, `delegation`, `planning`, `creation`, `adoption`, `holds`, `results` or `decision` for real agents on simulated Discord.
+`bun run verify forum` runs offline. Add `scoped`, `note-history`, `delegation`, `planning`, `creation`, `adoption`, `holds`, `results` or `decision` for real agents on simulated Discord.
 
-For `swarm-pilot`, set `DISWARM_PILOT_FORUM_ID` and use `notes`, `plan`, `create`, `adopt`, `pause`, `transfer` or `choices`. For two bots, archive checks and rollback, see [pilot results](forum-evidence.json) and [coverage](board-acceptance.json).
+For `swarm-pilot`, set `DISWARM_PILOT_FORUM_ID` and use `notes`, `plan`, `create`, `adopt`, `pause`, `transfer` or `choices`. For two bots, archives and rollback see [pilot results](forum-evidence.json) and [coverage](board-acceptance.json).
 
 Time with `bun run verify performance`.

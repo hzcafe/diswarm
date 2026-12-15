@@ -74,7 +74,11 @@ async function check(agent: ForumAgent, posts: string[]) {
   assert(after.prerequisiteResults);
   assert.deepEqual(after.prerequisiteResults.map(p => p.message), [plan.task.revision, before.task.revision]);
   assert.equal(after.prerequisiteResults[1]?.result, 'First result.');
-  return { posts, release: plan.task.revision, parent: before.task.revision, child: after.task.revision, messages: 12 };
+  const status = z.object({ counts: z.record(z.string(),z.number()), tasks: z.array(z.object({ id:z.string() })) })
+    .parse(await forumCommand(agent,['plan',plan.thread.id]));
+  assert.deepEqual(status.counts, { done:2 });
+  assert.deepEqual(status.tasks.map(t => t.id), [after.thread.id, before.thread.id]);
+  return { posts, counts:status.counts, release: plan.task.revision, parent: before.task.revision, child: after.task.revision, messages: 12 };
 }
 
 export async function planTrial(rest: Transport, forum: string, actor: string, created: (post: string) => void) {
@@ -107,15 +111,19 @@ export async function planTrial(rest: Transport, forum: string, actor: string, c
   const child = trial.posts[2];
   assert(child && gate === result.plan && result.tasks[0]?.id === child && result.tasks[1]?.id === parent);
   await assert.rejects(forumCommand(agent, ['claim', child]), /unavailable/);
-  await forumCommand(agent, ['claim', parent]);
-  await forumCommand(agent, ['done', parent, 'First result.']);
-  await forumCommand(agent, ['claim', child]);
-  await forumCommand(agent, ['done', child, 'Second result.']);
+  const pickup = z.object({ id:z.string(), lease:z.object({ id:z.string() }) });
+  for (const [id, text] of [[parent,'First result.'],[child,'Second result.']] as const) {
+    const claim: string[] = ['claim','--ready','--plan',gate,'--request','take-' + id];
+    const held = pickup.parse(await forumCommand(await reconnect(), claim));
+    assert.equal(held.id, id);
+    assert.deepEqual(pickup.parse(await forumCommand(await reconnect(), claim)), held);
+    await forumCommand(agent, ['done', id, text, '--claim', held.lease.id]);
+  }
   assert.deepEqual(receipt.parse(await forumCommand(await reconnect(), args)), result);
   const verified = await check(agent, trial.posts);
   assert.equal(verified.release, result.release);
   return { ...verified, title: 'Publish plan · ' + preview.digest.slice(0, 12), writes: trial.writes,
-    interruptions:[7,8], prematureClaimsDenied:2, replayWrites:0, unrelatedMessageReads:0, directory:'restricted to three trial posts' };
+    interruptions:[7,8], scopedClaims:2, recoveredClaims:2, prematureClaimsDenied:2, replayWrites:0, unrelatedMessageReads:0, directory:'restricted to three trial posts' };
 }
 
 if (import.meta.main) {
