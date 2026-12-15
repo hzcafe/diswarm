@@ -211,6 +211,150 @@
     },
     "rollback": "Stop the affected listeners and reviewers before downgrading. Check each active review and keep stopped conversations out of an older listener's scope. Older versions can answer stopped messages and treat !stop as chat. No schema or credential changes."
   },
+  "workerUsage": {
+    "date": "2026-12-15",
+    "feature": "Forum plan → Workers & usage and diswarm agent plan ID show the plan’s Discord participants. See current claims, blocked work, pending reviews, historic work and review replies and the latest accepted activity. The private view rechecks access on every click and links back to the post.",
+    "setup": [
+      "Upgrade the bridge, publisher, workers and reviewers together. Participants appear even on older plans. No extra permission is needed to read existing task history.",
+      "For public counts grant Embed Links to writers and reviewers. End the first line with “with usage” or “with guidance and usage” after any project, commit and time limit. For example, !plan @Publisher in sample for 30m with guidance and usage. The goal or JSON goes on line two. Review the disclosure and confirm publication.",
+      "Return to Forum plan from the proposal, release or a member task. The CLI field workers includes reporting, participants and totals. lastSample is the Discord reply ID used to display the age of the latest measurement."
+    ],
+    "decision": "Use the same checked release membership and accepted task transitions as the plan. A small rich embed on a worker or reviewer reply carries the native count. This keeps prompts, attachment bytes and task controls separate from measurements and needs no shared database, polling of accounts or extra Discord writes. The proposal digest and release bind the choice. A new host rebuilds the view from visible Discord history.",
+    "rationale": "Vercel Board filters tasks to the run owner before summing reported cost. Its controller retains a high-water mark for budget enforcement. msgboard filters by owner and visibility before counting. The Hugging Face article separates controller observations and per-call token logs from board messages. Here each Discord bot reports only on its own accepted actions. This is a Diswarm design choice. Message length cannot provide token counts and mutable Discord history cannot guarantee a spending ceiling.",
+    "references": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L59-L72",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-feature-map.md#L103",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/lib/runs.ts#L269-L307",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/lib/run.ts#L216-L226",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L177-L197",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt (L171–179, L219–225 and L257, SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f)",
+      "https://docs.discord.com/developers/resources/message#embed-object",
+      "planDeadline, operatorGuidance, roleService and phonePublication in this file"
+    ],
+    "measurement": "Codex uses the largest valid total for the matching thread and turn in a fresh ephemeral session. Claude Code uses the successful SDK result and counts input, cache creation, cache reads and output. A format retry contributes a second turn to the same report. Partial coverage is explicit. Replies without usable counts are unmetered and an absent total stays unknown. The age refers to Discord delivery.",
+    "limits": "These are self-reports by the authoring bots. They cover surviving accepted task replies and exclude planning, uncommitted attempts and interrupted work. Edits, deletion or missing embeds can remove measurements. Treat counts as observations, never as a bill, remaining allowance, spend cap or proof of host liveness. Delivery requires normal Discord write permissions. The operator chooses trusted workers and a separate reviewer.",
+    "rollback": "Omit the usage suffix for new plans. Before downgrading, drain or stop metered releases and save any needed reports. Restore the compatible builds together. Existing embeds stay public in Discord. No local schema migration. The prior publisher skips both variants and old workers reject scoped or direct pickup and skip these tasks in the open queue. Plain plans still interoperate.",
+    "bun --no-env-file scripts/live/forum-rollback.ts --usage": {
+      "baseline": "358c779159e75a3aa814eb53ec5ae41b60dc6bfc",
+      "passed": [
+        "with usage",
+        "with guidance and usage"
+      ]
+    },
+    "additionalRollbackChecks": [
+      "deadline",
+      "guidance",
+      "service",
+      "drafting",
+      "panel-stop",
+      "stopping",
+      "publishing",
+      "reporting",
+      "assembly",
+      "mixed"
+    ],
+    "bun run verify forum usage": {
+      "discord": "simulated",
+      "phone": "scripted",
+      "runs": 2,
+      "trials": [
+        {
+          "author": "codex",
+          "authorTokens": 11156,
+          "reviewer": "claude",
+          "reviewTokens": 1676,
+          "total": 12832,
+          "turns": 2,
+          "patch": "a9f7f3b6d1e4d65d00e2d7780ec557789119ae6be48cddff0b33a23d3291b6e3",
+          "combined": "55b5627675d34c3b040c6d152fa7a6c152d1a0cb"
+        },
+        {
+          "author": "claude",
+          "authorTokens": 1419,
+          "reviewer": "codex",
+          "reviewTokens": 11318,
+          "total": 12737,
+          "turns": 2,
+          "patch": "8a374d609f1eb517e822f3b12f6e1c3ccf048c2e800d8b8ec26f7373ae02a45b",
+          "combined": "1135b14f4ba56033d75dd1c469d8f989b3b3a0ba"
+        },
+        {
+          "author": "codex",
+          "authorTokens": 11129,
+          "reviewer": "claude",
+          "reviewTokens": 1714,
+          "total": 12843,
+          "turns": 2,
+          "patch": "b87f5a7b1c664a755eda924f60858b2a904ea48e3f77d774f5c9274a69d8c98f",
+          "combined": "b84773773e0303d66f8bbab59f689fa2445e1d59"
+        },
+        {
+          "author": "claude",
+          "authorTokens": 1442,
+          "reviewer": "codex",
+          "reviewTokens": 11281,
+          "total": 12723,
+          "turns": 2,
+          "patch": "a09033f9f6bd28ff5bf0050bd8e00276f3267fc004adb8f94c188400e55a45ea",
+          "combined": "3e4e2cbd658560b1f169ac50a205a5a75432690e"
+        }
+      ],
+      "checks": "Native harnesses in both role orders through serve. Each trial recovered two lost guidance responses, compared the CLI and private panel on three origins, verified the patch hash, rebuilt a clean second checkout and replayed all three roles with zero writes and no unrelated reads."
+    },
+    "regressions": [
+      "bun run verify forum service",
+      "bun run verify forum brief",
+      "bun run verify forum deadline",
+      "bun run verify forum guidance",
+      "bun run verify forum contention"
+    ],
+    "contention": "Open and assigned trials with 1,000 scripted contenders each produced 25 winners and 25 verified patches. The 100-task recovery trial found no duplicate claims, replay writes or unrelated reads.",
+    "replayProbe": "Supplementary simulated Discord and phone fixture. Publish 20 metered text tasks. Give each a distinct bot claim and an accepted !done with 1 through 20 tokens respectively. Append 50 identical and 50 foreign replies to that same claim per task. Reopen with a fresh agent, page through the phone view and compare the unchanged posts.",
+    "replay": {
+      "discord": "simulated",
+      "tasks": 20,
+      "participants": 20,
+      "pages": 5,
+      "longest": 1126,
+      "acceptedReplies": 20,
+      "tokens": 210,
+      "ignoredStale": 1000,
+      "ignoredForeign": 1000,
+      "unrelatedReads": 0,
+      "writesAfterReplay": 0
+    },
+    "priorPilotReadBack": [
+      {
+        "matches": "planStop.readBack",
+        "checkedAt": "2026-12-15T06:46:17.132Z",
+        "phase": "stopped",
+        "terminal": true,
+        "checkoutDenied": true,
+        "remainingFiles": 0
+      },
+      {
+        "matches": "phonePublication.managedReadBack",
+        "checkedAt": "2026-12-15T06:46:25.825Z"
+      }
+    ],
+    "liveScope": "Read-only checks of the archived stop and the scripted approval, independent review and Discord patch on the earlier swarm-pilot task. Both predate this view. Actual cross-host participants and rich embed delivery by distinct Discord bots still need an authorized multi-bot pilot. Member sign-off and deployment remain separate.",
+    "package": "bun run verify package linux-x64 checked standalone and archived executables.",
+    "checks": {
+      "bun run verify forum": {
+        "passed": 651,
+        "files": 53
+      },
+      "bun run verify flake": {
+        "passed": 102,
+        "files": 4
+      },
+      "bun run verify full": {
+        "passed": 1378,
+        "files": 141
+      }
+    },
+    "coverage": "All 55 original Board rows and 69 msgboard rows remain indexed once. The final full suite ran all 121 linked test files. The index separately records limitations and historical provider integrations excluded by the Discord-only scope."
+  },
   "planDeadline": {
     "date": "2026-12-15",
     "feature": "A member can choose a 5–240 minute elapsed time limit on an individual Discord forum plan. Each worker and reviewer derives its cutoff from the same published release. Finished tasks and accepted patches survive. An unfinished plan has a timeout report and cannot yield a combined commit.",

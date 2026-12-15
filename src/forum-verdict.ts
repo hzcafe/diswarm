@@ -1,6 +1,7 @@
 import { checkoutEvidence } from './forum-evidence.js';
 import { taskBrief, type Brief } from './forum-brief.js';
 import { discussion, stagedDiff, textLimit } from './forum-text.js';
+import { meter } from './forum-meter.js';
 import { beforeDeadline } from './forum-deadline.js';
 import { sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
@@ -176,12 +177,13 @@ async function decide(agent: ForumAgent, runner: Runner, { post, review }: Selec
   const refresh = async () => check(await agent.snapshot()(post));
   const brief = await taskBrief(view, runner);
   const prompt = input(view, candidate.data, brief);
+  const usage = meter(view.task, runner.harness);
   const run = async () => {
     await checkPlan(agent, target, post, check);
     await refresh();
     return whileCurrent(runner.signal, refresh, signal =>
       beforeDeadline(view.task,agent.now,signal,active =>
-        (runner.respond ?? nativeReply)(runner.harness, prompt, active, brief.pngs)));
+        (runner.respond ?? nativeReply)(runner.harness, prompt, active, { pngs:brief.pngs, observe:usage.turn() })));
   };
   const recheck = async () => {
     await brief.recheck(agent, check);
@@ -195,6 +197,6 @@ async function decide(agent: ForumAgent, runner: Runner, { post, review }: Selec
     check(fresh);
     await checkPlan(agent, target, post, check);
   };
-  const result = await agent.change(post, command, { expected: review, check:beforeWrite, evidence: approved ? checkoutEvidence(view) : undefined });
+  const result = await agent.change(post, command, { expected: review, usage:usage.report(), check:beforeWrite, evidence: approved ? checkoutEvidence(view) : undefined });
   return { ...result, ...receipt };
 }

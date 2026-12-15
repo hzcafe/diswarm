@@ -16,7 +16,7 @@ async function run(png: Buffer | undefined, reuse: boolean) {
   const options = { post, harness: 'codex' as const, actors: new Set([owner]), bot: false,
     images: true, limit: 4, seconds: 0, prepare: reuse ? chatPrompt(true) : undefined };
   const prompts: string[] = [], receipts = [];
-  const reply: Respond = async (_, text, signal, pngs) => {
+  const reply: Respond = async (_, text, signal, { pngs } = {}) => {
     assert.equal(pngs?.length, png ? 1 : 0);
     prompts.push(sha256Json([text, pngs]));
     return 'Reply ' + prompts.length;

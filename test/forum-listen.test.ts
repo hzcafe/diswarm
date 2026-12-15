@@ -198,11 +198,15 @@ test('the ephemeral Codex conversation returns only its matching final answer, i
     daemon.reply('Hello!');
     daemon.reply('Different session', 'neighbor');
     daemon.reply('Different turn', 'isolated', 'two');
+    for (const [threadId,turnId,totalTokens] of [['isolated','one',9],['isolated','one',40],['isolated','one',28],['neighbor','one',990],['isolated','two',999]])
+      daemon.emit('notification',{ method:'thread/tokenUsage/updated', params:{threadId,turnId,tokenUsage:{total:{totalTokens}}} });
     daemon.reply('Progress', 'isolated', 'one', 'commentary');
     daemon.emit('serverRequest', { params: { threadId: 'neighbor' } });
     daemon.finish();
   };
-  expect(await codexReply(daemon, '/tmp/example', 'Hello')).toBe('Hello!');
+  const counts:number[] = [];
+  expect(await codexReply(daemon, '/tmp/example', { text:'Hello', pngs:[], observe:n=>counts.push(n) })).toBe('Hello!');
+  expect(counts).toEqual([40]);
   expect(daemon.methods).toEqual(['thread/start', 'turn/start']);
   expect(daemon.eventNames()).toEqual([]);
 });

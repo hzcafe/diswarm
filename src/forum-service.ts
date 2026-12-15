@@ -65,7 +65,7 @@ function sameRelease(a:Released['result'], b:Released['result']) {
 }
 
 function guarded(agent:ForumAgent, request:Released, respond:Respond = nativeReply):Respond {
-  return async (harness,prompt,signal,images) => {
+  return async (harness,prompt,signal,options) => {
     const check = async () => {
       const fresh = planRequest(await agent.discussion(request.source), request);
       if (fresh.digest !== request.digest || fresh.confirmation !== request.confirmation || fresh.report() ||
@@ -73,7 +73,7 @@ function guarded(agent:ForumAgent, request:Released, respond:Respond = nativeRep
       signal?.throwIfAborted();
     };
     await check();
-    const answer = await respond(harness,prompt,signal,images);
+    const answer = await respond(harness,prompt,signal,options);
     await check();
     return answer;
   };

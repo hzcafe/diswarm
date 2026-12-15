@@ -9,6 +9,7 @@ import { alice, bob, inboxBot, other, owner, publisher } from '../../test/fixtur
 import { phone } from '../../test/fixtures/forum-phone.js';
 import { git, reviewFixture } from '../../test/fixtures/forum-review.js';
 
+const usage = process.argv.includes('--usage');
 type Fixture = ReturnType<typeof reviewFixture>;
 const settings = { bot:inboxBot, allowAnswers:true, forumQuestionOwners:{ [publisher]:owner }, forumPlanPublishers:[publisher] };
 
@@ -35,7 +36,7 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   const secret = randomBytes(6).toString('hex'), later = randomBytes(6).toString('hex');
   const neighbor = d.create('Plan private','Unrelated',other);
   const text = 'Replace receipt.txt with just the 12-character value from operatorGuidance and one newline. Check the exact contents.';
-  const source = d.create('Plan receipt','!plan <@'+publisher+'> at '+d.base+' with guidance\n'+JSON.stringify([{ text }]));
+  const source = d.create('Plan receipt','!plan <@'+publisher+'> at '+d.base+' with guidance'+(usage ? ' and usage' : '')+'\n'+JSON.stringify([{ text }]));
   {
     await using ui = phone(d,{ ...settings,channelId:source });
     const preview = await ui.interact('plan');
@@ -84,6 +85,7 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   const combined = /Combined commit `([a-f0-9]+)`/.exec(report?.content ?? '')?.[1];
   assert(combined);
   const saved = JSON.stringify([...d.posts]);
+  const measurements = usage ? await checkUsage(d,{plan,task,source},observed) : undefined;
   const result = await forumCommand(await d.open(bob),['checkout','--plan',plan,'--after',release,'--from',publisher,
     '--base',d.base,'--repo',d.second,'--version',combined,'--output',d.output]) as Awaited<ReturnType<typeof assemble>>;
   assert.equal(result.patches[0]?.sha256,candidate.hash);
@@ -96,8 +98,25 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   assert(!d.reads.has(neighbor));
   const notes = d.posts.get(task)!.messages.filter(m=>m.content.startsWith('!plan-guide'));
   assert.equal(notes.length,2);
-  return { author, reviewer, observed, guidance:notes.length, lostResponses:2, staleGuidanceInReview:false, patch:candidate.hash,
+  return { author, reviewer, observed, measurements, guidance:notes.length, lostResponses:2, staleGuidanceInReview:false, patch:candidate.hash,
     combined, clean:true, matched:true, replayWrites:0, unrelatedReads:0 };
+}
+
+async function checkUsage(d:Fixture, {plan,task,source}:{plan:string; task:string; source:string}, observed:Harness[]) {
+  const status = await forumCommand(await d.open(bob),['plan',plan]) as Awaited<ReturnType<typeof import('../../src/forum-plan-scope.js').planStatus>>;
+  const { participants, totals } = status.workers;
+  assert.equal(participants.length,2);
+  assert.equal(totals.measured,observed.length);
+  assert.equal(totals.missing,0);
+  assert(totals.tokens && totals.tokens>0);
+  for (const actor of participants) assert(actor.tokens && actor.tokens>0);
+  for (const channelId of [source,plan,task]) {
+    await using ui = phone(d,{...settings,channelId});
+    const card = await ui.interact((await ui.interact('plan')).press('Workers & usage'));
+    assert(card.content.includes(totals.tokens.toLocaleString('en-US')+' tokens'));
+    assert(card.content.includes('Claude Code') && card.content.includes('Codex'));
+  }
+  return { totals, participants };
 }
 
 const trials = [];

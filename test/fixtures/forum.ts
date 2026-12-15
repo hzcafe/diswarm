@@ -19,6 +19,7 @@ export type Page = Scan & { items: View[] };
 export type Result<C> = C extends 'list' ? Scan & { items: Summary[] } :
   C extends 'whoami' ? Pick<ForumAgent, 'me' | 'guild' | 'forum'> & { chatTags?: readonly string[] } :
   C extends 'search' | 'follow' | 'inbox' ? Page :
+  C extends 'plan' ? Awaited<ReturnType<typeof import('../../src/forum-plan-scope.js').planStatus>> :
   C extends 'checkout' ? Awaited<ReturnType<typeof checkout>> :
   C extends 'activity' ? Awaited<ReturnType<typeof activity>> :
   C extends 'ack' ? ReturnType<typeof acknowledge> :
@@ -27,7 +28,7 @@ export type Result<C> = C extends 'list' ? Scan & { items: Summary[] } :
   C extends 'show' | 'history' | 'create' ? View :
   C extends 'file' ? Awaited<ReturnType<ForumAgent['download']>> : Summary;
 type Post = { thread: ForumThread & { thread_metadata: NonNullable<ForumThread['thread_metadata']> }; messages: ForumMessage[] };
-type Body = { content: string; allowed_mentions: { parse: string[]; replied_user: boolean }; message_reference?: ForumMessage['message_reference'] };
+type Body = { embeds?:unknown[]; content: string; allowed_mentions: { parse: string[]; replied_user: boolean }; message_reference?: ForumMessage['message_reference'] };
 
 export function discord(step = 1n) {
   let seq = 0n, time = Date.now();
@@ -103,7 +104,7 @@ export function discord(step = 1n) {
             files.set(file,data);
             return {id:file,filename:f.name,size:data.length,url:'https://cdn.discordapp.com/attachments/'+post+'/'+file+'/'+f.name};
           }) ?? [];
-          return send(post,id,body.content,{message_reference:body.message_reference,attachments});
+          return send(post,id,body.content,{message_reference:body.message_reference,attachments,embeds:body.embeds ?? []});
         }
         throw Error('Unexpected Discord write '+path);
       }

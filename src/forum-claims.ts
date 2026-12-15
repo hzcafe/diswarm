@@ -7,6 +7,7 @@ import { commandTarget, transition, type ForumTask } from './forum-task.js';
 export class ClaimTaken extends Error {}
 
 export type ChangeProof = {
+  usage?:string;
   expected?: string; owner?: string; claim?: string; patch?: Buffer; full?: FullReply; evidence?: CheckoutEvidence;
   exclude?: (id: string) => boolean; check?: (view: RecordView) => void | Promise<void>;
 };

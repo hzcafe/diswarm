@@ -2,6 +2,7 @@ import { sha256Hex, sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import { attachmentVersion } from './forum-api.js';
 import { expandedResults, submissionBrief } from './forum-evidence.js';
+import { measurement } from './forum-meter.js';
 import { checkFiles, mediaFile, previews } from './forum-media.js';
 import { discussion, taskMessage } from './forum-text.js';
 
@@ -16,7 +17,7 @@ function plan(view: RecordView, options: Options) {
   const selected = discussion(view, reviewer);
   checkFiles(selected);
   return selected.map(message => {
-    if (message.components.length || message.embeds.length) throw Error('Review non-text discussion with checkout.');
+    if (message.components.length || (message.embeds.length && !(view.accepted.has(message.id) && measurement(view.task,message)))) throw Error('Review non-text discussion with checkout.');
     if (message.attachments.length && !participants.has(message.author.id))
       throw Error('Review files from earlier participants with checkout.');
     const files = message.attachments.map(file => mediaFile(file, view.thread.id, !!options.images));

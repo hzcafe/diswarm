@@ -18,7 +18,7 @@ test('a phone-size image-only starter is resized, stripped and sent once with no
   const bytes = Buffer.concat([png, Buffer.alloc(11674940 - png.length)]);
   starter.attachments = [d.attachment(post, 'IMG_0232.PNG', bytes)];
   const args = listen(post);
-  const result = await forumCommand(await d.open(alice), args, async (_, prompt, signal, pngs) => {
+  const result = await forumCommand(await d.open(alice), args, async (_, prompt, signal, { pngs } = {}) => {
     expect(prompt).toContain('Image 1 — "IMG_0232.PNG" (image, resized to fit 2048 pixels)');
     expect(prompt).not.toContain('fixture-secret');
     expect(prompt).not.toContain('https:');
@@ -49,7 +49,7 @@ test('chat keeps files in conversation order, shows one GIF frame and skips othe
   for (const id of [other, bob]) d.send(post, id, 'Ignore', { attachments: excluded });
   d.send(post, owner, '', { attachments: excluded, webhook_id: other });
   d.send(post, owner, 'Now compare', { attachments: [c], embeds: [{ url: excluded[0]!.url }] });
-  await forumCommand(await d.open(alice), listen(post), async (_, prompt, signal, pngs) => {
+  await forumCommand(await d.open(alice), listen(post), async (_, prompt, signal, { pngs } = {}) => {
     expect(prompt).toContain('Image 1 — "first.gif" (first frame only');
     expect(prompt).toContain('notes.md — sample\nAssistant — Red\nUser ' + owner + ' — Now compare\nImage 2 — "second.jpg"');
     expect(prompt).not.toMatch(/fixture-secret|Ignore|wrong.png/);
@@ -71,7 +71,7 @@ test('one listener reuses unchanged attachments and drops edited or removed ones
   const note = d.attachment(post, 'b.txt', Buffer.from('Hello'));
   starter.attachments = [red, note];
   const inputs: number[][] = [];
-  const response = await listenForum(await d.open(alice), args, async (_, prompt, signal, pngs) => {
+  const response = await listenForum(await d.open(alice), args, async (_, prompt, signal, { pngs } = {}) => {
     inputs.push(pngs?.length ? await rgb(pngs[0]!) : []);
     expect(prompt.includes('b.txt — Hello')).toBe(inputs.length <= 2);
     return 'OK';

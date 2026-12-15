@@ -63,7 +63,8 @@ function member(gate: Frame | undefined, thread: ForumThread) {
 }
 
 function governed(task:ForumTask, gate?:ForumTask):ForumTask {
-  const current = gate?.deadline ? { ...task, deadline:gate.deadline } : task;
+  const timed = gate?.deadline ? { ...task, deadline:gate.deadline } : task;
+  const current:ForumTask = gate?.usage ? { ...timed, usage:true } : timed;
   if (!gate?.stopped || task.state === 'done' || task.state === 'cancelled') return current;
   return { ...free(current), state:'cancelled', stopped:gate.stopped, result:'Plan stopped.' };
 }
@@ -93,7 +94,7 @@ function settle(frame: Frame, log: Discussion, command?: string) {
   const released = governedRelease(log, frame.task);
   if (!released) return frame;
   return { ...frame, task:{ ...frame.task, operator:released.operator, ...released.stopVia && { stopVia:released.stopVia },
-    ...released.guidance && { guidance:true as const }, ...released.deadline && { deadline:released.deadline } }, members:released.members };
+    ...released.usage && { usage:true as const }, ...released.guidance && { guidance:true as const }, ...released.deadline && { deadline:released.deadline } }, members:released.members };
 }
 
 async function claimFrame(task: ForumTask, read: Read): Promise<Frame | undefined> {

@@ -54,7 +54,7 @@ async function reply(agent: ForumAgent, post: string, options: Listener, respond
     if (context(fresh, audience, input.id)?.digest !== digest) throw Error('Conversation changed before delivery. Read it again.');
   };
   const text = await whileCurrent(options.signal, async () => check(await agent.discussion(post)),
-    signal => respond(options.harness, prompt.text, signal, prompt.pngs));
+    signal => respond(options.harness, prompt.text, signal, { pngs:prompt.pngs }));
   const response = await agent.answer(post, input.id, text.trim(), check);
   return { post, input: input.id, reply: response.id };
 }

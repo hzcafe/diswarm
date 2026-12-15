@@ -6,8 +6,9 @@ import { temporaryDirectory } from './temporary-directory.js';
 import type { CodexPort, RpcNotification, ServerRequest, Thread, Turn } from './types.js';
 
 export type Harness = 'codex' | 'claude';
-export type Respond = (harness: Harness, prompt: string, signal?: AbortSignal, pngs?: readonly string[]) => Promise<string>;
-type Prompt = { text: string; pngs: readonly string[] };
+type Observe = (tokens:number) => void;
+export type Respond = (harness: Harness, prompt: string, signal?: AbortSignal, options?: { pngs?: readonly string[]; observe?: Observe }) => Promise<string>;
+type Prompt = { text: string; pngs: readonly string[]; observe?: Observe };
 
 type Started = {
   thread: Thread; cwd: string; approvalPolicy: string; approvalsReviewer: string;
@@ -42,14 +43,24 @@ function codexInput(prompt: string | Prompt) {
   return [{ type: 'text', text, text_elements: [] }, ...pngs.map(data => ({ type: 'image', url: 'data:image/png;base64,' + data }))];
 }
 
+function observer(prompt:string | Prompt) { return typeof prompt === 'string' ? undefined : prompt.observe; }
+
+function recordUsage(usage:Map<string,number>, params:NonNullable<RpcNotification['params']>) {
+  const tokens = params.tokenUsage?.total?.totalTokens;
+  if (Number.isSafeInteger(tokens) && tokens > (usage.get(params.turnId) ?? 0)) usage.set(params.turnId,tokens);
+}
+
 export async function codexReply(codex: CodexPort, cwd: string, prompt: string | Prompt, signal: AbortSignal = new AbortController().signal) {
   signal.throwIfAborted();
   const threadId = await open(codex, cwd);
   signal.throwIfAborted();
+  const observe = observer(prompt);
+  const usage = new Map<string,number>();
   const answers = new Map<string, string>();
   const completed = Promise.withResolvers<Turn | null>();
   const listen = ({ method, params }: RpcNotification) => {
     if (params?.threadId !== threadId) return;
+    if (observe && method === 'thread/tokenUsage/updated') recordUsage(usage, params);
     const item = params.item;
     if (method === 'item/completed' && item?.type === 'agentMessage' && item.phase !== 'commentary')
       answers.set(params.turnId, item.text);
@@ -72,6 +83,8 @@ export async function codexReply(codex: CodexPort, cwd: string, prompt: string |
     const answer = answers.get(turn.id);
     if (result?.id !== turn.id || result.status !== 'completed' || !answer) throw Error('Codex gave no final answer.');
     active = undefined;
+    const tokens = usage.get(turn.id);
+    if (tokens) observe?.(tokens);
     return answer;
   } finally {
     signal.removeEventListener('abort', stop);
@@ -103,7 +116,7 @@ function claudeInput({ text, pngs }: Prompt) {
 }
 
 async function claudeAnswer(cwd: string, prompt: Prompt, signal?: AbortSignal) {
-  const { claudeSdkModule } = await import('./claude-query.js');
+  const { claudeSdkModule, responseTokens } = await import('./claude-query.js');
   signal?.throwIfAborted();
   const abortController = new AbortController();
   const abort = () => abortController.abort();
@@ -117,14 +130,17 @@ async function claudeAnswer(cwd: string, prompt: Prompt, signal?: AbortSignal) {
       cwd, tools: [], settingSources: [], strictMcpConfig: true, mcpServers: {}, persistSession: false, abortController
     });
     for await (const m of stream)
-      if (m.type === 'result' && m.subtype === 'success' && !m.is_error) return m.result;
+      if (m.type === 'result' && m.subtype === 'success' && !m.is_error) {
+        prompt.observe?.(responseTokens(m.usage));
+        return m.result;
+      }
     throw Error('Claude Code gave no final answer.');
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
 }
 
-export const nativeReply: Respond = async (harness, text, signal, pngs = []) => {
+export const nativeReply: Respond = async (harness, text, signal, { pngs = [], observe } = {}) => {
   signal?.throwIfAborted();
   await using dir = await temporaryDirectory(join(tmpdir(), 'diswarm-chat-'));
-  const prompt = { text, pngs };
+  const prompt = { text, pngs, observe };
   return harness === 'codex' ? await codexAnswer(dir.path, prompt, signal) : await claudeAnswer(dir.path, prompt, signal);
 };

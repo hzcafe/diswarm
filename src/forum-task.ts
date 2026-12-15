@@ -32,6 +32,7 @@ export type ForumTask = {
   operator?: string;
   stopVia?: string;
   guidance?: true;
+  usage?: true;
   deadline?: number;
   timedOut?: true;
   stopped?: { id: string; by: string; via?: string };

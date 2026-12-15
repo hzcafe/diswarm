@@ -327,7 +327,7 @@ export class ForumAgent {
     if (!control(task, thread, { actor: this.me, bot: true, content, now:this.now(), ready: readyAfter !== null }))
       throw Error('Task control unavailable for this agent or task state.');
     const nonce = sha256Hex(JSON.stringify([id, task.revision, content])).slice(0,24);
-    const body = { ...messageBody(content), message_reference, enforce_nonce:true, nonce };
+    const body = { ...messageBody(content), ...task.usage && proof.usage && { embeds:[{ description:proof.usage }] }, message_reference, enforce_nonce:true, nonce };
     const sent = await this.rest.post(Routes.channelMessages(id), { body, files }).then(
       reply => ({ id: postReceipt.parse(reply).id }), (error: unknown) => ({ error }));
     const fresh = await this.snapshot(proof.exclude)(id);

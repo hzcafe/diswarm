@@ -1,3 +1,4 @@
+import { workers } from './forum-workers.js';
 import { summary, type ForumAgent, type RecordView } from './forum-agent.js';
 import { verifyOpening, verifyPublished, type Plan } from './forum-plan.js';
 import { checkKinds, draftBrief, releasedIds, taskKind, unavailable } from './forum-publication.js';
@@ -78,7 +79,7 @@ export async function planStatus(agent: ForumAgent, plan: string) {
     counts[state] = (counts[state] ?? 0) + 1;
     return { id, title, ...mixed && { kind:taskKind(view.task) }, state, url, assignee, holder, reviewer: review?.reviewer, waitingFor, archived, revision };
   });
-  return { plan, publisher, release, ...planProgress(views), ...operator && { operator }, ...stopped && { stopped }, counts, tasks };
+  return { plan, publisher, release, ...planProgress(views), ...operator && { operator }, ...stopped && { stopped }, counts, tasks, workers:workers(views) };
 }
 
 export async function stopPlan(agent: ForumAgent, plan: string, release: string) {

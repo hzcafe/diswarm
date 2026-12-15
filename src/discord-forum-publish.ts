@@ -31,11 +31,14 @@ function stepLabel(plan: ReturnType<typeof planRequest>['plan'], i: number) {
   return plan.kinds[i] === 'text' ? 'Text · ' : 'Code · ';
 }
 
+const disclosure = 'Worker and review replies will show public token counts when available. Upgrade the bots and grant Embed Links.';
+
 function draftPanel(reader: Reader, request: DraftRequest, token: string) {
   const scope = request.project ?? request.base ?? 'Written tasks';
   const details = ['**Request a plan** · ' + scope + deadlineLine(request.minutes), displayText(request.body, 950).toWellFormed(), '',
     'Ask <@' + request.publisher + '> to draft tasks from the full opening message. This uses model tokens. ' +
     'Your request and the draft will be public. Review the draft before starting work.'];
+  if (request.usage) details.push(disclosure);
   return response(details.join('\n'), discordButton(reader.prefix + 'publish:' + token, 'Request draft', ButtonStyle.Primary));
 }
 
@@ -60,6 +63,7 @@ function preview(reader: Reader, request: Request, token: string, bridge: string
   else lines.push(...summary(plan));
   lines.push('', 'Confirm publicly as <@' + reader.owner + '>. <@' + publisher + '> will create ' + (plan.steps.length + 1) +
     ' forum posts. Workers can start and spend tokens. You can answer questions and stop unfinished work through <@' + bridge + '>.');
+  if (request.usage) lines.push(disclosure);
   if (request.guidance) lines.push('You can post guidance through this bridge for the next pickup. Upgrade all workers first.');
   const body = lines.join('\n');
   if (body.length > 2000) return response('This preview is too long. Split the plan into smaller posts.');

@@ -1,6 +1,7 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { meter } from './forum-meter.js';
 import { beforeDeadline } from './forum-deadline.js';
 import { sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
@@ -158,10 +159,11 @@ async function implement(agent: ForumAgent, scope: Work, { post, claim }: Claime
     if (version(fresh, agent.me, scope, claim) !== original) throw Error('Task changed during work. Retry this claim.');
   };
   return underLease(agent, view, { claim, check: unchanged, signal: scope.signal }, async ({ signal, check, finish }) => {
+    const usage = meter(view.task, scope.harness);
     const infer = async (prompt: string, brief: Brief) => {
       check(await agent.snapshot()(post));
       const text = await beforeDeadline(view.task,agent.now,signal,active =>
-        (scope.respond ?? nativeReply)(scope.harness, prompt, active, brief.pngs));
+        (scope.respond ?? nativeReply)(scope.harness, prompt, active, { pngs:brief.pngs, observe:usage.turn() }));
       signal.throwIfAborted();
       return text;
     };
@@ -171,7 +173,7 @@ async function implement(agent: ForumAgent, scope: Work, { post, claim }: Claime
       const { command, full } = writtenResult(view, output);
       await brief.recheck(agent, check);
       await finish();
-      return agent.change(post, command, { claim, check, full });
+      return agent.change(post, command, { claim, check, full, usage:usage.report() });
     }
     await using dir = await temporaryDirectory(join(tmpdir(), 'diswarm-work-'));
     const options = { repo: scope.repo, claim, check };
@@ -191,9 +193,9 @@ async function implement(agent: ForumAgent, scope: Work, { post, claim }: Claime
       const messages = discussion(view, scope.reviewer);
       const body = questionText({ ...view, messages }, response);
       await finish();
-      return { ...await agent.change(post, '!block ' + body, { claim, check }), ...receipt };
+      return { ...await agent.change(post, '!block ' + body, { claim, check, usage:usage.report() }), ...receipt };
     }
     const bytes = await patch(cwd, files, response.files);
-    return { ...await submit(agent, post, scope.reviewer, { ...options, bytes, base, finish, brief: brief.hash }), ...receipt };
+    return { ...await submit(agent, post, scope.reviewer, { ...options, usage:usage.report(), bytes, base, finish, brief: brief.hash }), ...receipt };
   });
 }

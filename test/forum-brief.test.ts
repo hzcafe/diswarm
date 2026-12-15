@@ -37,7 +37,7 @@ test('a task attachment survives independent pickup, review, host restart and de
   expect(readFileSync(join(checkout.cwd, 'receipt.txt'), 'utf8')).toBe('aqua\n');
 });
 
-const checkImages: Respond = async (harness, prompt, _signal, images) => {
+const checkImages: Respond = async (harness, prompt, _signal, { pngs:images } = {}) => {
   expect(prompt).not.toContain('fixture-secret');
   const { history } = JSON.parse(prompt.split('\n').at(-1)!);
   expect(history.map((row: { attachments: { image: number }[] }) => row.attachments[0]?.image)).toEqual([1, 2]);

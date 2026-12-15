@@ -52,13 +52,19 @@ function planKinds(steps: ReturnType<typeof parse>['steps'], { base, project }: 
   return { kinds, mixed, kindsLine };
 }
 
-type Preparation = PlanOptions & { stopVia?:string; guidance?:boolean; minutes?:number };
+type Preparation = PlanOptions & { stopVia?:string; guidance?:boolean; usage?:boolean; minutes?:number };
 
-function relayLine(publisher: string, operator: string | undefined, { inbox, via, stopVia, guidance, minutes }: Preparation) {
+const usageLine = (usage?:boolean) => usage ? '\n-# Usage · public worker tokens' : '';
+
+function relayLine(publisher: string, operator: string | undefined, { inbox, via, stopVia, guidance, usage, minutes }: Preparation) {
   if (stopVia && (inbox !== operator || via !== stopVia)) throw Error('Use the same operator and bridge for questions.');
-  if ((guidance || minutes !== undefined) && !stopVia) throw Error('Choose a confirmed operator and bridge.');
+  if ((guidance || usage || minutes !== undefined) && !stopVia) throw Error('Choose a confirmed operator and bridge.');
   const relay = stopRelay(publisher, operator, stopVia && discordId(stopVia));
-  return relay + (guidance ? '\n-# Guidance · next pickup' : '') + deadlineLine(minutes);
+  return relay + (guidance ? '\n-# Guidance · next pickup' : '') + deadlineLine(minutes) + usageLine(usage);
+}
+
+function grant(operator:string,{stopVia,guidance,minutes,usage}:Preparation) {
+  return {operator,stopVia,...guidance && { guidance:true },...minutes && { minutes },...usage && { usage:true }};
 }
 
 export function prepare(agent: Pick<ForumAgent, 'me' | 'forum'>, document: unknown, options: Preparation) {
@@ -67,11 +73,10 @@ export function prepare(agent: Pick<ForumAgent, 'me' | 'forum'>, document: unkno
   const { kinds, mixed, kindsLine } = planKinds(steps, options);
   const operator = options.operator === undefined ? undefined : discordId(options.operator);
   const access = operator ? '\n-# Stop access · <@' + operator + '>' : '';
-  const { stopVia, minutes } = options;
   const relay = relayLine(agent.me, operator, options);
   const tags = [...new Set((options.tag ?? []).map(discordId))].toSorted();
   if (tags.length > 5) throw Error('Choose up to five tags.');
-  const digest = sha256Json([steps, base, project, tags, ...inbox ? [inbox, via] : [], ...operator ? [{operator,stopVia,...options.guidance && { guidance:true },...minutes && { minutes }}] : []]);
+  const digest = sha256Json([steps, base, project, tags, ...inbox ? [inbox, via] : [], ...operator ? [grant(operator,options)] : []]);
   const name = 'plan/' + requestKey(options.request) + '/';
   const gate = requestFor(agent, {
     title: 'Publish plan · ' + digest.slice(0, 12),
