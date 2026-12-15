@@ -46,26 +46,32 @@ function heldClaim(found: Map<number, Receipt>, multiple: boolean) {
       if (!multiple) conflict();
       continue;
     }
-    if (i !== found.size - 1 || view.thread.thread_metadata?.archived || view.waitingFor.length) conflict();
+    if (i !== found.size - 1 || view.waitingFor.length) conflict();
     return view;
   }
   return null;
 }
 
+function resumeClaim(held: RecordView, index: number, canWait: boolean) {
+  if (!held.thread.thread_metadata?.archived) return { index, held };
+  if (!canWait || !held.task.lease) conflict();
+  return { index, waitUntil: held.task.lease.expiresAt };
+}
+
 // A crash can leave the last lease open. Earlier claims consumed a turn even if the outcome was a question.
-export function nextClaim(views: RecordView[], actor: string, keys: string[], options: { command: string; rounds?: Rounds }) {
+export function nextClaim(views: RecordView[], actor: string, keys: string[], options: { command: string; rounds?: Rounds; plan?: string }) {
   const { command, rounds } = options;
   if (!keys.length) return { index: 0, content: command };
   const found = receipts(views, actor, keys, command);
   const held = heldClaim(found, !!rounds);
   const index = held ? found.size - 1 : found.size;
   if (rounds && index < rounds.completed) throw Error('Previous pickup receipts changed. Inspect the tasks before continuing.');
-  if (held) return { index, held };
+  if (held) return resumeClaim(held, index, !!rounds && !!options.plan);
   const key = keys[index];
   return { index, content: key ? command + ' ' + key : undefined };
 }
 
-export function finished(view: RecordView | undefined) {
+export function finishedPost(view: RecordView | null | undefined) {
   return !view || view.thread.thread_metadata?.archived || ['cancelled', 'done', 'failed'].includes(view.task.state);
 }
 

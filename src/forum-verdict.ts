@@ -10,7 +10,7 @@ import { afterPreface, whileCurrent } from './forum-inference.js';
 import { nativeReply, type Harness, type Respond } from './forum-native.js';
 import { waitForReady, type PlanScope } from './forum-pickup.js';
 import { readPlan } from './forum-plan-scope.js';
-import { finished, reviewWindow, roundReceipt } from './forum-rounds.js';
+import { reviewWindow, roundReceipt } from './forum-rounds.js';
 import { verifyReview } from './forum-review.js';
 import { canPick, matchesSource, validateSource } from './forum-project.js';
 import { questionSchema, questionText } from './forum-question.js';
@@ -38,10 +38,10 @@ function exhausted(scope: ActiveQueue, views: (RecordView | null | undefined)[])
 async function select(agent: ForumAgent, scope: ActiveQueue, signal?: AbortSignal) {
   validateSource(scope);
   const wait = { ...scope, signal, archived: !!scope.history, release:scope.after };
-  return waitForReady<Selection | 'limit' | null>(agent, wait, new Set(scope.creators), async views => {
+  return waitForReady<Selection | 'limit' | null>(agent, wait, new Set(scope.creators), async (views, closed) => {
     if (scope.only && views.includes(undefined)) throw Error('The selected review is unavailable.');
     if (exhausted(scope, views)) return { result: 'limit' };
-    if ((scope.only || scope.plan) && views.every(v => finished(v ?? undefined))) return { result: null };
+    if (closed) return { result: null };
     const item = views.find(v => v && eligible(v, agent.me, scope));
     return { result: item ? { post: item.thread.id, review: item.task.revision } : undefined };
   });

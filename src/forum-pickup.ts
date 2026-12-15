@@ -5,8 +5,8 @@ import { nextDeadline } from './forum-deadline.js';
 import { sha256Json } from './digest.js';
 import { summary, type ForumAgent, type RecordView } from './forum-agent.js';
 import type { Plan } from './forum-plan.js';
-import { readPlan } from './forum-plan-scope.js';
-import { finished, nextClaim, requestKeys, type Rounds } from './forum-rounds.js';
+import { planProgress, readPlan } from './forum-plan-scope.js';
+import { finishedPost, nextClaim, requestKeys, type Rounds } from './forum-rounds.js';
 import { canPick } from './forum-project.js';
 import { ClaimTaken } from './forum-claims.js';
 
@@ -52,19 +52,19 @@ async function acquire(agent: ForumAgent, visible: RecordView[], options: Pickup
 
 export type PlanScope = { observe?:ObservePlan; plan?: string; release?: string; expected?: Plan };
 type Wait = PlanScope & { seconds: number; archived?: boolean; signal?: AbortSignal; only?: string };
-type Attempt<T> = (views: (RecordView | null | undefined)[]) => Promise<{ result?: T; deadline?: number }>;
+type Attempt<T> = (views: (RecordView | null | undefined)[], closed: boolean) => Promise<{ result?: T; deadline?: number }>;
 
 async function poll(agent: ForumAgent, options: Wait, trusted: Set<string>, previous?: string) {
   if (options.plan) {
     const plan = await readPlan(agent, options.plan, trusted, { release:options.release, expected:options.expected });
     options.observe?.(plan);
-    return { views:plan.views };
+    return { views:plan.views, closed:planProgress(plan).terminal };
   }
   const threads = await agent.threads(!!options.archived, options.only);
   const version = sha256Json(threads.map(t => [t.id, t.last_message_id, t.owner_id, t.thread_metadata?.archived]));
   if (version === previous) return undefined;
   const { views } = await agent.collect(threads.filter(t => trusted.has(t.owner_id)));
-  return { version, views };
+  return { version, views, closed:!!options.only && views.every(finishedPost) };
 }
 
 export async function waitForReady<T>(agent: ForumAgent, options: Wait, trusted: Set<string>, attempt: Attempt<T>): Promise<T | undefined> {
@@ -75,7 +75,7 @@ export async function waitForReady<T>(agent: ForumAgent, options: Wait, trusted:
     const page = await poll(agent, options, trusted, Date.now() >= recheck ? undefined : heads);
     options.signal?.throwIfAborted();
     if (page) {
-      const { result, deadline = Infinity } = await attempt(page.views);
+      const { result, deadline = Infinity } = await attempt(page.views, page.closed);
       if (result !== undefined) return result;
       heads = page.version;
       const wake = page.views.reduce((at,v) => v ? Math.min(at,nextDeadline(v.task)) : at, deadline);
@@ -95,17 +95,15 @@ export async function nextReady(agent: ForumAgent, options: Pickup, rounds?: Rou
   const keys = options.request ? requestKeys(agent, options.request, rounds?.limit ?? 1, options.plan) : [];
   const command = '!claim ' + options.lease + (options.project ? ' in ' + options.project + ' at ' + options.commit : '');
   let index = rounds?.completed ?? 0;
-  const scoped = options.only || options.plan;
   const waiting = { ...options, archived: !!options.request && !options.only };
-  const selected = await waitForReady<ReturnType<typeof summary> | null>(agent, waiting, trusted, async views => {
+  const selected = await waitForReady<ReturnType<typeof summary> | null>(agent, waiting, trusted, async (views, closed) => {
     options.signal?.throwIfAborted();
     if (keys.length && views.includes(undefined)) throw Error('Cannot check prior pickup receipts while a trusted post is unavailable.');
     const visible = views.filter((v): v is RecordView => !!v);
-    if (options.only && !visible.length) return { result: null };
-    const plan = nextClaim(visible, agent.me, keys, { command, rounds });
+    const plan = nextClaim(visible, agent.me, keys, { command, rounds, plan:options.plan });
     index = plan.index;
-    if (plan.held) return { result: summary(plan.held) };
-    if (!plan.content || (scoped && visible.every(finished))) return { result: null };
+    if (!('content' in plan)) return plan.held ? { result: summary(plan.held) } : { deadline: plan.waitUntil };
+    if (!plan.content || closed) return { result: null };
     return acquire(agent, visible, options, plan.content);
   });
   return { selected, index };

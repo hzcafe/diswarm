@@ -2,7 +2,6 @@ import { queueButton, queueControl, queuePanel } from './discord-forum-queue.js'
 import type { QueueFilter } from './forum-queue.js';
 import { manageButtons, manageControl, managePanel, type ManageControl } from './discord-forum-manage.js';
 import { addButton, addControl, addPanel, type AddControl } from './discord-forum-add.js';
-import { finished } from './forum-rounds.js';
 import { discussionPanel, joinPanel, workerPanel } from './discord-forum-workers.js';
 import { ButtonBuilder, ButtonStyle, MessageFlags, type InteractionEditReplyOptions } from 'discord.js';
 import { buttonRows, discordButton, displayText, pageButtons } from './components.js';
@@ -13,7 +12,7 @@ import { taskDestination, taskPeople, taskStatus } from './discord-forum-tasks.j
 import { stopButton, pickupButton, operatorPanel, type Plan, type RunControl } from './discord-forum-stop.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import { taskKind } from './forum-publication.js';
-import { originalPlan, planProgress, readPlan } from './forum-plan-scope.js';
+import { originalPlan, planProgress, readPlan, unfinished } from './forum-plan-scope.js';
 import type { ReportReceipt } from './forum-report.js';
 import { discordId } from './forum-task.js';
 import { planStarter } from './session-post.js';
@@ -150,7 +149,7 @@ function stopDetails(reader: Reader, result: Plan, lines: string[], stop?: Butto
     const label = result.views.some(v => v.task.stopped) ? 'Stopped by' : 'Late stop request from';
     lines.splice(1,0,label + ' <@' + result.stopped.by + '>.');
   }
-  else if (reader.owner === result.operator && result.views.some(v => !['done','cancelled'].includes(v.task.state)))
+  else if (reader.owner === result.operator && result.views.some(unfinished))
     lines.splice(1,0, stop ? 'Use **Stop plan** or reply `!stop-plan` to the release.' :
       'To cancel all unfinished tasks, open the plan and reply `!stop-plan` to the release.');
 }
@@ -195,16 +194,12 @@ function panel(ctx:Parameters<typeof stopButton>[0], result: Plan, request: Requ
     flags:MessageFlags.SuppressEmbeds, allowedMentions:{ parse:[] } };
 }
 
-function joinable(plan:Pick<Plan,'pending'|'views'>) {
-  return !!plan.pending || !plan.views.every(finished);
-}
-
 async function participation(agent:ForumAgent, result:Awaited<ReturnType<typeof readPlan>>,
   fresh:Parameters<typeof import('./forum-join.js').invitation>[1], report?:ReportReceipt) {
   if (report && 'invalid' in report) return {};
   const { invitation, canDiscuss, resultCommand } = await import('./forum-join.js');
   return {
-    invitation:!report && joinable(result) ? invitation(agent,fresh) : undefined,
+    invitation:!report && !planProgress(result).terminal ? invitation(agent,fresh) : undefined,
     discussion:canDiscuss(result,agent.now()) ? resultCommand(agent,fresh) : undefined
   };
 }

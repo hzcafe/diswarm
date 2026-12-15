@@ -2,10 +2,9 @@ import { canWork } from './forum-team.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import type { Options } from './forum-options.js';
 import { planQueue } from './forum-queue.js';
-import { planProgress, readPlan } from './forum-plan-scope.js';
+import { planProgress, readPlan, unfinished } from './forum-plan-scope.js';
 import type { planRequest } from './forum-proposal.js';
 import { taskKind } from './forum-publication.js';
-import { finished } from './forum-rounds.js';
 import { reportReceipt } from './forum-report.js';
 import { discordId } from './forum-task.js';
 import { elapsed } from './forum-deadline.js';
@@ -124,11 +123,11 @@ export async function inspectJoin(agent:ForumAgent, url:string, values:Options) 
   const {request,result,team,plan,release} = await readJoined(agent,scope);
   const progress = planProgress(result);
   const tasks = result.views.map(member);
-  const kinds = new Set(result.views.filter(view=>!finished(view)).map(view=>taskKind(view.task)));
+  const kinds = new Set(result.views.filter(unfinished).map(view=>taskKind(view.task)));
   if (result.pending) kinds.add(result.pending.kind);
   return { readOnly:true, bot:agent.me, guild:agent.guild, forum:agent.forum, ...scope, plan, release, progress, queue:planQueue(result), ...team && {team},
     ...canDiscuss(result,agent.now(),agent.me) && { discussion:resultCommand(agent,request) },
     project:request.project, base:request.base, guidance:request.guidance, publicUsage:request.usage, tasks,
-    instructions:'Review the posts and trusted identities. Choose codex or claude for HARNESS. Supply local files and a trusted full commit for projects. Use different bots for author and reviewer. Work and review scan once. Optional discussion waits for addressed questions. All three can spend tokens and reply publicly.',
+    instructions:'Review the posts and trusted identities. Choose codex or claude for HARNESS. Supply local files and a trusted full commit for projects. Use different bots for author and reviewer. Work and review scan once. Omit --once to wait through failures and archived tasks until reopened, stopped or out of turns. Optional discussion waits for addressed questions. All three can spend tokens and reply publicly.',
     commands:commands(agent,scope,request,{kinds,paused:progress.pickup?.paused}) };
 }

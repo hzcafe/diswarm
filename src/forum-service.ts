@@ -194,14 +194,6 @@ async function checkRole(request:Released, input:Input) {
   await verifyLocalBase(source);
 }
 
-async function adding(agent:ForumAgent, request:Extract<Request,{plan:unknown}>) {
-  if (!request.result || !request.additions || request.report()) return false;
-  const { readPlan } = await import('./forum-plan-scope.js');
-  const { plan,release } = request.result;
-  const status = await readPlan(agent,plan,new Set([request.publisher]),{release,expected:request.plan});
-  return !!status.pending;
-}
-
 function joinedScan(input:Input, url:string) {
   const { agent, values, signal } = input;
   const scope = joinScope(agent,url,values);
@@ -214,8 +206,6 @@ function joinedScan(input:Input, url:string) {
     const request = await joinedProposal(agent,scope);
     await checkRole(request,input);
     const result = request.report() ? { action:'closed' } : await run(request);
-    if (result?.action==='closed' && await adding(agent,request))
-      return { closed:false,events:[],unavailable:[],suspended:[] };
     const closed = result?.action === 'closed' || result?.action === 'limit';
     return { closed, events:result ? [{post:scope.post,...result}] : [], unavailable:[], suspended:[] };
   };

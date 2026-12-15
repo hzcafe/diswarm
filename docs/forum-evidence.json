@@ -1552,6 +1552,271 @@
     },
     "coverage": "All 55 original Board rows and 69 msgboard rows remain indexed once. The final full suite ran all 122 linked test files. The index separately records limitations and historical provider integrations excluded by the Discord-only scope."
   },
+  "joinedRecovery": {
+    "decision": "Keep a joined author or reviewer connected while a plan is recoverable. Finishing a single post and finishing a whole release have different meanings. Use the same verified plan snapshot for the phone, worker and reviewer. A pending follow-up keeps the release open even after its last original answer.",
+    "evidence": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L140",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L191",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L38-L47",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L89-L100",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/tasks.test.ts#L518-L532",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L144-L159",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt#L171",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt#L209-L211"
+    ],
+    "rationale": "The Board design preserves history across Reopen. Vercel Board keeps a dependent waiting while a failed prerequisite can be reopened. In msgboard a new edit leaves a dismissed item closed until explicit restoration. The scaling study describes recovery after host loss and moving notification checks into the controller. Diswarm applies those lessons in the host service. A failed task needs an authorized Reopen and an archived task needs unarchiving. Neither state invites autonomous retries or model polling.",
+    "configuration": "Check Join plan in the confirmed proposal. Run the read-only join command with a separate worker bot. The suggested serve commands use --once and --limit 1. Omit --once for continuous polling. Choose a limit for the release that includes any previously used claims or review decisions. With controls enabled, the operator uses Manage 1, Reopen and Confirm change. Existing channel access and team restrictions apply.",
+    "behavior": [
+      "Join remains available while work or an admitted request remains. The role check still filters named teams and paused pickup. Unavailable proposal authority and missing task histories still fail closed.",
+      "An archived, unexpired claim parks its request. Restoring the post resumes that lease. Expiry charges the original turn. Reopen preserves spent turns. A different worker has its own allowance.",
+      "Each role stops at its limit. A final report, operator stop, time limit, or all tasks done or cancelled with no pending request closes the joined service. Single-post scans retain their existing stop conditions."
+    ],
+    "bun test test/forum-reopen.test.ts": "Nine cases include failure, fresh join, spent turns, active and expired leases, unarchive, independent review, operator stop, deadline and a pending follow-up at the last original answer. The pending scan reads the release history once.",
+    "bun run verify forum reopen": {
+      "scope": "Both continuous services must read the failed task and start a second scan before the phone operator confirms Reopen twice. The author and independent reviewer use separate repositories. The report commit and approved patch are checked on a second clone. Replay after the report is read only. Discord and the operator are scripted. Both harnesses run locally.",
+      "trials": [
+        {
+          "discord": "simulated",
+          "phone": "scripted",
+          "author": "codex",
+          "reviewer": "claude",
+          "waiting": 2,
+          "calls": 2,
+          "earlyWrites": 0,
+          "earlyCalls": 0,
+          "reopenReceipts": 1,
+          "patch": "a3d95a01a645b861aeff85b56a535108f71fe3cb8db04c9df5a3b9298ba67989",
+          "combined": "6a20891ea2abf39012ce3456ad0200a4b9a16437",
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "discord": "simulated",
+          "phone": "scripted",
+          "author": "claude",
+          "reviewer": "codex",
+          "waiting": 2,
+          "calls": 2,
+          "earlyWrites": 0,
+          "earlyCalls": 0,
+          "reopenReceipts": 1,
+          "patch": "7e1da389ba493d447c7f4f1f323b75b64266a25c324ef35a9109b5b3d441cdca",
+          "combined": "6eb8568e380d9cc4418a223702da8dae560b272b",
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        }
+      ]
+    },
+    "checks": {
+      "bun --no-env-file scripts/live/forum-rollback.ts --join": {
+        "discord": "simulated",
+        "revision": "3403854bb155d7b8620e4bd9766fc04aa26f24f8",
+        "cases": [
+          {
+            "unknownCommandsDenied": 2,
+            "previousBotReclaimed": 0,
+            "completedAcrossVersions": 2,
+            "replayWrites": 0
+          }
+        ]
+      },
+      "bun --no-env-file scripts/live/forum-rollback.ts --pause": {
+        "discord": "simulated",
+        "revision": "3fc05d699e19c19cdb620ab7eec4fac64b95409f",
+        "cases": [
+          {
+            "previousHostDenied": 9,
+            "unexpectedWrites": 0,
+            "originalPlansUsable": true
+          }
+        ]
+      },
+      "bun --no-env-file scripts/live/forum-rollback.ts --idle": {
+        "discord": "simulated",
+        "revision": "186ada708a0bfbde02f760542d4dfd4502fc96a1",
+        "cases": [
+          {
+            "idleWrites": 0,
+            "olderHostPickedUp": 1,
+            "upgradedAndPreviousReplayWrites": 0
+          }
+        ]
+      },
+      "directWait": "Supplementary simulation using work codex --text --ready --plan PLAN --from PUBLISHER --request session --limit 2 --wait-seconds 2. On poll two, Reopen or unarchive started one turn. A restored lease kept its claim ID. Stop and cancellation closed without inference. An altered claim or a missing task denied pickup.",
+      "benchmarks": {
+        "scope": "Simulated Discord on the same build. These measure adjacent paths. Continuous --join reads the pinned proposal and release each scan and has no directory cache.",
+        "bun scripts/bench-service.ts": {
+          "work": {
+            "tasks": 32,
+            "seconds": 60,
+            "reads": 81,
+            "repeated": 840
+          },
+          "publish": {
+            "tasks": 32,
+            "seconds": 60,
+            "reads": 85,
+            "repeated": 888
+          }
+        },
+        "bun scripts/bench-pickup.ts": {
+          "posts": 243,
+          "fullQueueReads": 245,
+          "singlePostReads": 2
+        },
+        "bun scripts/bench-prerequisites.ts": "Serial and concurrent digests matched at 1, 8 and 64 prerequisites."
+      },
+      "bun run verify flake": "27 passed across 1 file.",
+      "bun run verify forum": "803 passed across 63 files.",
+      "bun run verify full": "1530 passed across 151 files. Types and build passed.",
+      "bun run verify package linux-x64": "Release smoke test passed.",
+      "coverageIndex": {
+        "method": "Compare table rows in both pinned maps with the union in board-acceptance.json. Match named test files with Bun suite output. Index coverage alone cannot prove full behavior.",
+        "rows": {
+          "board": 55,
+          "msgboard": 69
+        },
+        "areas": 17,
+        "testFiles": 131,
+        "ran": 131,
+        "areasWithoutTests": [
+          "Slack, GitHub, Linear and Factory"
+        ]
+      }
+    },
+    "rollback": {
+      "revision": "78d55c5e8a2b3d090a25cc5312f20a1cb0f45378",
+      "procedure": "Stop the joined services and restore the prior CLI and bridge. No storage or Discord format change. Older services may exit while waiting. After Reopen or unarchive, restart those services on the original link with the same bot and limit.",
+      "comparison": "Supplementary same-history check against the prior revision using a 5-minute plan and 60-second lease. Both clients scan once as the same bot before recovery. For each waiting case, reopen or unarchive, finish under the new client and replay with both versions. The sibling case leaves another task ready while a live lease is archived.",
+      "cases": [
+        {
+          "state": "failed",
+          "prior": "closed",
+          "updated": "idle",
+          "replayedWithoutWrites": true
+        },
+        {
+          "state": "archived",
+          "prior": "closed",
+          "updated": "idle",
+          "replayedWithoutWrites": true
+        },
+        {
+          "state": "held",
+          "prior": "conflict",
+          "updated": "idle",
+          "replayedWithoutWrites": true
+        },
+        {
+          "state": "expired",
+          "prior": "closed",
+          "updated": "idle",
+          "replayedWithoutWrites": true
+        },
+        {
+          "state": "sibling",
+          "prior": "conflict",
+          "updated": "idle",
+          "replayedWithoutWrites": true
+        },
+        {
+          "state": "cancelled",
+          "prior": "closed",
+          "updated": "closed",
+          "replayedWithoutWrites": false
+        },
+        {
+          "state": "timedOut",
+          "prior": "closed",
+          "updated": "closed",
+          "replayedWithoutWrites": false
+        },
+        {
+          "state": "stopped",
+          "prior": "closed",
+          "updated": "closed",
+          "replayedWithoutWrites": false
+        },
+        {
+          "state": "done",
+          "prior": "closed",
+          "updated": "closed",
+          "replayedWithoutWrites": false
+        }
+      ],
+      "unrelatedReads": 0
+    },
+    "archiveScope": "Read-only checks of real Discord histories. Repeat phonePlan.archiveCommands and planStop.readBackCommand. The two completed plans and the stopped plan were terminal in the CLI. Simulated phone interactions matched the release and both task targets for each plan.",
+    "archives": [
+      {
+        "matches": "phonePlan.archives[0]",
+        "checkedAt": "2026-12-15T10:04:06.946Z",
+        "posts": [
+          "1582202013918167071",
+          "1582202033052844192",
+          "1582202036995358784"
+        ],
+        "phase": "completed",
+        "openQueue": 0,
+        "checkoutDenied": true,
+        "remainingFiles": 0
+      },
+      {
+        "matches": "phonePlan.archives[1]",
+        "checkedAt": "2026-12-15T10:04:14.284Z",
+        "posts": [
+          "1582214681261637703",
+          "1582214704095436853",
+          "1582214705005727764"
+        ],
+        "phase": "completed",
+        "openQueue": 0,
+        "checkoutDenied": true,
+        "remainingFiles": 0
+      },
+      {
+        "matches": "planStop.readBack",
+        "checkedAt": "2026-12-15T10:04:21.481Z",
+        "posts": [
+          "1582232312492331119",
+          "1582232330809122896",
+          "1582232332172136458"
+        ],
+        "phase": "stopped",
+        "openQueue": 0,
+        "checkoutDenied": true,
+        "remainingFiles": 0
+      }
+    ],
+    "priorPilot": {
+      "matches": "managedBoard.receipt",
+      "checkedAt": "2026-12-15T10:03:57.164Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "bytes": 170,
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      }
+    },
+    "limits": "The archive checks establish earlier delivery and isolation. Live multi-bot recovery on separate hosts remains unverified. The pilot approval was scripted. Genuine member sign-off and wider deployment remain operator decisions."
+  },
   "workQueue": {
     "date": "2026-12-15",
     "entry": "Open Forum plan → Work queue on a proposal, release or member task. Filter by Ready, Review, Claimed or Waiting. Original plan numbers and links stay with the task across filters. The original proposal exposes existing Manage and Guide controls when authorized. Workers & usage shows the oldest ready and review times. The same queue is in diswarm agent plan ID and diswarm agent join output.",

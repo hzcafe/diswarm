@@ -61,9 +61,13 @@ export async function readPlan(agent: ForumAgent, plan: string, trusted?: Set<st
   return { extra,pending,publisher: thread.owner_id, release: gate.task.revision, operator, stopped, views, gate, mixed };
 }
 
+export function unfinished({task}:RecordView) {
+  return task.state!=='done' && task.state!=='cancelled';
+}
+
 function activeRequest(gate:RecordView, now:number, views:RecordView[], request?:Pending) {
   if (!request || gate.task.stopped || elapsed(gate.task,now)) return undefined;
-  const open = views.some(({ task })=>!['done','cancelled'].includes(task.state) || compareIds(task.revision,request.id)>0);
+  const open = views.some(view=>unfinished(view) || compareIds(view.task.revision,request.id)>0);
   return open ? request : undefined;
 }
 
@@ -86,7 +90,7 @@ function endState(views:RecordView[], cancelled:number) {
 type ProgressInput = Pick<Awaited<ReturnType<typeof readPlan>>, 'gate' | 'views' | 'pending'>;
 
 export function planProgress({gate,views,pending}:ProgressInput) {
-  const open = views.filter(v => !['done','cancelled'].includes(v.task.state));
+  const open = views.filter(unfinished);
   const done = views.filter(v => v.task.state === 'done').length;
   const approved = views.filter(v => v.task.approved).length;
   const total = views.length;

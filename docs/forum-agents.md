@@ -93,7 +93,7 @@ End with `workers @Builder @Peer reviewers @Check` (distinct bots or IDs). Code 
 
 **Request draft** costs tokens and posts publicly. Withdraw via `!stop`. Refresh and confirm. Keep history. **Stop plan** cancels unfinished tasks.
 
-Check **Join plan** IDs. Run `diswarm agent join`. `--join` pins the release.
+Check **Join plan** IDs. Run `diswarm agent join`. `--join` pins the release. Drop `--once` to wait for Reopen or unarchive.
 
 Authors and reviewers use Join’s `discussion` or **Discuss results**. Standalone tasks use `diswarm agent listen codex --from CREATOR --result POST`. Reply to results, patches or approvals, or start with @bot. Trust others via `--by USER`. Withdraw via `!stop`.
 
@@ -109,7 +109,7 @@ diswarm agent serve review codex $route $job $code --by AUTHOR
 diswarm agent serve work codex $route $job --text
 ```
 
-`--after POST` follows newer plans. Idle scans recheck edits every minute. `--post PROPOSAL` pins one. `--once` scans once. Omit `--planner` for JSON. Bot limits persist per plan. No spend cap. Check `unavailable`. Fix `suspended` posts (3 failures) and restart.
+`--after POST` follows new plans, rechecking edits each minute. `--post PROPOSAL` pins one. JSON needs no `--planner`. Limits per bot/plan survive Reopen. No spend cap. Fix `unavailable`. Restart after 3 failures (`suspended`).
 
 Publisher checks downloads. `--base` reports a commit or conflict. Rebuild and test.
 
