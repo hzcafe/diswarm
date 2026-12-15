@@ -1,3 +1,5 @@
+import { previewStep, proposalPage, type PublicationControl } from './discord-forum-preview.js';
+import { textPages } from './render.js';
 import { attachmentVersion } from './forum-api.js';
 import { teamLine } from './forum-team.js';
 import { ButtonBuilder, ButtonStyle, MessageFlags, type InteractionEditReplyOptions } from 'discord.js';
@@ -35,16 +37,23 @@ function stepLabel(plan: ReturnType<typeof planRequest>['plan'], i: number) {
 
 const disclosure = 'Worker and review replies will show public token counts when available. Upgrade the bots and grant Embed Links.';
 
-function draftPanel(reader: Reader, request: DraftRequest, token: string) {
+const goalText = (text:string)=>displayText(text,Infinity).toWellFormed();
+
+function draftPanel(reader: Reader, request: DraftRequest) {
   const scope = request.project ?? request.base ?? 'Written tasks';
-  const details = ['**Request a plan** · ' + scope + deadlineLine(request.minutes), displayText(request.body, 950).toWellFormed(), '',
-    'Ask <@' + request.publisher + '> to draft tasks from the full opening message. This uses model tokens. ' +
-    'Your request and the draft will be public. Review the draft before starting work.'];
-  if (reader.selection) details.push('Public destination · <#'+reader.channel+'>');
-  if (request.usage) details.push(disclosure);
-  if (request.team) details.push(teamLine(request.team));
-  if (details.join('\n').length>2000) return response('Shorten the proposal or team.');
-  return response(details.join('\n'), discordButton(reader.prefix + 'publish:' + token, 'Request draft', ButtonStyle.Primary));
+  const title = '**Request a plan** · ' + scope + deadlineLine(request.minutes);
+  const goal = goalText(request.body);
+  const details = goal.length<=1600 ? [goal] : textPages(request.body,800).map(goalText);
+  const grants = [];
+  if (request.usage) grants.push(disclosure);
+  if (request.team) grants.push(teamLine(request.team));
+  const decision = 'Ask <@' + request.publisher + '> to draft tasks from the full opening message. This uses model tokens. ' +
+    'Your request and the draft will be public. Review the draft before starting work.' + destination(reader);
+  return {title,details,grants,decision,label:'Request draft'};
+}
+
+function destination(reader:Reader) {
+  return reader.selection ? '\nPublic destination · <#'+reader.channel+'>' : '';
 }
 
 function summary(plan: ReturnType<typeof planRequest>['plan']) {
@@ -70,20 +79,17 @@ function permissions(request:ReturnType<typeof planRequest>,lines:string[]) {
   if (request.guidance) lines.push('You can post guidance through this bridge for the next pickup. Upgrade all workers first.');
 }
 
-function preview(reader: Reader, request: Request, token: string, bridge: string) {
-  if (!('plan' in request)) return draftPanel(reader, request, token);
+function publicationPanel(reader:Reader, request:ReturnType<typeof planRequest>, bridge:string) {
   const { plan, publisher, project, base } = request;
   const scope = project ?? base ?? 'No checkout';
-  const lines = ['**Publish a forum plan** · ' + scope + deadlineLine(request.minutes), 'Release order by dependency'];
-  if (request.generated) lines.push(draftPreview(plan));
-  else lines.push(...summary(plan));
-  lines.push('', 'Confirm publicly as <@' + reader.owner + '>. <@' + publisher + '> will create ' + (plan.steps.length + 1) +
-    ' forum posts. Workers can start and spend tokens. You can answer questions and stop unfinished work through <@' + bridge + '>.');
-  if (reader.selection) lines.push('Public destination · <#'+reader.channel+'>');
-  permissions(request,lines);
-  const body = lines.join('\n');
-  if (body.length > 2000) return response('This preview is too long. Split the plan into smaller posts.');
-  return response(body, discordButton(reader.prefix + 'publish:' + token, 'Confirm publication', ButtonStyle.Primary));
+  const title = '**Publish a forum plan** · ' + scope + deadlineLine(request.minutes);
+  const details = ['Release order by dependency', ...request.generated ? [draftPreview(plan)] : summary(plan)];
+  const grants:string[] = [];
+  permissions(request,grants);
+  const decision = 'Confirm publicly as <@' + reader.owner + '>. <@' + publisher + '> will create ' + (plan.steps.length + 1) +
+    ' forum posts. Workers can start and spend tokens. You can answer questions and stop unfinished work through <@' + bridge + '>.' +
+    destination(reader);
+  return {title,details,grants,decision,label:'Confirm publication'};
 }
 
 async function confirm(agent: ForumAgent, reader: Reader, request: Request, memberVersion: number) {
@@ -121,7 +127,7 @@ function readProposal(view:Discussion, reader:Reader, via:string) {
   }
 }
 
-export async function publishPanel(agent: ForumAgent, reader: Reader, view: Discussion, publish?: string) {
+export async function publishPanel(agent: ForumAgent, reader: Reader, view: Discussion, publish?: PublicationControl) {
   const { owner, board, channel:post } = reader;
   const memberVersion = board.memberAccess.status(owner).version;
   await access(reader, { post, memberVersion }, post);
@@ -131,10 +137,15 @@ export async function publishPanel(agent: ForumAgent, reader: Reader, view: Disc
   if (!canPublish(reader, request.publisher)) throw Error();
   checkSelection(reader,view,request,memberVersion);
   const token = sha256Json([request.digest, memberVersion]).slice(0, 32);
-  if (publish && publish !== token) throw Error();
+  const page = previewStep(token,publish);
   if (request.confirmation) return progress(reader, request);
   if (!planTitle(view.thread.name)) return response('Start the post title with `Plan` so the publisher can find it. Then reopen **Forum plan**.');
-  if (!publish) return preview(reader, request, token, agent.me);
+  if (request.content.length>2000) return response('Shorten the team list so the public request fits in one message.');
+  if (page!==undefined) {
+    const panel = 'plan' in request ? publicationPanel(reader,request,agent.me) : draftPanel(reader,request);
+    const {content,buttons} = proposalPage(reader.prefix,token,page,panel);
+    return response(content,...buttons);
+  }
   return deliveries.run(post, () => confirm(agent, reader, request, memberVersion));
 }
 

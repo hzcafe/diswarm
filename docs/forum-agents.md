@@ -102,7 +102,7 @@ End with `workers @Builder @Peer reviewers @Check` (distinct bots). Code needs r
 
 **Work queue** · Oldest first. **Workers & usage** needs Embed Links. Counts can miss drafts and interruptions.
 
-**Request draft** uses tokens and posts publicly. Reply `!stop` or refresh and confirm. **Stop plan** cancels unfinished tasks.
+**Request draft** uses tokens and posts publicly. Reply `!stop` or refresh, review with **Next**, then confirm. **Stop plan** cancels unfinished tasks.
 
 Verify **Join plan** IDs. `--join` pins release. `decisions` includes archives. Omit `--once` to wait.
 

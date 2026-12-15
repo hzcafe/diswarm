@@ -32,20 +32,34 @@ async function implement(d: ReturnType<typeof reviewFixture>, { task, plan, auth
   throw Error(JSON.stringify(revisions));
 }
 
+function longGoal(word:string) {
+  const history=Array.from({length:26},()=>randomBytes(32).toString('hex'));
+  return ['These are previous receipt hashes from the test history. The new value to write follows this list.',
+    ...history,receiptGoal(word)].join('\n');
+}
+
 async function exercise(planner: Harness) {
   const d = reviewFixture();
   try {
     const neighbor = d.create('Plan private','!plan <@' + publisher + '>\nPrivate conversation',other);
     const word = randomBytes(6).toString('hex');
-    const goal = receiptGoal(word);
-    const source = d.create('Plan receipt','!plan <@' + publisher + '> at ' + d.base + '\n' + goal);
+    const paged = planner==='codex';
+    const goal = paged ? longGoal(word) : receiptGoal(word);
+    const body = '!plan <@' + publisher + '> at ' + d.base + '\n' + goal;
+    assert(body.length<=2000);
+    const source = d.create('Plan receipt',body);
     const options = { ...settings, channelId:source };
     const route = ['--post',source,'--from',owner,'--via',inboxBot];
     const args = ['publish',...route,'--planner',planner];
     {
       await using ui = phone(d,options);
       const start = await ui.interact('plan');
-      assert((await ui.interact(start.press('Request draft'))).content.includes('Waiting'));
+      const decision = paged ? await ui.interact(start.press('Next')) : start;
+      if (paged) assert(!start.buttons.some(b=>b.label==='Request draft'));
+      assert(start.content.length<=2000 && decision.content.length<=2000);
+      assert((start.content+decision.content).includes(word));
+      assert.equal(d.posts.get(source)?.messages.length,1);
+      assert((await ui.interact(decision.press('Request draft'))).content.includes('Waiting'));
     }
     const draft = await recoverDraft(d,source,publisher,args);
     assert.equal(d.posts.size,2);
@@ -81,7 +95,7 @@ async function exercise(planner: Harness) {
     assert.equal(messages.length,6);
     assert.equal(JSON.stringify([...d.posts]),saved);
     assert(!d.reads.has(neighbor));
-    return { planner, author, reviewer:planner, draft, recovered:true, publication, patch, revisions,
+    return { planner, goalPages:paged ? 2 : 1, author, reviewer:planner, draft, recovered:true, publication, patch, revisions,
       combined:status.combined, verified:true, proposalMessages:messages.length, replayWrites:0, unrelatedReads:0 };
   } finally {
     d.cleanup();

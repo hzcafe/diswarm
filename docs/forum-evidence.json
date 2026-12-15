@@ -6856,7 +6856,7 @@
       "Run diswarm agent publish --ready --from MEMBER --via BRIDGE_BOT --planner codex on the publisher. Claude Code uses --planner claude. Use --post POST instead of --ready for one proposal. Repeat for subsequent operations. The worker can also wait with --wait-seconds N.",
       "Refresh, read every brief and confirm. The publisher can then release through the ordinary publish command. No planner flag is needed to release an approved draft. Claim, work, review, stop and report follow the existing plan procedures."
     ],
-    "validation": "The publisher requires a current request by the named bridge in an allowed author’s post. Each generated task has a key. Only local acyclic dependencies are accepted. The member controls the project. Generated assignments, external prerequisites, invalid output and drafts too large for one Discord reply or one complete preview do not release work. Invalid model output receives one generic failure receipt, allowing the scan to advance. Start a new post for a revised draft. The bridge rechecks membership and posting rights on confirmation. Workers rely on visible Discord history and their configured identities.",
+    "validation": "The publisher requires a current request by the named bridge in an allowed author’s post. Each generated task has a key. Only local acyclic dependencies are accepted. The member controls the project. Generated assignments, external prerequisites, invalid output and drafts above the existing 1,600-character formatted brief limit or too large for one public Discord reply do not release work. Private previews can span multiple pages. See publicationPreview. Invalid model output receives one generic failure receipt, allowing the scan to advance. Start a new post for a revised draft. The bridge rechecks membership and posting rights on confirmation. Workers rely on visible Discord history and their configured identities.",
     "recovery": "A draft replies to the request, a confirmation replies to that draft and a release replies to the confirmation. The outcome replies to the original goal. Digests cover the source, bot and member identities and generated draft ancestry. A visible answer survives a lost response. Visible later receipts fence missing draft history. Use one active publisher per identity. A concurrent publisher or a crash before delivery can repeat inference. Removing all evidence can change replay. Withdrawing during a turn is cooperative. An approved release uses the normal Stop plan control.",
     "offline": "test/forum-draft.test.ts exercises opt-in, wrong identities, revoked membership and session binding, invalid and cyclic output, forged or stale messages, withdrawal during inference and immediately before delivery, partial history loss, mixed dependency ordering, restart, stop with report and unrelated-session exclusion.",
     "nativeScope": "Both pairings used real Codex and Claude Code on this host and separate bot identities over simulated Discord. The planner CLI exited after Discord accepted the reply and before the CLI received a receipt. A fresh CLI left one draft. A fresh phone confirmed the draft twice. Separate author and reviewer CLI processes used independent repository clones. The reviewer used the same harness type as the planner in a fresh session. The operator reconstructed the approved commit and checked exact file bytes and clean status. The source retained six messages including the member’s original goal.",
@@ -8029,6 +8029,63 @@
       ]
     }
   },
+  "publicationPreview": {
+    "gap": "A valid 32-task phone proposal fit the opening post. On 51877c6 the Inbox refused it when the ordered list and grants exceeded 2,000 characters. Splitting the proposal would have separated the dependency graph. The draft action also showed only the first 950 characters of a longer goal.",
+    "decision": "Keep one public plan. Use private Previous and Next controls for the goal or release preview. Display the action on the final page with its public destination when opened from another post. A compact preview retains its one-step confirmation. Only Request draft or Confirm publication can create a public request. The publisher still uses the original proposal and the original receipt format.",
+    "why": "Diswarm’s design calls for checking the dependency graph before applying a plan and seeing the destination before sending. Vercel Board’s CLI tests treat keyed tasks as one idempotent batch. The msgboard tests cover reader access, independent versions, concurrent answers and paging. The Hugging Face study keeps plans and handoffs in the lane channel. Paging one preview preserves those task links and keeps the whole proposal visible in Discord. The choice of Discord controls is specific to Diswarm.",
+    "sources": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L59",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L37-L42",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L9-L16",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/cli-tasks-batch.test.ts#L22-L150",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L55-L300",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_messages.py#L96",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt#L72-L85"
+    ],
+    "use": "From Board Inbox open Forum plans and the proposal, or open Forum plan inside the post. Check each page before confirming. The last screen names the publisher and public action. Navigation never posts a message. No configuration change is needed.",
+    "scope": "New page buttons derive from the original request digest, current membership version and destination page, separately from the confirmation button. Each click checks the current post and permissions. Changing the proposal, permission epoch or page invalidates the button. Confirmation uses the original delivery queue and reference checks.",
+    "limits": "Handwritten JSON shows the task summary and dependencies. The original post retains full text. Generated drafts show full ordered briefs. The private goal display normalizes whitespace and escapes Markdown. The planner receives the original goal. This does not relax public message limits, planner output bounds, or input validation. A page visit cannot establish that a person read the content.",
+    "checks": {
+      "referenceTests": "On the pinned sources in disposable copies, seven Vercel Board batch tests and five msgboard tests passed. The latter covered source permissions, versioned updates, concurrent answers, source changes and cursor pagination.",
+      "bun test test/forum-preview.test.ts": "The test drives the Discord adapter through the Inbox and the source post. It checks a 32-task release, dependencies and assignment, a 52-worker roster, the complete emoji goal, an ordered generated draft, access revocation, stale or altered controls, one public confirmation, and replay by a fresh publisher CLI.",
+      "bun run verify forum drafting": {
+        "actors": "Scripted member on simulated Discord. Independent native planner, author and reviewer turns. The requested value was at the end of the two-page goal. Each trial recovered after a lost draft acknowledgement, published once and checked out the reviewed bytes on a fresh copy.",
+        "trials": [
+          {
+            "planner": "codex",
+            "goalPages": 2,
+            "author": "claude",
+            "reviewer": "codex",
+            "patch": "35791b46b7ada2210091156c75967444e6c1caeeb811668fa7613f5ab639dfd3",
+            "combined": "6972d53b0721ca3ab663e841afc6129da9948899",
+            "verified": true,
+            "replayWrites": 0,
+            "unrelatedReads": 0
+          },
+          {
+            "planner": "claude",
+            "goalPages": 1,
+            "author": "codex",
+            "reviewer": "claude",
+            "patch": "1e2342de13c19168316746aaadb92df31e0eff8b2d379fb314c42ee8c1053bf2",
+            "combined": "c36cbc20145e5f4c431f7bc8b1557761bdd7d294",
+            "verified": true,
+            "replayWrites": 0,
+            "unrelatedReads": 0
+          }
+        ]
+      },
+      "previousBridge": "A mixed-version fixture reused the short confirmation from 51877c6. Its bridge ignored the new Next control. Its publisher released both a two-task plan and a 32-task plan confirmed by the new UI. The new publisher replayed the same receipts. The old bridge opened both released plans. No duplicate writes or unrelated reads.",
+      "liveReadBack": {
+        "checkedAt": "2026-12-15T20:03:35.376Z",
+        "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+        "post": "1581963958666010786",
+        "scope": "Read-only revalidation of managedBoard.receipt through its readBack command. All receipt fields except the timestamp matched. Scripted approval, separate Codex review, denied stale version and wrong hash, applied 170-byte Discord patch and zero pilot routing IDs in the production registry. This checks the existing pilot independently of the scripted page interactions."
+      },
+      "verification": "Bun 1.4.4 on 2026-12-15. The verified changes on 51877c6 passed bun run verify full with 1,708 tests in 168 files, type checking, lint and both build entries. bun run verify forum passed 980 tests in 80 files. bun run verify flake passed all 36 executions of the 12 new tests. All 148 indexed files recorded passes. The acceptance index covers 55 Board and 69 msgboard rows across 17 areas."
+    },
+    "rollback": "Revert the bridge change and reopen old controls. The prior bridge cannot page long previews. Published plans and their worker commands are unchanged. Moving back does not withdraw a confirmation that already reached Discord."
+  },
   "phonePublication": {
     "date": "2026-12-15",
     "choice": "An allowed member can request a Discord-only plan from a phone. Discord transports the request, the bridge confirmation, the publisher’s release, questions, stops and evidence. The publisher runs separately. Workers continue to trust its bot ID. No model call, host prompt change, shared database or bridge token on worker machines is needed for publication.",
@@ -8044,7 +8101,7 @@
     ],
     "enable": "Upgrade the bridge, pickup and listeners before proposing work. Use a dedicated publisher. Set boardForumId, forumQuestionOwners mapping the publisher bot ID to the allowed member, and forumPlanPublishers listing that bot ID. Restart. Question routing alone grants no publication right. Repeat diswarm agent publish --ready --from MEMBER --via BRIDGE_BOT --wait-seconds 60 on the publisher host. Each invocation publishes at most one request. Pass --from PUBLISHER_ID to workers. Treat this delegation as permission to spend worker capacity.",
     "phone": "In a public post titled Plan or starting with that word, send !plan @Publisher in sample on its own line followed by a JSON task array. Mention the bot. Omit the project for general work or use at COMMIT. The author opens /diswarm board inbox → Forum plan. Confirm publication creates a public, attributed reply. The publisher replies to that exact message with a release link. Refresh or reopen Forum plan in the source post to recover the link. Questions and the stop right go to the author.",
-    "scope": "Unedited text only. One post and a preview fitting 2,000 characters, optional JSON fence, local dependencies by key. Existing task IDs, file input, tags and larger graphs stay on the CLI. Automatic discovery examines active titles beginning with Plan for the trusted author. It checks starters before reading the discussion. Request recovery scans the publisher’s own drafts, including archives. Keep the publisher separate from the session bot.",
+    "scope": "Unedited text only. One opening post, private preview pages up to 2,000 characters each, optional JSON fence and local dependencies by key. See publicationPreview. Existing task IDs, file input, tags and larger graphs stay on the CLI. Automatic discovery examines active titles beginning with Plan for the trusted author. It checks starters before reading the discussion. Request recovery scans the publisher’s own drafts, including archives. Keep the publisher separate from the session bot.",
     "recovery": "The preview binds guild, forum, source ID and text, member, membership version, publisher, bridge and parsed plan. The bridge checks current write permission before confirming. The publisher checks the member starter and exact unedited bridge reply before each write. The source ID provides a stable request key. Lost replies recover via references and Discord nonces. Retry with --post SOURCE instead of --ready to return an existing release receipt. Discord can expose staged posts while publication is still in progress.",
     "limits": "Confirmation gives the separate publisher a durable request. Removing a member or disabling the bridge later does not recall a confirmed request. Stop the publisher to freeze pending work. A permission or message change after a read can race an in-flight write. Keep the source, replies, index and task history intact. Changing or deleting them can prevent recovery. Use one publisher process per bot. The member role in the checks was scripted. Real cross-bot publication remains unverified.",
     "checks": {

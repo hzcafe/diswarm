@@ -1,3 +1,4 @@
+import type { PublicationControl } from './discord-forum-preview.js';
 import { planHistory } from './discord-forum-history.js';
 import { checkLabel, type PlanCheck } from './forum-checks.js';
 import { queueButton, queueControl, queuePanel } from './discord-forum-queue.js';
@@ -20,7 +21,7 @@ import { discordId } from './forum-task.js';
 import { planStarter } from './session-post.js';
 import { pageOf } from './pagination.js';
 
-type Request = { kind: 'plan'; publish?: string; guide?: GuideControl; add?:AddControl; manage?:ManageControl; run?: RunControl; workers?:boolean; decisions?:boolean; queue?:QueueFilter; entry?:'join'|'discussion'; focus: boolean; page: number };
+type Request = { kind: 'plan'; publish?: PublicationControl; guide?: GuideControl; add?:AddControl; manage?:ManageControl; run?: RunControl; workers?:boolean; decisions?:boolean; queue?:QueueFilter; entry?:'join'|'discussion'; focus: boolean; page: number };
 
 function privateButton(input: PanelInput) {
   return input.isButton() && input.message.flags.has(MessageFlags.Ephemeral);
@@ -58,9 +59,10 @@ function planControl(input: PanelInput, key: string, channel:string|null): Reque
   if (run?.[3]) {
     return { kind:'plan', focus:false, page:0, run:{ action:run[1]==='stop'?'stop':'pickup', confirm:run[2] === 'yes', token:run[3] } };
   }
-  const publish = /^publish:([a-f0-9]{32})$/.exec(key);
-  if (publish) {
-    return { kind:'plan', focus:false, page:0, publish:publish[1] };
+  const publish = /^publish:([a-f0-9]{32})(?::(0|[1-9]\d{0,2}))?$/.exec(key);
+  if (publish?.[1]) {
+    const page=publish[2]===undefined ? undefined : Number(publish[2]);
+    return { kind:'plan', focus:false, page:0, publish:{token:publish[1],page} };
   }
   return navigation(channel,key);
 }
