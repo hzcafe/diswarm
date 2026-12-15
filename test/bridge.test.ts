@@ -20,7 +20,7 @@ import type { Binding, ChatPort, CodexPort, Delivery, ApprovalRequest, Thread, T
 import { approvalDelivery, message, turnDelivery } from '../src/render.js';
 import type { AccountRateLimits } from '../src/types.js';
 
-const config: Config = { guildId: '1', channelId: 'index', allowedUserIds: ['alice', 'bob'], approverUserIds: ['alice'],
+const config: Config = { guildId: '1', channelId: 'index', sessionForumId: '300000000000000001', allowedUserIds: ['alice', 'bob'], approverUserIds: ['alice'],
   autoDiscover: false, projectRoots: ['/work'], socketPath: '/codex.sock', stateDir: '/unused' };
 const binding: Binding = { threadId: 't1', channelId: 'c1', parentThreadId: null, label: 'Project', cwd: '/work/project',
   since: 0, initialTurnId: null, checkpoint: null };

@@ -128,7 +128,7 @@ test('a Review run on Claude uses only read-only tools, confirms them, and compl
   git('add', '--all');
   git('-c', 'user.name=Fixture', '-c', 'user.email=test@localhost', 'commit', '-qm', 'seed');
   const revision = git('rev-parse', 'HEAD'), forum = '72', post = '81';
-  const config: Config = { guildId: '71', channelId: '73', boardForumId: forum, stateDir: state, socketPath: '', projectRoots: [dir], autoDiscover: false,
+  const config: Config = { guildId: '71', channelId: '73', sessionForumId: '300000000000000001', boardForumId: forum, stateDir: state, socketPath: '', projectRoots: [dir], autoDiscover: false,
     allowedUserIds: [actor, other], artifacts: { ...defaultArtifacts, enabled: false }, approverUserIds: [actor],
     harnesses: { claudeSdk: { ownerUserId: actor } },
     swarm: { repository, revision, workspaceRoot: join(dir, 'work'), launcherUserIds: [actor], maxWorkers: 1, timeoutMinutes: 5, permissionProfile: 'pilot', reviewProvider: 'claude' } };
@@ -347,7 +347,7 @@ test('a Claude implementer edits its checkout, asks Discord for other commands, 
   git('add', '--all');
   git('-c', 'user.name=Fixture', '-c', 'user.email=test@localhost', 'commit', '-qm', 'seed');
   const revision = git('rev-parse', 'HEAD'), forum = '72', post = '81';
-  const config: Config = { guildId: '71', channelId: '73', boardForumId: forum, stateDir: state, socketPath: '', projectRoots: [dir], autoDiscover: false,
+  const config: Config = { guildId: '71', channelId: '73', sessionForumId: '300000000000000001', boardForumId: forum, stateDir: state, socketPath: '', projectRoots: [dir], autoDiscover: false,
     allowedUserIds: [actor, other], artifacts: { ...defaultArtifacts, enabled: false }, approverUserIds: [actor],
     harnesses: { claudeSdk: { ownerUserId: actor } },
     swarm: { repository, revision, workspaceRoot: join(dir, 'work'), launcherUserIds: [actor], maxWorkers: 1, timeoutMinutes: 5, implementerProvider: 'claude' } };

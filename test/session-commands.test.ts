@@ -9,7 +9,7 @@ import { Store } from '../src/store.js';
 import type { CodexPort, Thread } from '../src/types.js';
 
 function configuration(autoDiscover: boolean): Config {
-  return { guildId: 'guild', channelId: 'index', allowedUserIds: ['alice'], approverUserIds: [],
+  return { guildId: 'guild', channelId: 'index', sessionForumId: '300000000000000001', allowedUserIds: ['alice'], approverUserIds: [],
     autoDiscover, projectRoots: ['/work'], socketPath: '/unused', stateDir: '/unused' };
 }
 
@@ -22,7 +22,8 @@ for (const autoDiscover of [true, false]) {
       adapter.client.emit(Events.ClientReady, adapter.client as any);
       return 'test-token';
     };
-    adapter.client.channels.fetch = async () => ({
+    adapter.client.channels.fetch = async (channel: string) => channel === '300000000000000001'
+      ? { type: ChannelType.GuildForum, guildId: 'guild', flags: { has: () => false } } : ({
       type: ChannelType.GuildText, guildId: 'guild', guild: {
         commands: {
           fetch: async () => autoDiscover ? [] : [{ id: 'existing-command', type: 1, name: 'codex' }],

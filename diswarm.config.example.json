@@ -2,7 +2,6 @@
   "guildId": "YOUR_DISCORD_SERVER_ID",
   "channelId": "YOUR_DISCORD_TEXT_CHANNEL_ID",
   "sessionForumId": "YOUR_DISCORD_FORUM_ID",
-  "sessionForumId": "YOUR_DISCORD_FORUM_ID",
   "allowedUserIds": ["YOUR_DISCORD_USER_ID"],
   "approverUserIds": ["YOUR_DISCORD_USER_ID"],
   "autoDiscover": true,

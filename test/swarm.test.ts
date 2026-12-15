@@ -263,7 +263,7 @@ class Daemon extends EventEmitter {
 
 test('an existing worker binding reopens with its saved read-only profile and refuses a changed identity', async () => {
   const cwd = resolve(import.meta.dir, '../.cache/swarm-poc');
-  const config: Config = { guildId:'guild', channelId:'sessions', boardForumId:'forum', stateDir:cwd, projectRoots:[cwd],
+  const config: Config = { guildId:'guild', channelId:'sessions', sessionForumId: '300000000000000001', boardForumId:'forum', stateDir:cwd, projectRoots:[cwd],
     socketPath:'', autoDiscover:false, allowedUserIds:[actor], approverUserIds:[actor] };
   const store = new Store(':memory:'), daemon = new Daemon('none');
   const chat: ChatPort = { checkThread:async () => {}, createThread:async () => { throw Error('Unexpected new channel'); },
@@ -290,7 +290,7 @@ test('an existing worker binding reopens with its saved read-only profile and re
 
 test('two bridges on the same daemon discover ordinary sessions and only their own forum workers', async () => {
   const cwd = resolve(import.meta.dir, '../.cache/swarm-poc');
-  const config: Config = { guildId: 'guild', channelId: 'sessions', stateDir: cwd, projectRoots: [cwd], socketPath: '',
+  const config: Config = { guildId: 'guild', channelId: 'sessions', sessionForumId: '300000000000000001', stateDir: cwd, projectRoots: [cwd], socketPath: '',
     autoDiscover: true, allowedUserIds: [actor], approverUserIds: [actor] };
   const codex = new Daemon('none');
   const managed = { id: 'managed', cwd, threadSource: 'discordex-swarm/96e70bf9-057e-4ed6-90e2-f88c5ff48bd3', status: { type: 'idle' } };
@@ -768,7 +768,7 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
   };
   const conf: Config = {
     guildId: '71',
-    channelId: '73',
+    channelId: '73', sessionForumId: '300000000000000001',
     boardForumId: forum,
     stateDir: state,
     projectRoots: [temp],

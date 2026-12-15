@@ -149,7 +149,7 @@ let channel = 'smoke-post';
 const swarm = { ...live.swarm, repository: repo, revision, workspaceRoot, launcherUserIds: [actor], maxWorkers: 1, timeoutMinutes: 8 };
 const fixtureActor = 'fixture-approver';
 const approvers = fixtureApproval ? [fixtureActor] : [];
-const config: Config = { guildId: discord?.guild ?? 'smoke-guild', channelId: 'smoke-sessions', boardForumId: forum, boardOperatorUserIds:memberFixture?[actor,pilotModerator]:startingFixture||readerFixture||accessFixture||drainFixture?[actor]:[], boardSpaces:spacesFixture, boardDirectMessages:dmFixture, swarm,
+const config: Config = { guildId: discord?.guild ?? 'smoke-guild', channelId: 'smoke-sessions', sessionForumId: '300000000000000001', boardForumId: forum, boardOperatorUserIds:memberFixture?[actor,pilotModerator]:startingFixture||readerFixture||accessFixture||drainFixture?[actor]:[], boardSpaces:spacesFixture, boardDirectMessages:dmFixture, swarm,
   allowedUserIds: [actor, ...approvers,...(memberFixture?[pilotModerator]:[]),...((guestFixture||startingFixture||profileFixture||composerFixture||threadFixture)?[pilotGuest]:[])], approverUserIds: approvers, projectRoots: [workspaceRoot], autoDiscover: false, socketPath: live.socketPath, stateDir: root };
 const approvalCard = Promise.withResolvers<{ channelId: string; delivery: Delivery }>();
 const candidateDelivery = Promise.withResolvers<{ entry: number; message: string }>();

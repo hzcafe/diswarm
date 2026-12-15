@@ -8,7 +8,7 @@ import { modelKey, modelPickerPayload, parseModelControl, type ModelAction, type
 import type { Config } from '../src/config.js';
 import type { Binding, CodexPort, Thread } from '../src/types.js';
 
-const config: Config = { guildId: 'guild', channelId: 'index', allowedUserIds: ['alice', 'bob'], approverUserIds: ['alice'],
+const config: Config = { guildId: 'guild', channelId: 'index', sessionForumId: '300000000000000001', allowedUserIds: ['alice', 'bob'], approverUserIds: ['alice'],
   autoDiscover: false, projectRoots: ['/work'], socketPath: '/unused', stateDir: '/unused' };
 const binding: Binding = { threadId: 't1', channelId: 'c1', parentThreadId: null, label: 'Project', cwd: '/work/project', since: 0, initialTurnId: null, checkpoint: null };
 const model = (name: string, efforts = ['low', 'high', 'xhigh'], defaultEffort = 'low'): ModelOption => ({ id: name, model: name,

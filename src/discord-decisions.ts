@@ -14,14 +14,14 @@ import { presenceListId } from './discord-presence.js';
 import { compact, countLabel } from './render.js';
 
 export async function discordDecisionAccess(client: Client, config: Pick<Config, 'allowedUserIds' | 'boardForumId' | 'guildId'>, owner: string, id: string, mode: 'read' | 'write', message?: string): ReturnType<DecisionAccess> {
-  return discordThreadAccess(client,config,config.boardForumId,ChannelType.GuildForum,owner,id,mode,message);
+  return discordThreadAccess(client,config,config.boardForumId,owner,id,mode,message);
 }
 export async function discordThreadAccess(client: Client, config: Pick<Config,'allowedUserIds'|'guildId'>, parentId:string|undefined,
-  parentType:ChannelType.GuildForum|ChannelType.GuildText, owner:string,id:string,mode:'read'|'write',message?:string):ReturnType<DecisionAccess> {
+  owner:string,id:string,mode:'read'|'write',message?:string):ReturnType<DecisionAccess> {
   if (!config.allowedUserIds.includes(owner) || !parentId) return false;
   try {
     const channel = await client.channels.fetch(id, { force: true });
-    const parent = channel?.type === parentType && channel.id === parentId;
+    const parent = channel?.type === ChannelType.GuildForum && channel.id === parentId;
     if (!channel || (!parent && (channel.type !== ChannelType.PublicThread || channel.parentId !== parentId)) || channel.guildId !== config.guildId) return false;
     const bot = await discordBotId(client);
     const people = [...new Set([owner, bot])];
@@ -30,7 +30,7 @@ export async function discordThreadAccess(client: Client, config: Pick<Config,'a
       Promise.all(people.map(user => channel.guild.members.fetch({ user, force: true }))),
       channel.guild.roles.fetch()
     ]);
-    if (forum?.type !== parentType || forum.guildId !== config.guildId) return false;
+    if (forum?.type !== ChannelType.GuildForum || forum.guildId !== config.guildId) return false;
     if (mode === 'write' && channel.type === ChannelType.PublicThread && (channel.archived || channel.locked)) return false;
     for (const member of members) {
       const rights = forum.permissionsFor(member);

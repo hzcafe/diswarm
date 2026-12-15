@@ -395,17 +395,17 @@ test('a configured forum registers native task actions and mirrors status withou
   const { ChannelType, Events } = await import('discord.js');
   const dir = mkdtempSync(join(tmpdir(), 'board-'));
   const store = new Store(join(dir, 'db.sqlite'));
-  const config = { guildId: 'guild', channelId: 'sessions', boardForumId: 'forum', stateDir: dir, allowedUserIds: ['alice'] } as Config;
+  const config = { guildId: 'guild', channelId: 'sessions', sessionForumId: 'session-forum', boardForumId: 'forum', stateDir: dir, allowedUserIds: ['alice'] } as Config;
   const service = new BoardService(store, 'forum', () => {});
   const discord = new DiscordAdapter(config, store, service);
   let registration: any, sent: any;
-  const forum = { type: ChannelType.GuildForum, guildId: 'guild', availableTags: [{ id: 'open', name: 'Ready' }, { id: 'taken', name: 'Claimed' }] };
+  const forum = { type: ChannelType.GuildForum, guildId: 'guild', flags: { has: () => false }, availableTags: [{ id: 'open', name: 'Ready' }, { id: 'taken', name: 'Claimed' }] };
   const thread = { id: 'post', guildId: 'guild', parentId: 'forum', parent: forum, isThread: () => true,
     appliedTags: ['project', 'taken'], setAppliedTags: async (tags: string[]) => { thread.appliedTags = tags; },
     send: async (payload: any) => { sent = payload; return { id: 'card', attachments: new Map(), components: [] }; } };
   const index = { type: ChannelType.GuildText, guildId: 'guild', guild: { commands: { fetch: async () => [], create: async (command: any) => { registration = command.toJSON(); } } } };
   discord.client.login = async () => { discord.client.emit(Events.ClientReady, discord.client as any); return ''; };
-  discord.client.channels.fetch = (async (id: string) => id === 'sessions' ? index : id === 'forum' ? forum : thread) as any;
+  discord.client.channels.fetch = (async (id: string) => id === 'sessions' ? index : id === 'forum' || id === 'session-forum' ? forum : thread) as any;
   try {
     await discord.login('test');
     expect(registration.options.find((o: any) => o.name === 'task').options.map((o: any) => o.name)).toEqual(['create', 'notes', 'reply', 'history', 'list', 'labels', 'reactions', 'assign', 'needs', 'plan', 'plan-status', 'link']);

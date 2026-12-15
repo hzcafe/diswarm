@@ -185,14 +185,12 @@ export class DiscordAdapter implements ChatPort {
     }
     const channel = await this.client.channels.fetch(this.config.channelId);
     if (channel?.type !== ChannelType.GuildText || channel.guildId !== this.config.guildId) throw new Error('channelId must identify a text channel in the configured guild');
-    if (this.config.sessionForumId) {
-      const forum = await this.client.channels.fetch(this.config.sessionForumId);
-      if (forum?.type !== ChannelType.GuildForum || forum.guildId !== this.config.guildId)
-        throw new Error('sessionForumId must identify a forum channel in the configured guild');
-      // Session posts carry no tags, so a forum that requires one would refuse every session.
-      if (forum.flags.has(ChannelFlags.RequireTag)) throw new Error('The session forum requires a tag on new posts. Turn that off for sessionForumId.');
-      this.sessionForum = forum;
-    }
+    const forum = await this.client.channels.fetch(this.config.sessionForumId);
+    if (forum?.type !== ChannelType.GuildForum || forum.guildId !== this.config.guildId)
+      throw new Error('sessionForumId must identify a forum channel in the configured guild');
+    // Session posts carry no tags, so a forum that requires one would refuse every session.
+    if (forum.flags.has(ChannelFlags.RequireTag)) throw new Error('The session forum requires a tag on new posts. Turn that off for sessionForumId.');
+    this.sessionForum = forum;
     const command = diswarmCommand(this.config, this.store.db);
     const commands = channel.guild.commands;
     const registered = await commands.fetch();
@@ -915,7 +913,7 @@ export class DiscordAdapter implements ChatPort {
     }
   });
   async createThread(thread: ThreadDescriptor, replacingChannelId?: string): Promise<string> {
-    if (!this.sessionForum) throw new Error('Discord is not ready, or sessionForumId is not configured.');
+    if (!this.sessionForum) throw new Error('Discord is not ready.');
     return this.createSessionPost(this.sessionForum, thread, replacingChannelId);
   }
   /** A session's forum post. A forum thread takes no nonce, so the post ID is saved and reused before any retry creates another. */
@@ -952,7 +950,7 @@ export class DiscordAdapter implements ChatPort {
   }
   private async runSessionAccess(member: string, id: string, mode:'read'|'write'='read') {
     if (!/^\d{1,20}$/.test(id) || id === this.config.sessionForumId) return false;
-    return !!(await discordThreadAccess(this.client, this.config, this.config.sessionForumId, ChannelType.GuildForum, member, id, mode));
+    return !!(await discordThreadAccess(this.client, this.config, this.config.sessionForumId, member, id, mode));
   }
   private async deliveryChannel(id: string, delivery: Delivery): Promise<ThreadChannel> {
     if (delivery.swarmRun) {

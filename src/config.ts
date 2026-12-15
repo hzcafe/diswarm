@@ -82,8 +82,8 @@ export interface Config {
   harnesses?: HarnessConfig;
   guildId: string;
   channelId: string;
-  /** The forum whose posts carry linked sessions. It may be the board forum. `readConfig` requires it. */
-  sessionForumId?: string;
+  /** The forum whose posts carry linked sessions. It may be the board forum. */
+  sessionForumId: string;
   /** A linked Claude Code SDK session, such as `claude-sdk/<id>`. New topics in the board forum are forked from it and answered there. */
   pickupSession?: string;
   boardForumId?: string;

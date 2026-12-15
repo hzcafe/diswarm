@@ -11,7 +11,7 @@ const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
 function host(startError?: Error) {
-  const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner', 'member'],
+  const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', sessionForumId: '300000000000000001', projectRoots: ['/work'], allowedUserIds: ['owner', 'member'],
     approverUserIds: ['owner'], autoDiscover: false, socketPath: '/unused' };
   const calls: Array<{ method: string; params: any }> = [];
   const state = { turns: [] as Turn[], status: 'idle', queue: [] as Array<{ id: string }>, autoStart: false, mode: 'plan' };

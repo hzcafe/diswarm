@@ -18,7 +18,7 @@ function medianMicros(repeats: number, read: () => unknown) {
 const unexpected = async () => { throw Error('Unexpected Discord operation'); };
 
 async function flushMicros(store: Store, rows: number, edits: number, repeats: number) {
-  const config = { stateDir: ':memory:', guildId: 'guild', channelId: 'parent', projectRoots: [],
+  const config = { stateDir: ':memory:', guildId: 'guild', channelId: 'parent', sessionForumId: 'forum', projectRoots: [],
     allowedUserIds: ['owner'], approverUserIds: ['owner'], autoDiscover: false, socketPath: 'unused' };
   const seen: string[] = [];
   const bridge = new Bridge(config, new CodexClient(config.socketPath), store, {

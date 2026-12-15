@@ -39,7 +39,7 @@ export function phone(d: ReturnType<typeof discord>, { bot = alice, path = ':mem
     } }
   };
   const board = new BoardService(store, forum, () => {}, config, discordBoardAccess(client as unknown as Client, config));
-  const adapter = new DiscordAdapter({ ...config, forumPlanPublishers, forumQuestionOwners, boardNotes }, store, board);
+  const adapter = new DiscordAdapter({ ...config, sessionForumId: config.boardForumId, forumPlanPublishers, forumQuestionOwners, boardNotes }, store, board);
   const rest = d.api(bot);
   if (!allowAnswers) rest.post = async () => { throw Error('Unexpected public write'); };
   const interact = async (control = 'forum', member = owner, ephemeral = true, data?: string | string[] | { channelId: string } | { fields: Record<string,string> }) => {

@@ -11,7 +11,7 @@ import { discordPayload } from '../src/components.js';
 import type { Config } from '../src/config.js';
 import type { Binding, CodexPort, Delivery, GoalCardState, ThreadGoal } from '../src/types.js';
 
-const config: Config = { guildId: 'guild', channelId: 'index', allowedUserIds: ['alice', 'bob'], approverUserIds: ['alice'],
+const config: Config = { guildId: 'guild', channelId: 'index', sessionForumId: '300000000000000001', allowedUserIds: ['alice', 'bob'], approverUserIds: ['alice'],
   autoDiscover: false, projectRoots: ['/work'], socketPath: '/unused', stateDir: '/unused' };
 const binding: Binding = { threadId: 'root', channelId: 'channel', parentThreadId: null, cwd: '/work/project', label: 'Project',
   since: 0, initialTurnId: null, checkpoint: null };
