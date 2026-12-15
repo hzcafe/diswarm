@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { discord, alice, bob, owner } from '../test/fixtures/forum.js';
+import { discord, alice, bob, owner, publisher, inboxBot } from '../test/fixtures/forum.js';
 import { idleScan, proposal } from '../test/fixtures/forum-idle.js';
 
 const d = discord();
@@ -45,3 +45,22 @@ d.send(selected,owner,'!assign <@'+alice+'>');
 assert.deepEqual(await worker.tick(),{...empty,events:[{action:'work',post:selected,used:1,count:1}]});
 assert.deepEqual([...d.reads],[selected]);
 console.log(JSON.stringify({...result,wakePosts:d.reads.size}));
+
+const tag = '700000000000000001';
+d.tags.push({id:tag,name:'Work'});
+const start = d.create('Lead','Start');
+const delegated:string[] = [];
+for (const row of rows) {
+  const item = await d.run(publisher,'create',row.text,'Select a color.','--request','job-'+delegated.length,
+    '--tag',tag,'--inbox',owner,'--via',inboxBot,'--for',row.for);
+  delegated.push(item.id);
+}
+const lead = await idleScan(d,{after:start,direct:true,from:undefined,publisher:undefined,tag:[tag],
+  'from-bot':publisher,inbox:owner,via:inboxBot},async ()=>'Aqua');
+const post = delegated[9]!;
+const idle = await measure('lead',lead,post);
+await d.run(publisher,'assign',post,alice);
+lead.reset();
+assert.deepEqual(await lead.tick(),{...empty,events:[{action:'work',post,used:1,count:1}]});
+assert.deepEqual([...d.reads],[post]);
+console.log(JSON.stringify({...idle,wakePosts:d.reads.size}));

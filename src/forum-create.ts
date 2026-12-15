@@ -50,11 +50,15 @@ function markerFor(agent: Pick<ForumAgent, 'me' | 'forum'>, key: string) {
   return prefix + sha256Json(['create', agent.forum, agent.me, key]).slice(0, 24);
 }
 
+export function requestDigest(title:string, brief:string, header:string, tags:string[]) {
+  return sha256Json([title,brief,header,tags]);
+}
+
 export function requestFor(agent: Pick<ForumAgent, 'me' | 'forum'>, creation: Creation, tags: string[], key: string) {
   const { title, brief } = creation;
   const header = taskHeader(creation.options, agent.me);
   const marker = markerFor(agent, key);
-  const digest = sha256Json([title, brief, header, tags]);
+  const digest = requestDigest(title,brief,header,tags);
   const content = marker + ' · ' + digest + '\n' + brief;
   if (content.length > 2000 || (header + starterLine(digest)).length > 2000) throw Error('Shorten the brief or prerequisite list for a task receipt.');
   return { title, tags, content, marker, header, options: creation.options, actor: agent.me, flags: MessageFlags.SuppressEmbeds };

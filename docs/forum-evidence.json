@@ -6893,8 +6893,69 @@
     },
     "rollback": "Stop the direct listeners with Ctrl+C. Continue with diswarm agent listen codex --from MEMBER --result TASK for one post. Existing task and approval controls remain valid. No migration is needed."
   },
+  "leadTasks": {
+    "decision": "A lead on another computer can already create a task for a member. Always-on direct roles previously skipped every bot-owned post. Trust one lead explicitly per tagged queue. Separate the publisher, the person answering questions, the Inbox bridge and the worker identities. Use the existing create protocol, Discord history and CLI roles. No new shared service or harness prompt.",
+    "sources": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L55-L64 and packages/board/test/tasks.test.ts#L1111-L1163 cover trusted creators and claim priority. Fifteen selected Vitest checks passed. Discord bot identity and tag filtering are Diswarm choices.",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L48-L113 and lines 391–483 bind a decision to an authorized participant and destination. All 18 tests in tests/test_tasks.py passed. Separate the decision owner from the job publisher.",
+      "Scaling Swarms to Thousands of Agents, https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt lines 79, 104–110 and 123, SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f. Targeted work and threaded replies inform the choice to follow the approved result in its original post.",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L7-L15, docs/board-feature-map.md#L75 and L102, docs/msgboard-design.md#L16 and L37-L42. See taskCreation, delegatedQuestions, taggedPool and managedBoard.receipt for the existing protocols and separate live pilot."
+    ],
+    "setup": [
+      "Use separate bot IDs and tokens as in forum-agents.md. On the bridge, set boardForumId, add MEMBER to allowedUserIds and map LEAD to MEMBER in forumQuestionOwners. Restart the bridge for config changes. This mapping controls who can answer. Each worker separately authorizes the lead to start work.",
+      "Use the same tag ID, project and Git base on each worker. Choose an --after POST before the intended tasks or use --post ID. Examples use a single authorized file, receipt.txt.",
+      "diswarm agent create Receipt 'Update receipt.txt' --request release --project sample --for AUTHOR --tag TAG_ID --inbox MEMBER --via BRIDGE",
+      "diswarm agent serve work claude --direct --from-bot LEAD --tag TAG_ID --inbox MEMBER --via BRIDGE --after POST --limit 2 --project sample --base COMMIT --path receipt.txt --reviewer REVIEWER",
+      "diswarm agent serve review codex --direct --from-bot LEAD --tag TAG_ID --inbox MEMBER --via BRIDGE --after POST --limit 2 --project sample --base COMMIT --by AUTHOR",
+      "diswarm agent serve listen claude --direct --from-bot LEAD --tag TAG_ID --inbox MEMBER --via BRIDGE --after POST --limit 2",
+      "For unassigned work omit --for and opt the worker into --pool. For text use --text instead of the project and patch options. Reply to the author’s result or the approver’s verdict as MEMBER. Extra trusted human senders use --by on listen."
+    ],
+    "behavior": "Only a canonical standalone task from the selected bot with the exact bridge and member qualifies. With --request, the lead first posts an inert draft. Its activation must reply to that starter and agree with its version and the digest of the title, brief, header and sorted tags. Retry creation unchanged after a lost response. A change to a keyed title or tag set stops the matching service until restored. Human --from, adopted chats and published plans retain separate routes.",
+    "limits": "The trusted lead can spend worker usage by creating tasks. Limits count per bot and post. The tag scopes discovery, not Discord read permissions. An unkeyed task lacks the title and tag digest. Use --request for recovery. Roles read matching post histories and any explicit dependencies. A stale in-flight response can be lost. Native checks use separate CLI processes, bot credentials, home directories and independent Git clones on one machine with simulated Discord. Live cross-bot delivery is unverified.",
+    "rollback": "Stop the lead roles with Ctrl+C. Inspect claims with show, release or wait for lease expiry, and resolve pending questions before removing the owner mapping. Leave submitted reviews and completed results in Discord. Resume member queues with --from MEMBER and omit --from-bot, --inbox and --via. No data migration.",
+    "checks": {
+      "bun test test/forum-lead.test.ts": "Eight cases cover peer identity, assignment and pool selection, inert drafts, malformed or altered activation, linked sessions, plan exclusion, Inbox authority and retry, a second reviewed dependent checkout, replies to both bots, recovery after an invalidated claim and early rejection before an unrelated parent read.",
+      "bun run verify forum lead": [
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "discord": "simulated",
+          "draftRecovered": true,
+          "inboxAnswers": 1,
+          "submissionRecovered": true,
+          "readBack": "8dc985e83cca34deeb1442196e8b5747196d563f5909ccfe78d901c292cef976",
+          "memberReplies": 1,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "discord": "simulated",
+          "draftRecovered": true,
+          "inboxAnswers": 1,
+          "submissionRecovered": true,
+          "readBack": "87544a382f61f572215165d05c6ef64aa2d52c12207da389d1f50b3aa7b17acb",
+          "memberReplies": 1,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        }
+      ],
+      "native": "The lead lost the create response. A worker skipped the draft. A fresh publisher activated the same post. The native worker requested a release code. A scripted member confirmed twice through the phone Inbox, yielding one answer. A fresh worker submitted the patch and lost its response. An independent reviewer downloaded and approved it. A third clone read the selected code from the approved patch. A bot reply was ignored and the member received one anchored reply.",
+      "bundled": "A disposable copy ran bun run build and used dist/cli.js as the forum-lab entry point. Both native pairings passed the same interrupted delivery scenario. The transport was simulated.",
+      "separatePilot": "Read-only verification at 2026-12-15T22:11:35.661Z reproduced managedBoard.receipt for the existing scripted pilot. The independent reviewer had nine successful commands. The 170-byte patch, denial checks, verified retry and unrelated-session counts matched. This pilot did not run the new lead route or obtain member sign-off.",
+      "bun scripts/bench-service.ts": "For 32 idle keyed tasks and 12 polls five seconds apart, 140 simulated reads including the minute refresh against 1,548 for 12 cold scans. Reassignment woke one post. This counts requests, not elapsed time.",
+      "bun run verify forum read-recovery": "Regression for the separate plan route. Three failed directory reads and three failed proposal reads, one claim and one verdict. The publisher, worker and reviewer continued without restart or duplicate writes. The second checkout was clean and unrelated posts stayed unread. Simulated Discord with native Codex and Claude Code.",
+      "regressions": "bun run verify forum pool, tagged-adoption and routing passed with simulated Discord. The pool stress case used 40 contenders and 25 scripted turns for 25 tasks. Both native pairings passed each of the pool and tagged chat cases.",
+      "bun run verify package": "The Linux x64 release build and smoke test passed. The standalone binary reported the delegated worker syntax from agent --help in a clean environment.",
+      "bun run verify full": "1761 tests across 174 files passed along with types and the build. The additional idle benchmark was type checked and run separately.",
+      "bun run verify flake": "39 test executions across 2 files passed in three runs.",
+      "bun run verify forum": "1033 tests across 86 files passed offline.",
+      "coverage": "The acceptance index maps all 55 Board and 69 msgboard rows once across 17 areas. The full run reported passing cases in all 154 referenced test files. Per-feature limits and exclusions still apply."
+    }
+  },
   "taggedPool": {
-    "decision": "A phone user can leave an open task for whichever trusted worker is free. Keep named pickup as the direct service default. A worker opts into unassigned tasks with --pool only for a specific member and tag. Reviewers still need an explicit assignment. No worker roster, external coordinator or harness prompt change.",
+    "decision": "A phone user can leave an open task for whichever trusted worker is free. Keep named pickup as the direct service default. A worker opts into unassigned tasks with --pool only for a specific creator and tag. See leadTasks for delegated bot posts. Reviewers still need an explicit assignment. No worker roster, external coordinator or harness prompt change.",
     "sources": [
       "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L55-L76 gives assigned work priority over the oldest matching open task and restricts creators. packages/board/test/tasks.test.ts#L1151-L1163 checks that a peer’s assignment stays untouched. Ten targeted Vitest checks passed on this revision.",
       "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L75-L113 and lines 391–483 bind the personal decision, source and receipt. All 18 tests in tests/test_tasks.py passed. Opening work to a pool leaves the member’s answer authority unchanged.",
@@ -7142,7 +7203,7 @@
       "Open an active post with !task @Builder in sample on the first line and the request below. Use !task @Builder for writing. Add via @Diswarm for Inbox choices on the configured bridge. A later !assign @Builder also works. --after uses the opening post ID, even if an older task has a new reply. --post pins one task. --once scans once."
     ],
     "recovery": "An accepted claim key includes the forum, bot and serve-POST request. A replacement process reuses the last live lease and counts previous claims. An independent reviewer counts applied decisions since the opening control, including questions and rejections. Restart with the same identity and flags. A changed limit applies to the same history. An idle hint expires within a minute or at lease expiry. Posts waiting on a dependency stay eligible for immediate checks. Read failures back off and three persistent failures suspend just that post.",
-    "limits": "Without --tag only standalone, unedited human !task starters qualify. See taggedAdoption for opt-in chat adoption. Published plans keep their own route. Discovery reads newer active starters by the trusted member to identify task posts. The queue can also read explicit prerequisites. A reviewer must be named on the submission and trust the author via --by. Limits apply per bot and task to retained claims or decisions. They do not bound spend or the number of posts a trusted creator can open. A lost in-flight inference may run again. Deleting Discord controls can change replay. The separate live worker-bot rehearsal still needs its own credentials.",
+    "limits": "Without --tag only standalone, unedited human !task starters qualify. See taggedAdoption for opt-in chat adoption and leadTasks for a separately trusted lead bot. Published plans keep their own route. Discovery reads newer active starters by the trusted member to identify task posts. The queue can also read explicit prerequisites. A reviewer must be named on the submission and trust the author via --by. Limits apply per bot and task to retained claims or decisions. They do not bound spend or the number of posts a trusted creator can open. A lost in-flight inference may run again. Deleting Discord controls can change replay. The separate live worker-bot rehearsal still needs its own credentials.",
     "checks": {
       "upstream": "16 Vercel Board CLI claim tests and 3 msgboard task tests passed on disposable copies at the cited commits. The latter checked source permissions, concurrent answer uniqueness and receipt recovery.",
       "offline": "bun test test/forum-direct-service.test.ts covers named pickup, scope, assignment withdrawal, lease expiry, private answers, retries, rejection limits, dependency wakeup, missing bases, suspended posts and independent patch read-back.",

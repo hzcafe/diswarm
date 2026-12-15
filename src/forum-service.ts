@@ -35,7 +35,7 @@ function route({ agent, id, values }: Input) {
 
 function allow(values: Options, ...keys: (keyof Options)[]) {
   const accepted = new Set<string>(['from','via','after','post','once',...keys]);
-  if (values.direct) accepted.add('tag');
+  if (values.direct) for (const name of ['tag','from-bot','inbox']) accepted.add(name);
   if (!values.direct || !values.tag) accepted.delete('pool');
   if (Object.keys(values).some(k => !accepted.has(k))) throw Error(agentUsage);
 }

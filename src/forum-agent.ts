@@ -5,6 +5,7 @@ import { connectForum, observedTransport, forumThreads, scanConcurrency, getMess
 import { addressedStarter, taskCandidate, missing, MissingPost, readDiscussion, SessionPost } from './forum-discussion.js';
 import { compareIds, control, controlText, directReason, discordId, replyTo, type ForumTask } from './forum-task.js';
 import { changePayload, checkChange, confirmChange, matchesAdoption, matchesEdit, needsAttention, type ChangeProof } from './forum-claims.js';
+import { leadCandidate, type Lead } from './forum-lead.js';
 import { createTask, ordinaryStarter, taskHeader, type CreateOptions, type Opening } from './forum-create.js';
 import { notesVersion, isNote } from './forum-note-log.js';
 import { answer } from './forum-answer.js';
@@ -146,9 +147,10 @@ export class ForumAgent {
     return thread;
   }
 
-  async taskOpening(thread: ForumThread, includeChats = false) {
+  async taskOpening(thread: ForumThread, includeChats = false, lead?:Lead) {
     await this.scopedThread(thread.id,thread);
     const root = await getMessage(this.rest,thread.id,thread.id);
+    if (lead) return leadCandidate(thread,root,lead,()=>this.messages(thread));
     return taskCandidate(thread,root,this.chatTags,includeChats);
   }
 

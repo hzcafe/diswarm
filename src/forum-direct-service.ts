@@ -1,6 +1,7 @@
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import type { ForumThread } from './forum-api.js';
 import { humanStarter } from './forum-discussion.js';
+import { leadOpening, type Lead } from './forum-lead.js';
 import { resultAnchor } from './forum-join.js';
 import { observedHead, stamp } from './forum-idle.js';
 import type { Options } from './forum-options.js';
@@ -15,13 +16,27 @@ export type DirectTarget = {only:string; visible:(thread:ForumThread)=>boolean; 
 type Run<R> = (queue:DirectTarget)=>Promise<R|undefined>;
 type Idle = { head:string; until:number } | 'limit';
 
-function route({agent,values}:Input) {
-  const scope = serviceScope(values);
-  if (values.join!==undefined || values.publisher!==undefined || values.via!==undefined) throw Error(agentUsage);
+function delegation(values:Options):Lead|undefined {
+  if (values['from-bot']===undefined) {
+    if (values.inbox!==undefined || values.via!==undefined) throw Error(agentUsage);
+    return undefined;
+  }
+  if (values.from!==undefined || !values.tag) throw Error(agentUsage);
+  const bot = discordId(values['from-bot']), member = discordId(values.inbox), bridge = discordId(values.via);
+  if (new Set([bot,member,bridge]).size!==3) throw Error('Use distinct lead, member and bridge identities.');
+  return {bot,member,bridge};
+}
+
+function route(input:Input) {
+  const {agent,values} = input;
+  if (values.join!==undefined || values.publisher!==undefined) throw Error(agentUsage);
+  const lead = delegation(values);
+  const scope = serviceScope(lead ? {...values,from:[lead.bot]} : values);
+  const reserved = lead ? [lead.member,lead.bridge,lead.bot] : [scope.from];
   const peers = values.by ?? [values.reviewer];
-  if (scope.from===agent.me || peers.includes(scope.from)) throw Error('Use a separate member and worker bots.');
+  if (reserved.some(id=>id===agent.me || peers.includes(id))) throw Error('Use separate member and worker identities.');
   const tag = values.tag && discordId(values.tag[0]);
-  return {...scope,tag};
+  return {...scope,tag,lead};
 }
 
 function available(thread:ForumThread) {
@@ -34,13 +49,19 @@ function visible(thread:ForumThread, scope:ReturnType<typeof route>) {
   return thread.owner_id===scope.from && available(thread);
 }
 
-function opening(view:RecordView, scope:ReturnType<typeof route>) {
-  const {thread,messages,accepted,task} = view;
+function memberOpening({thread,messages,accepted,task}:RecordView, tag?:string) {
   const root = messages[0];
-  if (!root || !humanStarter(thread,root) || task.plan || !visible(thread,scope)) return undefined;
+  if (!root || !humanStarter(thread,root)) return undefined;
   if (accepted.has(thread.id)) return thread.id;
-  if (scope.tag && task.adoption) return task.adoption.message;
-  return undefined;
+  return tag ? task.adoption?.message : undefined;
+}
+
+function opening(view:RecordView, scope:ReturnType<typeof route>) {
+  if (view.task.plan || !visible(view.thread,scope)) return undefined;
+  if (!scope.lead) return memberOpening(view,scope.tag);
+  if (view.task.inboxFor!==scope.lead.member || view.task.inboxBot!==scope.lead.bridge) return undefined;
+  const id = leadOpening(view.thread,view.messages,scope.lead);
+  return id && view.accepted.has(id) ? id : undefined;
 }
 
 function addressed(view:RecordView, {id,agent,values}:Input, source?:Source) {
@@ -94,7 +115,7 @@ export function directScan<R extends {action:string}>(input:Input, prepare:(owne
     const {thread,opening:queued} = entry;
     const until = agent.now()+60_000;
     const head = stamp(thread);
-    if (!queued && !await agent.taskOpening(thread,!!scope.tag)) {
+    if (!queued && !await agent.taskOpening(thread,!!scope.tag,scope.lead)) {
       if (head) idle.set(thread.id,{head,until});
       return undefined;
     }

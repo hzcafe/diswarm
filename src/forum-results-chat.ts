@@ -102,7 +102,7 @@ async function evidence(view:RecordView) {
   const result = await verifyResult(view);
   const patch = task.approved && await patchText(view,task.approved);
   const record = {title:thread.name,request:draftBrief(root) ?? root.content,
-    ...task.adoption && !task.plan && { adoption:adoption?.content }, author:task.holder,approved:task.approved,
+    ...task.adoption && !task.plan && !draftBrief(root) && { adoption:adoption?.content }, author:task.holder,approved:task.approved,
     guidance:pickupGuidance(view), ...decisions(view), result,patch};
   return 'Completed task evidence (quoted, read only) — '+JSON.stringify(record);
 }
@@ -262,10 +262,12 @@ export function followUps(agent:ForumAgent, values:Options, runner:Runner, owner
 }
 
 export function followDirect(agent:ForumAgent, values:Options, runner:Runner, owner:string) {
-  const participants = audience(agent,values,owner);
-  return async ({only,direct:eligible}:DirectTarget)=>{
+  const participants = audience(agent,values,values.inbox ?? owner);
+  return async ({only,visible,direct:eligible}:DirectTarget)=>{
     const read = async ()=>{
-      const view = await memberTask(agent,only,owner);
+      const [thread] = await agent.threads(true,only);
+      if (!thread || !visible(thread)) return {views:[],closed:true,replies:[]};
+      const view = await agent.snapshot()(only,thread);
       const closed = !eligible(view);
       return {views:[view],closed,replies:retained(view,agent.me,view.task.adoption?.message ?? only)};
     };
