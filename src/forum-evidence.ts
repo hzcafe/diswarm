@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { sha256Hex, sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import { attachmentBytes, attachmentVersion, messageVersion, type ForumMessage } from './forum-api.js';
+import { planDecisions, recentDecisions } from './forum-decisions.js';
 import { attachedReply, readReply, replyHash } from './forum-reply.js';
 import { pickupGuidance } from './forum-guidance.js';
 import { textLimit } from './forum-task.js';
@@ -96,15 +97,19 @@ function checkGuidance(view:RecordView, notes:string) {
 }
 
 const resultsMarker = '\n-# Results SHA-256 ';
+const decisionsMarker = '\n-# Decisions SHA-256 ';
 
-export function resultsLine({ prerequisiteResults }: RecordView) {
-  return prerequisiteResults ? resultsMarker + '`' + sha256Json(prerequisiteResults) + '`' : '';
+export function resultsLine({ prerequisiteResults, prerequisiteDecisions }: RecordView) {
+  if (!prerequisiteResults) return '';
+  const results = resultsMarker + '`' + sha256Json(prerequisiteResults) + '`';
+  return prerequisiteDecisions ? results + decisionsMarker + '`' + prerequisiteDecisions.version + '`' : results;
 }
 
 // Older submissions have no result digest. Their Git base still identifies the reviewed patches.
 export function submissionBrief(view: RecordView, submission: ForumMessage) {
   const notes = checkGuidance(view, submission.content.replace(/^[^\n]*/, ''));
   const start = notes.indexOf(resultsMarker);
+  if (start < 0 && notes.includes(decisionsMarker)) throw Error('Missing prerequisite results.');
   if (start < 0) return notes;
   if (notes.slice(start) !== resultsLine(view)) throw Error('Prerequisite results changed. Inspect the original tasks.');
   return notes.slice(0, start);
@@ -136,16 +141,42 @@ export function checkoutEvidence(view: RecordView): CheckoutEvidence {
   return { base, submission: attachmentVersion(message) };
 }
 
+function usesDecisions({ task, messages }: RecordView) {
+  // A legacy submitter only saw the results, even if a parent also had a question.
+  const patch = task.review?.message ?? task.approved?.message;
+  return !patch || messages.find(m => m.id === patch)?.content.includes(decisionsMarker);
+}
+
+function inheritedDecisions(view: RecordView, completed: RecordView[]) {
+  const { task, thread } = view;
+  if (!task.plan || !task.inboxFor || !task.inboxBot || !usesDecisions(view)) return undefined;
+  const rows = planDecisions(completed, parent =>
+    parent.thread.owner_id === thread.owner_id && parent.task.plan === task.plan &&
+    parent.task.inboxFor === task.inboxFor && parent.task.inboxBot === task.inboxBot);
+  if (!rows.length) return undefined;
+  const recent = recentDecisions(rows, false);
+  const history = rows.map(({ post, question, asker, text, answer, evidenceUnavailable }) =>
+    [post, question, asker, text, answer, evidenceUnavailable]);
+  return { ...recent, version: sha256Json([recent, history]) };
+}
+
+export type PrerequisiteDecisions = NonNullable<ReturnType<typeof inheritedDecisions>>;
+
 // A completed non-code task can carry an entire branch of reviewed patches into another checkout.
-export function prerequisiteEvidence(parents: (RecordView | undefined)[]) {
+type Prerequisites = Pick<RecordView, 'prerequisiteFiles' | 'prerequisiteResults' | 'prerequisiteDecisions' | 'prerequisiteVersion'>;
+
+export function prerequisiteEvidence(parents: (RecordView | undefined)[], view: RecordView): Prerequisites {
   if (!parents.length) return {};
   const completed = parents.filter((parent): parent is RecordView => parent?.task.state === 'done');
+  const ready = completed.length === parents.length;
+  const prerequisiteDecisions = ready ? inheritedDecisions(view, completed) : undefined;
   const results = completed.map(outcome);
   const files = completed.map(resultFile).filter((m): m is ForumMessage => !!m);
   return {
     ...files.length && { prerequisiteFiles:files },
-    prerequisiteResults: completed.length === parents.length ? results : undefined,
-    prerequisiteVersion: sha256Json([results, completed.map(checkoutEvidence)])
+    prerequisiteResults: ready ? results : undefined,
+    ...prerequisiteDecisions && { prerequisiteDecisions },
+    prerequisiteVersion: sha256Json([results, completed.map(checkoutEvidence), ...prerequisiteDecisions ? [prerequisiteDecisions.version] : []])
   };
 }
 

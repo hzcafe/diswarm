@@ -13,7 +13,7 @@ import { decisions } from './forum-question.js';
 import { readUpload, uploadFile } from './forum-upload.js';
 import { starterLine } from './forum-publication.js';
 import { graph, starterVersion, validNeeds } from './forum-graph.js';
-import { saveAttachment, verifyDelivery, type FileTarget, type PrerequisiteResult } from './forum-evidence.js';
+import { saveAttachment, verifyDelivery, type FileTarget, type PrerequisiteResult, type PrerequisiteDecisions } from './forum-evidence.js';
 
 export { missing } from './forum-discussion.js';
 
@@ -27,6 +27,7 @@ export type RecordView = {
   readyAfter: string | null;
   prerequisiteVersion?: string;
   prerequisiteResults?: PrerequisiteResult[];
+  prerequisiteDecisions?: PrerequisiteDecisions;
   prerequisiteFiles?: ForumMessage[];
   prerequisiteBase?: string | null;
   guidance?: import('./forum-guidance.js').Guidance[];
@@ -186,7 +187,8 @@ export class ForumAgent {
     const messages = view.messages.filter(m => compareIds(m.id, cursor) > 0).map(m => entry(m, view.thread, view.accepted));
     const prerequisiteResults = cursor === '0' ? view.prerequisiteResults : undefined;
     const preview = cursor === '0' && view.task.state === 'discussion' ? { starterVersion: starterVersion(view) } : {};
-    return { ...summary(view), ...preview, ...view.guidance && { operatorGuidance:view.guidance }, ...cursor === '0' ? decisions(view) : {}, prerequisiteResults, messages };
+    return { ...summary(view), ...preview, ...view.guidance && { operatorGuidance:view.guidance }, ...cursor === '0' ? decisions(view) : {}, prerequisiteResults,
+      ...view.prerequisiteDecisions && cursor === '0' && { prerequisiteDecisions:view.prerequisiteDecisions }, messages };
   }
 
   async collect(threads: ForumThread[], after?: string, exclude?: (id: string) => boolean) {

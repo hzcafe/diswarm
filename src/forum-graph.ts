@@ -35,14 +35,6 @@ export async function validNeeds(id: string, needs: string[], read: Read, adopti
   return (await Promise.all(needs.map(reachable))).every(Boolean);
 }
 
-export function taskHistory({ task, messages, accepted }: RecordView) {
-  const start = messages.findIndex(m => accepted.has(m.id));
-  if (start < 0) return [];
-  const history = messages.slice(start);
-  if (task.adoption && start && messages[0]) history.unshift(messages[0]);
-  return history;
-}
-
 export function starterVersion({ messages, thread }: Discussion) {
   const root = messages[0];
   if (!root || root.id !== thread.id || root.author.id !== thread.owner_id || root.webhook_id || root.edited_timestamp) return undefined;
@@ -210,7 +202,7 @@ function dependencies(id: string, needs: string[], parents: (RecordView | undefi
     if (prior?.task.state !== 'done') waitingFor.push(need);
     else if (compareIds(prior.task.revision, readyAfter) > 0) readyAfter = prior.task.revision;
   }
-  return { waitingFor, readyAfter: waitingFor.length ? null : readyAfter, ...prerequisiteEvidence(parents),
+  return { waitingFor, readyAfter: waitingFor.length ? null : readyAfter,
     prerequisiteBase: prerequisiteBase(parents) };
 }
 
@@ -237,8 +229,9 @@ export function graph(load: Load, now: () => number) {
     const parents = await Promise.all(task.needs.map(need =>
       unavailablePlan && need === task.plan ? Promise.resolve(undefined) : read(need).catch(absent)));
     const guidance = task.plan && !unavailablePlan ? readGuidance(log,task,parents.find(p => p?.thread.id === task.plan)) : undefined;
-    return { thread: log.thread, messages: log.messages, reviewSince, task: visibleTask(taskAt(task, now())), accepted: log.accepted, ...guidance && { guidance },
+    const view = { thread: log.thread, messages: log.messages, reviewSince, task: visibleTask(taskAt(task, now())), accepted: log.accepted, ...guidance && { guidance },
       ...dependencies(id, task.needs, parents) };
+    return { ...view, ...prerequisiteEvidence(parents, view) };
   }
   return read;
 }

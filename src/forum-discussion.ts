@@ -1,8 +1,17 @@
+import type { RecordView } from './forum-agent.js';
 import { ComponentType, SnowflakeUtil } from 'discord.js';
 import { z } from 'zod';
 import { getMessage, previousMessages, type ForumMessage, type ForumThread, type Transport } from './forum-api.js';
 import { chatTagged, isSessionStarter, taskStarter } from './session-post.js';
 import { connectionHeading, sessionDirections } from './render.js';
+
+export function taskHistory({ task, messages, accepted }: RecordView) {
+  const start = messages.findIndex(m => accepted.has(m.id));
+  if (start < 0) return [];
+  const history = messages.slice(start);
+  if (task.adoption && start && messages[0]) history.unshift(messages[0]);
+  return history;
+}
 
 export class MissingPost extends Error {}
 export class SessionPost extends MissingPost {

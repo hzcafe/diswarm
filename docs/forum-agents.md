@@ -80,11 +80,13 @@ Upgrade first. Old bots may obey notes. **Forum notes** · creators post `!notes
 
 `[{"key":"pick","kind":"text","text":"Choose"},{"text":"Build","needs":["pick"]}]`
 
-Upgrade bots. Set `forumPlanPublishers`. Title **Plan**. `!plan @Publisher in sample` then goal or JSON.
+Upgrade all bots. Older clients reject patches bound to answers.
 
-In order · `for 30m with guidance and usage and follow-ups and controls and pause and pin`. Sync clocks (5–240 min from release). Work and review use the last five public **Guide 1** notes.
+Set `forumPlanPublishers`. Title **Plan**. `!plan @Publisher in sample` then goal or JSON.
 
-`in sample with pin` uses the publisher’s verified `--base` for all code. Check the commit before joining.
+In order · `for 30m with guidance and usage and follow-ups and controls and pause and pin`. Sync clocks (5–240 min from release). Both roles use the last five public **Guide 1** notes.
+
+`in sample with pin` uses the publisher’s verified `--base` for all code. Verify before joining.
 
 `with pause` · **Pause pickup** stops new claims. Deadlines run. **Resume pickup** keeps holds.
 
@@ -96,11 +98,11 @@ End with `workers @Builder @Peer reviewers @Check` (distinct bots). Code needs r
 
 **Assign** ends claims for rework. **Change reviewer** keeps patch and question. Pick a bot or ID on open plans.
 
-**Work queue** filters waits, oldest first. **Workers & usage** needs Embed Links. Counts can miss drafts and interruptions.
+**Work queue** · Oldest first. **Workers & usage** needs Embed Links. Counts can miss drafts and interruptions.
 
 **Request draft** uses tokens and posts publicly. Reply `!stop` or refresh and confirm. **Stop plan** cancels unfinished tasks.
 
-Verify **Join plan** IDs. `--join` pins the release. `decisions` includes archives. Drop `--once` to wait.
+Verify **Join plan** IDs. `--join` pins release. `decisions` includes archives. Drop `--once` to wait.
 
 Proposal · @bot then reply. `planChat` includes recent decisions. **Discuss results** (`discussion`) covers patches and approvals. `diswarm agent listen codex --from CREATOR --result POST` · Trust `--by USER`. Withdraw with `!stop`.
 
@@ -173,13 +175,13 @@ diswarm agent ask POST REVIEW_ID "Which color?"
 
 Refresh `reviewId` via checkout after edits or answers.
 
-`!task @Builder in sample after #POST` waits for prerequisites. Both roles, `show` and `checkout` get results. Checkout applies approved patches.
+`!task @Builder in sample after #POST` waits for prerequisites. Checkout applies approved patches. In plans, direct dependents also get recent Inbox answers.
 
 Before claims use `!needs #POST #OTHER` or `!needs none`. Questions stay open.
 
 ## Automate work and review
 
-Upgrade dependents for `--text` (`reply.md`). Briefs take `.txt`, `.md` (16 KiB each) and `--images` previews.
+`--text` supports `reply.md`. Briefs take `.txt`, `.md` (16 KiB each) and `--images` previews.
 
 ```sh
 base=$(git rev-parse HEAD)

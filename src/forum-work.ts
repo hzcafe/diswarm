@@ -48,8 +48,8 @@ export function validatePaths(paths: string[]) {
     throw Error('Use distinct repository-relative file paths.');
 }
 
-function promptFor(view: RecordView, files: Map<string, Source>, reviewer: string, { history, prerequisiteResults }: Brief) {
-  const data = { title: view.thread.name, creator: view.thread.owner_id, reviewer, history, prerequisiteResults,
+function promptFor(view: RecordView, files: Map<string, Source>, reviewer: string, { history, prerequisiteResults, prerequisiteDecisions }: Brief) {
+  const data = { title: view.thread.name, creator: view.thread.owner_id, reviewer, history, prerequisiteResults, prerequisiteDecisions,
     files: Array.from(files.values(), ({ path, text }) => ({ path, text })) };
   const prompt = [
     'You are the patch author. Use the latest creator instructions, review feedback and listed files.',

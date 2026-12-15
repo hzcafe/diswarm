@@ -5,7 +5,7 @@ import type { ForumMessage } from './forum-api.js';
 import { isNote } from './forum-note-log.js';
 import { draftBrief } from './forum-create.js';
 import { pickupGuidance } from './forum-guidance.js';
-import { taskHistory } from './forum-graph.js';
+import { taskHistory } from './forum-discussion.js';
 import { readQuestion } from './forum-question.js';
 import { compareIds, controlText, inboxReply, textLimit } from './forum-task.js';
 

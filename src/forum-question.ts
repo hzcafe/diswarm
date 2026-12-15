@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { sha256Json } from './digest.js';
 import type { RecordView } from './forum-agent.js';
 import { attachmentVersion, messageVersion, type ForumMessage } from './forum-api.js';
-import { taskHistory } from './forum-graph.js';
+import { taskHistory } from './forum-discussion.js';
 import { discordId, inboxReply } from './forum-task.js';
 
 export const questionSchema = z.strictObject({

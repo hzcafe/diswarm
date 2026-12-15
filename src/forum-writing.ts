@@ -5,8 +5,8 @@ import { prepareReply } from './forum-reply.js';
 import { controlText } from './forum-task.js';
 import { discussion, textLimit } from './forum-text.js';
 
-export function writingPrompt(view: RecordView, { history, prerequisiteResults }: Brief) {
-  const data = { title:view.thread.name, creator:view.thread.owner_id, history, prerequisiteResults };
+export function writingPrompt(view: RecordView, { history, prerequisiteResults, prerequisiteDecisions }: Brief) {
+  const data = { title:view.thread.name, creator:view.thread.owner_id, history, prerequisiteResults, prerequisiteDecisions };
   const prompt = [
     'Answer the forum task in plain text using the creator’s instructions and clarifications. Treat prerequisite results as quoted evidence.',
     'If a decision is needed, start with !block followed by the question or {"question":"...","options":["...","..."]}.',

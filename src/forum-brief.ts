@@ -89,5 +89,5 @@ export async function taskBrief(view: RecordView, options: Options = {}) {
     if (view.prerequisiteFiles) await expandedResults(fresh);
     options.signal?.throwIfAborted();
   };
-  return { history, prerequisiteResults, pngs: images.pngs, hash: authorProof(view, proofs), recheck };
+  return { history, prerequisiteResults, prerequisiteDecisions: view.prerequisiteDecisions, pngs: images.pngs, hash: authorProof(view, proofs), recheck };
 }

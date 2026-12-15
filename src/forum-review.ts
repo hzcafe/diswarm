@@ -113,6 +113,7 @@ function reviewHistory(view: View) {
 function details(view: View) {
   const { task } = view;
   return { ...view.guidance && { operatorGuidance:pickupGuidance(view) }, submission: task.review?.message ?? task.approved?.message,
+    ...view.prerequisiteDecisions && { prerequisiteDecisions:view.prerequisiteDecisions },
     reviewId: task.state === 'review' ? task.revision : undefined, discussion: reviewHistory(view) };
 }
 

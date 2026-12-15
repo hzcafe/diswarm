@@ -22,6 +22,19 @@ export function planDecisions(views: RecordView[], visible = (_view: RecordView)
     .toSorted((a, b) => compareIds(b.id, a.id));
 }
 
+export function recentDecisions(rows: ReturnType<typeof planDecisions>, numbered = true) {
+  const available=rows.filter(row=>!row.evidenceUnavailable);
+  const items=[];
+  let bytes=2;
+  for (const {number,post,question,asker,text,answer} of available.slice(0,8)) {
+    const item={...numbered && {number},post,question,asker,text,answer};
+    bytes+=Buffer.byteLength(JSON.stringify(item))+1;
+    if (bytes>8192) break;
+    items.push(item);
+  }
+  return {items,omitted:available.length-items.length,unavailable:rows.length-available.length};
+}
+
 export function plainText(text: string) {
   return text.normalize().replace(/\s+/g, ' ').trim();
 }

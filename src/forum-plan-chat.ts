@@ -2,7 +2,7 @@ import { sha256Json } from './digest.js';
 import type { RecordView } from './forum-agent.js';
 import type { readJoined } from './forum-join.js';
 import { checkLabel } from './forum-checks.js';
-import { planDecisions } from './forum-decisions.js';
+import { planDecisions, recentDecisions } from './forum-decisions.js';
 import { planProgress } from './forum-plan-scope.js';
 import { planQueue, type QueueItem } from './forum-queue.js';
 import { workers } from './forum-workers.js';
@@ -14,19 +14,6 @@ function status(view:RecordView, number:number, item?:QueueItem) {
   return {number,post:thread.id,title:thread.name,revision:task.revision,state:item?.state ?? task.state,
     assigned:task.assignee,holder:task.holder,reviewer:task.review?.reviewer ?? task.approved?.reviewer,
     waitingFor,question:task.question?.slice(0,200),hold:task.hold?.reason.slice(0,200)};
-}
-
-function recent(rows:ReturnType<typeof planDecisions>) {
-  const available=rows.filter(row=>!row.evidenceUnavailable);
-  const items=[];
-  let bytes=2;
-  for (const {number,post,question,asker,text,answer} of available.slice(0,8)) {
-    const item={number,post,question,asker,text,answer};
-    bytes+=Buffer.byteLength(JSON.stringify(item))+1;
-    if (bytes>8192) break;
-    items.push(item);
-  }
-  return {items,omitted:available.length-items.length,unavailable:rows.length-available.length};
 }
 
 export function planConversation({request,source,result,plan,release,report}:Joined, me:string) {
@@ -48,7 +35,7 @@ export function planConversation({request,source,result,plan,release,report}:Joi
   const decisions=planDecisions(views);
   const outcome=checks?.length ? {...report,checks:{status:checkLabel(checks),count:checks.length}} : report;
   const record={title:source.thread.name,plan,release,worker:me,progress,queue:queue.counts,
-    tasks:shown,omitted:tasks.length-shown.length,decisions:recent(decisions),report:outcome,measuredReplies:workers(views).totals};
+    tasks:shown,omitted:tasks.length-shown.length,decisions:recentDecisions(decisions),report:outcome,measuredReplies:workers(views).totals};
   const text='Plan status from Discord (quoted, read only) — '+JSON.stringify(record);
   return {
     after:request.result.receipt, task:gate.task, text,
