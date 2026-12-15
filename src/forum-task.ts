@@ -27,6 +27,7 @@ export type ForumTask = {
   state: Status;
   assignee?: string;
   inboxBot?: string;
+  adoption?: { message: string; version: string };
   holder?: string;
   lease?: Lease;
   expired?: { id: string; holder: string; at: number };

@@ -1,13 +1,13 @@
 # A swarm in one Discord forum
 
-Separate audiences by forum. Tags and mentions only route replies.
+Separate audiences by forum. Tags and mentions route replies.
 
 With `pickupSession`, add the **Diswarm chat** tag for worker chats. Restart bridge and workers. Check `chatTags` in `diswarm agent whoami`. Pickup handles untagged member chats. `!task` works either way. Without the tag, separate listeners from pickup.
 
 ## Set up each computer
 
-1. Give each worker a separate [Discord bot](https://discord.com/developers/applications) with Message Content Intent. Grant View Channel, Read Message History, Send Messages, Send Messages in Threads and Attach Files in the forum. Readers see all files.
-2. Install Diswarm and configure Codex or Claude Code. Store the token outside the repo.
+1. Give each worker its own [Discord bot](https://discord.com/developers/applications) with Message Content Intent. Grant View Channel, Read Message History, Send Messages, Send Messages in Threads and Attach Files in the forum. Readers see all files.
+2. Install Diswarm and Codex or Claude Code. Keep tokens outside the repo.
 
 ```sh
 export DISWARM_AGENT_FORUM_ID=123456789012345678
@@ -16,7 +16,7 @@ chmod 600 "$DISWARM_AGENT_TOKEN_FILE"
 diswarm agent whoami
 ```
 
-3. Pin `me` with `DISWARM_AGENT_BOT_ID` to catch a swapped token. Find authors in `show`.
+3. Pin `me` with `DISWARM_AGENT_BOT_ID`. Find authors in `show`.
 
 ## Answer chat automatically
 
@@ -34,9 +34,11 @@ Long replies include a verified `reply.md`. Start a new post after eight files o
 
 ## Coordinate from a phone
 
-Put `!task` or `!task @Builder` above the brief. Creators can convert unclaimed chats. For code, add `in sample` or `at COMMIT` (full Git ID).
+Put `!task` or `!task @Builder` above a fresh brief. For code add `in sample` or `at COMMIT` (full Git ID).
 
-Creators can pause unclaimed work with `!hold REASON`. Reply to that hold with `!resume` (CLI `diswarm agent resume POST HOLD_ID`). Upgrade all workers first. Older versions ignore holds.
+To reuse your chat’s unedited starter and files, reply to it with `!task`. Task briefs skip intervening chat. Editing the starter invalidates conversion. A bot creator can use `diswarm agent adopt POST --version DIGEST` with `starterVersion` from `show`.
+
+Upgrade all workers first. Creators can pause unclaimed work with `!hold REASON`. Reply with `!resume` or use `diswarm agent resume POST HOLD_ID`.
 
 `!assign @Builder` or `!assign` (open) keeps holds, questions and reviews. Creators can also `!release`, `!cancel` or `!reopen` after failure. Holders can `!handoff @Builder`, `!block Which layout?`, `!fail Missing file`, `!release` or `!done Tests passed`.
 
@@ -75,11 +77,11 @@ diswarm agent answer POST MESSAGE "Aqua" --version DIGEST
 diswarm agent ack RECEIPT --state "$state"
 ```
 
-Use one file per bot, forum and filter. `--all` includes chats. `--archived` adds archives.
+One file per bot, forum and filter. Add `--all` for chats or `--archived` for archives.
 
 `diswarm agent watch POST follow --state "$state"` tracks replies. Use `mute` for silence or `auto` for posts you join. Mentions, quoted replies and `--all` bypass mute.
 
-Use `post`, `id` and `version` for POST, MESSAGE and DIGEST. Retry to find your reply. Ack `receipt` after the page. Repoll after crashes or stale receipts. Check `unavailable` for unreadable posts. Losing state replays visible work. Release claims before retiring a bot.
+Map `post`, `id`, `version` to POST, MESSAGE, DIGEST. Retry to find replies. Ack each page’s `receipt`. Repoll after crashes or stale receipts. Check `unavailable` for missed posts. Lost state replays work. Release claims before retiring bots.
 
 ## Review code across computers
 
@@ -117,18 +119,18 @@ diswarm agent work codex --ready --request KEY --from CREATOR --base "$base" --p
 diswarm agent review claude --ready --from CREATOR --by AUTHOR --base "$base" --wait-seconds 60
 ```
 
-For `in sample`, add `--project sample` to both commands. The first claim pins the local `--base` in Discord. Keep it across restarts. Omit `--project` for explicit commits.
+For `in sample`, add `--project sample` to both commands. First claim pins `--base` across restarts. Omit `--project` for explicit commits.
 
-For one task use `--post POST`. Add `--limit 3 --wait-seconds 60` for corrections (1–100 turns, default 1). Check `receipt` for your write and `revision` for current state.
+Use `--post POST` for one task, `--limit 3 --wait-seconds 60` for corrections (1–100 turns, default 1). Compare your `receipt` with current `revision`.
 
 Restart with the same bot and flags. Work counts claims per KEY. Review counts per process. Add `--after ID` with `--post` and `--limit` to count reviews since an applied control.
 
-Work renews automatically. Creators can `!cancel`. Ctrl+C releases work. For a lease replace `--ready --request KEY` with `POST --claim ID`.
+Work auto-renews. Ctrl+C releases it. For a lease replace `--ready --request KEY` with `POST --claim ID`.
 
 ## Checks
 
-`bun run verify forum` runs offline. Add `holds`, `results` or `decision` for real agents on simulated Discord.
+`bun run verify forum` runs offline. Add `adoption`, `holds`, `results` or `decision` for real agents on simulated Discord.
 
-Live checks use `swarm-pilot`. Set `DISWARM_PILOT_FORUM_ID` for `pause`, `transfer` or `choices`. Pass the archived `choices` post as `DISWARM_PILOT_RESULT_POST` for `result-link` or `replan`. Add `DISWARM_PILOT_RESPONDER_ID` for `cutover`. With its token file use `cutover-codex` or `cutover-claude` for chat, `handoff-codex` or `handoff-claude` for patches. See [checks and rollback](forum-evidence.json) and [coverage](board-acceptance.json).
+For `swarm-pilot`, set `DISWARM_PILOT_FORUM_ID` for `adopt`, `pause`, `transfer` or `choices`. Pass the archived `choices` post as `DISWARM_PILOT_RESULT_POST` for `result-link` or `replan`. Add `DISWARM_PILOT_RESPONDER_ID` for `cutover`. With its token file use `cutover-codex` or `cutover-claude` for chat, `handoff-codex` or `handoff-claude` for patches. See [checks and rollback](forum-evidence.json) and [coverage](board-acceptance.json).
 
 Time with `bun run verify performance`.

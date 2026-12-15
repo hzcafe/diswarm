@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { RecordView } from './forum-agent.js';
 import type { ForumMessage } from './forum-api.js';
+import { taskHistory } from './forum-graph.js';
 import { readQuestion } from './forum-question.js';
 import { controlText, inboxReply } from './forum-task.js';
 
@@ -33,10 +34,9 @@ function discussionControl(view: RecordView, message: ForumMessage) {
 }
 
 export function discussion(view: RecordView, reviewer = view.task.review?.reviewer) {
-  const { thread, task, messages, accepted } = view;
-  const start = messages.findIndex(m => accepted.has(m.id));
+  const { thread, task } = view;
   const authors = new Set([thread.owner_id, task.holder, reviewer]);
-  return messages.slice(start).filter(m => {
+  return taskHistory(view).filter(m => {
     if (m.webhook_id) return false;
     if (!controlText(m.content)) return authors.has(m.author.id);
     // A new holder needs the question that gave meaning to the creator's reply.

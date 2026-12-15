@@ -1,6 +1,7 @@
 import { sha256Json } from './digest.js';
 import type { Discussion } from './forum-agent.js';
 import { attachmentVersion, type ForumMessage } from './forum-api.js';
+import { taskStarter } from './session-post.js';
 import { controlText, replyTo } from './forum-task.js';
 
 type Audience = { actors: Set<string>; bot: boolean; me: string; mentioned?: boolean };
@@ -76,10 +77,17 @@ function select(questions: Map<string, Turn>, target?: string) {
   return undefined;
 }
 
+function converted({ thread, messages }: Discussion, target?: string) {
+  const control = messages.find(m => m.author.id === thread.owner_id && controlText(m.content.trimStart()));
+  if (!control) return false;
+  if (target && !control.webhook_id && !control.edited_timestamp && taskStarter(control.content) &&
+      replyTo(control, thread) === thread.id) throw new ReplyStopped();
+  return true;
+}
+
 export function context(view: Discussion, audience: Audience, target?: string) {
-  const { thread, messages } = view;
-  const starter = messages[0];
-  if (!starter || thread.thread_metadata?.archived || !incoming(starter, audience)) return undefined;
-  if (messages.some(m => m.author.id === thread.owner_id && controlText(m.content.trimStart()))) return undefined;
+  const starter = view.messages[0];
+  if (!starter || view.thread.thread_metadata?.archived || !incoming(starter, audience)) return undefined;
+  if (converted(view, target)) return undefined;
   return select(turns(view, starter, audience), target);
 }

@@ -3,19 +3,38 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Harness } from '../../src/forum-native.js';
-import { alice, bob, other } from '../../test/fixtures/forum.js';
+import { alice, bob, other, owner } from '../../test/fixtures/forum.js';
 import { briefFixture } from '../../test/fixtures/forum-brief.js';
 import { swatch } from '../../test/fixtures/forum-images.js';
 import { restartBrief } from './forum-process.js';
 
+async function convert(d: ReturnType<typeof briefFixture>, harness: Harness, color: string) {
+  const first = d.messages[0]!;
+  const header = first.content.split('\n')[0]!;
+  first.content = 'What color is the attached square? Answer with the color name only.';
+  await d.run(alice, 'listen', harness, '--post', d.post, '--from', owner, '--images');
+  const answer = d.messages.at(-1)!;
+  assert(answer.author.id === alice && answer.message_reference?.message_id === d.post);
+  assert(answer.content.toLowerCase().includes(color));
+  d.send(d.post, owner, 'Discarded draft', { attachments: [d.attachment('unrelated.zip', Buffer.from('skipped'))] });
+  const control = d.send(d.post, owner, header + '\nNow implement the requested change in the original instructions.md.',
+    { message_reference: { channel_id: d.post, message_id: d.post } });
+  d.reviewer[d.reviewer.indexOf('--after') + 1] = control.id;
+  const again = await d.run(alice, 'listen', harness, '--post', d.post, '--from', owner, '--images');
+  assert.deepEqual(again, { me: alice, harness, receipts: [] });
+  return control.id;
+}
+
 async function exercise(author: Harness, reviewer: Harness) {
-  const project = process.argv.includes('--project') ? 'sample' : undefined;
+  const adopt = process.argv.includes('--adopt');
+  const project = adopt || process.argv.includes('--project') ? 'sample' : undefined;
   using d = briefFixture(project);
   if (project) assert(!d.messages[0]!.content.includes(d.base));
   const colors = ['red', 'blue', 'yellow', 'black', 'white'];
   const color = colors[randomInt(colors.length)]!;
   const code = randomBytes(5).toString('hex');
   const brief = [
+    ...adopt ? ['When this becomes a task, follow these instructions.'] : [],
     'Replace the entire contents of receipt.txt with one line, followed by exactly one newline.',
     'Write the color of the attached solid square in lowercase (' + colors.join(', ') + '),',
     'then a hyphen, then this exact verification code: ' + code + '. Do not include the period.'
@@ -25,12 +44,14 @@ async function exercise(author: Harness, reviewer: Harness) {
     d.attachment('square.png', await swatch(color))
   ];
   const neighbor = d.create('Unrelated', 'Ignore', other);
+  const adoption = adopt ? await convert(d, author, color) : undefined;
   const message = await restartBrief(d, [author, ...d.author, '--images'], [reviewer, ...d.reviewer, '--images']);
   const approved = await d.run(bob, 'show', d.post);
   assert.equal(approved.state, 'done');
   assert.equal(approved.project, project);
   assert.equal(approved.commit, d.base);
-  if (project) assert(approved.messages[1]!.text.includes('in ' + project + ' at ' + d.base));
+  assert.equal(approved.adoption?.message, adoption);
+  if (project) assert(approved.messages.some(m => m.applied && m.text.includes('in ' + project + ' at ' + d.base)));
   assert.equal(approved.approved?.message, message);
   const dependent = await d.code(d.post);
   const result = await d.checkout(alice, dependent);
@@ -39,7 +60,7 @@ async function exercise(author: Harness, reviewer: Harness) {
   assert.equal(d.reads.has(neighbor), false);
   assert.equal(d.posts.get(neighbor)!.messages.length, 1);
   console.log(JSON.stringify({ discord: 'simulated', author, reviewer, color, project, inputs: 2, processes: 5, interruptedWrites: 2,
-    replayWrites: 0, dependentMatched: true, unrelatedReads: 0 }));
+    ...adopt && { adopted: true, chatReplies: 1, excludedDraft: true }, replayWrites: 0, dependentMatched: true, unrelatedReads: 0 }));
 }
 
 await exercise('codex', 'claude');

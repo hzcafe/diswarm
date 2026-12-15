@@ -1,8 +1,8 @@
 import type { Discussion, RecordView } from './forum-agent.js';
-import type { ForumMessage, ForumThread } from './forum-api.js';
+import { attachmentVersion, type ForumMessage, type ForumThread } from './forum-api.js';
 import { missing } from './forum-discussion.js';
 import { prerequisiteEvidence } from './forum-evidence.js';
-import { compareIds, controlText, initialTask, taskAt, transition, type ForumTask } from './forum-task.js';
+import { compareIds, controlText, initialTask, references, taskAt, transition, type ForumTask } from './forum-task.js';
 
 type Frame = { task: ForumTask; prerequisiteBase?: string | null };
 type Read = (id: string) => Promise<Frame | undefined>;
@@ -29,13 +29,40 @@ export async function validNeeds(id: string, needs: string[], read: Read, adopti
   return (await Promise.all(needs.map(reachable))).every(Boolean);
 }
 
-async function advance(prior: Frame, thread: ForumThread, message: ForumMessage, read: Read): Promise<Frame | undefined> {
+export function taskHistory({ task, messages, accepted }: RecordView) {
+  const start = messages.findIndex(m => accepted.has(m.id));
+  if (start < 0) return [];
+  const history = messages.slice(start);
+  if (task.adoption && start && messages[0]) history.unshift(messages[0]);
+  return history;
+}
+
+export function starterVersion({ messages, thread }: Discussion) {
+  const root = messages[0];
+  if (!root || root.id !== thread.id || root.author.id !== thread.owner_id || root.webhook_id || root.edited_timestamp) return undefined;
+  if (controlText(root.content.trimStart()) || (!root.content.trim() && !root.attachments.length)) return undefined;
+  return attachmentVersion(root);
+}
+
+export const starterLine = (version: string) => '\n-# Starter SHA-256 `' + version + '`';
+
+function adoption(log: Discussion, message: ForumMessage, task: ForumTask) {
+  if (!message.message_reference) return task;
+  const version = starterVersion(log);
+  if (!version || !references(message, log.thread, log.thread.id)) return undefined;
+  if (message.author.bot && !message.content.endsWith(starterLine(version))) return undefined;
+  return { ...task, adoption: { message: message.id, version } };
+}
+
+async function advance(prior: Frame, log: Discussion, message: ForumMessage, read: Read): Promise<Frame | undefined> {
+  const { thread } = log;
   const task = transition(prior.task, thread, message, thread.id);
   if (!task) return undefined;
   const command = message.content.trimStart().split(/\s+/, 1)[0];
   if (message.id !== thread.id && (command === '!needs' || command === '!task')) {
-    if (!await validNeeds(thread.id, task.needs, read, command === '!task')) return undefined;
-    return { task };
+    const updated = command === '!task' ? adoption(log, message, task) : task;
+    if (!updated || !await validNeeds(thread.id, task.needs, read, command === '!task')) return undefined;
+    return { task: updated };
   }
   return command === '!claim' ? claimFrame(task, read) : { ...prior, task };
 }
@@ -79,7 +106,7 @@ function timeline(history: ReturnType<typeof journals>) {
       if (cached) { state = cached; continue; }
       state = state.then(async prior => {
         const read = (id: string) => history(id).then(parent => at(parent, m.id)).catch(absent);
-        const next = await advance(prior, log.thread, m, read);
+        const next = await advance(prior, log, m, read);
         if (next) log.accepted.add(m.id);
         return next ?? prior;
       });

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { sha256Json } from './digest.js';
 import type { RecordView } from './forum-agent.js';
 import { attachmentVersion, messageVersion, type ForumMessage } from './forum-api.js';
+import { taskHistory } from './forum-graph.js';
 import { discordId, inboxReply } from './forum-task.js';
 
 export const questionSchema = z.strictObject({
@@ -26,8 +27,9 @@ function choices(input: string[], multiple: boolean) {
 
 function evidence(view: RecordView, ids: string[]) {
   if (ids.length > 3 || new Set(ids).size !== ids.length) throw Error('Select up to three different messages in this post.');
+  const history = ids.length ? taskHistory(view) : [];
   return ids.map(discordId).map(id => {
-    const source = view.messages.find(message => message.id === id);
+    const source = history.find(message => message.id === id);
     if (!source || source.webhook_id || source.channel_id !== view.thread.id) throw Error(stale);
     return source;
   });

@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-14",
+  "date": "2026-12-15",
   "scope": "Worker activity and replies, review, handoff, session isolation, private files and runtime performance. The managed Board and the Discord-only worker have distinct entry points.",
   "workerActivity": {
     "verification": "Earlier checks covered 16 activity and eight listener tests three times each. The verification section records the final suite. The repeated changed-file run passed 816 test executions. The additional cache regression cases passed 30 times each. A separate smoke run repeated the interrupted-answer scenario against dist/cli.js and found one saved answer. All Discord traffic for these checks used fixtures.",
@@ -734,6 +734,165 @@
       "duplicateVerdicts": 0
     },
     "rollback": "Stop automatic review. Resolve pending questions and resumed reviews with the current client before downgrading. Keep a compatible reader and the original Discord attachments for historic tasks. Older clients ignore the clarification controls and can interpret their history differently."
+  },
+  "chatAdoption": {
+    "entry": "In a worker chat you created, reply directly to the unedited starter with !task @Builder in sample. The post keeps its ID and author. Work and review include the starter and files, the conversion and eligible later messages. A standalone !task starts a fresh brief instead. Linked sessions stay outside the worker board.",
+    "cli": "A bot creator can inspect its own chat with diswarm agent show POST. Check the starter and use its starterVersion with diswarm agent adopt POST --version DIGEST [--for USER] [--project NAME | --base COMMIT] [--needs OLDER_POST ...]. Retry identical arguments after a lost response. Use adoption.message for the reviewer’s --after cursor. Only the original creator can convert the post. The conversion and claim are separate Discord messages.",
+    "decision": "Vercel Board adopts an existing root in place and rejects a reply, a deleted root or a second adoption. msgboard retains original source IDs and checks visibility before presenting their content. The swarm article favors joining the existing topic. Discordex already recovered task replies and files, but a later !task omitted the original request. The design asks for the agreed root and future replies, with earlier conversation imported separately. An explicit Discord reply selects exactly that starter. A bot also records the selected digest for replay. Neither flow copies the starter into a second post or changes a system prompt.",
+    "scope": "This boundary controls the automated brief and cited Inbox evidence. A forum reader still sees the earlier messages in Discord, show and history. A creator can give a fresh brief without a reference. The worker rejects webhooks, edited starters, forwards, foreign replies and replies to other messages. While a reply is running, conversion by the creator suppresses that answer and lets the listener move to the next chat.",
+    "sources": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/server/tasks.ts#L571-L600",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/conformance/index.ts#L1048-L1056",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L89-L132",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/ (thread etiquette and notifications)",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L49",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-feature-map.md#L73",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L28"
+    ],
+    "checks": "Bun 1.4.4 in isolated snapshots. bun run verify full passed types, 1053 tests in 120 files and build. bun run verify forum passed 326 tests in 32 files. bun run verify flake passed 30 executions of the new tests. bun run verify forum contention produced 25 winners and 25 verified patches from 1,000 scripted contenders in each of two runs. The Linux x64 package wrapper exited while its child was still running. The original bun run verify package linux-x64 child completed both smoke checks. Extracted and standalone bytes and agent help matched, and unconfigured adoption was refused. Only evidence metadata changed after the full suite.",
+    "regressions": "Five failures against the previous revision established the missing scope and command. Two more reproduced a lost listener and stale acknowledgement. One caught the manual --source path allowing a draft that the active work brief excluded. The final test exercises the Inbox from source selection through one attributed reply to the original question.",
+    "nativeCheck": "bun run verify forum adoption uses real Codex and Claude Code with simulated Discord. A normal listener answers a color question, then the creator replies to the starter with !task. The older draft includes a ZIP that would break inference if admitted. Author and reviewer restart in new processes after lost writes. The approved dependent checkout must contain the image color and random code from the original instructions.md. The project, brief and routing modes cover ordinary tasks, images and coexistence with linked sessions.",
+    "native": [
+      {
+        "discord": "simulated",
+        "author": "codex",
+        "reviewer": "claude",
+        "color": "yellow",
+        "project": "sample",
+        "inputs": 2,
+        "processes": 5,
+        "interruptedWrites": 2,
+        "adopted": true,
+        "chatReplies": 1,
+        "excludedDraft": true,
+        "replayWrites": 0,
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      {
+        "discord": "simulated",
+        "author": "claude",
+        "reviewer": "codex",
+        "color": "red",
+        "project": "sample",
+        "inputs": 2,
+        "processes": 5,
+        "interruptedWrites": 2,
+        "adopted": true,
+        "chatReplies": 1,
+        "excludedDraft": true,
+        "replayWrites": 0,
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      }
+    ],
+    "routing": {
+      "discord": "simulated",
+      "claudeTurns": 2,
+      "codexTurns": 2,
+      "unrelatedInputs": 0,
+      "crossReplies": 0,
+      "beforeConnection": "skipped",
+      "replay": "idle",
+      "retaggedSession": "skipped",
+      "assignedTask": "claimed"
+    },
+    "recovery": "One initial forum project run failed because the reviewer supplied an ambiguous response. A new fixture passed without relaxing validation. A separate probe injected conflicting verdicts through forumCommand on adopted tasks. It verified the unchanged pending candidate, ran the independent harness on that same candidate, verified the approved message and hash, then replayed the reviewer and read the dependent checkout. Another probe used test/fixtures/forum-restart.ts to interrupt the adoption command after the write and retry before pickup, while claimed and after completion.",
+    "reviewRetry": [
+      {
+        "author": "claude",
+        "reviewer": "codex",
+        "ambiguousWrites": 0,
+        "reviewWrites": 1,
+        "replayWrites": 0,
+        "afterRestart": "limit",
+        "approved": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "dependentMatched": true
+      },
+      {
+        "author": "codex",
+        "reviewer": "claude",
+        "ambiguousWrites": 0,
+        "reviewWrites": 1,
+        "replayWrites": 0,
+        "afterRestart": "limit",
+        "approved": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "dependentMatched": true
+      }
+    ],
+    "processRetry": {
+      "processes": 7,
+      "interruptedAfterWrite": true,
+      "retries": 3,
+      "duplicateWrites": 0,
+      "postReadsOnly": true,
+      "final": "done"
+    },
+    "pilot": "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun run verify forum adopt creates a single bot-owned post in swarm-pilot. Five writes cover starter, side discussion, adoption, claim and completion. The fixture denies an incorrect version, drops the conversion response after Discord accepts it and retries after pickup. It archives only its own test post. The final source rechecked both the fixture and the archived post after adding Inbox source filtering.",
+    "live": {
+      "post": "1582187668224081990",
+      "excluded": "1582187671617413143",
+      "adoption": "1582187682124275873",
+      "starterVersion": "81a87abbcaab2dbb2339605cb09b9a470b214d2e1fe69be8b666a33503fb6760",
+      "claim": "1582187688084242587",
+      "completed": "1582187697294803005",
+      "messages": 5,
+      "writes": 5,
+      "staleDenied": true,
+      "lostResponse": true,
+      "replayWrites": 0,
+      "unrelatedReads": 0,
+      "discord": "swarm-pilot",
+      "scriptedUser": true,
+      "bots": 1
+    },
+    "archive": {
+      "checkedAt": "2026-12-15T00:11:37.474Z",
+      "forum": "1575691560027422740",
+      "archived": true,
+      "post": "1582187668224081990",
+      "excluded": "1582187671617413143",
+      "adoption": "1582187682124275873",
+      "starterVersion": "81a87abbcaab2dbb2339605cb09b9a470b214d2e1fe69be8b666a33503fb6760",
+      "claim": "1582187688084242587",
+      "completed": "1582187697294803005",
+      "messages": 5,
+      "production": {
+        "bindings": 0,
+        "approvals": 0,
+        "deliveries": 0,
+        "inputs": 0
+      }
+    },
+    "readOnly": "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun scripts/live/forum-adopt.ts 1582187668224081990",
+    "comparisons": {
+      "scope": "Every field except checkedAt matched taskHolds.archive before and after, dependencyEdits.archive, forumChoices.archive and managedBoard.receipt. The separate scripted-approval pilot still had the real independent reviewer turn, nine successful commands and matching 170-byte Discord patch. Its original 137 unrelated sessions remained a historical count.",
+      "utc": {
+        "pre-holds": "2026-12-15T00:08:38.562Z",
+        "final-holds": "2026-12-15T00:11:39.878Z",
+        "final-link": "2026-12-15T00:11:45.085Z",
+        "final-choices": "2026-12-15T00:11:41.554Z",
+        "final-receipt": "2026-12-15T00:11:51.868Z"
+      }
+    },
+    "rollback": "Stop listeners and task pickup before switching versions. Review existing !task replies to starters. An older worker will omit the starter and can consider work ready after a source edit that invalidates conversion on the newer worker. Do not mix these readers. Drain or retire affected tasks with all workers stopped and verify both views. If they disagree, move pending work to fresh task posts with the full agreed brief in the starter and keep older workers away from the affected history. No database migration.",
+    "rollbackCommand": "bun scripts/live/forum-rollback.ts --adoption in a checkout with c5bf69b. The --holds and default prerequisite probes also passed.",
+    "rollbackTrial": {
+      "discord": "simulated",
+      "revision": "c5bf69b3cee217fbadb2092a62b8a533d3fc4b5f",
+      "cases": [
+        {
+          "oldIncludedStarter": false,
+          "currentIncludedStarter": true,
+          "afterEdit": {
+            "currentState": "discussion",
+            "priorState": "ready"
+          },
+          "oldAfterCancel": "cancelled"
+        }
+      ]
+    },
+    "limits": "A direct reply from a member has no version field, so edited starters cannot be converted by reference. Discord history is the authority. Later edits or deletion can invalidate the task and its dependent work on replay. The live fixture used one bot. Member interactions and separate worker identities used simulated Discord. Live distinct-bot validation, genuine member sign-off and deployment remain separate."
   },
   "taskHolds": {
     "entry": "The creator can post !hold REASON on unclaimed work, even while waiting for prerequisites. Reply directly to that hold with !resume to lift it. The worker reevaluates prerequisites on the next read. A pause is visible on the task and in worker activity without putting a question in the personal Inbox. Use !cancel to retire work.",

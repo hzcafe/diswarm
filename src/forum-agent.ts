@@ -10,7 +10,7 @@ import { answer } from './forum-answer.js';
 import { prepareReply } from './forum-reply.js';
 import { decisions } from './forum-question.js';
 import { readUpload, uploadFile } from './forum-upload.js';
-import { graph, validNeeds } from './forum-graph.js';
+import { graph, starterLine, starterVersion, validNeeds } from './forum-graph.js';
 import { saveAttachment, type FileTarget, type PrerequisiteResult } from './forum-evidence.js';
 
 export { missing } from './forum-discussion.js';
@@ -84,10 +84,17 @@ function origin(commit?: string, project?: string) {
   return commit ? ' at ' + commit : '';
 }
 
-function taskHeader(assignee: string | undefined, needs: string[], source: string) {
+type Opening = { for?: string; needs?: string[]; base?: string; project?: string };
+
+function taskHeader({ for: assignee, needs = [], base, project }: Opening) {
   const target = assignee === undefined ? '' : ' <@' + discordId(assignee) + '>';
   const prerequisites = needs.length ? ' after ' + needs.map(id => '<#' + id + '>').join(' ') : '';
-  return '!task' + target + source + prerequisites;
+  return '!task' + target + origin(base, project) + prerequisites;
+}
+
+function matchesAdoption({ task, messages }: RecordView, content: string) {
+  const id = task.adoption?.message;
+  return !!id && messages.some(m => m.id === id && m.content === content);
 }
 
 function matchesEdit(view: RecordView, expected: string, content: string) {
@@ -185,7 +192,8 @@ export class ForumAgent {
     const view = await this.snapshot()(id);
     const messages = view.messages.filter(m => compareIds(m.id, cursor) > 0).map(m => entry(m, view.thread, view.accepted));
     const prerequisiteResults = cursor === '0' ? view.prerequisiteResults : undefined;
-    return { ...summary(view), ...cursor === '0' ? decisions(view) : {}, prerequisiteResults, messages };
+    const preview = cursor === '0' && view.task.state === 'discussion' ? { starterVersion: starterVersion(view) } : {};
+    return { ...summary(view), ...preview, ...cursor === '0' ? decisions(view) : {}, prerequisiteResults, messages };
   }
 
   async collect(threads: ForumThread[], after?: string, exclude?: (id: string) => boolean) {
@@ -215,10 +223,10 @@ export class ForumAgent {
     return { me: this.me, checkpoint, items, unavailable };
   }
 
-  async create(title: string, brief: string, options: { for?: string; needs?: string[]; tag?: string[]; base?: string; project?: string } = {}) {
-    const { for: assignee, needs = [], tag: tags = [] } = options;
+  async create(title: string, brief: string, options: Opening & { tag?: string[] } = {}) {
+    const { needs = [], tag: tags = [] } = options;
     if (!title.trim() || title.length > 100 || !brief.trim()) throw Error('Supply a title and a brief.');
-    const header = taskHeader(assignee, needs, origin(options.base, options.project));
+    const header = taskHeader(options);
     const message = messageBody(header+'\n'+brief);
     const read = this.snapshot();
     const parents = await Promise.all(needs.map(id => read(id)));
@@ -227,6 +235,22 @@ export class ForumAgent {
       name: title, applied_tags: tags.map(discordId), message
     }}));
     return this.inspect(created.id);
+  }
+
+  async adopt(post: string, options: Opening & { version?: string }) {
+    const { needs = [], version } = options;
+    if (!version) throw Error('Supply --version with starterVersion from show.');
+    const read = this.snapshot();
+    const view = await read(post);
+    if (view.thread.owner_id !== this.me) throw Error('Only the creator can adopt a post.');
+    const content = taskHeader(options) + starterLine(version);
+    if (matchesAdoption(view, content)) return summary(view);
+    if (view.task.state !== 'discussion') throw Error('This post is already a task.');
+    if (needs.some(id => compareIds(id, post) >= 0)) throw Error('Choose older task posts as prerequisites.');
+    if (!await validNeeds(post, needs, id => read(id))) throw Error('Choose eligible prerequisites without cycles.');
+    return this.change(post, content, { expected: post, owner: this.me, check: fresh => {
+      if (starterVersion(fresh) !== version) throw Error('The starter changed. Check the post again.');
+    } });
   }
 
   async changeNeeds(post: string, needs: string[], expected?: string) {

@@ -3,11 +3,13 @@ import { execFileSync } from 'node:child_process';
 import { symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { discussion } from '../../src/forum-text.js';
 import { temporaryDirectory } from '../../src/temporary-directory.js';
 import { alice, bob, discord, forum, other, owner } from '../../test/fixtures/forum.js';
 
 const holds = process.argv.includes('--holds');
-const revision = holds ? 'b72c9c43751291dc2522ea159727da7c04979c72' : '52771846895c01ffc205969f216859bee2d80e3c';
+const adoption = process.argv.includes('--adoption');
+const revision = adoption ? 'c5bf69b3cee217fbadb2092a62b8a533d3fc4b5f' : holds ? 'b72c9c43751291dc2522ea159727da7c04979c72' : '52771846895c01ffc205969f216859bee2d80e3c';
 const root = resolve(import.meta.dir, '../..');
 
 async function loadPrevious(dir: string) {
@@ -75,9 +77,32 @@ async function compareHold(legacy: Awaited<ReturnType<typeof loadPrevious>>, kin
   return { kind, current, previous, legacyClaim, bothCancelled: true };
 }
 
+async function compareAdoption(legacy: Awaited<ReturnType<typeof loadPrevious>>, dir: string) {
+  const prior: typeof import('../../src/forum-text.js') = await import(join(dir, 'src/forum-text.ts'));
+  const d = discord();
+  const post = d.create('Conversion', 'Make it aqua');
+  d.send(post, owner, 'Draft only');
+  const task = d.send(post, owner, '!task', { message_reference: { message_id: post } });
+  const old = await legacy.connect(d.api(alice), forum, d.now);
+  const current = await d.open(alice);
+  const before = prior.discussion(await old.snapshot()(post)).map(m => m.id);
+  const after = discussion(await current.snapshot()(post)).map(m => m.id);
+  assert.deepEqual(before, [task.id]);
+  assert.deepEqual(after, [post, task.id]);
+  d.posts.get(post)!.messages[0]!.edited_timestamp = 'changed';
+  const currentState = (await current.inspect(post)).state;
+  const priorState = (await old.inspect(post)).state;
+  assert.equal(currentState, 'discussion');
+  assert.equal(priorState, 'ready');
+  d.send(post, owner, '!cancel Retired');
+  assert.equal((await old.inspect(post)).state, 'cancelled');
+  assert.equal((await current.inspect(post)).state, 'discussion');
+  return { oldIncludedStarter: false, currentIncludedStarter: true, afterEdit: { currentState, priorState }, oldAfterCancel: 'cancelled' };
+}
+
 await using dir = await temporaryDirectory(join(tmpdir(), 'forum-rollback-'));
 const legacy = await loadPrevious(dir.path);
-const cases = holds
+const cases = adoption ? [await compareAdoption(legacy, dir.path)] : holds
   ? [await compareHold(legacy, 'hold'), await compareHold(legacy, 'assign')]
   : [await compare(legacy, owner), await compare(legacy, alice)];
 console.log(JSON.stringify({ discord: 'simulated', revision, cases }));
