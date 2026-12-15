@@ -78,6 +78,15 @@ function stateFile(values: Options) {
 
 async function listen({ agent, id, values, respond, signal }: Input) {
   if (id !== 'codex' && id !== 'claude') throw Error(agentUsage);
+  if (values.join!==undefined || values.result!==undefined) {
+    const { listenResults } = await import('./forum-results-chat.js');
+    return listenResults(agent,values,{harness:id,signal,respond,limit:pageSize(values),seconds:waitSeconds(values)});
+  }
+  return ordinaryChat(agent,id,values,{respond,signal});
+}
+
+async function ordinaryChat(agent:ForumAgent,id:'codex'|'claude',values:Options,{respond,signal}:Pick<Input,'respond'|'signal'>) {
+  if (values.by || values.publisher!==undefined || values.via!==undefined) throw Error(agentUsage);
   if ((values.post === undefined) === (values.after === undefined)) throw Error(agentUsage);
   if ((values.from === undefined) === (values['from-bot'] === undefined)) throw Error(agentUsage);
   const scope = values.post === undefined ? { after: discordId(values.after) } : { post: discordId(values.post) };
@@ -145,7 +154,7 @@ const commands = new Map<string, Spec>([
   ['inbox', { min: 0, options: ['archived'], run: ({ agent, values }) => agent.scan({ archived: values.archived, inbox: true }) }],
   ['search', { min: 1, options: ['archived'], run: ({ agent, values, id }) => agent.scan({ archived: values.archived, search: id }) }],
   ['follow', { min: 1, options: ['archived', 'wait-seconds'], run: follow }],
-  ['listen', { min: 1, options: ['post', 'after', 'from', 'from-bot', 'limit', 'wait-seconds', 'images', 'mentioned'], run: listen }],
+  ['listen', { min: 1, options: ['post', 'after', 'result','join','publisher','via','by','from', 'from-bot', 'limit', 'wait-seconds', 'images', 'mentioned'], run: listen }],
   ['activity', { min: 0, options: ['state', 'all', 'archived', 'limit', 'wait-seconds'], run: async ({ agent, values }) => {
     const { activity } = await import('./forum-activity.js');
     const limit = pageSize(values);

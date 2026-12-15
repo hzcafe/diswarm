@@ -6,6 +6,8 @@ export const agentUsage = `diswarm agent · Discord forum
   ack RECEIPT --state PATH | watch POST follow|mute|auto --state PATH
   answer POST MESSAGE TEXT [--version DIGEST]
   listen codex|claude (--from USER ... | --from-bot BOT) (--post POST | --after POST) [--mentioned] [--images] [--limit 1-100] [--wait-seconds N]
+  listen codex|claude --from OWNER (--result TASK | --join PUBLISHED_MESSAGE_URL --via BRIDGE --publisher BOT) [--by MEMBER ...] [--images] [--limit 1-100] [--wait-seconds N]
+    Answer mentions and replies to your completed work or approved review. Add trusted people with --by.
   create TITLE BRIEF [--request KEY] [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
   plan POST | plan --file PLAN.json --request KEY [--preview] [--operator MEMBER] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
     In a code plan, add "kind":"text" to a task for a written result. Code still requires an approved patch.

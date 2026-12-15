@@ -7,7 +7,7 @@ import { inboxStop } from './forum-delegation.js';
 import { planProgress, type readPlan } from './forum-plan-scope.js';
 import type { ReportReceipt } from './forum-report.js';
 
-export type Plan = Awaited<ReturnType<typeof readPlan>> & { post: string; report?: ReportReceipt; invitation?:string; proposalReceipt?:string };
+export type Plan = Awaited<ReturnType<typeof readPlan>> & { post: string; report?: ReportReceipt; invitation?:string; discussion?:string; proposalReceipt?:string };
 export type Stop = { confirm: boolean; token: string };
 type Context = { reader: Reader; agent: ForumAgent; memberVersion: number; recheck: () => Promise<void> };
 

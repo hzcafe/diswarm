@@ -37,14 +37,15 @@ function canStop(m: ForumMessage, owner: string, turn: Turn) {
   return !m.edited_timestamp && !turn.answers.length && (owner === m.author.id || turn.input.author.id === m.author.id);
 }
 
-function turns(view: Discussion, starter: ForumMessage, audience: Audience) {
+function turns(view: Discussion, starter: ForumMessage, audience: Audience, result?:{message:string;owner:string}) {
   const questions = new Map<string, Turn>();
-  const included = new Set<string>();
+  const included = new Set(result ? [result.message] : []);
   const forMe = route(view, starter, audience, included);
+  const owner = result?.owner ?? view.thread.owner_id;
   function reply(message: ForumMessage, sender: boolean) {
     const turn = questions.get(replyTo(message, view.thread) ?? '');
     if (!turn || turn.stopped) return;
-    if (sender && canStop(message, view.thread.owner_id, turn)) {
+    if (sender && canStop(message, owner, turn)) {
       turn.stopped = true;
       included.delete(turn.input.id);
     } else if (message.author.id === audience.me && !message.webhook_id && !controlText(message.content)) {
@@ -91,4 +92,12 @@ export function context(view: Discussion, audience: Audience, target?: string) {
   if (!starter || view.thread.thread_metadata?.archived || draftBrief(starter) !== undefined || !incoming(starter, audience)) return undefined;
   if (converted(view, target)) return undefined;
   return select(turns(view, starter, audience), target);
+}
+
+export function resultContext(view:Discussion, audience:Audience, result:{completion:string;message:string;owner:string}, target?:string) {
+  const index = view.messages.findIndex(m=>m.id===result.completion);
+  const completion = view.messages[index];
+  if (!completion) return undefined;
+  const messages = view.messages.slice(index+1).filter(m=>!m.message_reference || !!replyTo(m,view.thread));
+  return select(turns({...view,messages},completion,{...audience,mentioned:true},result),target);
 }

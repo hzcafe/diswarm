@@ -46,8 +46,9 @@ function conversation() {
 // Follow-ups often refer to the same screenshot. Keep only the last prompt's decoded files.
 export function chatPrompt(images = false) {
   let previous = new Map<string, Part>();
-  return async (history: ForumMessage[], me: string) => {
+  return async (history: ForumMessage[], me: string, evidence?:string) => {
     const prompt = conversation();
+    if (evidence) prompt.add(evidence);
     const files = new Map<string, Part>();
     let downloaded = false;
     for (const { message, hash, attachments } of plan(history, images, me)) {

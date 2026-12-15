@@ -7,6 +7,7 @@ import { taskKind } from './forum-publication.js';
 import { finished } from './forum-rounds.js';
 import { reportReceipt } from './forum-report.js';
 import { discordId } from './forum-task.js';
+import { elapsed } from './forum-deadline.js';
 
 type Scope = { from:string; via:string; publisher:string; post:string; receipt:string };
 type Site = Pick<ForumAgent,'guild'|'forum'>;
@@ -21,10 +22,14 @@ function trusted(scope:Scope) {
   return ' --from '+discordId(scope.from)+' --via '+discordId(scope.via)+' --publisher '+discordId(scope.publisher);
 }
 
-export function invitation(site:Site, request:ReturnType<typeof planRequest>) {
+function destination(site:Site, request:ReturnType<typeof planRequest>) {
   if (!request.result) throw Error(invalid);
   const scope = { from:request.from, via:request.via, publisher:request.publisher, post:request.source, receipt:request.result.receipt };
-  return 'diswarm agent join '+link(site,scope)+trusted(scope);
+  return link(site,scope)+trusted(scope);
+}
+
+export function invitation(site:Site, request:ReturnType<typeof planRequest>) {
+  return 'diswarm agent join '+destination(site,request);
 }
 
 export function joinScope(agent:ForumAgent, url:string, values:Options):Scope {
@@ -79,8 +84,28 @@ function member(view:RecordView) {
     holder:task.holder, reviewer:task.review?.reviewer, base:task.commit, archived:!!thread.thread_metadata?.archived };
 }
 
-export async function inspectJoin(agent:ForumAgent, url:string, values:Options) {
-  const scope = joinScope(agent,url,values);
+export function resultCommand(site:Site, request:ReturnType<typeof planRequest>) {
+  return 'diswarm agent listen HARNESS --join '+destination(site,request)+' --wait-seconds 300 --limit 4';
+}
+
+function available({task,thread,waitingFor}:RecordView) {
+  return task.state==='done' && !waitingFor.length && !thread.thread_metadata?.archived && !thread.thread_metadata?.locked;
+}
+
+export function resultAnchor(view:RecordView, bot?:string) {
+  if (!available(view)) return undefined;
+  const {task} = view;
+  const message = bot===task.holder ? task.approved?.message ?? task.revision : task.revision;
+  const author = view.messages.find(m=>m.id===message)?.author;
+  if (!author?.bot || (bot && author.id!==bot)) return undefined;
+  return message;
+}
+
+export function canDiscuss(plan:Awaited<ReturnType<typeof readPlan>>, now:number, bot?:string) {
+  return !plan.stopped && !elapsed(plan.gate.task,now) && plan.views.some(view=>resultAnchor(view,bot));
+}
+
+export async function readJoined(agent:ForumAgent, scope:Scope) {
   const request = await joinedProposal(agent,scope);
   const team = membership(request,agent.me);
   const { plan,release } = request.result;
@@ -90,12 +115,19 @@ export async function inspectJoin(agent:ForumAgent, url:string, values:Options) 
       fresh.result.plan!==plan || fresh.result.release!==release) throw Error(invalid);
   const report = reportReceipt(agent,fresh,result);
   if (report && 'invalid' in report) throw Error(invalid);
+  return {request,result,team,plan,release};
+}
+
+export async function inspectJoin(agent:ForumAgent, url:string, values:Options) {
+  const scope = joinScope(agent,url,values);
+  const {request,result,team,plan,release} = await readJoined(agent,scope);
   const progress = planProgress(result.views,result.pending);
   const tasks = result.views.map(member);
   const kinds = new Set(result.views.filter(view=>!finished(view)).map(view=>taskKind(view.task)));
   if (result.pending) kinds.add(result.pending.kind);
   return { readOnly:true, bot:agent.me, guild:agent.guild, forum:agent.forum, ...scope, plan, release, progress, ...team && {team},
+    ...canDiscuss(result,agent.now(),agent.me) && { discussion:resultCommand(agent,request) },
     project:request.project, base:request.base, guidance:request.guidance, publicUsage:request.usage, tasks,
-    instructions:'Review the posts and trusted identities. Choose codex or claude for HARNESS. Supply local files and a trusted full commit for projects. Use different bots for author and reviewer. Each command scans once and can spend tokens and post publicly.',
+    instructions:'Review the posts and trusted identities. Choose codex or claude for HARNESS. Supply local files and a trusted full commit for projects. Use different bots for author and reviewer. Work and review scan once. Optional discussion waits for addressed questions. All three can spend tokens and reply publicly.',
     commands:commands(agent,scope,request,kinds) };
 }

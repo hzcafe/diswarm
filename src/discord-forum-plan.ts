@@ -1,7 +1,7 @@
 import { manageButtons, manageControl, managePanel, type ManageControl } from './discord-forum-manage.js';
 import { addButton, addControl, addPanel, type AddControl } from './discord-forum-add.js';
 import { finished } from './forum-rounds.js';
-import { joinPanel, workerPanel } from './discord-forum-workers.js';
+import { discussionPanel, joinPanel, workerPanel } from './discord-forum-workers.js';
 import { ButtonBuilder, ButtonStyle, MessageFlags, type InteractionEditReplyOptions } from 'discord.js';
 import { buttonRows, discordButton, displayText, pageButtons } from './components.js';
 import type { PanelInput } from './discord-board-interaction.js';
@@ -17,7 +17,7 @@ import { discordId } from './forum-task.js';
 import { planStarter } from './session-post.js';
 import { pageOf } from './pagination.js';
 
-type Request = { kind: 'plan'; publish?: string; guide?: GuideControl; add?:AddControl; manage?:ManageControl; stop?: Stop; workers?:boolean; join?:boolean; focus: boolean; page: number };
+type Request = { kind: 'plan'; publish?: string; guide?: GuideControl; add?:AddControl; manage?:ManageControl; stop?: Stop; workers?:boolean; entry?:'join'|'discussion'; focus: boolean; page: number };
 
 function privateButton(input: PanelInput) {
   return input.isButton() && input.message.flags.has(MessageFlags.Ephemeral);
@@ -55,10 +55,10 @@ function planControl(input: PanelInput, key: string): Request | null | undefined
   if (publish) {
     return { kind:'plan', focus:false, page:0, publish:publish[1] };
   }
-  const match = /^plan:(\d+):([0123]):(\d{1,9})$/.exec(key);
+  const match = /^plan:(\d+):([01234]):(\d{1,9})$/.exec(key);
   if (!match) return undefined;
   if (input.channelId !== match[1]) return null;
-  return { kind:'plan', join:match[2] === '3', workers:match[2] === '2', focus:match[2] === '1', page:Number(match[3]) };
+  return { kind:'plan', entry:match[2] === '4' ? 'discussion' : match[2] === '3' ? 'join' : undefined, workers:match[2] === '2', focus:match[2] === '1', page:Number(match[3]) };
 }
 
 function audience(reader: Reader) {
@@ -162,6 +162,7 @@ function panel(ctx:Parameters<typeof stopButton>[0], result: Plan, request: Requ
   stopDetails(reader, result, lines, stop);
   const actions = [jump(reader, 'Open plan', result.post, result.release), discordButton(reader.prefix + 'forum:0', 'Forum questions')];
   if (result.invitation) actions.push(discordButton(id+'3:0','Join plan'));
+  else if (result.discussion) actions.push(discordButton(id+'4:0','Discuss results'));
   const add = addButton(ctx,result);
   if (add) actions.push(add);
   followUpStatus(result,lines);
@@ -175,6 +176,16 @@ function panel(ctx:Parameters<typeof stopButton>[0], result: Plan, request: Requ
 
 function joinable(plan:Pick<Plan,'pending'|'views'>) {
   return !!plan.pending || !plan.views.every(finished);
+}
+
+async function participation(agent:ForumAgent, result:Awaited<ReturnType<typeof readPlan>>,
+  fresh:Parameters<typeof import('./forum-join.js').invitation>[1], report?:ReportReceipt) {
+  if (report && 'invalid' in report) return {};
+  const { invitation, canDiscuss, resultCommand } = await import('./forum-join.js');
+  return {
+    invitation:!report && joinable(result) ? invitation(agent,fresh) : undefined,
+    discussion:canDiscuss(result,agent.now()) ? resultCommand(agent,fresh) : undefined
+  };
 }
 
 async function loadPlan(agent: ForumAgent, reader: Reader, request: Request, access: ReturnType<typeof audience>) {
@@ -195,9 +206,8 @@ async function loadPlan(agent: ForumAgent, reader: Reader, request: Request, acc
     const { reportReceipt } = await import('./forum-report.js');
     const report = reportReceipt(agent, fresh, result);
     await access.recheck();
-    const { invitation } = await import('./forum-join.js');
-    const invite = !report && joinable(result) ? invitation(agent,fresh) : undefined;
-    return { ...result, post:plan, report, invitation:invite,proposalReceipt:draft.published.receipt };
+    const actions = await participation(agent,result,fresh,report);
+    return { ...result, post:plan, report, ...actions,proposalReceipt:draft.published.receipt };
   }
   if (request.publish) throw Error();
   const plan = originalPlan(source) ?? post;
@@ -220,7 +230,7 @@ export async function planPanel(input: PanelInput, reader: Reader, request: Requ
     if (!('gate' in next) || next.post !== initial.post || next.release !== initial.release) throw Error();
     return next;
   };
-  if (request.join) return joinPanel(reader,initial);
+  if (request.entry) return ({join:joinPanel, discussion:discussionPanel})[request.entry](reader,initial);
   if (request.workers) return workerPanel(reader,initial,request.page);
   if (request.manage) return managePanel(ctx,initial,{ input,control:request.manage,reload });
   if (request.add) return addPanel(ctx,initial,{ input, control:request.add, reload });

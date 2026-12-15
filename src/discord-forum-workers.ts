@@ -48,6 +48,7 @@ export function workerPanel(reader:Reader, plan:Plan, index:number):InteractionE
   const to = (label:string, n:number) => discordButton(id+'2:'+n,label);
   const actions = pageButtons(page.index,page.more,to);
   if (plan.invitation) actions.push(discordButton(id+'3:0','Join plan'));
+  else if (plan.discussion) actions.push(discordButton(id+'4:0','Discuss results'));
   actions.push(to('Refresh',page.index),discordButton(id+'0:0','All tasks'));
   return { content:lines.join('\n'),components:buttonRows(actions),embeds:[],flags:MessageFlags.SuppressEmbeds,allowedMentions:{ parse:[] } };
 }
@@ -62,10 +63,26 @@ export function joinPanel(reader:Reader, plan:Plan):InteractionEditReplyOptions 
     '', 'Verify the member, bridge and publisher IDs before running this read-only check.',
     '```sh', plan.invitation, '```',
     'Choose a command from the result and replace the placeholders. Use codex or claude for HARNESS. Work and review can spend tokens and post publicly.',
+    ...plan.discussion ? ['Use the optional `discussion` command to answer questions on completed tasks.'] : [],
     '-# Share only with trusted participants who already have forum access. Never share your bot token.'
   ];
   const id = reader.prefix+'plan:'+reader.channel+':';
   if (lines.join('\n').length>2000) lines[1] = 'Check the bot IDs on the release before joining.';
   const actions = [discordButton(id+'3:0','Refresh'),discordButton(id+'2:0','Workers & usage'),discordButton(id+'0:0','All tasks')];
+  return { content:lines.join('\n'),components:buttonRows(actions),embeds:[],flags:MessageFlags.SuppressEmbeds,allowedMentions:{ parse:[] } };
+}
+
+export function discussionPanel(reader:Reader, plan:Plan):InteractionEditReplyOptions {
+  if (!plan.discussion) throw Error();
+  const lines = [
+    '**Discuss results** · [Open release]('+link(reader,plan,plan.release)+')',
+    'On the author or approving reviewer’s host, use its bot token file and forum `'+reader.board.tasks.forum+'`. Check the IDs and replace HARNESS with codex or claude.',
+    '```sh', plan.discussion, '```',
+    'In a completed task, reply to that bot’s result, patch or approval, or start with its @mention. Reply to your question with `!stop` to withdraw it.',
+    'Only the confirming member can ask by default. Append `--by MEMBER_ID` to trust a collaborator.',
+    '-# Reads Discord evidence. Up to four public replies, five minutes idle. Model usage can cost money.'
+  ];
+  const id = reader.prefix+'plan:'+reader.channel+':';
+  const actions = [discordButton(id+'4:0','Refresh'),discordButton(id+'2:0','Workers & usage'),discordButton(id+'0:0','All tasks')];
   return { content:lines.join('\n'),components:buttonRows(actions),embeds:[],flags:MessageFlags.SuppressEmbeds,allowedMentions:{ parse:[] } };
 }

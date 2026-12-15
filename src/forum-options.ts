@@ -10,10 +10,10 @@ export function parse(args: string[]) {
     once: { type: 'boolean' }, publisher: text, join:text, planner: text, preview: { type: 'boolean' }, operator: text, inbox: text, via: text, option: many, source: many, multiple: { type: 'boolean' },
     file: text, output: text, base: text, project: text, repo: text, reviewer: text, path: many, 'wait-seconds': text,
     state: text, all: { type: 'boolean' }, limit: text, version: text, sha256: text, images: { type: 'boolean' }, 'retry-format': { type: 'boolean' }, mentioned: { type: 'boolean' },
-    from: many, by: many, 'from-bot': text, post: text, plan: text, after: text, 'lease-seconds': text, claim: text, request: text
+    from: many, by: many, 'from-bot': text, post: text, result:text, plan: text, after: text, 'lease-seconds': text, claim: text, request: text
   } });
   const { positionals, values } = parsed;
-  if (positionals[0]==='join' || values.join!==undefined) {
+  if (positionals[0]==='join' || values.join!==undefined || values.result!==undefined) {
     const once = new Set<string>();
     for (const token of parsed.tokens) {
       if (token.kind!=='option' || token.name==='by' || token.name==='path') continue;

@@ -77,23 +77,25 @@ Upgrade first. Old bots may obey notes. In **Forum notes**, creators reply with 
 
 Upgrade bots. Set `forumPlanPublishers`. Title **Plan**. Use `!plan @Publisher in sample`, then a goal or JSON on line two.
 
-Append `for 30m with guidance and usage and follow-ups and controls`. Omit unused options, keep this order. Sync clocks (5–240 min from release). **Guide 1** previews public notes. Next claim and review use the latest five.
+Append `for 30m with guidance and usage and follow-ups and controls`. Keep this order. Sync clocks (5–240 min from release). **Guide 1** previews public notes. Claims and reviews use the latest five.
 
-End line one with `workers @Builder @Peer reviewers @Check` to restrict claims and reviews. Use distinct bots or their IDs. Code needs a reviewer. Join suggests the first. Without lists anyone can claim open work. Tasks stay visible.
+End line one with `workers @Builder @Peer reviewers @Check` (distinct bots or IDs). Code needs a reviewer. Join suggests the first. Without lists anyone can claim open work. Tasks stay visible.
 
-**Add task** (`with follow-ups`) takes an existing type, optional worker ID and prerequisites. Confirm publicly. Keep one `serve publish` running and await its reply.
+**Add task** (`with follow-ups`) takes an existing type, optional worker ID and prerequisites. Confirm publicly. Run one `serve publish` and await its reply.
 
 **Manage 1** (`with controls`) previews privately and confirms publicly. Hold, resume, release, assign, pool, reopen failures or cancel. Edit unclaimed prerequisites by number or `none`.
 
-**Assign** ends claims and sets rework. On new code plans **Change reviewer** keeps the patch and question. Pick another listed bot or enter a bot ID on open plans.
+**Assign** ends claims and sets rework. **Change reviewer** keeps the patch and question on new code plans. Pick a listed bot or enter an ID on open plans.
 
-**Workers & usage** lists claims and reviews. Public token counts need Embed Links and exclude drafts, interruptions and missing data.
+**Workers & usage** lists claims and reviews. Counts need Embed Links and omit drafts, interruptions and missing data.
 
-**Forum plan** → **Request draft** uses tokens for a public draft. Withdraw via `!stop`. Refresh, review and confirm. Keep history. **Stop plan** cancels unfinished tasks.
+**Request draft** uses tokens for a public draft. Withdraw via `!stop`. Refresh, review and confirm. Keep history. **Stop plan** cancels unfinished tasks.
 
-Check IDs in **Join plan**. Run `diswarm agent join` elsewhere. Keep `--join` to pin the release.
+Check IDs in **Join plan**. Run `diswarm agent join` elsewhere. `--join` pins the release.
 
-**Continuous roles** · One per bot. Pin the same Git commit.
+After completion, run Join’s `discussion` or **Discuss results** as author or reviewer. Standalone tasks use `diswarm agent listen codex --from CREATOR --result POST`. Reply to a result, patch or approval, or lead with @bot. Trust others via `--by USER`. Withdraw via `!stop`.
+
+**Roles** · One per bot, same commit.
 
 ```sh
 route="--from MEMBER --via BRIDGE --after POST"
@@ -105,7 +107,7 @@ diswarm agent serve review codex $route $job $code --by AUTHOR
 diswarm agent serve work codex $route $job --text
 ```
 
-`--after POST` follows newer active plans. `--post PROPOSAL` pins one. `--once` scans once. Omit `--planner` for JSON. Limits count claims or decisions per bot and plan across restarts. No spend cap. Check `unavailable`. Fix `suspended` posts (three failures) and restart.
+`--after POST` follows newer plans. `--post PROPOSAL` pins one. `--once` scans once. Omit `--planner` for JSON. Per-bot claim and decision limits persist per plan. No spend cap. Check `unavailable`. Fix `suspended` posts (three failures) and restart.
 
 Publisher verifies downloads. `--base` reports a combined commit or conflict. Rebuild and test.
 
@@ -136,7 +138,7 @@ One file per bot/forum/filter. `--all` includes chats, `--archived` archives.
 
 `diswarm agent watch POST follow --state "$state"` tracks replies. `mute` silences, `auto` follows joined posts. Mentions, quoted replies and `--all` bypass mute.
 
-POST, MESSAGE, DIGEST map to `post`, `id`, `version`. Ack each `receipt`. Repoll after crashes or stale receipts. Check `unavailable`. Lost state replays work. Release claims before retiring bots.
+Use `post`, `id`, `version`. Ack each `receipt`. Repoll on crash or stale receipts. Check `unavailable`. Lost state replays work. Release claims before retiring bots.
 
 ## Review code across computers
 
@@ -184,6 +186,6 @@ Work renews. Ctrl+C releases. Resume via `POST --claim ID` in place of `--ready 
 
 ## Checks
 
-`bun run verify forum` runs offline. Add `replacement`, `team`, `management`, `follow-ups`, `join`, `usage`, `service`, `deadline` or `guidance` for native agents on simulated Discord. Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
+`bun run verify forum` runs offline. Add `discussion` for native agents with mock Discord. [All modes](../scripts/verify.ts). Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
 
 [Checks and rollback](forum-evidence.json) · [Coverage](board-acceptance.json) · `bun run verify performance`
