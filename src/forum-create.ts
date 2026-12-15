@@ -36,15 +36,23 @@ export function ordinaryStarter(view: RecordView) {
   if (view.messages[0] && draftBrief(view.messages[0]) !== undefined) throw Error('Retry create with the original request key.');
 }
 
-function requestFor(agent: ForumAgent, creation: Creation, tags: string[], key: string) {
+export function requestKey(key: string) {
   if (!/^[A-Za-z0-9_.-]{1,128}$/.test(key)) throw Error('Use a request key of 1–128 letters, digits, dots, underscores or hyphens.');
+  return key;
+}
+
+function markerFor(agent: ForumAgent, key: string) {
+  return prefix + sha256Json(['create', agent.forum, agent.me, key]).slice(0, 24);
+}
+
+export function requestFor(agent: ForumAgent, creation: Creation, tags: string[], key: string) {
   const { title, brief } = creation;
   const header = taskHeader(creation.options);
-  const marker = prefix + sha256Json(['create', agent.forum, agent.me, key]).slice(0, 24);
+  const marker = markerFor(agent, key);
   const digest = sha256Json([title, brief, header, tags]);
   const content = marker + ' · ' + digest + '\n' + brief;
   if (content.length > 2000 || (header + starterLine(digest)).length > 2000) throw Error('Shorten the brief or prerequisite list for a task receipt.');
-  return { title, tags, content, marker, header, actor: agent.me, flags: MessageFlags.SuppressEmbeds };
+  return { title, tags, content, marker, header, options: creation.options, actor: agent.me, flags: MessageFlags.SuppressEmbeds };
 }
 
 type Request = ReturnType<typeof requestFor>;
@@ -61,21 +69,29 @@ function verify(request: Request, thread: ForumThread, root: ForumMessage) {
   return { post: thread.id, version: attachmentVersion(root) };
 }
 
-async function find(agent: ForumAgent, rest: Transport, request: Request) {
+type Draft = { thread: ForumThread; root: ForumMessage };
+
+export async function drafts(agent: ForumAgent, rest: Transport, markers: Map<string, string>) {
+  const titles = new Set(markers.values());
+  const receipts = new Map<string, Draft>();
   const owned = (await agent.threads(true)).filter(t => t.owner_id === agent.me);
-  const receipts = [];
   const inspect = async (thread: ForumThread) => {
     const root = await getMessage(rest, thread.id, thread.id);
-    if (root.content.startsWith(request.marker)) return verify(request, thread, root);
-    if (root.edited_timestamp && thread.name === request.title) throw Error(conflict);
-    return undefined;
+    if (root.edited_timestamp && titles.has(thread.name)) throw Error(conflict);
+    const marker = root.content.slice(0, prefix.length + 24);
+    if (!markers.has(marker)) return;
+    if (receipts.has(marker)) throw Error(conflict);
+    receipts.set(marker, { thread, root });
   };
-  for (let i = 0; i < owned.length; i += scanConcurrency) {
-    const batch = await Promise.all(owned.slice(i, i + scanConcurrency).map(inspect));
-    receipts.push(...batch.filter(m => m !== undefined));
-    if (receipts.length > 1) throw Error(conflict);
-  }
-  return receipts[0];
+  for (let i = 0; i < owned.length; i += scanConcurrency)
+    await Promise.all(owned.slice(i, i + scanConcurrency).map(inspect));
+  return receipts;
+}
+
+async function find(agent: ForumAgent, rest: Transport, request: Request) {
+  const entries = await drafts(agent, rest, new Map([[request.marker, request.title]]));
+  const entry = entries.get(request.marker);
+  return entry && verify(request, entry.thread, entry.root);
 }
 
 async function parents(agent: ForumAgent, creation: Creation) {
@@ -85,7 +101,7 @@ async function parents(agent: ForumAgent, creation: Creation) {
   if (creation.options.request && views.some(v => v.task.state === 'cancelled')) throw Error('Cancelled prerequisite.');
 }
 
-function publish(agent: ForumAgent, rest: Transport, body: { title: string; tags: string[]; content: string; flags?: number }) {
+export function publishDraft(agent: ForumAgent, rest: Transport, body: { title: string; tags: string[]; content: string; flags?: number }) {
   if (body.content.length > 2000) throw Error('Use 1–2000 characters per Discord message.');
   const message = { content: body.content, flags: body.flags, allowed_mentions: { parse: [], replied_user: false } };
   return rest.post(Routes.threads(agent.forum), { body: { name: body.title, applied_tags: body.tags, message } }).then(result => discordId(postReceipt.parse(result).id));
@@ -96,7 +112,7 @@ async function stage(agent: ForumAgent, rest: Transport, request: Request, creat
   const existing = await find(agent, rest, request);
   if (existing) return existing;
   await parents(agent, creation);
-  const sent = await publish(agent, rest, request).then(id => ({ id }), (error: unknown) => ({ error }));
+  const sent = await publishDraft(agent, rest, request).then(id => ({ id }), (error: unknown) => ({ error }));
   const receipt = await find(agent, rest, request);
   if (!receipt && 'error' in sent) throw sent.error;
   if (!receipt || ('id' in sent && receipt.post !== sent.id)) throw Error('Unconfirmed task draft. Retry with the same request key.');
@@ -110,16 +126,30 @@ export async function createTask(agent: ForumAgent, rest: Transport, creation: C
   if (options.request === undefined) {
     const header = taskHeader(options);
     await parents(agent, creation);
-    return agent.inspect(await publish(agent, rest, { title, tags, content: header + '\n' + brief }));
+    return agent.inspect(await publishDraft(agent, rest, { title, tags, content: header + '\n' + brief }));
   }
-  const request = requestFor(agent, creation, [...new Set(tags)].toSorted(), options.request);
-  const { post, version } = await stage(agent, rest, request, creation);
+  const request = requestFor(agent, creation, [...new Set(tags)].toSorted(), requestKey(options.request));
+  return activate(agent, request, await stage(agent, rest, request, creation));
+}
+
+export function checkDraft(request: Request, entry: Draft) {
+  return verify(request, entry.thread, entry.root);
+}
+
+export async function planEntry(agent: ForumAgent, rest: Transport, request: Request, existing?: Draft) {
+  if (existing) return activate(agent, request, checkDraft(request, existing));
+  const id = await publishDraft(agent, rest, request);
+  const root = await getMessage(rest, id, id);
+  return activate(agent, request, { post: id, version: attachmentVersion(root) });
+}
+
+async function activate(agent: ForumAgent, request: Request, { post, version }: ReturnType<typeof verify>) {
   const check = (view: RecordView) => {
     const starter = view.messages[0];
     if (!starter || verify(request, view.thread, starter).version !== version) throw Error(conflict);
     if (!view.task.adoption && view.messages.length !== 1) throw Error(conflict);
   };
-  await agent.adopt(post, { ...options, version }, check);
+  await agent.adopt(post, { ...request.options, version }, check);
   const result = await agent.inspect(post);
   if (result.owner !== agent.me || result.adoption?.version !== version ||
       !result.messages.some(m => m.id === result.adoption?.message && m.text === request.header + starterLine(version))) throw Error(conflict);

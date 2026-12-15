@@ -15,6 +15,7 @@ export const agentUsage = `diswarm agent · Discord forum
   answer POST MESSAGE TEXT [--version DIGEST]
   listen codex|claude (--from USER ... | --from-bot BOT) (--post POST | --after POST) [--mentioned] [--images] [--limit 1-100] [--wait-seconds N]
   create TITLE BRIEF [--request KEY] [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME]
+  plan --file PLAN.json --request KEY [--preview] [--tag TAG ...] [--base COMMIT | --project NAME]
   adopt POST --version DIGEST [--for USER] [--needs POST ...] [--base COMMIT | --project NAME]
   needs POST (--needs POST ... | --none) [--version REVISION]
   checkout POST --output PARENT [--repo LOCAL_REPO]
@@ -41,7 +42,7 @@ const many = { ...text, multiple: true } as const;
 function parse(args: string[]) {
   return parseArgs({ args, allowPositionals: true, options: {
     archived: { type: 'boolean' }, ready: { type: 'boolean' }, for: text, needs: many, none: { type: 'boolean' }, tag: many,
-    option: many, source: many, multiple: { type: 'boolean' },
+    preview: { type: 'boolean' }, option: many, source: many, multiple: { type: 'boolean' },
     file: text, output: text, base: text, project: text, repo: text, reviewer: text, path: many, 'wait-seconds': text,
     state: text, all: { type: 'boolean' }, limit: text, version: text, sha256: text, images: { type: 'boolean' }, mentioned: { type: 'boolean' },
     from: many, by: many, 'from-bot': text, post: text, after: text, 'lease-seconds': text, claim: text, request: text
@@ -49,10 +50,7 @@ function parse(args: string[]) {
 }
 type Options = ReturnType<typeof parse>['values'];
 type Input = { agent: ForumAgent; id: string; arg: string; note: string; values: Options; respond?: Respond; signal?: AbortSignal };
-type Spec = {
-  min: number; max?: number; options?: (keyof Options)[];
-  run: (input: Input) => Promise<unknown>;
-};
+type Spec = { min: number; max?: number; options?: (keyof Options)[]; run: (input: Input) => Promise<unknown> };
 
 function waitSeconds(values: Options) {
   const seconds = Number(values['wait-seconds'] ?? 0);
@@ -200,6 +198,10 @@ const commands = new Map<string, Spec>([
     return agent.answer(id, arg, note, values.version);
   } }],
   ['create', { min: 2, options: ['for', 'needs', 'tag', 'base', 'project', 'request'], run: ({ agent, id, arg, values }) => agent.create(id, arg, values) }],
+  ['plan', { min: 0, options: ['file', 'request', 'preview', 'tag', 'base', 'project'], run: ({ agent, values }) => {
+    if (!values.file || !values.request) throw Error(agentUsage);
+    return agent.plan(values.file, { ...values, request: values.request });
+  } }],
   ['adopt', { min: 1, options: ['for', 'needs', 'base', 'project', 'version'], run: ({ agent, id, values }) => agent.adopt(discordId(id), values) }],
   ['show', { min: 1, run: ({ agent, id }) => agent.inspect(id) }],
   ['history', { min: 1, max: 2, run: ({ agent, id, arg }) => agent.inspect(id, arg || '0') }],
@@ -249,9 +251,7 @@ for (const name of ['release', 'done', 'cancel', 'fail', 'reopen']) {
     run: ({ agent, id, arg, values }) => agent.change(id, '!' + name + (arg ? ' ' + arg : ''), proof(values)) });
 }
 
-function argumentsFor([id = '', arg = '', note = '']: string[]) {
-  return { id, arg, note };
-}
+const argumentsFor = ([id = '', arg = '', note = '']: string[]) => ({ id, arg, note });
 
 export async function forumCommand(agent: ForumAgent, args: string[], respond?: Respond, signal?: AbortSignal) {
   const { positionals, values } = parse(args);

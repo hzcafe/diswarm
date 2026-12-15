@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { Routes } from 'discord.js';
+import { z } from 'zod';
+import { ForumAgent } from '../../src/forum-agent.js';
+import { forumThreads, postReceipt, type Transport } from '../../src/forum-api.js';
+import { forumCommand } from '../../src/forum-cli.js';
+import { discordId } from '../../src/forum-task.js';
+import { temporaryDirectory } from '../../src/temporary-directory.js';
+import { archivedTrial } from './forum-transfer.js';
+
+const first = 'Scripted plan · first task', last = 'Scripted plan · dependent task';
+const fixture = 'Testing plan recovery. No action needed.';
+const receipt = z.object({ plan: z.string(), release: z.string(), tasks: z.array(z.object({ id: z.string() })) });
+
+function scoped(rest: Transport, site: ForumAgent, created: (post: string) => void) {
+  const posts: string[] = [];
+  const allowed = new Set<string>([Routes.user('@me'), Routes.currentApplication(), Routes.channel(site.forum)]);
+  let writes = 0, disconnected = false;
+  const transport: Transport = {
+    async get(path, options) {
+      if (disconnected) throw Error('Scripted disconnect');
+      const archive = path === Routes.channelThreads(site.forum, 'public');
+      if (archive || path === Routes.guildActiveThreads(site.guild)) {
+        const threads = [];
+        for await (const thread of forumThreads(rest, site, archive))
+          if (posts.includes(thread.id) && !!thread.thread_metadata?.archived === archive) threads.push(thread);
+        return { threads, has_more: false };
+      }
+      assert(allowed.has(path), 'Unexpected read outside the plan');
+      return rest.get(path, options);
+    },
+    async post(path, options) {
+      const creating = path === Routes.threads(site.forum);
+      assert(!disconnected && writes < 12);
+      assert(creating ? posts.length < 3 : posts.some(p => path === Routes.channelMessages(p)));
+      const response = await rest.post(path, options);
+      writes++;
+      if (creating) {
+        const post = discordId(postReceipt.parse(response).id);
+        posts.push(post);
+        created(post);
+        allowed.add(Routes.channel(post));
+        allowed.add(Routes.channelMessage(post, post));
+        allowed.add(Routes.channelMessages(post));
+      }
+      if (writes === 7 || writes === 8) {
+        disconnected = true;
+        throw Error('Scripted disconnect');
+      }
+      return response;
+    }
+  };
+  return { posts, get writes() { return writes; }, reconnect() {
+    disconnected = false;
+    return ForumAgent.connect(transport, site.forum);
+  } };
+}
+
+async function check(agent: ForumAgent, posts: string[]) {
+  const read = agent.snapshot();
+  const [plan, before, after] = await Promise.all(posts.map(id => read(id)));
+  assert(plan && before && after);
+  assert(before.thread.name === first && after.thread.name === last && plan.thread.name.startsWith('Publish plan · '));
+  for (const item of [plan, before, after]) {
+    assert.equal(item.messages.length, 4);
+    assert.equal(item.accepted.size, 3);
+    assert(item.messages.every(m => m.author.id === agent.me && m.author.bot && !m.webhook_id && !m.edited_timestamp));
+    assert.equal(item.task.state, 'done');
+  }
+  assert.deepEqual(before.task.needs, [plan.thread.id]);
+  assert.deepEqual(after.task.needs, [plan.thread.id, before.thread.id]);
+  assert(after.prerequisiteResults);
+  assert.deepEqual(after.prerequisiteResults.map(p => p.message), [plan.task.revision, before.task.revision]);
+  assert.equal(after.prerequisiteResults[1]?.result, 'First result.');
+  return { posts, release: plan.task.revision, parent: before.task.revision, child: after.task.revision, messages: 12 };
+}
+
+export async function planTrial(rest: Transport, forum: string, actor: string, created: (post: string) => void) {
+  const site = await ForumAgent.connect(rest, forum);
+  assert.equal(site.me, actor);
+  const trial = scoped(rest, site, created);
+  await using dir = await temporaryDirectory(join(process.cwd(), 'diswarm-plan-'));
+  const file = join(dir.path, 'plan.json');
+  await Bun.write(file, JSON.stringify([
+    { key: 'verify', title: last, text: fixture, needs: ['prepare'], for: actor },
+    { key: 'prepare', title: first, text: fixture, for: actor }
+  ]));
+  const args = ['plan', '--file', file, '--request', randomUUID()];
+  const reconnect = async () => {
+    const agent = await trial.reconnect();
+    assert.equal(agent.me, actor);
+    return agent;
+  };
+  const preview = z.object({ digest: z.string() }).parse(await forumCommand(await reconnect(), [...args, '--preview']));
+  assert.equal(trial.writes, 0);
+  await assert.rejects(forumCommand(await reconnect(), args), /Scripted disconnect/);
+  const [gate, parent] = trial.posts;
+  assert(gate && parent);
+  assert.equal(trial.writes, 7);
+  assert.equal((await (await reconnect()).inspect(parent)).state, 'waiting');
+  await assert.rejects(forumCommand(await reconnect(), ['claim', parent]), /unavailable/);
+  await assert.rejects(forumCommand(await reconnect(), args), /Scripted disconnect/);
+  const agent = await reconnect();
+  const result = receipt.parse(await forumCommand(agent, args));
+  const child = trial.posts[2];
+  assert(child && gate === result.plan && result.tasks[0]?.id === child && result.tasks[1]?.id === parent);
+  await assert.rejects(forumCommand(agent, ['claim', child]), /unavailable/);
+  await forumCommand(agent, ['claim', parent]);
+  await forumCommand(agent, ['done', parent, 'First result.']);
+  await forumCommand(agent, ['claim', child]);
+  await forumCommand(agent, ['done', child, 'Second result.']);
+  assert.deepEqual(receipt.parse(await forumCommand(await reconnect(), args)), result);
+  const verified = await check(agent, trial.posts);
+  assert.equal(verified.release, result.release);
+  return { ...verified, title: 'Publish plan · ' + preview.digest.slice(0, 12), writes: trial.writes,
+    interruptions:[7,8], prematureClaimsDenied:2, replayWrites:0, unrelatedMessageReads:0, directory:'restricted to three trial posts' };
+}
+
+if (import.meta.main) {
+  const [title, ...ids] = process.argv.slice(2);
+  assert(title && title.startsWith('Publish plan · ') && ids.length === 3);
+  const posts = ids.map(discordId);
+  const { agent, forum, production: gate } = await archivedTrial(discordId(posts[0]), title);
+  const production = [gate];
+  for (const [i, name] of [first, last].entries()) production.push((await archivedTrial(discordId(posts[i + 1]), name)).production);
+  console.log(JSON.stringify({ checkedAt: new Date(), forum, archived: true, ...await check(agent, posts), production }));
+}

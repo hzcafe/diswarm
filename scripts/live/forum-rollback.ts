@@ -10,11 +10,12 @@ import { temporaryDirectory } from '../../src/temporary-directory.js';
 import { alice, bob, discord, forum, inboxBot, other, owner } from '../../test/fixtures/forum.js';
 import { phone } from '../../test/fixtures/forum-phone.js';
 
+const plan = process.argv.includes('--plan');
 const create = process.argv.includes('--create');
 const tasks = process.argv.includes('--tasks');
 const holds = process.argv.includes('--holds');
 const adoption = process.argv.includes('--adoption');
-const revision = create ? '41b00a986a2b6767d7522c2fbe1063b9a2a79303' : tasks ? '4302815cfeaf2ca274d4fab40dbe08503888c0c5' : adoption ? 'c5bf69b3cee217fbadb2092a62b8a533d3fc4b5f' : holds ? 'b72c9c43751291dc2522ea159727da7c04979c72' : '52771846895c01ffc205969f216859bee2d80e3c';
+const revision = plan ? 'aa7aee2fba8ca86f7749597b7dbf04bf988a023f' : create ? '41b00a986a2b6767d7522c2fbe1063b9a2a79303' : tasks ? '4302815cfeaf2ca274d4fab40dbe08503888c0c5' : adoption ? 'c5bf69b3cee217fbadb2092a62b8a533d3fc4b5f' : holds ? 'b72c9c43751291dc2522ea159727da7c04979c72' : '52771846895c01ffc205969f216859bee2d80e3c';
 const root = resolve(import.meta.dir, '../..');
 
 async function loadPrevious(dir: string) {
@@ -161,9 +162,40 @@ async function compareCreation(legacy: Awaited<ReturnType<typeof loadPrevious>>,
   return { oldDraftChat: true, currentDraftChat: false, oldAfterActivation: 'ready', replay: replay.state, messages: 4 };
 }
 
+async function comparePlan(legacy: Awaited<ReturnType<typeof loadPrevious>>) {
+  const d = discord(), rest = d.api(inboxBot);
+  await using files = await temporaryDirectory(join(process.cwd(), 'rollback-plan-'));
+  const path = join(files.path, 'plan.json');
+  await Bun.write(path, JSON.stringify([{ key: 'a', text: 'First', for: alice }, { text: 'Second', for: bob, needs: ['a'] }]));
+  const send = rest.post;
+  let writes = 0;
+  rest.post = (...args) => {
+    if (++writes === 8) throw Error('Stopped before release');
+    return send(...args);
+  };
+  const publish = async () => (await ForumAgent.connect(rest, forum, d.now)).plan(path, { request: 'trial' });
+  await assert.rejects(publish(), /Stopped before release/);
+  const [gate, first, second] = d.posts.keys();
+  assert(gate && first && second);
+  const worker = await legacy.connect(d.api(alice), forum, d.now);
+  assert.equal((await worker.inspect(first)).state, 'waiting');
+  await assert.rejects(worker.change(first, '!claim'), /unavailable/);
+  const receipt = await publish();
+  await worker.change(first, '!claim');
+  await worker.change(first, '!done Verified');
+  const old = await legacy.connect(d.api(bob), forum, d.now);
+  const next = await old.inspect(second);
+  assert(next.state === 'ready' && next.prerequisiteResults?.[1]?.result === 'Verified');
+  await old.change(second, '!claim');
+  await old.change(second, '!done Checked');
+  assert.deepEqual(await publish(), receipt);
+  assert.equal(writes, 9);
+  return { beforeRelease: 'waiting', earlyClaimDenied: true, oldWorkersCompleted: 2, recoveredResult: 'Verified', replayWrites: 0 };
+}
+
 await using dir = await temporaryDirectory(join(tmpdir(), 'forum-rollback-'));
 const legacy = await loadPrevious(dir.path);
-const cases = create ? [await compareCreation(legacy, dir.path)] : tasks ? [await compareResume(legacy, false), await compareResume(legacy, true)] : adoption ? [await compareAdoption(legacy, dir.path)] : holds
+const cases = plan ? [await comparePlan(legacy)] : create ? [await compareCreation(legacy, dir.path)] : tasks ? [await compareResume(legacy, false), await compareResume(legacy, true)] : adoption ? [await compareAdoption(legacy, dir.path)] : holds
   ? [await compareHold(legacy, 'hold'), await compareHold(legacy, 'assign')]
   : [await compare(legacy, owner), await compare(legacy, alice)];
 console.log(JSON.stringify({ discord: 'simulated', revision, cases }));

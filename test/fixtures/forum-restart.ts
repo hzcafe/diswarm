@@ -45,8 +45,13 @@ if (readState().files) {
     if (url.origin !== 'https://cdn.discordapp.com') return original(input, init);
     assert.equal(init?.headers, undefined);
     const state = readState();
-    assert.equal(url.pathname.split('/')[2], state.thread.id);
-    const bytes = state.files?.[url.pathname.split('/')[3] ?? ''];
+    const [, , post, file] = url.pathname.split('/');
+    assert(post && file);
+    if (post !== state.thread.id) {
+      const parent = state.related?.find(p => p.thread.id === post);
+      assert(parent?.messages.some(m => m.attachments.some(a => a.id === file && a.url === url.href)));
+    }
+    const bytes = state.files?.[file];
     assert(bytes);
     if (state.loseHistoryOnDownload) save({ ...state, messages: [] });
     return new Response(new Uint8Array(Buffer.from(bytes, 'base64')));

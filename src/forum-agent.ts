@@ -207,6 +207,11 @@ export class ForumAgent {
     return { me: this.me, checkpoint, items, unavailable };
   }
 
+  async plan(file: string, options: import('./forum-plan.js').PlanOptions) {
+    const { importPlan } = await import('./forum-plan.js');
+    return importPlan(this, this.rest, file, options);
+  }
+
   async create(title: string, brief: string, options: CreateOptions = {}) {
     return createTask(this, this.rest, { title, brief, options });
   }

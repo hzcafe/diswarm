@@ -107,9 +107,9 @@ export async function pair(d: Fixture, post: string, author: string[], reviewer:
   return { work: work.value, ...review.value };
 }
 
-export async function forumProcess(d: Fixture, post: string, command: 'review' | 'work', input: string[] | { actor: string; args: string[] }) {
-  const { actor, args } = Array.isArray(input) ? { actor: undefined, args: input } : input;
-  prepare(d, post, args.includes('--post') ? { scope: 'post' } : {});
+export async function forumProcess(d: Fixture, post: string, command: 'review' | 'work', input: string[] | { actor: string; args: string[]; related?: string[] }) {
+  const { actor, args, related } = Array.isArray(input) ? { actor: undefined, args: input } : input;
+  prepare(d, post, args.includes('--post') ? { scope: 'post', related: relatedPosts(d, related ?? []) } : {});
   const result = Bun.spawnSync(invocation(d, [command, ...args], actor));
   assert.equal(result.exitCode, 0, result.stderr.toString());
   restore(d, post, command === 'work' ? 2 : 1);

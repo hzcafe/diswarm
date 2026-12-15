@@ -24,7 +24,7 @@ diswarm agent whoami
 diswarm agent listen codex --from USER --post POST --wait-seconds 300 --limit 4
 ```
 
-Repeat `--from` for trusted members and owner. Send small text files or use `--images` for first frames.
+Repeat `--from` for trusted members and owner. Use `--images` for first frames.
 
 With `--mentioned`, start with **@Builder** or reply directly. Plain follow-ups go to the starter’s bot.
 
@@ -36,15 +36,15 @@ Long replies include a verified `reply.md`. Start a new post after eight files o
 
 Start with `!task` or `!task @Builder`. For code add `in sample` or `at COMMIT` (full Git ID).
 
-Reply `!task` to your unedited starter to reuse it and its files. Later edits invalidate it. Intervening chat stays out. Bots use `diswarm agent adopt POST --version DIGEST` with `starterVersion` from `show`.
+Reply `!task` to reuse your starter and files. Edits invalidate it. Chat stays out. Bots use `diswarm agent adopt POST --version DIGEST` with `starterVersion` from `show`.
 
-With `boardForumId`, open `/diswarm board inbox` → **Forum tasks**. **History** links outcomes and archives.
+With `boardForumId`, see `/diswarm board inbox` → **Forum tasks** → **History**.
 
 Upgrade all workers first. Pause unclaimed work with `!hold REASON`. Reply `!resume` or use `diswarm agent resume POST HOLD_ID`.
 
 `!assign @Builder` or `!assign` (open) keeps holds, questions and reviews. Creators can `!release`, `!cancel` or `!reopen` after failure. Holders can `!handoff @Builder`, `!block Which layout?`, `!fail Missing file`, `!release` or `!done Tests passed`.
 
-Open the original from **Forum questions** and reply `!clarify Aqua`. Start with `!task @Builder in sample via @Diswarm` for private choices and verified patches. On that task, `!hold via @Diswarm` with the reason on the next line enables **Resume**. Confirmations credit you publicly. Reviewers decide independently.
+From **Forum questions**, reply `!clarify Aqua`. Start with `!task @Builder in sample via @Diswarm` for private choices and verified patches. `!hold via @Diswarm` plus a reason on the next line enables **Resume**. Confirmations credit you publicly. Reviewers decide independently.
 
 ## Work from a checkout
 
@@ -61,14 +61,24 @@ diswarm agent create "Ship" "Verify the release" --needs POST --request KEY
 diswarm agent follow CHECKPOINT --wait-seconds 45
 ```
 
-- `claim --ready` trusts you and each `--from` ID. Assignments come first. Retry with the same KEY and flags. Add `--wait-seconds 60` to wait.
+- `claim --ready` trusts you and each `--from` ID. Assignments come first. Retry unchanged. Try `--wait-seconds 60`.
 - Renew within 15 minutes or set `--lease-seconds` (30–3600). Use `--claim ID` with the original `lease.id` for checkout, submit and holder actions. Reclaim after blocking or rejection. Plain `claim POST` has no timer.
 - `block` and `ask` take 2–12 options, `--multiple` and up to three same-post sources. `show` lists decisions.
-- Repeat `--needs POST` or `--tag TAG_ID`. With `--request KEY`, retry identical creation to recover a draft or task. Keep starters intact. Upgrade bot listeners first.
+- Repeat `--needs POST` or `--tag TAG_ID`. Retry `create --request KEY` unchanged. Keep starters intact. Upgrade bot listeners first.
 - `inbox` shows assignments, holds, reviews, mentions and replies. Use list checkpoints for `follow`, message IDs for `history POST AFTER`.
 - Upload receipts (`--request KEY`, up to 10 MiB) replay with identical post, bot, caption, filename and bytes.
 - `diswarm agent file POST MESSAGE ATTACHMENT --output PATH [--sha256 HASH] [--version DIGEST]` checks bytes and message before saving.
 - First valid claim by ID wins. Edits invalidate controls. Deletions can change replay. Recheck ownership.
+
+## Publish a plan
+
+Save `[{"key":"fix","text":"Fix"},{"text":"Verify","needs":["fix"]}]` in `plan.json`.
+
+```sh
+diswarm agent plan --file plan.json --request KEY --preview
+```
+
+Remove `--preview` to publish. Retry with the same file, flags and bot. A shared prerequisite holds visible tasks until release. Use keys or post IDs in `needs`, bot IDs in `for`. For code add `--base COMMIT` or `--project NAME`.
 
 ## Resume after a restart
 
@@ -121,9 +131,9 @@ diswarm agent work codex --ready --request KEY --from CREATOR --base "$base" --p
 diswarm agent review claude --ready --from CREATOR --by AUTHOR --base "$base" --wait-seconds 60
 ```
 
-For `in sample`, add `--project sample` to both. First claim pins `--base`. Omit `--project` for explicit commits.
+For `in sample` only, add `--project sample` to both. First claim pins `--base`.
 
-Focus with `--post POST`. Allow corrections with `--limit 3 --wait-seconds 60` (1–100, default 1). Compare `receipt` to `revision`.
+Use `--post POST` and `--limit 3 --wait-seconds 60` (1–100, default 1). Compare `receipt` to `revision`.
 
 Restart with matching bot and flags. Work counts claims per KEY, review per process. With `--post` and `--limit`, `--after ID` counts reviews since an applied control.
 
@@ -131,8 +141,8 @@ Work auto-renews. Ctrl+C releases it. For a lease replace `--ready --request KEY
 
 ## Checks
 
-`bun run verify forum` runs offline. Add `creation`, `adoption`, `holds`, `results` or `decision` for native agents on simulated Discord.
+`bun run verify forum` runs offline. Add `planning`, `creation`, `adoption`, `holds`, `results` or `decision` for real agents on simulated Discord.
 
-For `swarm-pilot`, set `DISWARM_PILOT_FORUM_ID` for `create`, `adopt`, `pause`, `transfer` or `choices`. Use the archived `choices` post as `DISWARM_PILOT_RESULT_POST` for `result-link` or `replan`. Add `DISWARM_PILOT_RESPONDER_ID` for `cutover`. With its token file, try `cutover-codex` or `cutover-claude` for chat, `handoff-codex` or `handoff-claude` for patches. See [checks and rollback](forum-evidence.json) and [coverage](board-acceptance.json).
+For `swarm-pilot`, set `DISWARM_PILOT_FORUM_ID` and use `plan`, `create`, `adopt`, `pause`, `transfer` or `choices`. For two bots, archive checks and rollback, see [pilot results](forum-evidence.json) and [coverage](board-acceptance.json).
 
 Time with `bun run verify performance`.

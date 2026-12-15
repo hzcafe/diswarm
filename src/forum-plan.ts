@@ -1,0 +1,191 @@
+import { resolve } from 'node:path';
+import { z } from 'zod';
+import { readSharedFile } from './artifacts.js';
+import { sha256Json } from './digest.js';
+import type { ForumAgent, RecordView } from './forum-agent.js';
+import type { Transport } from './forum-api.js';
+import { checkDraft, drafts, planEntry, publishDraft, requestFor, requestKey } from './forum-create.js';
+import { starterLine } from './forum-graph.js';
+import { discordId } from './forum-task.js';
+import { dependencyOrder } from './task-dependencies.js';
+
+export type PlanOptions = { request: string; tag?: string[]; project?: string; base?: string; preview?: boolean };
+const rows = z.array(z.strictObject({
+  key: z.string().regex(/^[a-zA-Z_][\w.-]{0,99}$/).optional(),
+  title: z.string().trim().min(1).max(100).optional(),
+  text: z.string().trim().min(1).max(2000),
+  for: z.string().optional(),
+  needs: z.array(z.string()).max(20).default([])
+})).min(1);
+const conflict = 'The plan changed or is incomplete. Check the original posts.';
+type Index = Awaited<ReturnType<typeof drafts>>;
+type Request = ReturnType<typeof requestFor>;
+type Item = { id: string; key?: string };
+type Plan = ReturnType<typeof prepare>;
+
+function parse(document: unknown) {
+  const steps = rows.parse(document).map(row => ({
+    ...row, title: row.title ?? Array.from(row.text.split('\n', 1)[0] ?? '').slice(0, 50).join(''),
+    needs: [...new Set(row.needs)]
+  }));
+  const positions = new Map<string, number>();
+  for (const [i, row] of steps.entries()) {
+    if (!row.key) continue;
+    if (positions.has(row.key)) throw Error('Duplicate plan key.');
+    positions.set(row.key, i);
+  }
+  const local = steps.map(row => row.needs.map(ref => positions.get(ref) ?? discordId(ref)));
+  const order = dependencyOrder(local.entries(), needs => needs.filter(ref => typeof ref === 'number'), 'Plan dependency cycle.');
+  const external = new Set(local.flat().filter(ref => typeof ref === 'string'));
+  return { steps, order, local, external };
+}
+
+function prepare(agent: ForumAgent, document: unknown, options: PlanOptions) {
+  const { steps, order, local, external } = parse(document);
+  const { base, project } = options;
+  const tags = [...new Set((options.tag ?? []).map(discordId))].toSorted();
+  if (tags.length > 5) throw Error('Choose up to five tags.');
+  const digest = sha256Json([steps, base, project, tags]);
+  const name = 'plan/' + requestKey(options.request) + '/';
+  const gate = requestFor(agent, {
+    title: 'Publish plan · ' + digest.slice(0, 12),
+    brief: 'Preparing ' + steps.length + ' tasks. Publication releases them together.\n-# Plan SHA-256 ' + digest,
+    options: { for: agent.me }
+  }, tags, name + 'release');
+  const markers = new Map([[gate.marker, gate.title]]);
+  const request = (i: number, needs: string[]) => {
+    const row = steps[i];
+    if (!row) throw Error(conflict);
+    return requestFor(agent, { title: row.title, brief: row.text, options: { for: row.for, base, project, needs } }, tags, name + i);
+  };
+  for (const [i, row] of steps.entries()) {
+    markers.set(request(i, []).marker, row.title);
+  }
+  return { steps, order, local, external, digest, gate, markers, request };
+}
+
+async function checkExternal(agent: ForumAgent, plan: Plan) {
+  const read = agent.snapshot();
+  for (const id of plan.external) {
+    const { task } = await read(id);
+    if (task.state === 'cancelled' || task.state === 'discussion') throw Error('Choose an existing, uncancelled prerequisite.');
+  }
+}
+
+function member(plan: Plan, i: number, gate: string, items: Item[]) {
+  const refs = plan.local[i];
+  if (!refs) throw Error(conflict);
+  const needs = refs.map(ref => typeof ref === 'string' ? ref : discordId(items[ref]?.id));
+  return plan.request(i, [gate, ...needs]);
+}
+
+function completion(plan: Plan, tasks: Item[]) {
+  const digest = sha256Json([plan.digest, tasks.map(t => t.id)]);
+  const summary = 'Published ' + tasks.length + ' tasks.\n-# Plan receipt ' + digest;
+  const links = tasks.map(({ key, id }, i) => (key ?? i + 1) + ' · <#' + id + '>').join('\n');
+  return summary.length + links.length <= 1990 ? summary + '\n' + links : summary;
+}
+
+function sameOpening(view: RecordView, request: Request, index: Index) {
+  const entry = index.get(request.marker);
+  if (!entry || entry.thread.id !== view.thread.id) throw Error(conflict);
+  const root = view.messages[0];
+  if (!root) throw Error(conflict);
+  const { version } = checkDraft(request, { thread: view.thread, root });
+  const opening = view.task.adoption;
+  if (!opening || opening.version !== version ||
+      !view.messages.some(m => m.id === opening.message && m.content === request.header + starterLine(version))) throw Error(conflict);
+}
+
+async function verifyMembers({ agent, plan, index }: Context, gate: string, released: boolean) {
+  const read = agent.snapshot();
+  const tasks: Item[] = [];
+  for (const i of plan.order) {
+    const request = member(plan, i, gate, tasks);
+    const entry = index.get(request.marker);
+    if (!entry) throw Error(conflict);
+    const post = entry.thread.id;
+    const view = await read(post);
+    sameOpening(view, request, index);
+    if (!released && (view.task.revision !== view.task.adoption?.message || view.thread.thread_metadata?.archived ||
+        !view.waitingFor.includes(gate))) throw Error(conflict);
+    tasks[i] = { key: plan.steps[i]?.key, id: post };
+  }
+  return tasks;
+}
+
+function pending(gate: Awaited<ReturnType<typeof planEntry>>, actor: string) {
+  return gate.state === 'claimed' && gate.holder === actor && !gate.lease &&
+    gate.messages.some(m => m.id === gate.revision && m.replyTo === gate.adoption?.message && m.text === '!claim');
+}
+
+async function stage(agent: ForumAgent, rest: Transport, plan: Plan, index: Index) {
+  const existing = index.get(plan.gate.marker);
+  if (!existing && index.size) throw Error(conflict);
+  const gate = await planEntry(agent, rest, plan.gate, existing);
+  if (gate.state === 'done') return gate;
+  if (gate.archived || gate.assignee !== agent.me) throw Error(conflict);
+  if (gate.state === 'ready' && gate.adoption?.message === gate.revision)
+    return agent.change(gate.id, '!claim', { owner: agent.me, expected: gate.revision });
+  if (!pending(gate, agent.me)) throw Error(conflict);
+  return gate;
+}
+
+type Context = { agent: ForumAgent; rest: Transport; plan: Plan; index: Index };
+// A slower publisher can wake after a different client released this same plan. A new
+// draft is harmless then, but activating it against the completed prerequisite would duplicate work.
+async function reserve({ agent, rest, plan, index }: Context, gate: string) {
+  const tasks: Item[] = [];
+  for (const i of plan.order) {
+    const request = member(plan, i, gate, tasks);
+    const prior = index.get(request.marker);
+    const id = prior ? checkDraft(request, prior).post : await publishDraft(agent, rest, request);
+    tasks[i] = { key: plan.steps[i]?.key, id };
+  }
+  return tasks;
+}
+
+async function publish(context: Context, gate: string, revision: string) {
+  const { agent, rest, plan } = context;
+  const tasks = await reserve(context, gate);
+  const staged = await drafts(agent, rest, plan.markers);
+  const current = await agent.snapshot()(gate);
+  sameOpening(current, plan.gate, staged);
+  if (current.task.revision !== revision) throw Error(conflict);
+  for (const i of plan.order) {
+    const request = member(plan, i, gate, tasks);
+    const draft = staged.get(request.marker);
+    if (!draft || draft.thread.id !== tasks[i]?.id) throw Error(conflict);
+    const item = await planEntry(agent, rest, request, draft);
+    if (item.revision !== item.adoption?.message || !item.waitingFor.includes(gate)) throw Error(conflict);
+  }
+  const fresh = await drafts(agent, rest, plan.markers);
+  const checked = await verifyMembers({ ...context, index: fresh }, gate, false);
+  const result = completion(plan, tasks);
+  if (result !== completion(plan, checked)) throw Error(conflict);
+  await checkExternal(agent, plan);
+  const done = await agent.change(gate, '!done ' + result, {
+    expected: revision, owner: agent.me, check: view => sameOpening(view, plan.gate, fresh)
+  });
+  return { plan: gate, release: done.revision, tasks };
+}
+
+async function replay(context: Context, gate: string, revision: string) {
+  const tasks = await verifyMembers(context, gate, true);
+  const view = await context.agent.snapshot()(gate);
+  sameOpening(view, context.plan.gate, context.index);
+  if (view.task.revision !== revision || view.task.result !== completion(context.plan, tasks)) throw Error(conflict);
+  return { plan: gate, release: revision, tasks };
+}
+
+// One shared prerequisite lets older workers wait for the entire graph without a separate coordinator.
+export async function importPlan(agent: ForumAgent, rest: Transport, file: string, options: PlanOptions) {
+  const { bytes } = await readSharedFile(resolve(file), [process.cwd()], 2 * 1024 * 1024, new Set(['.json']));
+  const plan = prepare(agent, JSON.parse(bytes.toString('utf8')), options);
+  await checkExternal(agent, plan);
+  if (options.preview) return { digest: plan.digest, order: plan.order.map(i => i + 1), tasks: plan.steps };
+  const index = await drafts(agent, rest, plan.markers);
+  const gate = await stage(agent, rest, plan, index);
+  const finish = gate.state === 'done' ? replay : publish;
+  return finish({ agent, rest, plan, index }, gate.id, gate.revision);
+}
