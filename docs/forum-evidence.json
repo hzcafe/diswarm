@@ -211,6 +211,177 @@
     },
     "rollback": "Stop the affected listeners and reviewers before downgrading. Check each active review and keep stopped conversations out of an older listener's scope. Older versions can answer stopped messages and treat !stop as chat. No schema or credential changes."
   },
+  "reviewerReplacement": {
+    "date": "2026-12-15",
+    "feature": "Change the reviewer of a pending patch from the original proposal. Keep the same submission, author, rework assignment, history and any open question.",
+    "baseline": {
+      "revision": "f19d8d01a99127b665f3429cbcda1f89175f108d",
+      "discord": "simulated",
+      "steps": "Publish one code task with controls, one author and two eligible reviewers. Submit to the first reviewer and inspect Manage 1. Assign changes the rework assignee. No action could transfer the review to the second bot.",
+      "menu": [
+        "Assign",
+        "Cancel task",
+        "Back to plan"
+      ],
+      "stateAfterAssignment": "review",
+      "reviewerChanged": false
+    },
+    "setup": [
+      "Upgrade the bridge, publisher, workers and reviewers. Configure forumPlanPublishers and forumQuestionOwners. Give each bot its own Discord account. Use a trusted source checkout on each machine.",
+      "In a new Plan post, write !plan @Publisher in sample with controls workers @Builder reviewers @Check @Backup and put a goal or JSON list on the next line. Verify that the private preview and the bridge confirmation mention changing reviewers. Start the normal publisher and worker roles.",
+      "After submission, open Forum plan in the proposal. Select Manage 1 → Change reviewer. Choose a numbered bot from the release or supply a different bot ID on an open plan. The only listed reviewer has no alternate. Inspect the old and new reviewers, source post and patch digest. Confirm change to post one public receipt.",
+      "If there is a question, reopen Forum questions and answer the original author. The old preview expires. Use Join plan on the replacement computer. Review with the same trusted base and author IDs. Verify a fresh checkout before using the result."
+    ],
+    "decision": "This is a Diswarm control. Board gives task owners and managers assignment authority. msgboard checks the original human, answer version and destination. The scaling study describes agents taking up stalled reviews and binds approval to the current change. The Discordex pilot verified a specific downloaded patch. Preserve that candidate and the exact question. Move the pending decision to a different account and require a fresh independent verdict. Assign continues to control rework.",
+    "references": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L185-L191",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L30-L31",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L46-L57",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L296-L310",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L391-L467",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L80-L105",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt (L89, L104–110, L123, SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f)"
+    ],
+    "authority": "The operator acts through the configured bridge. Its unedited reply names the operator and target. The digest includes the release, current revision, submission ID, base, hash and previous reviewer. Reject the author, rework assignee, incumbent, operator, publisher and bridge. Enforce the reviewer list when present. The original reviewer’s pre-submission comments and files remain in the brief. A pending question stays blocked until the authorized member answers. A switch gives no authority over harness permissions.",
+    "compatibility": "An initial prototype reused the old release. The f19d8d0 reader then accepted the displaced reviewer's approval and reported done while the current reader still showed review. New code plans with controls and an available choice now bind reviewer changes in the bridge confirmation, plan digest and release. The previous client skips the new grant. Confirmations made before upgrade retain their original authority. Plans without controls and single-reviewer teams retain the old format.",
+    "bun test test/forum-replacement.test.ts": "10 tests cover stale, competing, duplicated and forged changes, dismissed verdicts, independent bot IDs, a paged picker, reloading a lost receipt from disk, exact question evidence and reply, changed brief and patch bytes, and a dependent checkout.",
+    "bun run verify forum replacement": {
+      "setup": "Bun with Git, a working Codex daemon and authenticated Claude Code. Uses disposable Git repositories and simulated Discord on one host. No pilot credentials required.",
+      "handoff": "Each pairing uses a confirmed team, replaces the assigned worker, then transfers both the original submission and its dependent follow-up after a simulated lost confirmation response on each. A separate CLI checks the old reviewer has no work. The new bot verifies the exact uploads. The publisher rebuilds the result and another clone confirms the combined commit.",
+      "afterSubmission": {
+        "discord": "simulated",
+        "phone": "scripted",
+        "trials": [
+          {
+            "author": "codex",
+            "reviewer": "claude",
+            "membership": {
+              "workers": 2,
+              "reviewers": 2,
+              "unlistedJoinDenied": true,
+              "humanClaimIgnored": true,
+              "reviewerClaimDenied": true
+            },
+            "interrupted": {
+              "replaced": "claude",
+              "ended": "returned",
+              "priorRequests": 1,
+              "lateWrites": 0,
+              "receipts": 1
+            },
+            "processes": 14,
+            "transfers": 2,
+            "lostResponses": 2,
+            "priorReviewerWrites": 0,
+            "matchingSubmissions": true,
+            "hashes": [
+              "c716da9eca77b9545fc0a866a323226493e5096a7d1b0d690a858fce998bed7b",
+              "0d3425b615d2dc85b404f77e707510e0bd402e5b5760c84d5f0b938196f3f98a"
+            ],
+            "retainedLimits": true,
+            "waitedForReview": true,
+            "readOnlyInspections": 4,
+            "patch": "c716da9eca77b9545fc0a866a323226493e5096a7d1b0d690a858fce998bed7b",
+            "combined": "1e688ee83cbbe958496971117b9971508f106904",
+            "tokens": 25452,
+            "clean": true,
+            "matched": true,
+            "replayWrites": 0,
+            "unrelatedReads": 0
+          },
+          {
+            "author": "claude",
+            "reviewer": "codex",
+            "membership": {
+              "workers": 2,
+              "reviewers": 2,
+              "unlistedJoinDenied": true,
+              "humanClaimIgnored": true,
+              "reviewerClaimDenied": true
+            },
+            "interrupted": {
+              "replaced": "codex",
+              "ended": "returned",
+              "priorRequests": 1,
+              "lateWrites": 0,
+              "receipts": 1
+            },
+            "processes": 14,
+            "transfers": 2,
+            "lostResponses": 2,
+            "priorReviewerWrites": 0,
+            "matchingSubmissions": true,
+            "hashes": [
+              "6ad72c6167f346f10c929232226a432468a21cd1cee4b5ae6d91ec5109bcc675",
+              "89ccf83d6e8aaa49552ff7a386726fb33bd3d0d7c5d53f2238efe49e537e476c"
+            ],
+            "retainedLimits": true,
+            "waitedForReview": true,
+            "readOnlyInspections": 4,
+            "patch": "6ad72c6167f346f10c929232226a432468a21cd1cee4b5ae6d91ec5109bcc675",
+            "combined": "f09ba6ad6aae5e400f4ec235f7cc2b1bf9a9ed57",
+            "tokens": 25186,
+            "clean": true,
+            "matched": true,
+            "replayWrites": 0,
+            "unrelatedReads": 0
+          }
+        ]
+      },
+      "duringReview": "Start a native reviewer and confirm replacement while its call is pending. Discard its late output. Post 1,000 correctly referenced approvals with the candidate hash, one from the former reviewer and 999 from other bot IDs using the new reviewer's display name. Verify the dependent still waits, then run the replacement and check the downstream file.",
+      "active": {
+        "discord": "simulated",
+        "phone": "scripted",
+        "trials": [
+          {
+            "original": "claude",
+            "ended": "returned",
+            "lateWrites": 0,
+            "ignored": 1000,
+            "replacement": "codex",
+            "applied": 1,
+            "dependent": true,
+            "unrelatedReads": 0,
+            "hash": "08e26b19edcad8ed07a41363729c7ab905340c1b3cd5f38a098e37ad9c4ba3c2"
+          },
+          {
+            "original": "codex",
+            "ended": "returned",
+            "lateWrites": 0,
+            "ignored": 1000,
+            "replacement": "claude",
+            "applied": 1,
+            "dependent": true,
+            "unrelatedReads": 0,
+            "hash": "08e26b19edcad8ed07a41363729c7ab905340c1b3cd5f38a098e37ad9c4ba3c2"
+          }
+        ]
+      }
+    },
+    "bun --no-env-file scripts/live/forum-rollback.ts --replacement": {
+      "discord": "simulated",
+      "revision": "f19d8d01a99127b665f3429cbcda1f89175f108d",
+      "cases": [
+        {
+          "previousConfirmationReplayed": true,
+          "previousReviewerRetained": true,
+          "priorGrantExpanded": false,
+          "newRelease": {
+            "priorPublisherSkipped": true,
+            "priorClaimDenied": true,
+            "priorAcceptDenied": true,
+            "priorReviewDenied": true,
+            "priorQueueSkipped": true,
+            "priorReviewWrites": 0,
+            "replacementApprovedSamePatch": true
+          }
+        }
+      ]
+    },
+    "checks": "Bun 1.4.4. Full verification passed 1,483 tests in 146 files plus build. Forum suite passed 756 tests in 58 files. Three runs of the new tests passed 30 cases. The standalone and archived Linux x64 smoke tests passed.",
+    "rollback": "Keep compatible workers and the bridge running until the plan is completed or stopped. Retain the release, receipts and report. Older clients skip the new grant and cannot take over those reviews. Omit controls on a new plan for older clients. Stop the upgraded services before changing versions.",
+    "limits": "The active model may finish and spend tokens after reassignment. Compatible workers discard stale results. Open plans accept a bot ID without testing its availability. Named accounts do not prove distinct humans. Removing Discord history can change replay. No live multi-bot, multi-host, human sign-off or rollout claim."
+  },
   "planTeam": {
     "date": "2026-12-15",
     "feature": "Limit work and independent review to named Discord bot accounts on a published plan, across machines and after restarts. Forum readers can still discuss the work.",

@@ -74,7 +74,7 @@ function admitted(added:Added, task:ForumTask, before?:string) {
 function delegated(task:ForumTask, gate?:ForumTask) {
   const scoped = gate?.team ? { ...task,team:gate.team } : task;
   if (!gate?.controlRelease || task.inboxBot!==gate.stopVia || task.inboxFor!==gate.operator) return scoped;
-  return { ...scoped,controlRelease:gate.controlRelease };
+  return { ...scoped,controlRelease:gate.controlRelease, ...gate.reviewChanges && {reviewChanges:true as const} };
 }
 
 function governed(task:ForumTask, gate?:ForumTask):ForumTask {
@@ -131,7 +131,8 @@ function settle(frame: Frame, log: History, command?: string) {
 }
 
 function releasedTask(task:ForumTask,released:NonNullable<ReturnType<typeof governedRelease>>):ForumTask {
-  return { ...task, ...released.team && { team:released.team }, ...released.manage && { controlRelease:task.revision }, operator:released.operator, ...released.stopVia && { stopVia:released.stopVia },
+  return { ...task, ...released.team && { team:released.team }, ...released.manage && { controlRelease:task.revision },
+    ...released.reviewChanges && { reviewChanges:true as const }, operator:released.operator, ...released.stopVia && { stopVia:released.stopVia },
     ...released.expandable && { additions:true as const }, ...released.usage && { usage:true as const }, ...released.guidance && { guidance:true as const }, ...released.deadline && { deadline:released.deadline } };
 }
 

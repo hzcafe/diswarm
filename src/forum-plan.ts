@@ -9,7 +9,7 @@ import { stopRelay } from './forum-delegation.js';
 import type { Transport } from './forum-api.js';
 import { checkDraft, drafts, planEntry, publishDraft, requestFor, requestKey } from './forum-create.js';
 import type { Added, Pending } from './forum-additions.js';
-import { taskKind, checkPages, mixedDigest, publication, stagePages, starterLine } from './forum-publication.js';
+import { type Management, controlLine, taskKind, checkPages, mixedDigest, publication, stagePages, starterLine } from './forum-publication.js';
 import { discordId } from './forum-task.js';
 import { dependencyOrder } from './task-dependencies.js';
 
@@ -54,9 +54,8 @@ function planKinds(steps: ReturnType<typeof parse>['steps'], { base, project }: 
   return { kinds, mixed, kindsLine };
 }
 
-type Preparation = PlanOptions & { team?:Team; stopVia?:string; manage?:boolean; additions?:boolean; guidance?:boolean; usage?:boolean; minutes?:number };
+type Preparation = PlanOptions & { team?:Team; stopVia?:string; manage?:Management; additions?:boolean; guidance?:boolean; usage?:boolean; minutes?:number };
 
-const managementLine = (manage?:boolean) => manage ? '\n-# Task controls · operator' : '';
 const usageLine = (usage?:boolean) => usage ? '\n-# Usage · public worker tokens' : '';
 
 const followLine = (allowed?:boolean) => allowed ? '\n-# Follow-ups · operator' : '';
@@ -65,11 +64,11 @@ function relayLine(publisher: string, operator: string | undefined, { inbox, via
   if (stopVia && (inbox !== operator || via !== stopVia)) throw Error('Use the same operator and bridge for questions.');
   if ([team,manage,additions,guidance,usage,minutes].some(Boolean) && !stopVia) throw Error('Choose a confirmed operator and bridge.');
   const relay = stopRelay(publisher, operator, stopVia && discordId(stopVia));
-  return relay + (guidance ? '\n-# Guidance · next pickup' : '') + deadlineLine(minutes) + usageLine(usage) + followLine(additions) + managementLine(manage) + teamLine(team);
+  return relay + (guidance ? '\n-# Guidance · next pickup' : '') + deadlineLine(minutes) + usageLine(usage) + followLine(additions) + controlLine(manage) + teamLine(team);
 }
 
 function grant(operator:string,{stopVia,guidance,minutes,usage,additions,manage,team}:Preparation) {
-  return {operator,stopVia,...guidance && { guidance:true },...minutes && { minutes },...usage && { usage:true },...additions && { additions:true },...manage && { manage:true },...team && { team }};
+  return {operator,stopVia,...guidance && { guidance:true },...minutes && { minutes },...usage && { usage:true },...additions && { additions:true },...manage && { manage },...team && { team }};
 }
 
 export function prepare(agent: Pick<ForumAgent, 'me' | 'forum'>, document: unknown, options: Preparation) {

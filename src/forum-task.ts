@@ -1,6 +1,6 @@
 import { teamAllows, type Team } from './forum-team.js';
 import { actionable, elapsed, postedAt } from './forum-deadline.js';
-import { managedCommand } from './forum-management.js';
+import { authorize } from './forum-management.js';
 import { current, firstLine } from './forum-reference.js';
 export { commandTarget, addressed, directReason, references, replyTo } from './forum-reference.js';
 import { inboxTarget, mention, stopPlan } from './forum-delegation.js';
@@ -24,7 +24,7 @@ export const patchName = 'candidate.patch';
 export const textLimit = 65536;
 export const fileLimit = 10 * 1024 * 1024;
 type Candidate = { reviewer: string; base: string; hash: string; message: string };
-type Review = Candidate & { requeue?: true };
+type Review = Candidate & { requeue?: true; originalReviewer?: string };
 type Lease = { id: string; seconds: number; expiresAt: number };
 type Status = 'discussion' | 'ready' | 'claimed' | 'blocked' | 'review' | 'done' | 'cancelled' | 'failed';
 export type ForumTask = {
@@ -36,6 +36,7 @@ export type ForumTask = {
   guidance?: true;
   additions?: true;
   controlRelease?: string;
+  reviewChanges?: true;
   usage?: true;
   deadline?: number;
   timedOut?: true;
@@ -293,8 +294,9 @@ function assigneeId(args: string[]) {
   return args[0]?.match(mention)?.[1];
 }
 
-function allowed(state: Status, command: string) {
-  return state !== 'failed' || command === '!reopen' || command === '!cancel';
+function allowed(task: ForumTask, command: string, input:Command) {
+  if (task.review?.originalReviewer && !input.bot) return false;
+  return task.state !== 'failed' || command === '!reopen' || command === '!cancel';
 }
 
 function begin(task:ForumTask,thread:ForumThread,input:Command,{owner,command,args}:{owner:boolean;command:string;args:string[]}):ForumTask | undefined {
@@ -303,19 +305,15 @@ function begin(task:ForumTask,thread:ForumThread,input:Command,{owner,command,ar
   return start && { ...task,...start,state:'ready' };
 }
 
-function authorize(task:ForumTask,thread:ForumThread,input:Command) {
-  const delegated = managedCommand(task,thread,input);
-  return { owner:!!delegated || input.actor===thread.owner_id, content:delegated ?? input.content.trimStart() };
-}
-
 export function control(task: ForumTask, thread: ForumThread, input: Command): ForumTask | undefined {
   if (!actionable(task,input)) return undefined;
   if (task.state === 'done') return stopPlan(task, thread.owner_id, input);
-  const {owner,content} = authorize(task,thread,input);
+  const {owner,content,replacement} = authorize(task,thread,input);
+  if (replacement) return replacement;
   const [command = '', ...args] = firstLine(content).split(/\s+/);
   const target = assigneeId(args);
   if (!teamAllows(task.team,input,command,target)) return undefined;
-  if (!allowed(task.state, command)) return undefined;
+  if (!allowed(task, command,input)) return undefined;
   if (task.state === 'discussion') return begin(task,thread,input,{ owner,command,args });
   return controls.get(command)?.({ ...input, task, content, creator: thread.owner_id, owner, args,
     holder: task.holder === input.actor, target });

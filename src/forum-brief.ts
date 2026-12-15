@@ -13,7 +13,7 @@ export type Brief = Awaited<ReturnType<typeof taskBrief>>;
 
 function plan(view: RecordView, options: Options) {
   const reviewer = options.reviewer ?? view.task.review?.reviewer;
-  const participants = new Set([view.thread.owner_id, view.task.holder, reviewer]);
+  const participants = new Set([view.thread.owner_id, view.task.holder, reviewer, view.task.review?.originalReviewer]);
   const selected = discussion(view, reviewer);
   checkFiles(selected);
   return selected.map(message => {

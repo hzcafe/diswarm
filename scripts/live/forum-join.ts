@@ -10,7 +10,10 @@ import { git, reviewFixture } from '../../test/fixtures/forum-review.js';
 import { joinProcess, receiptGoal } from './forum-process.js';
 
 type Fixture = ReturnType<typeof reviewFixture>;
-const team = process.argv.includes('--team');
+const replace = process.argv.includes('--replacement');
+const team = replace || process.argv.includes('--team');
+const backup = '100000000000000052';
+const reviewers = replace ? [bob,backup] : [bob];
 const manage = team || process.argv.includes('--management');
 const expand = team || process.argv.includes('--follow-ups');
 const settings = { bot:inboxBot, allowAnswers:true, forumQuestionOwners:{ [publisher]:owner }, forumPlanPublishers:[publisher] };
@@ -22,7 +25,7 @@ function commandArgs(command:string) {
 
 function options() {
   const line = ' with usage';
-  if (team) return line+' and follow-ups and controls workers <@'+alice+'> '+carol+' reviewers <@'+bob+'>';
+  if (team) return line+' and follow-ups and controls workers <@'+alice+'> '+carol+' reviewers '+reviewers.map(id=>'<@'+id+'>').join(' ');
   if (manage) return line+' and controls';
   return expand ? line+' and follow-ups' : line;
 }
@@ -130,7 +133,7 @@ function twice(args:string[]) {
 
 async function verifyTeam(d:Fixture,{task,inspect,plan}:Launch) {
   if (!team) return undefined;
-  const expected = {workers:[alice,carol],reviewers:[bob]};
+  const expected = {workers:[alice,carol],reviewers};
   assert.deepEqual((await d.run(alice,'plan',plan)).team,expected);
   d.send(task,other,'!claim');
   d.send(task,other,'!done Unapproved');
@@ -139,7 +142,29 @@ async function verifyTeam(d:Fixture,{task,inspect,plan}:Launch) {
   await assert.rejects(forumCommand(await d.open(other),inspect),/outside the confirmed team/);
   await assert.rejects(d.run(bob,'claim',task));
   assert.equal(JSON.stringify([...d.posts]),saved);
-  return {workers:2,reviewers:1,unlistedJoinDenied:true,humanClaimIgnored:true,reviewerClaimDenied:true};
+  return {workers:2,reviewers:reviewers.length,unlistedJoinDenied:true,humanClaimIgnored:true,reviewerClaimDenied:true};
+}
+
+async function transfer(d:Fixture, proposal:string, task:string, number:number) {
+  const { review } = await d.run(bob,'show',task);
+  assert(review && review.reviewer===bob);
+  await using ui = phone(d,{...settings,channelId:proposal});
+  const menu = await ui.interact((await ui.interact('plan')).press('Manage '+number));
+  const pick = await ui.interact(menu.press('Change reviewer'));
+  assert(pick.content.includes('<@'+backup+'>'));
+  const preview = await ui.interact(pick.press('Reviewer 1'));
+  assert(preview.content.includes(review.hash));
+  const token = preview.press('Confirm change');
+  const send = ui.rest.post;
+  ui.rest.post = async (...args)=>{ await send(...args); throw Error('Lost confirmation'); };
+  const receipt = await ui.interact(token);
+  assert(receipt.content.includes('View receipt'));
+  assert.equal((await ui.interact(token)).content,receipt.content);
+  const fresh = await d.run(backup,'show',task);
+  assert.deepEqual(fresh.review,{...review,reviewer:backup,originalReviewer:bob});
+  assert.equal(fresh.messages.filter(m=>m.text.includes('!reviewer ')).length,1);
+  assert.equal(fresh.messages.filter(m=>m.files.length).length,1);
+  return review;
 }
 
 function roleCommand(info:{commands:string[]},role:'work'|'review') {
@@ -169,18 +194,30 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   if (added) assert.deepEqual(second.tasks[1].waitingFor,[task]);
   assert(second.readOnly && second.bot===bob && second.tasks[0].reviewer===bob);
   const review = [...commandArgs(roleCommand(second,'review').replace('HARNESS',reviewer).replace('AUTHOR_ID',alice)),'--repo',d.second,'--retry-format'];
-  assert.equal((await run(bob,review,1)).events[0].count,1);
+  const selected = replace ? backup : bob;
+  const original = replace ? await transfer(d,post,task,1) : undefined;
+  if (original) {
+    assert.deepEqual((await run(bob,review)).events,[]);
+    const joined = await run(backup,inspect);
+    assert.equal(joined.tasks[0].reviewer,backup);
+    assert.deepEqual(joined.commands,second.commands);
+  }
+  assert.equal((await run(selected,review,1)).events[0].count,1);
   const { approved } = await d.run(publisher,'show',task);
-  assert(approved?.reviewer===bob);
+  assert(approved?.reviewer===selected);
+  if (original) assert(approved.message===original.message && approved.hash===original.hash);
   const hashes = [approved.hash];
   if (added) {
     const more = (actor:string,args:string[],writes=0)=>joinProcess(d,added.id,[post,plan,task],{actor,args,writes});
-    for (const [actor,args] of [[alice,edit],[bob,review]] as const)
-      assert.equal((await more(actor,args)).events[0].action,'limit');
+    for (const [id,args] of [[alice,edit],[selected,review]] as const)
+      assert.equal((await more(id,args)).events[0].action,'limit');
     assert.equal((await more(alice,twice(edit),2)).events[0].count,1);
-    assert.equal((await more(bob,twice(review),1)).events[0].count,1);
+    const pending = replace ? await transfer(d,post,added.id,2) : undefined;
+    if (pending) assert.deepEqual((await more(bob,review)).events,[]);
+    assert.equal((await more(selected,twice(review),1)).events[0].count,1);
     const later = await d.run(publisher,'show',added.id);
-    assert(later.approved?.reviewer===bob && later.approved.hash!==approved.hash);
+    assert(later.approved?.reviewer===selected && later.approved.hash!==approved.hash);
+    if (pending) assert(later.approved.message===pending.message && later.approved.hash===pending.hash);
     hashes.push(later.approved.hash);
   }
   const { workers } = await d.run(publisher,'plan',plan);
@@ -192,7 +229,7 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   assert(combined);
   const saved = JSON.stringify([...d.posts]);
   assert.deepEqual((await run(alice,inspect)).commands,[]);
-  for (const [id,cmd] of [[alice,edit],[bob,review]] as const) assert((await run(id,cmd)).closed);
+  for (const [id,cmd] of [[alice,edit],[selected,review]] as const) assert((await run(id,cmd)).closed);
   const result = await forumCommand(await d.open(bob),['checkout','--plan',plan,'--after',release,'--from',publisher,
     '--base',d.base,'--repo',d.second,'--version',combined,'--output',d.output]) as Awaited<ReturnType<typeof assemble>>;
   assert.deepEqual(result.patches.map(p=>p.sha256),hashes);
@@ -201,7 +238,9 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   assert.equal(git(result.cwd,'status','--porcelain').length,0);
   assert.equal(JSON.stringify([...d.posts]),saved);
   assert(!d.reads.has(neighbor));
-  return { author,reviewer,membership,interrupted,processes:added ? 11 : 7,...added && {hashes,retainedLimits:true,waitedForReview:true},readOnlyInspections:3,patch:approved.hash,combined,tokens:workers.totals.tokens,
+  return { author,reviewer,membership,interrupted,processes:replace ? 14 : added ? 11 : 7,
+    ...replace && {transfers:2,lostResponses:2,priorReviewerWrites:0,matchingSubmissions:true},
+    ...added && {hashes,retainedLimits:true,waitedForReview:true},readOnlyInspections:replace ? 4 : 3,patch:approved.hash,combined,tokens:workers.totals.tokens,
     clean:true, matched:true, replayWrites:0, unrelatedReads:0 };
 }
 

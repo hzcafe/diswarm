@@ -1,6 +1,7 @@
 import { workerHint } from './forum-team.js';
 import { ButtonStyle, MessageFlags, type ButtonBuilder, type InteractionEditReplyOptions } from 'discord.js';
-import { buttonRows, discordButton, displayText, textInput, textModal } from './components.js';
+import { buttonRows, discordButton, displayText, pageButtons, textInput, textModal } from './components.js';
+import { pageOf } from './pagination.js';
 import type { PanelInput } from './discord-board-interaction.js';
 import { access, canPublish, current, deliveries, forumVersion, link, type Reader } from './discord-forum-inbox.js';
 import type { Plan } from './discord-forum-stop.js';
@@ -13,12 +14,12 @@ type Context = { reader:Reader; agent:ForumAgent; memberVersion:number; recheck:
 type Target = { view:RecordView; number:number };
 export type ManageDraft = {
   kind:'forumManage'; post:string; number:number; version:string; revision:string; memberVersion:number; bot:string;
-  plan:string; release:string; publisher:string; receipt:string; action?:Action; content?:string; value?:string;
+  plan:string; release:string; publisher:string; receipt:string; action?:Action; content?:string; value?:string; page?:number;
 };
 const unavailable = 'Refresh the proposal and check the task.';
-const fields = {
+const fields:Partial<Record<Action,readonly [string,number]>> = {
   hold:['Public reason for the hold',400], cancel:['Public reason for cancellation',400],
-  assign:['Worker bot ID',20], needs:['Task numbers, e.g. 1, 3 or none',100]
+  assign:['Worker bot ID',20], reviewer:['Independent reviewer bot ID',20], needs:['Task numbers, e.g. 1, 3 or none',100]
 } as const;
 
 export function manageControl(input:PanelInput, key:string) {
@@ -65,8 +66,7 @@ function load(reader:Reader, token:string) {
 }
 
 function field(action?:Action) {
-  if (action==='hold' || action==='cancel' || action==='assign' || action==='needs') return fields[action];
-  return undefined;
+  return action && fields[action];
 }
 
 export async function composeControl(input:PanelInput, reader:Reader, token:string) {
@@ -74,7 +74,7 @@ export async function composeControl(input:PanelInput, reader:Reader, token:stri
   try {
     const draft = load(reader,token);
     const entry = field(draft.action);
-    if (!entry || !draft.action || draft.content) throw Error();
+    if (!entry || !draft.action || draft.content || draft.value || draft.page!==undefined) throw Error();
     await access(reader,draft,draft.revision);
     const title = labels[draft.action]+' · Task '+draft.number;
     await input.showModal(textModal(reader.prefix+'manage:check:'+token,title,textInput('value',entry[0],entry[1])));
@@ -104,11 +104,30 @@ function description(draft:ManageDraft,view:RecordView,plan:Plan) {
 }
 
 function menu(reader:Reader,draft:ManageDraft,view:RecordView,plan:Plan) {
-  const buttons = actions(view.task).map(action=>button(reader,{...draft,action},field(action)?'write':'preview',labels[action]));
+  const buttons = actions(view.task).map(action=>{
+    if (action==='reviewer' && view.task.team)
+      return button(reader,{...draft,action,page:0},'preview',labels[action]);
+    return button(reader,{...draft,action},field(action)?'write':'preview',labels[action]);
+  });
   const lines = description(draft,view,plan);
   const eligibleWorkers = workerHint(view.task.team);
   if (eligibleWorkers) lines.push(eligibleWorkers);
   return card(reader,lines,buttons);
+}
+
+function reviewers(reader:Reader,draft:ManageDraft,view:RecordView,plan:Plan) {
+  const {team,review} = view.task;
+  if (!team || !review || draft.page===undefined) throw Error();
+  const page = pageOf(team.reviewers.filter(id=>id!==review.reviewer),4,draft.page);
+  const lines = description(draft,view,plan);
+  lines.push('','**Choose a replacement reviewer**');
+  const choices = page.items.map((value,i)=>{
+    const n = page.start+i+1;
+    lines.push(n+' · <@'+value+'>');
+    return button(reader,{...draft,value},'preview','Reviewer '+n);
+  });
+  const navigate = pageButtons(page.index,page.more,(label,index)=>button(reader,{...draft,page:index},'preview',label));
+  return card(reader,lines,[...choices,...navigate]);
 }
 
 async function dependencies(value:string, draft:ManageDraft, plan:Plan) {
@@ -126,7 +145,7 @@ async function dependencies(value:string, draft:ManageDraft, plan:Plan) {
 
 function command(action:Action, value:string, draft:ManageDraft, plan:Plan) {
   if (action==='needs') return dependencies(value,draft,plan);
-  if (action==='assign') return '!assign <@'+value+'>';
+  if (action==='assign' || action==='reviewer') return '!'+action+' <@'+value+'>';
   if (action==='pool') return '!assign';
   return '!'+action+(value?' '+value:'');
 }
@@ -135,6 +154,7 @@ function effect(action:Action,view:RecordView) {
   if (action==='cancel') return 'Cancels this task permanently. Dependent tasks will wait until you edit their prerequisites.';
   if (action==='release') return 'Ends the claim. The same worker may claim again.';
   if (action==='needs') return 'Replaces the prerequisite list. The plan release stays required.';
+  if (action==='reviewer') return 'The new reviewer gets the same patch. Any open question stays open. Late decisions from the previous reviewer are ignored.';
   if (view.task.review) return 'Only changes who gets rework. The patch and independent reviewer stay in place.';
   if (view.task.holder) return 'Ends the current claim. A late result from that claim will be ignored.';
   return 'This change takes effect immediately.';
@@ -142,19 +162,30 @@ function effect(action:Action,view:RecordView) {
 
 async function preview(reader:Reader,draft:ManageDraft,view:RecordView,{plan,input}:{plan:Plan;input:PanelInput}) {
   const {action} = draft;
-  if (!action || draft.content || !!field(action)!==input.isModalSubmit()) throw Error();
-  const value = input.isModalSubmit() ? input.fields.getTextInputValue('value').trim() : '';
+  if (!action || draft.content) throw Error();
+  const listed = draft.page!==undefined;
+  if ((!listed && !!field(action))!==input.isModalSubmit()) throw Error();
+  if (listed && !draft.value) return reviewers(reader,draft,view,plan);
+  const value = input.isModalSubmit() ? input.fields.getTextInputValue('value').trim() : draft.value ?? '';
+  return confirmation(reader,{...draft,action,value},view,plan);
+}
+
+async function confirmation(reader:Reader,draft:ManageDraft & {action:Action;value:string},view:RecordView,plan:Plan) {
+  const {action,value} = draft;
   try {
     const text = await command(action,value,draft,plan);
     const content = managementReceipt(view.task,view.thread,text);
     if (!content) throw Error();
     const lines = description(draft,view,plan);
+    const review = view.task.review;
+    if (action==='reviewer' && review) lines.push('[Submitted patch]('+link(reader,draft,review.message)+') · SHA-256 `'+review.hash+'`');
     lines.push('','**'+labels[action]+'** · Public reply as <@'+reader.owner+'> in <#'+draft.post+'>',text,effect(action,view));
     const style = action==='cancel' ? ButtonStyle.Danger : ButtonStyle.Primary;
-    return card(reader,lines,[button(reader,{...draft,content,value},'send','Confirm change').setStyle(style)]);
+    return card(reader,lines,[button(reader,{...draft,content},'send','Confirm change').setStyle(style)]);
   } catch {
-    const retry = button(reader,draft,'write','Edit');
-    const message = action==='assign' ? workerHint(view.task.team) : '';
+    if (draft.page!==undefined) throw Error();
+    const retry = button(reader,{...draft,value:undefined},'write','Edit');
+    const message = action==='reviewer' ? 'Choose a different independent reviewer bot.' : action==='assign' ? workerHint(view.task.team) : '';
     return card(reader,[message || 'Check the reason, worker ID or task numbers. Skip cancelled tasks, duplicates and cycles.'],[retry]);
   }
 }

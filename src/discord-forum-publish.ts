@@ -60,7 +60,8 @@ function summary(plan: ReturnType<typeof planRequest>['plan']) {
 function permissions(request:ReturnType<typeof planRequest>,lines:string[]) {
   if (request.team) lines.push('Only these bots can work or review. Upgrade all bots first.'+teamLine(request.team));
   if (request.usage) lines.push(disclosure);
-  if (request.manage) lines.push('You can hold, release, reassign, reopen, cancel and edit prerequisites through this bridge. Upgrade all bots first.');
+  const reviews = request.manage==='reviewers' ? ' change reviewers,' : '';
+  if (request.manage) lines.push('You can hold, release, reassign,'+reviews+' reopen, cancel and edit prerequisites through this bridge. Upgrade all bots first.');
   if (request.additions) lines.push('You can add public tasks during this plan. Upgrade all bots first.');
   if (request.guidance) lines.push('You can post guidance through this bridge for the next pickup. Upgrade all workers first.');
 }

@@ -5,17 +5,26 @@ import type { ForumTask } from './forum-task.js';
 
 export const labels = {
   hold:'Hold', resume:'Resume', release:'Release claim', assign:'Assign', pool:'Return to pool',
-  needs:'Edit prerequisites', reopen:'Reopen', cancel:'Cancel task'
+  needs:'Edit prerequisites', reopen:'Reopen', cancel:'Cancel task', reviewer:'Change reviewer'
 };
 export type Action = keyof typeof labels;
 
+function canSwitch({review,team,reviewChanges}:ForumTask) {
+  return reviewChanges && review && (!team || team.reviewers.length>1);
+}
+
+function manageable(task:ForumTask) {
+  return task.controlRelease && task.plan && !['discussion','cancelled','done'].includes(task.state);
+}
+
 export function actions(task:ForumTask):Action[] {
-  if (!task.controlRelease || !task.plan || ['discussion','cancelled','done'].includes(task.state)) return [];
+  if (!manageable(task)) return [];
   if (task.state==='failed') return ['reopen','cancel'];
   const list:Action[] = [];
   if (task.state==='ready') list.push('hold');
   if (task.hold) list.push('resume');
   if (task.state==='claimed') list.push('release');
+  if (canSwitch(task)) list.push('reviewer');
   list.push('assign');
   if (task.assignee) list.push('pool');
   if (!task.holder) list.push('needs');
@@ -24,9 +33,12 @@ export function actions(task:ForumTask):Action[] {
 }
 
 function assignment(task:ForumTask, thread:ForumThread, command:string):Action | undefined {
-  const id = /^!assign <@([1-9]\d{16,19})>$/.exec(command)?.[1];
-  if (!id || !canAssign(task.team,id) || [task.inboxFor,task.inboxBot,thread.owner_id,task.assignee].includes(id)) return undefined;
-  return 'assign';
+  const match = /^!(assign|reviewer) <@([1-9]\d{16,19})>$/.exec(command);
+  const id = match?.[2];
+  if (!id || [task.inboxFor,task.inboxBot,thread.owner_id,task.assignee].includes(id)) return undefined;
+  if (match[1]==='assign') return canAssign(task.team,id) ? 'assign' : undefined;
+  if ([task.holder,task.review?.reviewer].includes(id)) return undefined;
+  return task.team && !task.team.reviewers.includes(id) ? undefined : 'reviewer';
 }
 
 function parse(task:ForumTask, thread:ForumThread, command:string):Action | undefined {
@@ -44,12 +56,23 @@ export function managementReceipt(task:ForumTask, thread:ForumThread, command:st
   const action = parse(task,thread,command);
   if (!action || !actions(task).includes(action) || !task.inboxFor || !task.inboxBot) return undefined;
   const digest = sha256Json([thread.id,thread.owner_id,task.plan,task.controlRelease,task.inboxFor,task.inboxBot,
-    task.revision,task.state,task.holder,task.assignee,task.lease?.id,task.review?.message,task.questionId,task.hold?.id,task.needs,command]);
+    task.revision,task.state,task.holder,task.assignee,task.lease?.id,task.review?.message,task.questionId,task.hold?.id,task.needs,command,
+    ...action==='reviewer' ? [task.review] : []]);
   return '!plan-control <@'+task.inboxFor+'> · '+command+'\n-# Release '+task.controlRelease+' · SHA-256 '+digest;
 }
 
-export function managedCommand(task:ForumTask, thread:ForumThread, input:{actor:string; bot?:boolean; content:string}) {
+type Sender = { actor:string; bot?:boolean; content:string };
+
+function managedCommand(task:ForumTask, thread:ForumThread, input:Sender) {
   if (!input.bot || input.actor!==task.inboxBot || !input.content.startsWith('!plan-control ')) return undefined;
   const command = /^!plan-control <@\d+> · (.+)\n/.exec(input.content)?.[1];
   return command && managementReceipt(task,thread,command)===input.content ? command : undefined;
+}
+
+export function authorize(task:ForumTask, thread:ForumThread, input:Sender) {
+  const delegated = managedCommand(task,thread,input);
+  const reviewer = delegated?.match(/^!reviewer <@(\d+)>$/)?.[1];
+  const { review } = task;
+  if (reviewer && review) return { replacement:{ ...task, review:{ ...review, originalReviewer:review.originalReviewer ?? review.reviewer, reviewer } } };
+  return { owner:!!delegated || input.actor===thread.owner_id, content:delegated ?? input.content.trimStart() };
 }

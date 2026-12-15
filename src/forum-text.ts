@@ -7,7 +7,7 @@ import { draftBrief } from './forum-create.js';
 import { pickupGuidance } from './forum-guidance.js';
 import { taskHistory } from './forum-graph.js';
 import { readQuestion } from './forum-question.js';
-import { controlText, inboxReply, textLimit } from './forum-task.js';
+import { compareIds, controlText, inboxReply, textLimit } from './forum-task.js';
 
 export { textLimit };
 const exec = promisify(execFile);
@@ -38,14 +38,16 @@ function discussionControl(view: RecordView, message: ForumMessage) {
 
 export function discussion(view: RecordView, reviewer = view.task.review?.reviewer) {
   const { thread, task } = view;
-  const authors = new Set([thread.owner_id, task.holder, reviewer]);
+  const authors = new Set([thread.owner_id, task.holder]);
+  const review = task.review;
   const guidance = new Set(pickupGuidance(view).map(note => note.id));
   return taskHistory(view).filter(m => {
     if (m.webhook_id || isNote(m.content)) return false;
     if (guidance.has(m.id)) return true;
-    if (!controlText(m.content)) return authors.has(m.author.id);
-    // A new holder needs the question that gave meaning to the creator's reply.
-    return discussionControl(view, m);
+    if (controlText(m.content)) return discussionControl(view, m);
+    // Before submission the author saw the original reviewer's files and comments.
+    const peer = review?.originalReviewer && compareIds(m.id,review.message)<0 ? review.originalReviewer : reviewer;
+    return authors.has(m.author.id) || m.author.id===peer;
   });
 }
 

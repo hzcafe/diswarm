@@ -5,6 +5,7 @@ import type { Discussion } from './forum-agent.js';
 import type { ForumMessage } from './forum-api.js';
 import { mention, stopRelay } from './forum-delegation.js';
 import { prepare } from './forum-plan.js';
+import type { Management } from './forum-publication.js';
 import { compareIds, controlText, discordId, gitCommit, projectName, references } from './forum-task.js';
 
 export type Route = { from: string; via: string };
@@ -83,9 +84,16 @@ function context(view: Discussion, { from, via }: Route) {
 
 type Context = ReturnType<typeof context>;
 
-function preparePlan(ctx: Context, rows: unknown, stopVia?: string) {
+function management(ctx:Context, reply?:ForumMessage):Management {
+  if (!ctx.manage || !(ctx.project || ctx.base)) return ctx.manage;
+  if (ctx.team && ctx.team.reviewers.length<2) return true;
+  // An existing confirmation pins the operator's original authority through upgrades.
+  return reply && !reply.content.includes(managementLine('reviewers')) ? true : 'reviewers';
+}
+
+function preparePlan(ctx: Context, rows: unknown, stopVia?: string, manage=management(ctx)) {
   const { publisher, forum, from, via, project, base, source } = ctx;
-  const plan = prepare({ me:publisher, forum }, rows, { stopVia, team:ctx.team, manage:ctx.manage, additions:ctx.additions, minutes:ctx.minutes, usage:ctx.usage, guidance:ctx.guidance, via, inbox:from, operator:from, project, base, request:'discord-' + source });
+  const plan = prepare({ me:publisher, forum }, rows, { stopVia, team:ctx.team, manage, additions:ctx.additions, minutes:ctx.minutes, usage:ctx.usage, guidance:ctx.guidance, via, inbox:from, operator:from, project, base, request:'discord-' + source });
   if (plan.external.size) throw Error('Use keys in this plan for prerequisites.');
   return plan;
 }
@@ -100,7 +108,10 @@ function stopBridge(reply: ForumMessage | undefined, via: string) {
 
 const usageLine = (usage:boolean) => usage ? '\n-# Public worker and review token counts' : '';
 
-const managementLine = (enabled:boolean) => enabled ? '\n-# Operator can manage individual tasks' : '';
+function managementLine(enabled:Management) {
+  if (!enabled) return '';
+  return '\n-# Operator can manage individual tasks' + (enabled==='reviewers' ? ' and change reviewers' : '');
+}
 const additionsLine = (enabled:boolean) => enabled ? '\n-# Operator can add tasks' : '';
 
 function publication(view: Discussion, ctx: Context, rows: unknown, draft?: ForumMessage) {
@@ -109,16 +120,17 @@ function publication(view: Discussion, ctx: Context, rows: unknown, draft?: Foru
   const reply = direct(view, via, target);
   const stopVia = stopBridge(reply, via);
   const relay = stopRelay(publisher, from, stopVia);
-  const plan = preparePlan(ctx, rows, stopVia);
+  const manage = management(ctx,reply);
+  const plan = preparePlan(ctx, rows, stopVia,manage);
   if (draft && formatDraft(plan, rows) !== draft.content) throw Error(changed);
   const digest = sha256Json([...identity, ...draftIdentity(draft), plan.digest]);
   const usage = usageLine(ctx.usage);
   const grant = ctx.guidance ? '\n-# Guidance for the next pickup via <@' + via + '>' : '';
-  const content = publicationHeading + '<@' + from + '> confirmed ' + plan.steps.length + ' tasks for <@' + publisher + '>.' + relay + grant + usage + additionsLine(ctx.additions) + managementLine(ctx.manage) + teamLine(ctx.team) + deadlineLine(ctx.minutes) + '\n-# SHA-256 ' + digest;
+  const content = publicationHeading + '<@' + from + '> confirmed ' + plan.steps.length + ' tasks for <@' + publisher + '>.' + relay + grant + usage + additionsLine(ctx.additions) + managementLine(manage) + teamLine(ctx.team) + deadlineLine(ctx.minutes) + '\n-# SHA-256 ' + digest;
   if (reply && reply.content !== content) throw Error(changed);
   const result = reply && published(view, publisher, reply.id);
   const report = () => direct(view, publisher, source);
-  return { ...ctx, target, plan, digest, content, confirmation:reply?.id, result, report, generated:!!draft };
+  return { ...ctx, manage, target, plan, digest, content, confirmation:reply?.id, result, report, generated:!!draft };
 }
 
 function parse(body: string): unknown {
