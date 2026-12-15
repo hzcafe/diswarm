@@ -4,6 +4,7 @@ import { sha256Hex, sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import { attachmentBytes, attachmentVersion, messageVersion, type ForumMessage } from './forum-api.js';
 import { attachedReply, readReply, replyHash } from './forum-reply.js';
+import { pickupGuidance } from './forum-guidance.js';
 import { textLimit } from './forum-task.js';
 import { temporaryDirectory } from './temporary-directory.js';
 
@@ -82,6 +83,18 @@ export async function expandedResults({ prerequisiteResults, prerequisiteFiles }
   return results;
 }
 
+const guidanceMarker = '\n-# Guidance SHA-256 ';
+export function guidanceLine(view: RecordView) {
+  return view.guidance ? guidanceMarker + '`' + sha256Json(pickupGuidance(view)) + '`' : '';
+}
+
+function checkGuidance(view:RecordView, notes:string) {
+  const proof = guidanceLine(view);
+  if (!proof && !notes.includes(guidanceMarker)) return notes;
+  if (!proof || !notes.endsWith(proof)) throw Error('The guidance differs from the submission. Inspect the original task.');
+  return notes.slice(0,-proof.length);
+}
+
 const resultsMarker = '\n-# Results SHA-256 ';
 
 export function resultsLine({ prerequisiteResults }: RecordView) {
@@ -90,7 +103,7 @@ export function resultsLine({ prerequisiteResults }: RecordView) {
 
 // Older submissions have no result digest. Their Git base still identifies the reviewed patches.
 export function submissionBrief(view: RecordView, submission: ForumMessage) {
-  const notes = submission.content.replace(/^[^\n]*/, '');
+  const notes = checkGuidance(view, submission.content.replace(/^[^\n]*/, ''));
   const start = notes.indexOf(resultsMarker);
   if (start < 0) return notes;
   if (notes.slice(start) !== resultsLine(view)) throw Error('Prerequisite results changed. Inspect the original tasks.');
@@ -111,7 +124,8 @@ export type CheckoutEvidence = { base: string; submission?: string; resultFile?:
 
 export function checkoutEvidence(view: RecordView): CheckoutEvidence {
   const { thread, task, messages, waitingFor } = view;
-  const base = sha256Json([thread.id, thread.owner_id, task.commit, task.needs, waitingFor, view.prerequisiteVersion]);
+  const guidance = view.guidance ? [pickupGuidance(view)] : [];
+  const base = sha256Json([thread.id, thread.owner_id, task.commit, task.needs, waitingFor, view.prerequisiteVersion, ...guidance]);
   const candidate = task.review ?? task.approved;
   if (!candidate) {
     const file = resultFile(view);

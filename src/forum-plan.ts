@@ -51,11 +51,13 @@ function planKinds(steps: ReturnType<typeof parse>['steps'], { base, project }: 
   return { kinds, mixed, kindsLine };
 }
 
-type Preparation = PlanOptions & { stopVia?:string };
+type Preparation = PlanOptions & { stopVia?:string; guidance?:boolean };
 
-function relayLine(publisher: string, operator: string | undefined, { inbox, via, stopVia }: Preparation) {
+function relayLine(publisher: string, operator: string | undefined, { inbox, via, stopVia, guidance }: Preparation) {
   if (stopVia && (inbox !== operator || via !== stopVia)) throw Error('Use the same operator and bridge for questions.');
-  return stopRelay(publisher, operator, stopVia && discordId(stopVia));
+  if (guidance && !stopVia) throw Error('Guidance needs a confirmed operator and bridge.');
+  const relay = stopRelay(publisher, operator, stopVia && discordId(stopVia));
+  return guidance ? relay + '\n-# Guidance · next pickup' : relay;
 }
 
 export function prepare(agent: Pick<ForumAgent, 'me' | 'forum'>, document: unknown, options: Preparation) {
@@ -68,7 +70,7 @@ export function prepare(agent: Pick<ForumAgent, 'me' | 'forum'>, document: unkno
   const relay = relayLine(agent.me, operator, options);
   const tags = [...new Set((options.tag ?? []).map(discordId))].toSorted();
   if (tags.length > 5) throw Error('Choose up to five tags.');
-  const digest = sha256Json([steps, base, project, tags, ...inbox ? [inbox, via] : [], ...operator ? [{operator,stopVia}] : []]);
+  const digest = sha256Json([steps, base, project, tags, ...inbox ? [inbox, via] : [], ...operator ? [{operator,stopVia,...options.guidance && { guidance:true }}] : []]);
   const name = 'plan/' + requestKey(options.request) + '/';
   const gate = requestFor(agent, {
     title: 'Publish plan · ' + digest.slice(0, 12),

@@ -211,6 +211,190 @@
     },
     "rollback": "Stop the affected listeners and reviewers before downgrading. Check each active review and keep stopped conversations out of an older listener's scope. Older versions can answer stopped messages and treat !stop as chat. No schema or credential changes."
   },
+  "operatorGuidance": {
+    "date": "2026-12-15",
+    "feature": "A plan owner can add an attributed instruction for the next pickup of one task. The independent reviewer reads the same instructions as the author.",
+    "decision": "The original design separates guidance for a new claim from live steering. Vercel Board accepts a launcher reply and gives workers up to five verified launcher notes of 1,500 characters each. The msgboard tests check audience, respondent and version on a decision. The scaling article describes agents missing messages despite instructions to poll. Diswarm supplies notes in normal task history without changing the system prompt. Existing phone stop and question permissions alone do not grant this authority. The opt-in header, private preview, public task reply and claim-specific evidence digest are Diswarm choices.",
+    "references": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L59",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-feature-map.md#L103",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L12-L14",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/lib/operations.ts#L103-L119",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/sandbox/runner.ts#L151-L166",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/test/run.test.ts#L426-L445",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L55-L107",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt (communication L199-L217, SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f)",
+      "roleService, phoneStop and planDecisions in this file and the managed controls in src/discord-runs.ts"
+    ],
+    "setup": [
+      "Use the roleService configuration with boardForumId, forumPlanPublishers and forumQuestionOwners. Upgrade the bridge, publisher, workers and reviewers. In a Plan post use !plan @Publisher in sample with guidance or !plan @Publisher at FULL_COMMIT with guidance. Put the goal or JSON on the next line. Review the proposal and confirm publication separately.",
+      "In /diswarm board inbox open Forum plan, choose Guide 1 for the first task, edit privately and select Post guidance. Check the public receipt in the task post. The owner and bridge identities come from the confirmed release and the task Inbox binding. The bridge relies on Discord authorship and visible history.",
+      "Inspect operatorGuidance in agent show. The claim selects up to five earlier accepted notes. A note during active work can apply to a later claim after rejection. It does not interrupt a turn and may never apply if the task finishes. Keep the original posts, messages and attachments intact."
+    ],
+    "recovery": "Reopen the Inbox after a restart. A public receipt names the release and previous accepted note. A dropped response is recovered by reading the post. Competing stale previews cannot replace it. The submission pins the selected note IDs, members and text with SHA-256 even when the selection is empty. Missing or edited evidence can block review, checkout and reporting. Discord provides neither immutable history nor an atomic transaction across posts.",
+    "tests": "test/forum-guidance.test.ts exercises opt-in, access changes, member and channel scope, preview and replay, forged and stale receipts, stops, active claims, a sibling, worker retry, a fresh claim after rejection, missing evidence, manual submission and checkout, plain-language drafting and restart. The 22 tests also passed three consecutive runs.",
+    "bun run verify forum guidance": {
+      "discord": "simulated",
+      "phone": "scripted",
+      "trials": [
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "observed": [
+            "codex",
+            "claude"
+          ],
+          "guidance": 2,
+          "lostResponses": 2,
+          "staleGuidanceInReview": false,
+          "patch": "e676f10a8bcbff2b3985eacbe584f22a67b0407c2e911c75366df2b6c8d5d30d",
+          "combined": "f056e0355ee0b0e800e0f2d894f3dfd1ad15fd36",
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "observed": [
+            "claude",
+            "codex"
+          ],
+          "guidance": 2,
+          "lostResponses": 2,
+          "staleGuidanceInReview": false,
+          "patch": "7fbe547ca49ea90394bff449b91cea38eeb5d86e7b2c0962b08a310aea4bbb3a",
+          "combined": "9d707b658063d39209899e2ca5ba6a5e01532ca4",
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        }
+      ]
+    },
+    "nativeScope": "Real Codex and Claude Code in both directions with one service scan per role on one host, simulated Discord and a scripted phone. Only the guidance supplied the target value. Both actors saw it. A competing instruction and later note were excluded from review. The publisher reported the reviewed patch and the second clone matched the expected file, hash and clean combined commit. Each trial recovered two lost responses.",
+    "supplementaryProbe": "Separate Bun processes for src/cli.ts agent work and review using the test forum transport, separate identities and local repositories. The publisher report and checkout were checked in the fixture process.",
+    "cli": {
+      "discord": "simulated",
+      "entry": "src/cli.ts",
+      "processes": 2,
+      "author": "claude",
+      "reviewer": "codex",
+      "matched": true,
+      "combined": "5d34431e82923a1ceb8fd71629770017b8916cc2",
+      "patch": "6a43968174786ef7149ef51643fdbc5265ef65a52659cafd33f93bb4834d7f6e",
+      "unrelatedReads": 0
+    },
+    "paginationProbe": "Supplementary local check with the scripted phone and seven text assignments. Walk Next twice, check all seven task labels and Discord component bounds, then use Guide 5 on the second page to post 750 butterfly emoji. Read all seven tasks with agent show. Only the fifth had the exact note.",
+    "pagination": {
+      "discord": "simulated",
+      "phone": "scripted",
+      "pages": 3,
+      "tasks": 7,
+      "guided": 5,
+      "units": 1500,
+      "previewLength": 1722,
+      "siblingNotes": 0,
+      "unrelatedReads": 0
+    },
+    "serviceRetry": "The first separate unguided continuous-service check reached the 240 second deadline after work, review and a second work event. The event counts do not establish the final task state. A traced fixture completed with acceptance and a fresh bun run verify forum service passed. The original log cannot resolve the cause of that timeout.",
+    "fixtureChange": "The original drafting probe also saw a worker return without submitting and a separate plan produce an extra post. The fixture expected one task but also asked the planner to check the file. An intermediate run with explicit review in the request published receipt and review as separate tasks. Both probes now request only the single file change. The independent review is part of the workflow. The script still checks exact restored bytes, patch identity and the clean checkout. Failed checks include progress from the synthetic proposal and task posts. A local blocked-task probe showed the unanswered question and excluded the two unrelated conversations.",
+    "repeatedChecks": "Three consecutive runs each of bun run verify forum drafting and bun run verify forum service passed with the revised fixture. Each drafting run exercised both planner and author pairings. The last continuous run is included here.",
+    "bun run verify forum service": {
+      "discord": "simulated",
+      "phone": "scripted",
+      "continuousRoles": 3,
+      "planner": "codex",
+      "author": "claude",
+      "reviewer": "codex",
+      "publicationConfirmed": true,
+      "planIdsProvidedToWorkers": 0,
+      "operatorShellActionsAfterStart": 0,
+      "combined": "7dd037f76dea66bed4d091b2aea4afe6d1ad5e87",
+      "patch": "603f621756d3eb8638e010ce71d26e8cdea623846b4074a03b21467e4235dcf9",
+      "cleanSecondCheckout": true,
+      "replayWrites": 0,
+      "unrelatedReads": 0
+    },
+    "additionalNativeChecks": [
+      "bun run verify forum drafting",
+      "bun run verify forum stop-panel",
+      "bun run verify forum mixed",
+      "bun run verify forum assembly"
+    ],
+    "rollback": "Stop creating guided proposals. Finish or stop existing guided plans and publish their reports with the current clients before stopping the services and reverting. Omit with guidance on new proposals. The previous publisher skipped guided proposals. Old direct, plan-scoped and unscoped workers did not claim the guided task. The current publisher could still stop it. Ordinary plans remained interoperable.",
+    "bun --no-env-file scripts/live/forum-rollback.ts --guidance": {
+      "discord": "simulated",
+      "revision": "3a60fc2cdca69eae3bec7c3adcedf12cca64e890",
+      "cases": [
+        {
+          "previousPublisherSkipped": true,
+          "previousDirectAndPlanClaimsDenied": true,
+          "previousUnscopedClaims": 0,
+          "guidedWritesByLegacy": 0,
+          "stoppedByNewPublisher": true,
+          "ordinaryPlansInteroperable": true
+        }
+      ]
+    },
+    "otherRollbackCases": [
+      "service",
+      "drafting",
+      "panel-stop",
+      "stopping",
+      "publishing",
+      "reporting",
+      "assembly",
+      "mixed"
+    ],
+    "package": "bun run verify package linux-x64 passed for the standalone executable and archive. The help listed all three serve roles.",
+    "priorPilotReadBack": [
+      {
+        "matches": "planStop.readBack",
+        "checkedAt": "2026-12-15T05:54:52.674Z",
+        "phase": "stopped",
+        "terminal": true,
+        "checkoutDenied": true,
+        "remainingFiles": 0
+      },
+      {
+        "matches": "phonePublication.managedReadBack",
+        "checkedAt": "2026-12-15T05:55:01.290Z"
+      }
+    ],
+    "liveScope": "Read-only rechecks in swarm-pilot of the archived stop and the separate scripted approval, independent review, attachment and isolation evidence. These precede guidance. Live guidance with distinct Discord bots on independent hosts, member sign-off and wider deployment remain unverified.",
+    "acceptanceIndex": "All 55 Board and 69 msgboard rows are indexed once each and the full run exercised the 119 linked test files. This records coverage of the inventory. External providers stay listed under the later Discord-only direction.",
+    "suiteScope": "The full, forum and flake runs included the product changes and diagnostic scripts. The final edit only shortened the live fixture goal. The affected suite and repeated native drafting and service checks exercised the final wording.",
+    "checks": {
+      "bun run verify forum": {
+        "passed": 624,
+        "files": 51
+      },
+      "bun run verify flake": {
+        "passed": 66,
+        "files": 1
+      },
+      "bun run verify": [
+        {
+          "passed": 42,
+          "files": 5
+        },
+        {
+          "passed": 1118,
+          "files": 112
+        },
+        {
+          "passed": 66,
+          "files": 1
+        }
+      ],
+      "bun run verify full": {
+        "passed": 1351,
+        "files": 139
+      }
+    }
+  },
   "roleService": {
     "date": "2026-12-15",
     "feature": "Keep the publisher, text worker, patch author and independent reviewer running on their respective machines. Start each role once. A member can then request a draft, confirm publication, answer questions and stop a plan from Discord. Jobs, approvals and outcomes use existing forum messages. The service needs no coordinator, shared disk or new model instructions.",

@@ -14,7 +14,7 @@ const channel = /^<#([1-9]\d{16,19})>$/;
 const firstLine = (text: string) => (text.split('\n', 1)[0] ?? '').trim();
 export function controlText(text: string) {
   const [word = ''] = firstLine(text).split(/\s+/);
-  return word === '!task' || word === '!plan' || word === '!stop-plan' || controls.has(word);
+  return word === '!task' || word === '!plan' || word === '!stop-plan' || word === '!plan-guide' || controls.has(word);
 }
 
 export const projectName = /^[a-z][a-z0-9_-]{0,47}$/;
@@ -31,6 +31,7 @@ export type ForumTask = {
   plan?: string;
   operator?: string;
   stopVia?: string;
+  guidance?: true;
   stopped?: { id: string; by: string; via?: string };
   assignee?: string;
   inboxBot?: string;

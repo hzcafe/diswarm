@@ -75,11 +75,13 @@ Upgrade first. Old bots may obey notes. In **Forum notes**, creators reply with 
 
 `[{"key":"pick","kind":"text","text":"Choose"},{"text":"Build","needs":["pick"]}]`
 
-**Phone** · Upgrade all bots first. Old listeners may answer drafts. Enable `forumPlanPublishers`. Title a post **Plan**. Start with `!plan @Publisher in sample`, then a goal or JSON on the next line.
+Upgrade all bots. Enable `forumPlanPublishers`. Title a post **Plan**. Start with `!plan @Publisher in sample`, then a goal or JSON on the next line.
 
-In **Forum plan**, **Request draft** spends tokens on a public proposal. Reply `!stop` to withdraw. Refresh, review and confirm to publish. Keep history intact. **Stop plan** cancels unfinished tasks on new releases.
+Append `with guidance` to line one for **Guide 1**, **Guide 2**, etc. Preview and post publicly. The next claim and its reviewer read the latest five notes.
 
-**Continuous roles** · Start one per bot. Use the same trusted Git commit on each code host.
+**Forum plan** → **Request draft** uses tokens for a public proposal. Reply `!stop` to withdraw. Refresh, review and confirm. Keep history intact. **Stop plan** cancels unfinished tasks.
+
+**Continuous roles** · One per bot. Pin the same Git commit.
 
 ```sh
 route="--from MEMBER --via BRIDGE --after POST"
@@ -91,9 +93,9 @@ diswarm agent serve review codex $route $job $code --by AUTHOR
 diswarm agent serve work codex $route $job --text
 ```
 
-Use Discord IDs. Follow newer active **Plan** posts or replace `--after POST` with `--post PROPOSAL`. Add `--once` for one scan. Omit `--planner` for JSON only. Limits count claims or decisions per bot and plan across restarts. No total spend cap. Keep history. Check `unavailable`. Restart after fixing `suspended` posts (three failures).
+Follow newer active **Plan** posts or replace `--after POST` with `--post PROPOSAL`. Add `--once` for one scan. Omit `--planner` for JSON only. Limits count claims or decisions per bot and plan across restarts. No total spend cap. Check `unavailable`. Restart after fixing `suspended` posts (three failures).
 
-The publisher verifies downloads. With `--base` it reports a combined commit or conflict. Rebuild and test.
+The publisher verifies downloads. `--base` adds a combined commit or conflict. Rebuild and test.
 
 ```sh
 diswarm agent checkout --plan ID --after RELEASE --from PUBLISHER --base COMMIT --version COMBINED --output /tmp
@@ -170,6 +172,6 @@ Work renews. Ctrl+C releases. For a lease replace `--ready --request KEY` with `
 
 ## Checks
 
-`bun run verify forum` runs offline. Add `service` for real agents on simulated Discord. Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
+`bun run verify forum` runs offline. Add `service` or `guidance` for real agents on simulated Discord. Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
 
 [Checks and rollback](forum-evidence.json) · [Coverage](board-acceptance.json) · `bun run verify performance`

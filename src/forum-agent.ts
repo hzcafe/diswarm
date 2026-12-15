@@ -29,6 +29,7 @@ export type RecordView = {
   prerequisiteResults?: PrerequisiteResult[];
   prerequisiteFiles?: ForumMessage[];
   prerequisiteBase?: string | null;
+  guidance?: import('./forum-guidance.js').Guidance[];
 };
 export { scanConcurrency };
 
@@ -187,7 +188,7 @@ export class ForumAgent {
     const messages = view.messages.filter(m => compareIds(m.id, cursor) > 0).map(m => entry(m, view.thread, view.accepted));
     const prerequisiteResults = cursor === '0' ? view.prerequisiteResults : undefined;
     const preview = cursor === '0' && view.task.state === 'discussion' ? { starterVersion: starterVersion(view) } : {};
-    return { ...summary(view), ...preview, ...cursor === '0' ? decisions(view) : {}, prerequisiteResults, messages };
+    return { ...summary(view), ...preview, ...view.guidance && { operatorGuidance:view.guidance }, ...cursor === '0' ? decisions(view) : {}, prerequisiteResults, messages };
   }
 
   async collect(threads: ForumThread[], after?: string, exclude?: (id: string) => boolean) {

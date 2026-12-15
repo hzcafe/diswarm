@@ -2,11 +2,22 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sha256Hex } from '../../src/digest.js';
-import { alice, bob, forum, type Result } from '../../test/fixtures/forum.js';
+import { alice, bob, forum, publisher, type Result } from '../../test/fixtures/forum.js';
 import type { reviewFixture } from '../../test/fixtures/forum-review.js';
 import { workerProcess } from './forum-cutover.js';
 
 type Fixture = ReturnType<typeof reviewFixture>;
+
+export function receiptGoal(word:string) {
+  return 'One code task. Replace receipt.txt with exactly ' + word + ' followed by one LF.';
+}
+
+export function receiptProgress(d:Fixture, proposal:string) {
+  const posts = [...d.posts.values()].filter(p => p.thread.id === proposal || p.thread.owner_id === publisher);
+  return JSON.stringify(posts.map(({ thread, messages }) => ({
+    post:thread.id, events:messages.map(m => m.content.split(/\s/,1)[0]), last:messages.at(-1)?.content.slice(0,512)
+  })));
+}
 
 function prepare(d: Fixture, post: string, extra: object) {
   const token = join(d.dir, 'fixture-token');

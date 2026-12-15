@@ -1,3 +1,4 @@
+import { readGuidance } from './forum-guidance.js';
 import { planStarter } from './session-post.js';
 import type { Discussion, RecordView } from './forum-agent.js';
 import { attachmentVersion, type ForumMessage, type ForumThread } from './forum-api.js';
@@ -84,7 +85,8 @@ function settle(frame: Frame, log: Discussion, command?: string) {
   if (command !== '!done') return frame;
   const released = governedRelease(log, frame.task);
   if (!released) return frame;
-  return { ...frame, task:{ ...frame.task, operator:released.operator, ...released.stopVia && { stopVia:released.stopVia } }, members:released.members };
+  return { ...frame, task:{ ...frame.task, operator:released.operator, ...released.stopVia && { stopVia:released.stopVia },
+    ...released.guidance && { guidance:true as const } }, members:released.members };
 }
 
 async function claimFrame(task: ForumTask, read: Read): Promise<Frame | undefined> {
@@ -169,7 +171,8 @@ export function graph(load: Load, now: () => number) {
     const { task, unavailablePlan } = await at(log);
     const parents = await Promise.all(task.needs.map(need =>
       unavailablePlan && need === task.plan ? Promise.resolve(undefined) : read(need).catch(absent)));
-    return { thread: log.thread, messages: log.messages, task: taskAt(task, now()), accepted: log.accepted,
+    const guidance = task.plan && !unavailablePlan ? readGuidance(log,task,parents.find(p => p?.thread.id === task.plan)) : undefined;
+    return { thread: log.thread, messages: log.messages, task: taskAt(task, now()), accepted: log.accepted, ...guidance && { guidance },
       ...dependencies(id, task.needs, parents) };
   }
   return read;

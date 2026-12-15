@@ -8,6 +8,7 @@ import { answerButton, answerControl, interactAnswer } from './discord-forum-ans
 import type { RecordView } from './forum-agent.js';
 import { readQuestion } from './forum-question.js';
 import { forumVersion, loadItems, questionOwner, type ForumItems, type Reader } from './discord-forum-inbox.js';
+import { composeGuide } from './discord-forum-guidance.js';
 import { planPage, planPanel } from './discord-forum-plan.js';
 import { notesPage, notesPanel } from './discord-forum-notes.js';
 import { interactResume, resumeControl, tasksPanel } from './discord-forum-tasks.js';
@@ -129,10 +130,18 @@ export async function interactInbox(input: PanelInput, board: BoardService | und
   const reader = { ...site, owner, prefix };
   if (page.kind === 'answer') return interactAnswer(input, { ...reader, questionOwners: config.forumQuestionOwners }, page.answer);
   if (page.kind === 'resume') return interactResume(input, reader, page.resume);
+  return showInbox(input,reader,page,config);
+}
+
+type Page = Exclude<NonNullable<ReturnType<typeof request>>,{ kind:'resume'|'answer' }>;
+
+async function showInbox(input:PanelInput, reader:Reader, page:Page, config:Pick<Config,'forumPlanPublishers'|'forumQuestionOwners'|'boardNotes'>) {
+  const plans = { ...reader, publishers:config.forumPlanPublishers, questionOwners:config.forumQuestionOwners };
+  if (page.kind === 'plan' && page.guide?.action === 'write') return composeGuide(input,plans,page.guide.token);
   await deferPanel(input);
   let response: InteractionEditReplyOptions;
   try {
-    if (page.kind === 'plan') response = await planPanel(input, { ...reader, publishers: config.forumPlanPublishers, questionOwners: config.forumQuestionOwners }, page);
+    if (page.kind === 'plan') response = await planPanel(input,plans,page);
     else if (page.kind === 'notes') response = await notesPanel(input, reader, page.version, config.boardNotes);
     else response = await inboxList(input, reader, page, config.forumQuestionOwners);
   } catch {

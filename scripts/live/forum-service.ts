@@ -9,6 +9,7 @@ import { planRequest } from '../../src/forum-proposal.js';
 import { alice, bob, forum, inboxBot, other, owner, publisher } from '../../test/fixtures/forum.js';
 import { phone } from '../../test/fixtures/forum-phone.js';
 import { git, reviewFixture } from '../../test/fixtures/forum-review.js';
+import { receiptGoal, receiptProgress } from './forum-process.js';
 
 type Fixture = ReturnType<typeof reviewFixture>;
 type Role = { actor:string; args:string[] };
@@ -38,23 +39,27 @@ async function run(d:Fixture) {
     catch (error) { if (error !== stop.signal.reason) stop.abort(error); }
   });
   const deadline = AbortSignal.any([stop.signal,AbortSignal.timeout(240000)]);
-  const until = async (ready:() => boolean) => {
-    while (!ready()) await sleep(125,undefined,{ signal:deadline });
-    deadline.throwIfAborted();
-  };
   const word = randomBytes(6).toString('hex');
-  const goal = 'One code task. Replace receipt.txt with exactly '+word+' followed by one newline. Check the exact contents.';
+  const goal = receiptGoal(word);
   const post = d.create('Plan receipt','!plan <@'+publisher+'> at '+d.base+'\n'+goal);
   const messages = d.posts.get(post)!.messages;
+  const until = async (phase:string, count:number) => {
+    try {
+      while (messages.length < count) await sleep(125,undefined,{ signal:deadline });
+      deadline.throwIfAborted();
+    } catch (cause) {
+      throw Error('Waiting for '+phase+'. '+receiptProgress(d,post),{ cause });
+    }
+  };
   try {
     await using ui = phone(d,{ ...settings,channelId:post });
     await ui.interact((await ui.interact('plan')).press('Request draft'));
-    await until(() => messages.length >= 3);
+    await until('the draft',3);
     assert.equal(d.posts.size,3);
     const preview = await ui.interact('plan');
     assert(preview.content.includes('receipt.txt') && preview.content.includes(word),preview.content);
     await ui.interact(preview.press('Confirm publication'));
-    await until(() => messages.length >= 6);
+    await until('the publisher report',6);
   } finally {
     stop.abort();
     await Promise.all(running);

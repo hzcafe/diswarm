@@ -4,6 +4,7 @@ import type { RecordView } from './forum-agent.js';
 import type { ForumMessage } from './forum-api.js';
 import { isNote } from './forum-note-log.js';
 import { draftBrief } from './forum-create.js';
+import { pickupGuidance } from './forum-guidance.js';
 import { taskHistory } from './forum-graph.js';
 import { readQuestion } from './forum-question.js';
 import { controlText, inboxReply, textLimit } from './forum-task.js';
@@ -38,20 +39,30 @@ function discussionControl(view: RecordView, message: ForumMessage) {
 export function discussion(view: RecordView, reviewer = view.task.review?.reviewer) {
   const { thread, task } = view;
   const authors = new Set([thread.owner_id, task.holder, reviewer]);
+  const guidance = new Set(pickupGuidance(view).map(note => note.id));
   return taskHistory(view).filter(m => {
     if (m.webhook_id || isNote(m.content)) return false;
+    if (guidance.has(m.id)) return true;
     if (!controlText(m.content)) return authors.has(m.author.id);
     // A new holder needs the question that gave meaning to the creator's reply.
     return discussionControl(view, m);
   });
 }
 
-export function taskMessage({ task, thread, accepted }: RecordView, message: ForumMessage) {
+function inboxMessage({ thread,task,accepted }:RecordView, message:ForumMessage) {
+  const creator = thread.owner_id;
+  return accepted.has(message.id) && message.author.id === task.inboxBot && message.author.id !== creator &&
+    message.content.trimStart().startsWith(inboxReply(task.inboxFor ?? creator, ''));
+}
+
+export function taskMessage(view: RecordView, message: ForumMessage) {
+  const note = view.guidance?.find(g => g.id === message.id);
+  if (note) return { id:note.id, author:message.author.id, text:note.text, operatorGuidance:{ member:note.member, via:message.author.id } };
+  const { task, thread } = view;
   const entry = { id: message.id, author: message.author.id, text: draftBrief(message) ?? message.content };
   const creator = thread.owner_id;
   const member = task.inboxFor;
-  if (!accepted.has(message.id) || entry.author !== task.inboxBot || entry.author === creator ||
-      !entry.text.trimStart().startsWith(inboxReply(member ?? creator, ''))) return entry;
+  if (!inboxMessage(view,message)) return entry;
   if (member) return { ...entry, memberClarification: {
     member, creator, authorizedInboxBot: entry.author, question: message.message_reference?.message_id
   } };

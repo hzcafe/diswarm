@@ -2,6 +2,7 @@ import { ButtonBuilder, ButtonStyle, MessageFlags, type InteractionEditReplyOpti
 import { buttonRows, discordButton, displayText, pageButtons } from './components.js';
 import type { PanelInput } from './discord-board-interaction.js';
 import { connect, link, readable, type Reader } from './discord-forum-inbox.js';
+import { guidancePanel, guideButtons, guideControl, type GuideControl } from './discord-forum-guidance.js';
 import { taskDestination, taskPeople, taskStatus } from './discord-forum-tasks.js';
 import { stopButton, stopPanel, type Plan, type Stop } from './discord-forum-stop.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
@@ -12,7 +13,7 @@ import { discordId } from './forum-task.js';
 import { planStarter } from './session-post.js';
 import { pageOf } from './pagination.js';
 
-type Request = { kind: 'plan'; publish?: string; stop?: Stop; focus: boolean; page: number };
+type Request = { kind: 'plan'; publish?: string; guide?: GuideControl; stop?: Stop; focus: boolean; page: number };
 
 function privateButton(input: PanelInput) {
   return input.isButton() && input.message.flags.has(MessageFlags.Ephemeral);
@@ -25,7 +26,10 @@ export function planPage(input: PanelInput, prefix: string): Request | null | un
     return undefined;
   }
   if (!input.customId.startsWith(prefix)) return undefined;
-  return planControl(input, input.customId.slice(prefix.length));
+  const key = input.customId.slice(prefix.length);
+  const guide = guideControl(input,key);
+  if (guide !== undefined) return guide && { kind:'plan', focus:false, page:0, guide };
+  return planControl(input,key);
 }
 
 function planControl(input: PanelInput, key: string): Request | null | undefined {
@@ -98,6 +102,7 @@ function rows({ views, mixed }: Plan, reader: Reader, request: Request, conflict
     const title = displayText(view.thread.name, 72).toWellFormed();
     lines.push('', '**' + number + ' · ' + taskStatus(view) + '** · ' + title);
     const labels = taskPeople(view, steps);
+    if (view.guidance?.length) labels.push('Guidance ('+view.guidance.length+')');
     if (mixed) labels.unshift(taskKind(view.task) === 'text' ? 'Text' : 'Code');
     if (view.thread.id === conflict) labels.push('Git conflict');
     if (stranded(view)) labels.push('Prerequisite cancelled');
@@ -126,7 +131,9 @@ function stopDetails(reader: Reader, result: Plan, lines: string[], stop?: Butto
       'To cancel all unfinished tasks, open the plan and reply `!stop-plan` to the release.');
 }
 
-function panel(reader: Reader, result: Plan, request: Request, stop?: ButtonBuilder): InteractionEditReplyOptions {
+function panel(ctx:Parameters<typeof stopButton>[0], result: Plan, request: Request): InteractionEditReplyOptions {
+  const { reader } = ctx;
+  const stop = stopButton(ctx,result);
   const receipt = receiptDetails(result.report);
   const { page, lines, links } = rows(result, reader, request, receipt.conflict);
   const id = reader.prefix + 'plan:' + reader.channel + ':';
@@ -139,7 +146,7 @@ function panel(reader: Reader, result: Plan, request: Request, stop?: ButtonBuil
   if (receipt.line) lines.splice(1,0,receipt.line);
   if (receipt.message) actions.push(jump(reader, 'View report', reader.channel, receipt.message));
   if (result.stopped) actions.push(jump(reader, 'Stop receipt', result.post, result.stopped.id));
-  return { content:lines.join('\n'), components:buttonRows(links, buttons, actions), embeds:[],
+  return { content:lines.join('\n'), components:buttonRows(links,guideButtons(ctx,result,page.items),buttons,actions), embeds:[],
     flags:MessageFlags.SuppressEmbeds, allowedMentions:{ parse:[] } };
 }
 
@@ -184,7 +191,8 @@ export async function planPanel(input: PanelInput, reader: Reader, request: Requ
     if (!('gate' in next) || next.post !== initial.post || next.release !== initial.release) throw Error();
     return next;
   };
+  if (request.guide) return guidancePanel(ctx,initial,{ input, control:request.guide, reload });
   const result = request.stop ? await stopPanel(ctx, initial, request.stop, reload) : initial;
   if (!('gate' in result)) return result;
-  return panel(reader, result, request, stopButton(ctx, result));
+  return panel(ctx,result,request);
 }

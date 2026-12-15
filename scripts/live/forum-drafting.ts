@@ -7,7 +7,7 @@ import type { Harness } from '../../src/forum-native.js';
 import { alice, bob, inboxBot, other, owner, publisher } from '../../test/fixtures/forum.js';
 import { phone } from '../../test/fixtures/forum-phone.js';
 import { git, reviewFixture } from '../../test/fixtures/forum-review.js';
-import { forumProcess, recoverDraft } from './forum-process.js';
+import { forumProcess, receiptGoal, receiptProgress, recoverDraft } from './forum-process.js';
 
 const settings = { bot:inboxBot, allowAnswers:true, forumQuestionOwners:{ [publisher]:owner }, forumPlanPublishers:[publisher] };
 
@@ -18,7 +18,7 @@ async function implement(d: ReturnType<typeof reviewFixture>, { task, plan, auth
   for (const key of ['edit','revise']) {
     const work = await forumProcess(d, task, 'work',{ actor:alice,related:[plan],
       args:[author,...ready,'--path','receipt.txt','--request',key,'--reviewer',bob,...d.repo] });
-    assert(work.review && work.review.reviewer === bob);
+    assert(work.review && work.review.reviewer === bob,JSON.stringify({ author, key, state:work.state, last:work.messages.at(-1)?.text }));
     const review = await forumProcess(d, task, 'review',{ actor:bob,related:[plan],
       args:[reviewer,...ready,'--by',alice,'--repo',d.second] });
     if (review.approved) {
@@ -37,7 +37,7 @@ async function exercise(planner: Harness) {
   try {
     const neighbor = d.create('Plan private','!plan <@' + publisher + '>\nPrivate conversation',other);
     const word = randomBytes(6).toString('hex');
-    const goal = 'Replace the contents of receipt.txt with ' + word + ' and a single newline. Check the exact file contents.';
+    const goal = receiptGoal(word);
     const source = d.create('Plan receipt','!plan <@' + publisher + '> at ' + d.base + '\n' + goal);
     const options = { ...settings, channelId:source };
     const route = ['--post',source,'--from',owner,'--via',inboxBot];
@@ -61,7 +61,7 @@ async function exercise(planner: Harness) {
     const create = async () => forumCommand(await d.open(publisher),args,async () => { throw Error('Unexpected replan'); });
     const publication = await create() as { plan:string; release:string };
     const { plan, release } = publication;
-    assert.equal(d.posts.size,4);
+    assert.equal(d.posts.size,4,receiptProgress(d,source));
     const task = [...d.posts.keys()].find(id => ![plan,source,neighbor].includes(id))!;
     const ready = ['--ready','--plan',plan,'--from',publisher,'--base',d.base,'--retry-format'];
     const author = planner === 'claude' ? 'codex' : 'claude';
