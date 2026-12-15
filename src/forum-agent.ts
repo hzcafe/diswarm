@@ -164,8 +164,11 @@ export class ForumAgent {
   }
 
   // A post and its dependents can be read at the same time. Each scan shares their in-flight history.
-  snapshot(exclude?: (id: string) => boolean) {
-    const discussion = boundedReader(this.discussion.bind(this));
+  snapshot(exclude?: (id: string) => boolean, beforeRead?: (id: string) => Promise<void>) {
+    const discussion = boundedReader(async (id, known) => {
+      if (beforeRead) await beforeRead(id);
+      return this.discussion(id, known);
+    });
     return graph(async (id, known) => {
       if (exclude?.(id)) throw new SessionPost();
       return discussion(id, known);

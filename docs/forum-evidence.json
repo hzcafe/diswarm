@@ -735,6 +735,334 @@
     },
     "rollback": "Stop automatic review. Resolve pending questions and resumed reviews with the current client before downgrading. Keep a compatible reader and the original Discord attachments for historic tasks. Older clients ignore the clarification controls and can interpret their history differently."
   },
+  "phonePlan": {
+    "entry": "In the Discord post for a released plan or one of its tasks, run /diswarm board inbox and choose Forum plan. Refresh, Previous and Next replace the private message. Open plan jumps to the release receipt. Open N jumps to the hold, question, candidate patch or latest task control.",
+    "decision": "Board filters tasks by access, state, owner and prerequisites and evaluates expired claims at read time. msgboard recomputes visible sources before returning personal cards and counts. The scaling study puts progress and ownership in each lane. The original Discordex design called for a run card with blockers and workers. Use the verified Discord release for an on-demand plan view and keep the existing personal Inbox responsible for answers. This is a Diswarm interface choice. It adds no public status feed.",
+    "sources": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/server/tasks.ts#L610-L627",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/conformance/index.ts#L1208-L1243",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L84-L108",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L180-L197",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L55-L78",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L276-L316",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/ (lane plan and replies in existing threads)",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md",
+      "planScope, forumQuestions, delegatedQuestions and forumTasks in this file"
+    ],
+    "configuration": "Use boardForumId and the normal allowed member list. Register the updated Discord commands when upgrading the bridge. Forum plan grants no write authority. Forum questions uses its own creator checks and forumQuestionOwners mapping. The worker and harness commands are unchanged.",
+    "scope": "The requesting member and bot need current access to the release, all tasks and the referenced prerequisite history. Check access before loading each group and again before displaying any results. A membership version change, Board transfer, linked session or managed post closes the view. Controls include the forum, reader and origin and require an ephemeral message. Opening a task resolves its original activation, then checks that the publisher included that ID in the release. An unrelated task cannot enroll by naming the release as a prerequisite.",
+    "display": "Three tasks per page in the original order. Show completion and cancellation counts, assignments, lease state, reviewer, the first 12 characters of an approved hash and pending prerequisite numbers. External prerequisites are unnamed. Needs attention keeps the original numbering and selects questions, paused or failed tasks, reviews and unfinished archives. A review link still opens the approved patch after acceptance. Forum questions opens the personal queue, which may also include questions from other plans.",
+    "checks": {
+      "bun run verify full": {
+        "passed": 1149,
+        "files": 127
+      },
+      "bun run verify forum": {
+        "passed": 422,
+        "files": 39
+      },
+      "bun run verify flake": {
+        "passed": 42,
+        "files": 1
+      },
+      "bun test test/forum-plan-phone.test.ts": {
+        "passed": 14,
+        "files": 1
+      }
+    },
+    "coverage": "All 55 Board and 69 msgboard rows mapped once across 17 groups with 107 distinct test files. The coverage limits in board-acceptance.json still apply. The initial twelve phone tests failed on the previous build. One additional test originally advanced only the worker clock. It now advances the clock used by the phone connection and restores it after checking expiry.",
+    "package": "bun run verify package linux-x64 passed the executable and archive smoke checks.",
+    "nativeCommand": "bun run verify forum scoped",
+    "nativeScope": "Real Codex and Claude Code with simulated Discord and phone interactions. After each submission, open the plan from the task and filter to the current reviewer. Verify the jump ends in the candidate message ID. After independent review, reopen the interface and use the old Refresh button. Confirm the task leaves the attention list, the hash prefix matches and the same patch link remains. The dependent checkout used both approved patches. The phone displayed the approvals recorded by the independent reviewers.",
+    "native": {
+      "discord": "simulated",
+      "scope": "plan",
+      "creatorProcesses": 5,
+      "phoneReviews": 2,
+      "phoneApprovals": 2,
+      "phoneRestarts": 2,
+      "interruptedWrites": [
+        5,
+        7,
+        8
+      ],
+      "prematureClaimsDenied": 3,
+      "parent": {
+        "author": "codex",
+        "reviewer": "claude",
+        "sha256": "ace9f4accf649bccfc072a09780f41df134c566bfa41d62e270e8d59db226d44"
+      },
+      "child": {
+        "author": "claude",
+        "reviewer": "codex",
+        "sha256": "ea545ad264d597d50b8d15850599d25d4179b451029abf240a60e11d69cae650"
+      },
+      "replayWrites": 0,
+      "dependentMatched": true,
+      "unrelatedReads": 0
+    },
+    "decisionCommand": "bun run verify forum delegation",
+    "decisionScope": "Both real author and reviewer assignments. A scripted member entered Forum questions from the plan filter, inspected the patch and selected teal. The UI rejected confirmation after the grant was removed. The authorized retry posted one attributed answer despite a lost response. Independent review rejected aqua and accepted the corrected patch. A second operator could not answer for the member.",
+    "decisions": [
+      {
+        "discord": "simulated",
+        "author": "codex",
+        "reviewer": "claude",
+        "messages": 10,
+        "publisher": "100000000000000023",
+        "answerer": "100000000000000004",
+        "operatorDenied": true,
+        "removedMappingDenied": true,
+        "answerCredited": true,
+        "fromPlan": true,
+        "scriptedChoice": "teal",
+        "inboxRestarts": 2,
+        "lostResponses": 1,
+        "answerWrites": 1,
+        "rejected": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      {
+        "discord": "simulated",
+        "author": "claude",
+        "reviewer": "codex",
+        "messages": 10,
+        "publisher": "100000000000000023",
+        "answerer": "100000000000000004",
+        "operatorDenied": true,
+        "removedMappingDenied": true,
+        "answerCredited": true,
+        "fromPlan": true,
+        "scriptedChoice": "teal",
+        "inboxRestarts": 2,
+        "lostResponses": 1,
+        "answerWrites": 1,
+        "rejected": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      }
+    ],
+    "routingCommand": "bun run verify forum routing",
+    "routing": {
+      "discord": "simulated",
+      "claudeTurns": 2,
+      "codexTurns": 2,
+      "unrelatedInputs": 0,
+      "crossReplies": 0,
+      "beforeConnection": "skipped",
+      "replay": "idle",
+      "retaggedSession": "skipped",
+      "assignedTask": "claimed"
+    },
+    "nativeLimit": "An early delegation attempt stopped on an ambiguous review. A separate diagnostic attempt stopped on an invalid author response. Two later diagnostic runs and the final run passed both role assignments. The malformed formats did not recur with diagnostics enabled, so their cause is unconfirmed. The verdict and author parsers remain strict. Retry an unfinished claim with the original work key, or retry the same pending review after checking the candidate.",
+    "retryProbe": "Separate simulation with reviewFixture, phone and forumCommand. Supply broken JSON, recover the same claim, submit one fix, then supply a conflicting verdict, a missing reason, a task command and an invalid verdict label in turn. After each rejection open the plan on a new bridge and check that the candidate link and Discord history match. Approve once, reject the duplicate review and check the dependent file and SHA-256.",
+    "retry": {
+      "discord": "simulated",
+      "scriptedResponses": true,
+      "malformedAuthor": 1,
+      "invalidVerdicts": 4,
+      "claims": 1,
+      "submissions": 1,
+      "approvals": 1,
+      "unchangedWhileRejected": true,
+      "sameHash": true,
+      "dependentMatched": true,
+      "unrelatedReads": 0
+    },
+    "pageProbe": "One-off simulation with discord and phone fixtures. Publish 101 assigned tasks, append 240 chat messages in the plan, hold four steps, add 200 other assignments by the same publisher and open step 100. Walk both filters and compare every numbered link with the source control. Size measures UTF-16 units for this fixture. The simulation excludes Discord rate limits.",
+    "pages": {
+      "interaction": "simulated",
+      "turns": 36,
+      "positions": 101,
+      "focused": [
+        1,
+        4,
+        50,
+        101
+      ],
+      "maxSize": 449,
+      "maxControl": 76,
+      "maxRows": 3,
+      "gateReplies": 240,
+      "unrelated": 200,
+      "unrelatedReads": 0,
+      "writes": 0
+    },
+    "accessProbe": "Use a plan and two member tasks in the phone fixture. Wrap readPosts to suspend and restore the reader before returning the selected batch. Verify no data or buttons on the interrupted refresh and a valid view on a fresh request.",
+    "access": [
+      {
+        "phase": "origin",
+        "versionChanged": true,
+        "memberPostReads": 0,
+        "cleared": true,
+        "reopened": true
+      },
+      {
+        "phase": "members",
+        "versionChanged": true,
+        "memberPostReads": 0,
+        "cleared": true,
+        "reopened": true
+      },
+      {
+        "phase": "final",
+        "versionChanged": true,
+        "memberPostReads": 2,
+        "cleared": true,
+        "reopened": true
+      }
+    ],
+    "archiveCommands": [
+      "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun scripts/live/forum-plan.ts \"Publish plan · d92de3846db4\" 1582202013918167071 1582202033052844192 1582202036995358784",
+      "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun scripts/live/forum-plan.ts \"Publish plan · d92de3846db4\" 1582214681261637703 1582214704095436853 1582214705005727764"
+    ],
+    "archiveScope": "Two read-only passes over each archived swarm-pilot plan on Discord and the local routing registry. Replay their messages through the real interaction handler with simulated membership and a simulated Discord transport. Remap the test guild and parent forum, preserving post IDs, message IDs and task controls. Check the release and both task jump targets from all three entry points. No member click or live slash-command registration is claimed.",
+    "archives": [
+      {
+        "checkedAt": "2026-12-15T02:16:15.683Z",
+        "forum": "1575691560027422740",
+        "archived": true,
+        "posts": [
+          "1582202013918167071",
+          "1582202033052844192",
+          "1582202036995358784"
+        ],
+        "phone": {
+          "interaction": "simulated",
+          "entries": 3,
+          "targetsMatched": true
+        },
+        "counts": {
+          "done": 2
+        },
+        "release": "1582202130033410242",
+        "parent": "1582202171359895734",
+        "child": "1582202191295291473",
+        "messages": 12,
+        "production": [
+          {
+            "bindings": 0,
+            "approvals": 0,
+            "deliveries": 0,
+            "inputs": 0
+          },
+          {
+            "bindings": 0,
+            "approvals": 0,
+            "deliveries": 0,
+            "inputs": 0
+          },
+          {
+            "bindings": 0,
+            "approvals": 0,
+            "deliveries": 0,
+            "inputs": 0
+          }
+        ]
+      },
+      {
+        "checkedAt": "2026-12-15T02:16:08.444Z",
+        "forum": "1575691560027422740",
+        "archived": true,
+        "posts": [
+          "1582214681261637703",
+          "1582214704095436853",
+          "1582214705005727764"
+        ],
+        "phone": {
+          "interaction": "simulated",
+          "entries": 3,
+          "targetsMatched": true
+        },
+        "counts": {
+          "done": 2
+        },
+        "release": "1582214802019983442",
+        "parent": "1582214851709632604",
+        "child": "1582214883293007994",
+        "messages": 12,
+        "production": [
+          {
+            "bindings": 0,
+            "approvals": 0,
+            "deliveries": 0,
+            "inputs": 0
+          },
+          {
+            "bindings": 0,
+            "approvals": 0,
+            "deliveries": 0,
+            "inputs": 0
+          },
+          {
+            "bindings": 0,
+            "approvals": 0,
+            "deliveries": 0,
+            "inputs": 0
+          }
+        ]
+      }
+    ],
+    "managedScope": "Separate read-only verification of the earlier managed pilot. Its scripted approval, independent reviewer and downloaded Discord patch belong to one original task. No production routing appeared in either archive or the managed task.",
+    "managedReadBack": {
+      "checkedAt": "2026-12-15T02:16:26.143Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "guild": "883062752736858153",
+      "forum": "1575691560027422740",
+      "post": "1581963958666010786",
+      "starter": "1581963958666010786",
+      "reply": "1581963966840578189",
+      "candidate": "1581963974386130954",
+      "attachment": "1581963974185062562",
+      "verdict": "1581964077247496196",
+      "bytes": 170,
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "receiptSha256": "7f2465a4677f08eeac3925232f00218041169f868490a87297175ad19a59355e",
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      },
+      "download": {
+        "version": "2484cc2ed7494e6fa42f2183f08c823aa320514cc7b0fe867eb780be4de2725e",
+        "staleVersionDenied": true,
+        "wrongHashDenied": true,
+        "filesAfterDenials": 0,
+        "verifiedRetry": true
+      }
+    },
+    "rollbackCommand": "bun scripts/live/forum-rollback.ts --phone-plan",
+    "rollbackTrial": {
+      "discord": "simulated",
+      "revision": "680fc2a304d226fffc41872862c078474a9e7ef9",
+      "cases": [
+        {
+          "previousPlanOpened": true,
+          "oldButtonDenied": true,
+          "viewWrites": 0,
+          "previousWorkerCompleted": true
+        }
+      ]
+    },
+    "rollback": "Restore the previous bridge and its registered commands. The old bridge rejects the new button. Workers, leases and plan receipts continue unchanged. The new panel writes no Discord task messages and needs no migration.",
+    "limits": "A read spans multiple Discord requests. Refresh after changes. A very large graph can be slow. The view needs a verifiable Discord release with links or index pages. A plan remains visible to the forum audience. The private response does not make task contents confidential. Live two-bot validation, genuine member sign-off and wider rollout remain separate."
+  },
   "planScope": {
     "entry": "diswarm agent plan POST reports progress in publication order. Use --plan POST with claim --ready, work HARNESS --ready or review HARNESS --ready. POST is the plan post ID returned by the publisher.",
     "decision": "Board returns batch members in input order, supports forward dependencies and gives assignments priority in a filtered queue. msgboard intersects search scope with current channel access. The scaling study describes a plan per lane and reuse of existing threads. The original Discordex run design called for scoped join instructions. Following a verified release by its Discord ID is a Diswarm choice. It lets a second computer join one plan without the input file, an extra service or a forum-wide search.",

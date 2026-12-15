@@ -1,0 +1,106 @@
+import { ButtonBuilder, ButtonStyle, MessageFlags, type InteractionEditReplyOptions } from 'discord.js';
+import { buttonRows, discordButton, displayText, pageButtons } from './components.js';
+import type { PanelInput } from './discord-board-interaction.js';
+import { connect, link, readable, type Reader } from './discord-forum-inbox.js';
+import { taskDestination, taskPeople, taskStatus } from './discord-forum-tasks.js';
+import type { RecordView } from './forum-agent.js';
+import { originalPlan, readPlan } from './forum-plan-scope.js';
+import { discordId } from './forum-task.js';
+import { pageOf } from './pagination.js';
+
+type Request = { kind: 'plan'; focus: boolean; page: number };
+
+export function planPage(input: PanelInput, prefix: string): Request | null | undefined {
+  if (input.isChatInputCommand()) {
+    if (input.options.getSubcommand() === 'inbox' && input.options.getString('view') === 'plan')
+      return { kind:'plan', focus:false, page:0 };
+    return undefined;
+  }
+  if (!input.customId.startsWith(prefix)) return undefined;
+  const match = /^plan:(\d+):([01]):(\d{1,9})$/.exec(input.customId.slice(prefix.length));
+  if (!match) return undefined;
+  if (!input.isButton() || !input.message.flags.has(MessageFlags.Ephemeral) || input.channelId !== match[1]) return null;
+  return { kind:'plan', focus:match[2] === '1', page:Number(match[3]) };
+}
+
+function audience(reader: Reader) {
+  const { board, owner, channel:origin } = reader;
+  const version = board.memberAccess.status(owner).version;
+  const seen = new Set<string>();
+  function check(ids: string[]) {
+    const member = board.memberAccess.status(owner);
+    if (member.suspended || member.version !== version || board.transferred() || ids.some(reader.exclude)) throw Error();
+  }
+  async function allow(ids: string[]) {
+    check(ids);
+    const visible = await readable(reader, ids.map(post => ({ post })));
+    if (visible.length !== ids.length) throw Error();
+    check(ids);
+    for (const id of ids) seen.add(id);
+  }
+  async function beforeRead(id: string) {
+    if (!seen.has(id)) await allow([id]);
+    check([id]);
+  }
+  return { origin, allow, beforeRead, recheck: () => allow([...seen]) };
+}
+
+function attention({ task, thread }: RecordView) {
+  if (task.state === 'done' || task.state === 'cancelled') return false;
+  return thread.thread_metadata?.archived || task.state === 'blocked' || task.state === 'review' || task.state === 'failed';
+}
+
+function jump(reader: Reader, label: string, post: string, message: string) {
+  return new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(label).setURL(link(reader, { post }, message));
+}
+
+function rows(views: RecordView[], reader: Reader, request: Request) {
+  const items = views.map((view, i) => ({ view, number:i + 1 }));
+  const steps = new Map(items.map(item => [item.view.thread.id, item.number]));
+  const pending = items.filter(item => attention(item.view));
+  const page = pageOf(request.focus ? pending : items, 3, request.page);
+  const done = items.filter(item => item.view.task.state === 'done').length;
+  const progress = '**Forum plan** · ' + done + '/' + items.length + ' done';
+  const cancelled = items.filter(item => item.view.task.state === 'cancelled').length;
+  const counts = [progress];
+  if (cancelled) counts.push(cancelled + ' cancelled');
+  if (pending.length) counts.push('Needs attention (' + pending.length + ')');
+  const lines = [counts.join(' · ')];
+  if (!page.items.length) lines.push('Nothing needs attention.');
+  const links = page.items.map(({ view, number }) => {
+    const title = displayText(view.thread.name, 72).toWellFormed();
+    lines.push('', '**' + number + ' · ' + taskStatus(view) + '** · ' + title);
+    const labels = taskPeople(view, steps);
+    if (view.thread.thread_metadata?.archived) labels.push('Archived');
+    if (labels.length) lines.push('-# ' + labels.join(' · '));
+    return jump(reader, 'Open ' + number, view.thread.id, taskDestination(view.task));
+  });
+  if (page.pages > 1) lines.push('', '-# Page ' + (page.index + 1) + '/' + page.pages);
+  return { page, lines, links };
+}
+
+type Plan = Awaited<ReturnType<typeof readPlan>> & { post: string };
+function panel(reader: Reader, result: Plan, request: Request): InteractionEditReplyOptions {
+  const { page, lines, links } = rows(result.views, reader, request);
+  const id = reader.prefix + 'plan:' + reader.channel + ':';
+  const navigate = (label: string, target: number) => discordButton(id + Number(request.focus) + ':' + target, label);
+  const buttons = pageButtons(page.index, page.more, navigate);
+  buttons.push(navigate('Refresh', page.index), discordButton(id + Number(!request.focus) + ':0', request.focus ? 'All tasks' : 'Needs attention'));
+  const actions = [jump(reader, 'Open plan', result.post, result.release), discordButton(reader.prefix + 'forum:0', 'Forum questions')];
+  return { content:lines.join('\n'), components:buttonRows(links, buttons, actions), embeds:[],
+    flags:MessageFlags.SuppressEmbeds, allowedMentions:{ parse:[] } };
+}
+
+export async function planPanel(input: PanelInput, reader: Reader, request: Request) {
+  const post = discordId(reader.channel);
+  if (post === reader.board.tasks.forum) throw Error();
+  const access = audience(reader);
+  await access.allow([post]);
+  const agent = await connect(input, reader);
+  const source = await agent.snapshot(id => id !== post || reader.exclude(id))(post);
+  const plan = originalPlan(source) ?? post;
+  if (plan !== post) await access.allow([plan]);
+  const result = await readPlan(agent, plan, new Set([source.thread.owner_id]), access);
+  await access.recheck();
+  return panel(reader, { ...result, post:plan }, request);
+}

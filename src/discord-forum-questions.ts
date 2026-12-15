@@ -8,6 +8,7 @@ import { answerButton, answerControl, interactAnswer } from './discord-forum-ans
 import type { RecordView } from './forum-agent.js';
 import { readQuestion } from './forum-question.js';
 import { forumVersion, loadItems, questionOwner, type ForumItems, type Reader } from './discord-forum-inbox.js';
+import { planPage, planPanel } from './discord-forum-plan.js';
 import { notesPage, notesPanel } from './discord-forum-notes.js';
 import { interactResume, resumeControl, tasksPanel } from './discord-forum-tasks.js';
 import { discordId } from './forum-task.js';
@@ -86,6 +87,8 @@ function inboxPage(input: PanelInput, prefix: string) {
 }
 
 function request(input: PanelInput, prefix: string) {
+  const plan = planPage(input, prefix);
+  if (plan !== undefined) return plan;
   const notes = notesPage(input, prefix);
   if (notes !== undefined) return notes;
   const page = inboxPage(input, prefix);
@@ -104,6 +107,13 @@ function location(input: PanelInput, board: BoardService | undefined, forum: str
   return { board, guild, channel, exclude };
 }
 
+async function inboxList(input: PanelInput, reader: Reader, page: { view?: string; page: number }, questionOwners?: Reader['questionOwners']) {
+  if (page.view !== 'forum') return tasksPanel(input, reader, page.page, page.view === 'history');
+  const questions = { ...reader, questionOwners };
+  const data = await loadItems(input, questions, (view, bot) => question(view, bot, questions));
+  return panel(data, questions, page.page);
+}
+
 export async function interactInbox(input: PanelInput, board: BoardService | undefined,
   config: Pick<Config, 'boardForumId' | 'forumQuestionOwners' | 'boardNotes'>, store: Store) {
   const forum = config.boardForumId;
@@ -117,16 +127,14 @@ export async function interactInbox(input: PanelInput, board: BoardService | und
     return;
   }
   const reader = { ...site, owner, prefix };
-  const questions = { ...reader, questionOwners: config.forumQuestionOwners };
-  if (page.kind === 'answer') return interactAnswer(input, questions, page.answer);
+  if (page.kind === 'answer') return interactAnswer(input, { ...reader, questionOwners: config.forumQuestionOwners }, page.answer);
   if (page.kind === 'resume') return interactResume(input, reader, page.resume);
   await deferPanel(input);
   let response: InteractionEditReplyOptions;
   try {
-    if (page.kind === 'notes') response = await notesPanel(input, reader, page.version, config.boardNotes);
-    else response = page.view === 'forum'
-      ? panel(await loadItems(input, questions, (view, bot) => question(view, bot, questions)), questions, page.page)
-      : await tasksPanel(input, reader, page.page, page.view === 'history');
+    if (page.kind === 'plan') response = await planPanel(input, reader, page);
+    else if (page.kind === 'notes') response = await notesPanel(input, reader, page.version, config.boardNotes);
+    else response = await inboxList(input, reader, page, config.forumQuestionOwners);
   } catch {
     response = { content: unavailable, embeds: [], components: [], allowedMentions: { parse: [] } };
   }

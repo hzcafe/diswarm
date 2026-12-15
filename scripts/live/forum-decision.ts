@@ -15,13 +15,22 @@ const delegated = process.argv.includes('--delegate');
 const correction = delegated || reassign || process.argv.includes('--correction');
 const color = correction ? 'teal' : 'aqua';
 
-async function choose(d: Fixture, sent: string, question: string) {
-  const settings = { forumQuestionOwners: delegated ? { [publisher]: owner } : {}, bot: inboxBot, allowAnswers: true, path: join(d.dir, 'phone.sqlite') };
+async function questions(ui: ReturnType<typeof phone>, question: string) {
+  if (!delegated) return ui.interact();
+  const page = await ui.interact('plan');
+  const focus = await ui.interact(page.press('Needs attention'));
+  assert(focus.content.includes('1 · Question'));
+  assert(focus.buttons.find(b => b.label === 'Open 1')?.url?.endsWith('/' + question));
+  return ui.interact(focus.press('Forum questions'));
+}
+
+async function choose(d: Fixture, post: string, sent: string, question: string) {
+  const settings = { channelId: delegated ? post : undefined, forumQuestionOwners: delegated ? { [publisher]: owner } : {}, bot: inboxBot, allowAnswers: true, path: join(d.dir, 'phone.sqlite') };
   let confirm = '';
   {
     await using ui = phone(d, settings);
     if (delegated) assert((await ui.interact('forum', other)).content.includes('0 waiting'));
-    const list = await ui.interact();
+    const list = await questions(ui, question);
     assert(list.content.includes('1 waiting'));
     const detail = await ui.interact(list.press('Answer 1'));
     const proof = JSON.stringify(detail.embeds);
@@ -147,7 +156,7 @@ async function exercise(author: Harness, reviewer: Harness) {
     d.send(post, owner, '!assign <@' + replacement + '>');
     await idle(d, replacement, args);
   }
-  await choose(d, message, pending.revision);
+  await choose(d, post, message, pending.revision);
   const answer = await d.run(alice, 'show', post);
   assert(answer.state === 'review' && answer.review?.hash === hash && !answer.approved);
   assert.equal(answer.messages.at(-1)?.replyTo, pending.revision);
@@ -176,7 +185,7 @@ async function exercise(author: Harness, reviewer: Harness) {
   assert(!d.reads.has(neighbor) && d.posts.get(neighbor)?.messages.length === 1);
   console.log(JSON.stringify({ discord: 'simulated', author, reviewer, messages: done.messages.length,
     ...reassign && { heldBeforePickup: true, resumeWrites: 1, replacementWriter: final.holder, preventedPickups: 3 },
-    ...delegated && { publisher, answerer: owner, operatorDenied: true, removedMappingDenied: true, answerCredited: true },
+    ...delegated && { publisher, answerer: owner, operatorDenied: true, removedMappingDenied: true, answerCredited: true, fromPlan: true },
     scriptedChoice: color, historyMatched: !delegated || undefined, inboxRestarts: reassign || delegated ? 2 : 1, lostResponses: 1, answerWrites: 1,
     rejected: correction ? hash : undefined, sha256: approved.hash, dependentMatched: true, unrelatedReads: 0 }));
 }

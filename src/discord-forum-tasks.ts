@@ -14,7 +14,7 @@ const unavailable = 'Resume unavailable. Check the post and refresh Forum tasks.
 const states = { ready: 'Ready', claimed: 'Claimed', review: 'In review', done: 'Done', cancelled: 'Cancelled',
   failed: 'Failed', blocked: 'Question', discussion: 'Discussion' };
 
-function status({ task, waitingFor }: RecordView) {
+export function taskStatus({ task, waitingFor }: RecordView) {
   if (task.hold) return 'Paused';
   if (task.state === 'ready' && waitingFor.length) return 'Waiting';
   return states[task.state];
@@ -26,7 +26,14 @@ function assignments(task: ForumTask) {
   return task.review && task.assignee !== task.holder ? ['Rework <@' + task.assignee + '>'] : [];
 }
 
-function people({ task, waitingFor }: RecordView) {
+function prerequisites(waiting: string[], steps?: Map<string, number>) {
+  if (!steps) return 'Pending prerequisites · ' + waiting.length;
+  const names = waiting.slice(0, 4).map(id => steps.has(id) ? '#' + steps.get(id) : 'external task');
+  if (waiting.length > names.length) names.push('+' + (waiting.length - names.length));
+  return 'Waiting for ' + names.join(', ');
+}
+
+export function taskPeople({ task, waitingFor }: RecordView, steps?: Map<string, number>) {
   const labels = [];
   if (task.holder) labels.push('Worker <@' + task.holder + '>');
   if (task.lease) labels.push('Lease ends <t:' + Math.floor(task.lease.expiresAt / 1000) + ':R>');
@@ -34,7 +41,7 @@ function people({ task, waitingFor }: RecordView) {
   if (task.approved) labels.push('Approved by <@' + task.approved.reviewer + '> · ' + task.approved.hash.slice(0, 12));
   labels.push(...assignments(task));
   if (task.expired) labels.push('Lease expired');
-  if (waitingFor.length) labels.push('Pending prerequisites · ' + waitingFor.length);
+  if (waitingFor.length) labels.push(prerequisites(waitingFor, steps));
   return labels;
 }
 
@@ -53,7 +60,7 @@ function hintFor(task: ForumTask, resume: boolean) {
   return task.state === 'failed' ? 'Use !reopen to retry' : undefined;
 }
 
-function destination(task: ForumTask) {
+export function taskDestination(task: ForumTask) {
   return task.hold?.id ?? task.questionId ?? task.review?.message ?? task.approved?.message ?? task.revision;
 }
 
@@ -68,13 +75,13 @@ function taskItem(view: RecordView, bot: string, history: boolean) {
   if (task.state === 'discussion' || messages[0]?.webhook_id) return [];
   const archived = !!thread.thread_metadata?.archived;
   if (history !== (archived || ['done', 'cancelled'].includes(task.state))) return [];
-  const labels = people(view);
+  const labels = taskPeople(view);
   const resume = history ? undefined : delegated(view, bot);
   const hint = archived ? 'Archived' : hintFor(task, !!resume);
   if (hint) labels.push(hint);
   return [{
-    id: task.revision, post: thread.id, name: thread.name, status: status(view), text: detail(view), labels,
-    message: destination(task), resume
+    id: task.revision, post: thread.id, name: thread.name, status: taskStatus(view), text: detail(view), labels,
+    message: taskDestination(task), resume
   }];
 }
 
@@ -126,7 +133,7 @@ function validate(view: RecordView, reader: Reader, draft: ForumResume) {
 function preview(reader: Reader, draft: ForumResume, view: RecordView) {
   const reason = validate(view, reader, draft);
   const token = reader.board.browser.save(reader.owner, reader.channel, { ...draft, previewed: true });
-  const info = people(view);
+  const info = taskPeople(view);
   return {
     content: '**Resume ' + displayText(view.thread.name, 120) + '?**\n' + displayText(reason, 800) +
       '\n' + info.join(' · ') + '\n\n<@' + draft.bot + '> will post a public [reply to this hold](' + link(reader, draft, draft.hold) +

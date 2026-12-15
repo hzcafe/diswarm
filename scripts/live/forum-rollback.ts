@@ -10,6 +10,7 @@ import { temporaryDirectory } from '../../src/temporary-directory.js';
 import { alice, bob, discord, forum, inboxBot, other, owner, publisher } from '../../test/fixtures/forum.js';
 import { phone } from '../../test/fixtures/forum-phone.js';
 
+const mobilePlan = process.argv.includes('--phone-plan');
 const scoped = process.argv.includes('--scope');
 const notes = process.argv.includes('--notes');
 const delegate = process.argv.includes('--delegate');
@@ -18,11 +19,12 @@ const create = process.argv.includes('--create');
 const tasks = process.argv.includes('--tasks');
 const holds = process.argv.includes('--holds');
 const adoption = process.argv.includes('--adoption');
-const revision = scoped ? '25162400ed3756173c4a4228ece2ead673783964' : notes ? 'be7fffb4936de0de6e30f6cf80d43458aa4cff91' : delegate ? '14f762f556b9b166012210cddf7af92969ba035b' : plan ? 'aa7aee2fba8ca86f7749597b7dbf04bf988a023f' : create ? '41b00a986a2b6767d7522c2fbe1063b9a2a79303' : tasks ? '4302815cfeaf2ca274d4fab40dbe08503888c0c5' : adoption ? 'c5bf69b3cee217fbadb2092a62b8a533d3fc4b5f' : holds ? 'b72c9c43751291dc2522ea159727da7c04979c72' : '52771846895c01ffc205969f216859bee2d80e3c';
+const revision = mobilePlan ? '680fc2a304d226fffc41872862c078474a9e7ef9' : scoped ? '25162400ed3756173c4a4228ece2ead673783964' : notes ? 'be7fffb4936de0de6e30f6cf80d43458aa4cff91' : delegate ? '14f762f556b9b166012210cddf7af92969ba035b' : plan ? 'aa7aee2fba8ca86f7749597b7dbf04bf988a023f' : create ? '41b00a986a2b6767d7522c2fbe1063b9a2a79303' : tasks ? '4302815cfeaf2ca274d4fab40dbe08503888c0c5' : adoption ? 'c5bf69b3cee217fbadb2092a62b8a533d3fc4b5f' : holds ? 'b72c9c43751291dc2522ea159727da7c04979c72' : '52771846895c01ffc205969f216859bee2d80e3c';
 const root = resolve(import.meta.dir, '../..');
 
 async function loadPrevious(dir: string) {
-  const input = execFileSync('git', ['--no-replace-objects', 'archive', revision, 'src'], { cwd: root, maxBuffer: 16 * 1024 * 1024 });
+  const fixtures = mobilePlan ? ['test/fixtures/forum-phone.ts','test/fixtures/forum.ts'] : [];
+  const input = execFileSync('git', ['--no-replace-objects', 'archive', revision, 'src', ...fixtures], { cwd: root, maxBuffer: 16 * 1024 * 1024 });
   execFileSync('tar', ['-xf', '-'], { cwd: dir, input });
   await symlink(join(root, 'node_modules'), join(dir, 'node_modules'));
   const module: typeof import('../../src/forum-agent.js') = await import(join(dir, 'src/forum-agent.ts'));
@@ -263,9 +265,35 @@ async function compareScope(legacy: Awaited<ReturnType<typeof loadPrevious>>) {
   return { counts, previousPublisherMatched:true, oldWorkerCompleted:true, replayWrites:0 };
 }
 
+async function comparePhonePlan(legacy: Awaited<ReturnType<typeof loadPrevious>>, dir: string) {
+  const previous: typeof import('../../test/fixtures/forum-phone.js') = await import(join(dir,'test/fixtures/forum-phone.ts'));
+  const d = discord();
+  await using files = await temporaryDirectory(join(process.cwd(),'rollback-phone-'));
+  const path = join(files.path,'plan.json');
+  await Bun.write(path,JSON.stringify([{text:'Review the patch'}]));
+  const creator = await legacy.connect(d.api(publisher), forum, d.now);
+  const release = await creator.plan(path,{ request:'rollback' });
+  assert('plan' in release && release.tasks[0]);
+  const post = release.tasks[0].id;
+  const before = JSON.stringify([...d.posts.values()]);
+  await using client = phone(d, { channelId:post });
+  const view = await client.interact('plan');
+  assert(view.content.includes('Review the patch'));
+  await using old = previous.phone(d);
+  const stale = await old.interact(view.press('Refresh'), owner,true,{ channelId:post });
+  assert(!stale.content.includes('Review the patch') && !stale.buttons.length);
+  assert.equal(JSON.stringify([...d.posts.values()]),before);
+  const worker = await legacy.connect(d.api(alice),forum,d.now);
+  await worker.change(post,'!claim');
+  await worker.change(post,'!done Verified');
+  const refreshed = await client.interact(view.press('Refresh'));
+  assert(refreshed.content.includes('1/1 done'));
+  return { previousPlanOpened:true, oldButtonDenied:true, viewWrites:0, previousWorkerCompleted:true };
+}
+
 await using dir = await temporaryDirectory(join(tmpdir(), 'forum-rollback-'));
 const legacy = await loadPrevious(dir.path);
-const cases = scoped ? [await compareScope(legacy)] : notes ? [await compareNotes(legacy, dir.path)] : delegate ? [await compareDelegation(legacy)] : plan ? [await comparePlan(legacy)] : create ? [await compareCreation(legacy, dir.path)] : tasks ? [await compareResume(legacy, false), await compareResume(legacy, true)] : adoption ? [await compareAdoption(legacy, dir.path)] : holds
+const cases = mobilePlan ? [await comparePhonePlan(legacy,dir.path)] : scoped ? [await compareScope(legacy)] : notes ? [await compareNotes(legacy, dir.path)] : delegate ? [await compareDelegation(legacy)] : plan ? [await comparePlan(legacy)] : create ? [await compareCreation(legacy, dir.path)] : tasks ? [await compareResume(legacy, false), await compareResume(legacy, true)] : adoption ? [await compareAdoption(legacy, dir.path)] : holds
   ? [await compareHold(legacy, 'hold'), await compareHold(legacy, 'assign')]
   : [await compare(legacy, owner), await compare(legacy, alice)];
 console.log(JSON.stringify({ discord: 'simulated', revision, cases }));

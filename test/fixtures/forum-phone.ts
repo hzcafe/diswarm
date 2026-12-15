@@ -19,7 +19,7 @@ const config = {
   stateDir: '/unused', projectRoots: [], socketPath: '/unused', autoDiscover: false
 };
 
-export function phone(d: ReturnType<typeof discord>, { bot = alice, path = ':memory:', allowAnswers = false, forumQuestionOwners = {}, boardNotes = true } = {}) {
+export function phone(d: ReturnType<typeof discord>, { bot = alice, path = ':memory:', allowAnswers = false, forumQuestionOwners = {}, boardNotes = true, channelId: origin = forum } = {}) {
   const store = new Store(path);
   const access = { member: true, bot: true, locked: false, muted: '' };
   const group = {
@@ -44,7 +44,7 @@ export function phone(d: ReturnType<typeof discord>, { bot = alice, path = ':mem
   if (!allowAnswers) rest.post = async () => { throw Error('Unexpected public write'); };
   const interact = async (control = 'forum', member = owner, ephemeral = true, data?: string | string[] | { channelId: string }) => {
     const value = typeof data === 'string' ? data : undefined;
-    const channelId = typeof data === 'object' && !Array.isArray(data) ? data.channelId : forum;
+    const channelId = typeof data === 'object' && !Array.isArray(data) ? data.channelId : origin;
     const values = Array.isArray(data) ? data : undefined;
     let reply: Response | undefined, deferred = 0, updates = 0;
     const slash = !control.startsWith('dx:');

@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { Routes } from 'discord.js';
 import { z } from 'zod';
-import { ForumAgent } from '../../src/forum-agent.js';
+import { discord, forum as fixtureForum, guild as fixtureGuild } from '../../test/fixtures/forum.js';
+import { phone } from '../../test/fixtures/forum-phone.js';
+import { ForumAgent, type RecordView } from '../../src/forum-agent.js';
 import { forumThreads, postReceipt, type Transport } from '../../src/forum-api.js';
 import { forumCommand } from '../../src/forum-cli.js';
 import { discordId } from '../../src/forum-task.js';
@@ -58,6 +60,28 @@ function scoped(rest: Transport, site: ForumAgent, created: (post: string) => vo
   } };
 }
 
+async function replayPhone(plan: RecordView, tasks: RecordView[]) {
+  const d = discord();
+  for (const { thread, messages } of [plan, ...tasks]) {
+    assert(thread.thread_metadata);
+    d.posts.set(thread.id, {
+      thread: { ...thread, thread_metadata:thread.thread_metadata, guild_id:fixtureGuild, parent_id:fixtureForum },
+      messages: messages.map(m => ({ ...m, message_reference: m.message_reference && { ...m.message_reference, guild_id:fixtureGuild } }))
+    });
+  }
+  await using ui = phone(d);
+  for (const { thread } of [plan, ...tasks]) {
+    const page = await ui.interact('plan', undefined, true, { channelId:thread.id });
+    assert(page.content.includes('2/2 done'));
+    assert(page.buttons.some(b => b.url?.endsWith('/' + plan.thread.id + '/' + plan.task.revision)));
+    for (const [i,item] of tasks.entries()) {
+      const button = page.buttons.find(b => b.label === 'Open ' + (i + 1));
+      assert(button?.url?.endsWith('/' + item.thread.id + '/' + item.task.revision));
+    }
+  }
+  return { interaction:'simulated', entries:3, targetsMatched:true };
+}
+
 async function check(agent: ForumAgent, posts: string[]) {
   const read = agent.snapshot();
   const [plan, before, after] = await Promise.all(posts.map(id => read(id)));
@@ -78,7 +102,7 @@ async function check(agent: ForumAgent, posts: string[]) {
     .parse(await forumCommand(agent,['plan',plan.thread.id]));
   assert.deepEqual(status.counts, { done:2 });
   assert.deepEqual(status.tasks.map(t => t.id), [after.thread.id, before.thread.id]);
-  return { posts, counts:status.counts, release: plan.task.revision, parent: before.task.revision, child: after.task.revision, messages: 12 };
+  return { posts, phone:await replayPhone(plan,[after,before]), counts:status.counts, release: plan.task.revision, parent: before.task.revision, child: after.task.revision, messages: 12 };
 }
 
 export async function planTrial(rest: Transport, forum: string, actor: string, created: (post: string) => void) {

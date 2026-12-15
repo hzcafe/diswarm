@@ -16,7 +16,7 @@ export type ForumItems<T> = { items: T[]; bot: string; memberVersion: number; pa
 const unavailable = 'Forum post unavailable.';
 export const deliveries = new KeyedQueue();
 
-async function readable<T extends { post: string }>({ board, owner }: Reader, items: T[]) {
+export async function readable<T extends { post: string }>({ board, owner }: Reader, items: T[]) {
   const ids = items.map(item => item.post);
   if (board.postAccess.readPosts && ids.length) {
     const allowed = await board.postAccess.readPosts(owner, ids);
