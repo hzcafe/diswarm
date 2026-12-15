@@ -100,7 +100,7 @@ export async function planPanel(input: PanelInput, reader: Reader, request: Requ
   const source = await agent.snapshot(id => id !== post || reader.exclude(id))(post);
   const plan = originalPlan(source) ?? post;
   if (plan !== post) await access.allow([plan]);
-  const result = await readPlan(agent, plan, new Set([source.thread.owner_id]), access);
+  const result = await readPlan(agent, plan, new Set([source.thread.owner_id]), { audience:access });
   await access.recheck();
   return panel(reader, { ...result, post:plan }, request);
 }

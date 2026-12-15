@@ -90,14 +90,21 @@ export function originalPlan({ messages, task }: RecordView) {
 }
 
 type Audience = { origin: string; allow: (ids: string[]) => Promise<void>; beforeRead: (id: string) => Promise<void> };
+type ReadOptions = { audience?: Audience; release?: string };
 
-export async function readPlan(agent: ForumAgent, plan: string, trusted?: Set<string>, audience?: Audience) {
+function memberIds(gate: RecordView, release?: string, origin?: string) {
+  if (release !== undefined && gate.task.revision !== release) throw Error('Use this plan’s release ID for --after.');
+  const ids = releasedIds(gate);
+  if (origin && origin !== gate.thread.id && !ids.includes(origin)) throw Error(unavailable);
+  return ids;
+}
+
+export async function readPlan(agent: ForumAgent, plan: string, trusted?: Set<string>, { audience, release }: ReadOptions = {}) {
   const [thread] = await agent.threads(true, plan);
   if (!thread || (trusted && !trusted.has(thread.owner_id))) throw Error('Choose a trusted plan publisher with --from.');
-  const read = agent.snapshot(undefined, audience?.beforeRead);
+  const read = agent.snapshot(undefined, audience?.beforeRead, release !== undefined);
   const gate = await read(plan, thread);
-  const ids = releasedIds(gate);
-  if (audience && audience.origin !== plan && !ids.includes(audience.origin)) throw Error(unavailable);
+  const ids = memberIds(gate, release, audience?.origin);
   await audience?.allow(ids);
   const views = await Promise.all(ids.map(id => read(id)));
   if (!views.every(view => view.thread.owner_id === thread.owner_id && originalPlan(view) === plan)) throw Error(unavailable);

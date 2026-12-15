@@ -164,10 +164,14 @@ export class ForumAgent {
   }
 
   // A post and its dependents can be read at the same time. Each scan shares their in-flight history.
-  snapshot(exclude?: (id: string) => boolean, beforeRead?: (id: string) => Promise<void>) {
+  snapshot(exclude?: (id: string) => boolean, beforeRead?: (id: string) => Promise<void>, requireHistory = false) {
     const discussion = boundedReader(async (id, known) => {
       if (beforeRead) await beforeRead(id);
-      return this.discussion(id, known);
+      try { return await this.discussion(id, known); }
+      catch (error) {
+        if (requireHistory && missing(error)) throw Error('Plan review history is unavailable.', { cause:error });
+        throw error;
+      }
     });
     return graph(async (id, known) => {
       if (exclude?.(id)) throw new SessionPost();

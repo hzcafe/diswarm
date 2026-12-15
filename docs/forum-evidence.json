@@ -211,6 +211,365 @@
     },
     "rollback": "Stop the affected listeners and reviewers before downgrading. Check each active review and keep stopped conversations out of an older listener's scope. Older versions can answer stopped messages and treat !stop as chat. No schema or credential changes."
   },
+  "planDecisions": {
+    "entry": "Run diswarm agent plan POST to get the published release message ID. Add --plan POST --after RELEASE --limit N to review --ready on each restart. Keep the same reviewer bot and trust settings. Use one running process per reviewer bot. No shared disk, service change or new Discord command is required.",
+    "example": "diswarm agent review claude --ready --plan POST --after RELEASE --limit 3 --from PUBLISHER --by AUTHOR --base COMMIT --repo PATH",
+    "decision": "The original swarm design calls for a bounded run that survives worker loss. A single-post reviewer already recovered from a lost acknowledgement, but a plan reviewer started over on every process. Board gives a batch a stable identity and reconciles a run from task records. msgboard replays a versioned task action even after the channel is archived. The scaling study separates recovery from independent review and describes pressure on shared infrastructure. Use the exact Discord release and its linked task histories as the boundary. This decision count is specific to Diswarm.",
+    "sources": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/conformance/index.ts#L1404-L1443",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/conformance/index.ts#L1123-L1141",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/README.md#L77-L99",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L420-L448",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L80-L107",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/ (review rules, Swarm control and Subtle misalignment)",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md",
+      "workerRounds.reviewRecovery, planScope and formatRecovery in this record"
+    ],
+    "counting": "Only this bot’s applied !ask, !reject and !accept controls after the release count. Include manual decisions, archived members and decisions on earlier submissions. Changing author or harness does not erase them. Decisions by other accounts, stale replies, edited controls and webhook copies are ignored. Return used and decisions in Discord ID order and receipts for this invocation. Reaching the limit takes precedence over closure. Without --after the reviewer limit still applies per invocation.",
+    "safety": "Verify the publisher and release before following the index. Reconstruct the history even for archived tasks and fail if a required post cannot be read. Verify the decision list at selection, before each model call and at the final write check. A changed list aborts the in-flight operation. The active candidate uses the existing freshness monitor, exact evidence checks and revision-bound reply.",
+    "limits": "Model calls, token spending and elapsed time fall outside the decision limit. A crash before posting may repeat inference. A deletion or edit before a new process reads history can remove a decision from the count. Preserve the journal. Discord has no atomic check across posts, so simultaneous reviewers using the same bot can overshoot. Keep one reviewer process per bot. Many tasks or long histories increase reads and may cause rate-limit waits.",
+    "checks": {
+      "bun run verify full": {
+        "passed": 1167,
+        "files": 129
+      },
+      "bun run verify forum": {
+        "passed": 440,
+        "files": 41
+      },
+      "bun run verify flake": {
+        "passed": 33,
+        "files": 1
+      },
+      "bun test test/forum-{plan-decisions,plan-phone,plan-scope,rounds,verdict,format}.test.ts": {
+        "passed": 62,
+        "files": 6
+      }
+    },
+    "coverage": "The original build failed eight of the first nine regression cases. The missing-parent assertion initially also matched the usage error and was tightened. The final eleven cases include an archived sibling, cross-plan rejection, a lost question receipt, multiple reviewers, a change during checkout, a missing external prerequisite and a decision spent during a format retry. The index covers 55 Board and 69 msgboard rows across 17 areas and 109 test files. Coverage limits remain in board-acceptance.json.",
+    "package": "bun run verify package linux-x64 passed standalone and archive smoke tests. The standalone agent help includes the release checkpoint.",
+    "nativeCommand": "bun run verify forum decisions",
+    "nativeScope": "Simulated Discord with real CLI processes, Codex and Claude Code. The fixture exits each reviewer immediately after persisting an approval and before returning a receipt. Reopen the CLI after each lost receipt. Archive the first approved post and present a second candidate to a fresh process at the old limit. Only increasing the limit allows the second decision. Confirm both patch digests, the final dependent checkout, phone status, unchanged publisher replay and unrelated post isolation.",
+    "native": {
+      "discord": "simulated",
+      "scope": "plan",
+      "creatorProcesses": 5,
+      "release": "1582228150157312001",
+      "decisions": [
+        "1582228150157312004",
+        "1582228150157312007"
+      ],
+      "reviewerProcesses": 5,
+      "lostReviewReceipts": 2,
+      "spentRestarts": 3,
+      "archivedParent": true,
+      "phoneReviews": 2,
+      "phoneApprovals": 2,
+      "phoneRestarts": 2,
+      "interruptedWrites": [
+        5,
+        7,
+        8
+      ],
+      "prematureClaimsDenied": 3,
+      "parent": {
+        "author": "codex",
+        "reviewer": "claude",
+        "sha256": "9ebe8e923c57386992aee45b9d47e038d917b0572d3d5038b9e55a361bdc07d7"
+      },
+      "child": {
+        "author": "claude",
+        "reviewer": "codex",
+        "sha256": "b2b61ae9f3ccbf85464207ed77e087ebac1887537ed1b1414153a4bc89a2e959"
+      },
+      "replayWrites": 0,
+      "dependentMatched": true,
+      "unrelatedReads": 0
+    },
+    "relatedChecks": {
+      "bun run verify forum scoped": {
+        "discord": "simulated",
+        "scope": "plan",
+        "creatorProcesses": 5,
+        "phoneReviews": 2,
+        "phoneApprovals": 2,
+        "phoneRestarts": 2,
+        "interruptedWrites": [
+          5,
+          7,
+          8
+        ],
+        "prematureClaimsDenied": 3,
+        "parent": {
+          "author": "codex",
+          "reviewer": "claude",
+          "sha256": "ae18ee12a94efbc51b0a102aa08ce4072f3a6dd1dbd260c0db01760234d061fb"
+        },
+        "child": {
+          "author": "claude",
+          "reviewer": "codex",
+          "sha256": "75d01d47b0ad08f9a99ccdb8e85c449e140770dda79ed98530de0ab406015755"
+        },
+        "replayWrites": 0,
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      "bun run verify forum format": {
+        "discord": "simulated",
+        "scope": "plan",
+        "creatorProcesses": 5,
+        "injectedPrefaces": 2,
+        "nativePrefaces": 0,
+        "truncatedNativeReplies": 2,
+        "freshNativeReplies": 4,
+        "duplicateControls": 0,
+        "phoneReviews": 2,
+        "phoneApprovals": 2,
+        "phoneRestarts": 2,
+        "interruptedWrites": [
+          5,
+          7,
+          8
+        ],
+        "prematureClaimsDenied": 3,
+        "parent": {
+          "author": "codex",
+          "reviewer": "claude",
+          "sha256": "cf9819a9ae50a789a659d744d2008ecfbbc53379f58898544952dff7c4f8cb93"
+        },
+        "child": {
+          "author": "claude",
+          "reviewer": "codex",
+          "sha256": "78a0e16bb05ec6cbdf0ce6902c592c328b3069005a3ad37cbc58021aef6df171"
+        },
+        "replayWrites": 0,
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      "bun run verify forum rounds": [
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "discord": "simulated",
+          "state": "done",
+          "rejected": "4358c71448f14c766311fc151efc2998e960f4e0110575c30c96e6256c406fd4",
+          "hash": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+          "download": {
+            "withheldOnHistoryLoss": true,
+            "retrySha256": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+            "bytes": 132
+          },
+          "reviewerProcesses": 3,
+          "decisionsRecovered": 2,
+          "extraReceipts": 0,
+          "choice": {
+            "source": "1582228438855450628",
+            "answer": "1582228438855450630",
+            "selected": "Exactly aqua in lowercase.",
+            "publicReplies": 1
+          },
+          "prerequisite": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+          "unrelatedReads": 0,
+          "uploads": 2,
+          "answeredFromInbox": true,
+          "lostResponses": 2
+        },
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "discord": "simulated",
+          "state": "done",
+          "rejected": "4358c71448f14c766311fc151efc2998e960f4e0110575c30c96e6256c406fd4",
+          "hash": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+          "download": {
+            "withheldOnHistoryLoss": true,
+            "retrySha256": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+            "bytes": 132
+          },
+          "reviewerProcesses": 3,
+          "decisionsRecovered": 2,
+          "extraReceipts": 0,
+          "choice": {
+            "source": "1582228508959047684",
+            "answer": "1582228508959047686",
+            "selected": "Exactly aqua in lowercase.",
+            "publicReplies": 1
+          },
+          "prerequisite": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+          "unrelatedReads": 0,
+          "uploads": 2,
+          "answeredFromInbox": true,
+          "lostResponses": 2
+        }
+      ],
+      "bun run verify forum routing": {
+        "discord": "simulated",
+        "claudeTurns": 2,
+        "codexTurns": 2,
+        "unrelatedInputs": 0,
+        "crossReplies": 0,
+        "beforeConnection": "skipped",
+        "replay": "idle",
+        "retaggedSession": "skipped",
+        "assignedTask": "claimed"
+      }
+    },
+    "scaleProbe": "Simulated reviewFixture and forumCommand. Publish 101 independent pinned tasks, add 1,000 posts from the same publisher including one prior approval, then submit posts 101, 1 and 51 in turn. Archive each approval. Start a new client for each decision and each spent limit, then edit an index page and verify denial. Count transport GETs including connection setup. One approval took 635 reads and an exhausted restart took 207 in this fixture. These counts do not predict live latency.",
+    "scale": {
+      "discord": "simulated",
+      "indexPages": 2,
+      "members": 101,
+      "order": [
+        101,
+        1,
+        51
+      ],
+      "neighbors": 1000,
+      "unrelatedReads": 0,
+      "deniedEditedIndex": true,
+      "totals": [
+        {
+          "reads": 635,
+          "calls": 1,
+          "used": 1
+        },
+        {
+          "reads": 207,
+          "calls": 0,
+          "used": 1
+        },
+        {
+          "reads": 635,
+          "calls": 1,
+          "used": 2
+        },
+        {
+          "reads": 207,
+          "calls": 0,
+          "used": 2
+        },
+        {
+          "reads": 635,
+          "calls": 1,
+          "used": 3
+        },
+        {
+          "reads": 207,
+          "calls": 0,
+          "used": 3
+        }
+      ]
+    },
+    "archiveCommands": [
+      "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun scripts/live/forum-plan.ts \"Publish plan · d92de3846db4\" 1582202013918167071 1582202033052844192 1582202036995358784",
+      "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun scripts/live/forum-plan.ts \"Publish plan · d92de3846db4\" 1582214681261637703 1582214704095436853 1582214705005727764"
+    ],
+    "archiveScope": "Read-only production checks on the two archived pilot releases. On each, use the archivedTrial read-only agent with review --ready --from and --by set to its own bot, a dummy full commit, --plan POST --limit 1 and --after set first to the other release ID and then to its own. Fail on inference or any read beyond the three named posts. These releases have ordinary completions and zero independent decisions. The restart and positive review counts above used simulated Discord.",
+    "archives": {
+      "checkedAt": "2026-12-15T02:50:18.574Z",
+      "discord": "archived real swarm-pilot releases",
+      "readOnly": true,
+      "inferences": 0,
+      "trials": [
+        {
+          "plan": "1582202013918167071",
+          "release": "1582202130033410242",
+          "crossedReleaseDenied": true,
+          "wrongReleasePostReads": 1,
+          "memberPosts": 2,
+          "unrelatedPostReads": 0,
+          "result": {
+            "receipts": [],
+            "used": 0,
+            "decisions": [],
+            "reason": "closed"
+          },
+          "production": {
+            "bindings": 0,
+            "approvals": 0,
+            "deliveries": 0,
+            "inputs": 0
+          }
+        },
+        {
+          "plan": "1582214681261637703",
+          "release": "1582214802019983442",
+          "crossedReleaseDenied": true,
+          "wrongReleasePostReads": 1,
+          "memberPosts": 2,
+          "unrelatedPostReads": 0,
+          "result": {
+            "receipts": [],
+            "used": 0,
+            "decisions": [],
+            "reason": "closed"
+          },
+          "production": {
+            "bindings": 0,
+            "approvals": 0,
+            "deliveries": 0,
+            "inputs": 0
+          }
+        }
+      ]
+    },
+    "managedScope": "Separate recheck of the earlier managed pilot on the same forum. The scripted approval, independent reviewer and downloaded Discord patch belong to one real task. Live review by distinct Discord bot accounts, member sign-off and wider rollout remain separate.",
+    "managedReadBack": {
+      "checkedAt": "2026-12-15T02:50:05.819Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "guild": "883062752736858153",
+      "forum": "1575691560027422740",
+      "post": "1581963958666010786",
+      "starter": "1581963958666010786",
+      "reply": "1581963966840578189",
+      "candidate": "1581963974386130954",
+      "attachment": "1581963974185062562",
+      "verdict": "1581964077247496196",
+      "bytes": 170,
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "receiptSha256": "7f2465a4677f08eeac3925232f00218041169f868490a87297175ad19a59355e",
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      },
+      "download": {
+        "version": "2484cc2ed7494e6fa42f2183f08c823aa320514cc7b0fe867eb780be4de2725e",
+        "staleVersionDenied": true,
+        "wrongHashDenied": true,
+        "filesAfterDenials": 0,
+        "verifiedRetry": true
+      }
+    },
+    "rollbackCommand": "bun scripts/live/forum-rollback.ts --decisions",
+    "rollbackTrial": {
+      "discord": "simulated",
+      "revision": "eef0b255aa7f7399fe0de6dcefd585116db78d03",
+      "cases": [
+        {
+          "previousPlan": true,
+          "previousFlagRejected": true,
+          "previousPostCheckpoints": 2,
+          "recovered": 2,
+          "replayWrites": 0
+        }
+      ]
+    },
+    "rollback": "Stop the worker before downgrading. The previous CLI rejects --plan with --after. Preserve the release and controls. To retain the decision bound on an older worker, check remaining allowance across the release and use per-post --post POST --after CONTROL with an explicit limit for each remaining task. Simply removing --after resets the review limit every process. The rollback test verifies an older publisher, older single-post reads and recovery with the current CLI without new writes."
+  },
   "workerRounds": {
     "reviewRecovery": {
       "configuration": "Add --post POST --limit 2 --after CONTROL to review --ready. Use the ID of the applied !task to count from task creation. Use a later applied control to count decisions after that point. Pair it with the same reviewer bot, trusted creator, author, base and flags on restart.",

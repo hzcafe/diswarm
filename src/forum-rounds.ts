@@ -1,5 +1,6 @@
 import { sha256Json } from './digest.js';
 import type { ForumAgent, RecordView, summary } from './forum-agent.js';
+import { compareIds } from './forum-task.js';
 
 type Receipt = { view: RecordView; claim: string };
 export type Rounds = { limit: number; completed: number };
@@ -71,20 +72,28 @@ export function finished(view: RecordView | undefined) {
 // Only replayed transitions belong to the review. Discord also retains losing and stale replies.
 export function reviewWindow(actor: string, after: string) {
   let decisions: string[] | undefined;
+  function applied(view: RecordView | undefined | null) {
+    if (!view) throw Error('The selected review history is unavailable.');
+    return view.messages.filter(m => m.author.id === actor && compareIds(m.id, after) > 0 &&
+      view.accepted.has(m.id) && /^!(ask|reject|accept)\s/.test(m.content.trimStart())).map(m => m.id);
+  }
+  function observe(ids: string[]) {
+    decisions ??= ids;
+    if (ids.length !== decisions.length || ids.some((id, i) => id !== decisions?.[i]))
+      throw Error('Previous review decisions changed. Inspect the task before continuing.');
+    return ids.length;
+  }
   return {
-    check({ messages, accepted }: RecordView) {
-      const start = messages.findIndex(m => m.id === after);
-      if (start < 0 || !accepted.has(after)) throw Error('Choose an applied task control in this post for --after.');
-      const ids = messages.slice(start + 1).filter(m => m.author.id === actor && accepted.has(m.id) &&
-        /^!(ask|reject|accept)\s/.test(m.content.trimStart())).map(m => m.id);
-      decisions ??= ids;
-      if (ids.length !== decisions.length || ids.some((id, i) => id !== decisions?.[i]))
-        throw Error('Previous review decisions changed. Inspect the task before continuing.');
-      return ids.length;
+    check(view: RecordView) {
+      if (!view.accepted.has(after)) throw Error('Choose an applied task control in this post for --after.');
+      return observe(applied(view));
+    },
+    plan(views: (RecordView | null | undefined)[]) {
+      return observe(views.flatMap(applied).toSorted(compareIds));
     },
     add(id: string) {
       if (!decisions) throw Error('Missing review history.');
-      decisions.push(id);
+      decisions = [...decisions,id].toSorted(compareIds);
       return decisions.length;
     },
     summary() {

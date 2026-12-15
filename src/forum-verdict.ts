@@ -7,6 +7,7 @@ import { attachmentVersion } from './forum-api.js';
 import { afterPreface, whileCurrent } from './forum-inference.js';
 import { nativeReply, type Harness, type Respond } from './forum-native.js';
 import { waitForReady } from './forum-pickup.js';
+import { readPlan } from './forum-plan-scope.js';
 import { finished, reviewWindow, roundReceipt } from './forum-rounds.js';
 import { verifyReview } from './forum-review.js';
 import { canPick, matchesSource, validateSource } from './forum-project.js';
@@ -23,17 +24,21 @@ function eligible({ thread, task }: RecordView, me: string, scope: Queue) {
     matchesSource(task, scope) && scope.creators.includes(thread.owner_id) && !!task.holder && scope.authors.includes(task.holder);
 }
 
-function exhausted(scope: ActiveQueue, view: RecordView | null | undefined) {
+function exhausted(scope: ActiveQueue, views: (RecordView | null | undefined)[]) {
   if (!scope.history) return false;
+  const limit = scope.limit ?? 1;
+  if (scope.plan) return scope.history.plan(views) >= limit;
+  const [view] = views;
   if (!view || !canPick(view, scope)) throw Error('The selected review history is unavailable.');
-  return scope.history.check(view) >= (scope.limit ?? 1);
+  return scope.history.check(view) >= limit;
 }
 
 async function select(agent: ForumAgent, scope: ActiveQueue, signal?: AbortSignal) {
   validateSource(scope);
-  return waitForReady<Selection | 'limit' | null>(agent, { ...scope, signal, archived: !!scope.history }, new Set(scope.creators), async views => {
+  const wait = { ...scope, signal, archived: !!scope.history, release:scope.after };
+  return waitForReady<Selection | 'limit' | null>(agent, wait, new Set(scope.creators), async views => {
     if (scope.only && views.includes(undefined)) throw Error('The selected review is unavailable.');
-    if (exhausted(scope, views[0])) return { result: 'limit' };
+    if (exhausted(scope, views)) return { result: 'limit' };
     if ((scope.only || scope.plan) && views.every(v => finished(v ?? undefined))) return { result: null };
     const item = views.find(v => v && eligible(v, agent.me, scope));
     return { result: item ? { post: item.thread.id, review: item.task.revision } : undefined };
@@ -118,7 +123,7 @@ async function readDecision(run: () => Promise<string>, interpret: (text: string
 export async function reviewPatch(agent: ForumAgent, runner: Runner, target: Selection | Queue) {
   runner.signal?.throwIfAborted();
   if ('post' in target) return decide(agent, runner, target);
-  if (target.after && (!target.only || !target.limit)) throw Error('Choose a single post and a limit for --after.');
+  if (target.after && (!target.limit || !!target.only === !!target.plan)) throw Error('Choose a post or plan and a limit for --after.');
   if (!target.limit) {
     const chosen = await select(agent, target, runner.signal);
     if (!chosen || chosen === 'limit') throw Error('No matching review for this worker.');
@@ -145,12 +150,21 @@ async function reviewQueue(agent: ForumAgent, runner: Runner, scope: ActiveQueue
   return { receipts, ...history?.summary(), reason: 'limit' };
 }
 
+async function checkPlan(agent: ForumAgent, target: ActiveQueue | undefined, post: string, check: (view: RecordView) => void) {
+  if (!target?.plan || !target.history) return;
+  const { views } = await readPlan(agent, target.plan, new Set(target.creators), { release:target.after });
+  target.history.plan(views);
+  const current = views.find(view => view.thread.id === post);
+  if (!current) throw Error('The candidate left the selected plan.');
+  check(current);
+}
+
 async function decide(agent: ForumAgent, runner: Runner, { post, review }: Selection, target?: ActiveQueue) {
   const scope = (view: RecordView) => {
     runner.signal?.throwIfAborted();
     if (view.thread.thread_metadata?.archived || (target && !eligible(view, agent.me, target)))
       throw Error('The review is outside the selected scope.');
-    target?.history?.check(view);
+    if (target?.only) target.history?.check(view);
   };
   const { view, candidate } = await verifyReview(agent, post, review, { repo: runner.repo, check: scope, inspect: canonical });
   const version = evidence(view);
@@ -162,6 +176,7 @@ async function decide(agent: ForumAgent, runner: Runner, { post, review }: Selec
   const brief = await taskBrief(view, runner);
   const prompt = input(view, candidate.data, brief.history);
   const run = async () => {
+    await checkPlan(agent, target, post, check);
     await refresh();
     return whileCurrent(runner.signal, refresh, signal =>
       (runner.respond ?? nativeReply)(runner.harness, prompt, signal, brief.pngs));
@@ -174,6 +189,10 @@ async function decide(agent: ForumAgent, runner: Runner, { post, review }: Selec
   const { command, ...receipt } = await readDecision(run, interpret, runner.retryFormat ? recheck : undefined);
   await recheck();
   const approved = command.startsWith('!accept ');
-  const result = await agent.change(post, command, { expected: review, check, evidence: approved ? checkoutEvidence(view) : undefined });
+  const beforeWrite = async (fresh: RecordView) => {
+    check(fresh);
+    await checkPlan(agent, target, post, check);
+  };
+  const result = await agent.change(post, command, { expected: review, check:beforeWrite, evidence: approved ? checkoutEvidence(view) : undefined });
   return { ...result, ...receipt };
 }

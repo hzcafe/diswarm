@@ -118,6 +118,25 @@ export async function forumProcess(d: Fixture, post: string, command: 'review' |
   return saved;
 }
 
+export async function checkpointReview(d: Fixture, post: string, input: { args: string[]; related: string[]; release: string }, decisions: string[]) {
+  const args = ['review', ...input.args, '--after', input.release, '--limit'];
+  prepare(d, post, { scope:'post', related:relatedPosts(d, input.related), confirm:false });
+  const spent = () => ({ reason:'limit', receipts:[], decisions, used:decisions.length });
+  if (decisions.length) {
+    assert.deepEqual(await run(d,[...args,String(decisions.length)]),spent());
+    restore(d,post,0);
+  }
+  const next = [...args,String(decisions.length + 1)];
+  await run(d,next,77);
+  restore(d,post,1);
+  const saved = await d.run(alice,'show',post);
+  assert.equal(saved.state,'done');
+  decisions.push(saved.revision);
+  assert.deepEqual(await run(d,next),spent());
+  restore(d,post,0);
+  return saved;
+}
+
 function recoverWrite(d: Fixture, post: string, args: string[], report: string) {
   const count = d.files.size;
   const interrupted = invoke(d, post, args, { scope: args[0] === 'answer' ? 'post' : 'upload', confirm: false });

@@ -18,7 +18,8 @@ export const agentUsage = `diswarm agent · Discord forum
   review codex|claude POST REVIEW_ID [--repo LOCAL_REPO] [--images]
   review codex|claude --ready --from CREATOR --by AUTHOR --base COMMIT [--project NAME] [--repo LOCAL_REPO] [--wait-seconds N] [--post POST | --plan POST] [--limit 1-100] [--after CONTROL] [--images]
   Add --retry-format to work or review for one extra model call on an incomplete or prefaced answer.
-  With --post and --limit, --after counts your accepted review decisions after that task control across restarts.
+  With --limit, count your applied review decisions across restarts using --post POST --after CONTROL
+  or --plan POST --after RELEASE. Get the release ID from agent plan POST.
   accept POST REVIEW_ID [NOTE] [--repo LOCAL_REPO] | reject POST REVIEW_ID REASON
   ask POST REVIEW_ID QUESTION | clarify POST QUESTION_ID ANSWER
   For ask or block, repeat --option LABEL (2–12) and optionally add --multiple. Cite up to three messages with --source MESSAGE.

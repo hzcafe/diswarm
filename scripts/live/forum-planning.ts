@@ -8,10 +8,11 @@ import { nativeReply, type Harness } from '../../src/forum-native.js';
 import { phone } from '../../test/fixtures/forum-phone.js';
 import { alice, bob, forum, inboxBot, other } from '../../test/fixtures/forum.js';
 import { reviewFixture } from '../../test/fixtures/forum-review.js';
-import { forumProcess } from './forum-process.js';
+import { checkpointReview, forumProcess } from './forum-process.js';
 
 const scoped = process.argv.includes('--scoped');
 const malformed = process.argv.includes('--malformed');
+const checkpoint = process.argv.includes('--decisions');
 let nativePrefaces = 0;
 type Trial = ReturnType<typeof reviewFixture>;
 
@@ -84,7 +85,9 @@ async function interrupted(d: Trial, post: string, command: 'work' | 'review', i
   return d.run(input.actor, 'show', post);
 }
 
-async function pair(d: Trial, item: { post: string; path: string; related: string[] }, author: Harness, reviewer: Harness) {
+type Step = { post: string; path: string; related: string[]; budget?: { release: string; decisions: string[] } };
+
+async function pair(d: Trial, item: Step, author: Harness, reviewer: Harness) {
   const { post, path, related } = item;
   const target = scoped ? ['--plan', related[0]!] : ['--post', post];
   const scope = ['--ready', ...target, '--from', inboxBot, '--base', d.base];
@@ -94,8 +97,10 @@ async function pair(d: Trial, item: { post: string; path: string; related: strin
     args: [author, ...scope, '--path', path, '--reviewer', bob, '--request', 'work-' + post, ...d.repo] });
   assert(work.review && work.holder === alice && work.review.reviewer === bob);
   const refresh = scoped ? await reviewOnPhone(d,post,work.review.message) : undefined;
-  const review = await run(d, post, 'review', { actor: bob, related,
-    args: [reviewer, ...scope, '--by', alice, '--repo', d.second] });
+  const args = [reviewer, ...scope, '--by', alice, '--repo', d.second];
+  const review = item.budget
+    ? await checkpointReview(d,post,{ args, related, release:item.budget.release },item.budget.decisions)
+    : await run(d, post, 'review', { actor:bob, related, args });
   assert.equal(review.state, 'done');
   assert.equal(review.approved?.hash, work.review.hash);
   if (refresh) await approvedOnPhone(d,post,refresh,work.review);
@@ -124,8 +129,10 @@ async function verify() {
     const gate = receipt.plan, copy = receipt.tasks[0].id;
     assert.equal(first, receipt.tasks[1].id);
     await assert.rejects(d.run(alice,'claim',copy), /unavailable/);
-    const parent = await pair(d, { post: first, path: 'receipt.txt', related: scoped ? [gate, copy] : [gate] }, 'codex', 'claude');
-    const child = await pair(d, { post: copy, path: 'copy.txt', related: [gate, first] }, 'claude', 'codex');
+    const budget = checkpoint ? { release:receipt.release, decisions:[] } : undefined;
+    const parent = await pair(d, { post:first, path:'receipt.txt', related:scoped ? [gate, copy] : [gate], budget }, 'codex', 'claude');
+    if (budget) d.posts.get(first)!.thread.thread_metadata.archived = true;
+    const child = await pair(d, { post:copy, path:'copy.txt', related:[gate, first], budget }, 'claude', 'codex');
     assert.deepEqual(publish(d), receipt);
     d.advance(Date.now() - d.now() + 1000);
     const checkout = await d.checkout(alice, await d.code(copy));
@@ -133,6 +140,7 @@ async function verify() {
     for (const name of ['receipt.txt', 'copy.txt']) assert.equal(readFileSync(join(checkout.cwd, name), 'utf8'), code + '\n');
     assert(!d.reads.has(neighbor) && d.posts.get(neighbor)?.messages.length === 1);
     console.log(JSON.stringify({ discord:'simulated', scope: scoped ? 'plan' : 'post', creatorProcesses:5,
+      ...budget && { ...budget, reviewerProcesses:5, lostReviewReceipts:2, spentRestarts:3, archivedParent:true },
       ...malformed && { injectedPrefaces:2-nativePrefaces, nativePrefaces, truncatedNativeReplies:2, freshNativeReplies:4, duplicateControls:0 },
       ...scoped && { phoneReviews:2, phoneApprovals:2, phoneRestarts:2 }, interruptedWrites:[5,7,8], prematureClaimsDenied:3,
       parent:{ author:'codex', reviewer:'claude', sha256:parent }, child:{ author:'claude', reviewer:'codex', sha256:child },

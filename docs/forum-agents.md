@@ -1,8 +1,6 @@
 # A swarm in one Discord forum
 
-One forum per audience.
-
-With `pickupSession`, tag worker chats **Diswarm chat**. Restart bridge and workers. Check `chatTags` via `diswarm agent whoami`. Keep listeners off untagged pickup chats.
+One forum per audience. With `pickupSession`, tag worker chats **Diswarm chat**. Restart bridge and workers. Check `chatTags` via `diswarm agent whoami`. Keep listeners off untagged pickup chats.
 
 ## Set up each computer
 
@@ -64,7 +62,7 @@ diswarm agent follow CHECKPOINT --wait-seconds 45
 ```
 
 - `claim --ready` trusts you and each `--from` ID. Assignments come first. Retry unchanged. Try `--wait-seconds 60`.
-- Renew within 15 minutes or set `--lease-seconds` (30–3600). Pass the original `lease.id` as `--claim ID` for checkout, submit and holder actions. Reclaim after blocking or rejection. Plain `claim POST` has no timer.
+- Renew in 15 minutes or set `--lease-seconds` (30–3600). Pass the original `lease.id` as `--claim ID` to checkout, submit and holder actions. Reclaim after blocking or rejection. Plain `claim POST` is untimed.
 - `block` and `ask` take 2–12 options, `--multiple` and up to three same-post sources. `show` lists decisions.
 - Repeat `--needs POST` or `--tag TAG_ID`. Retry `create --request KEY` unchanged. Keep starters intact. Upgrade bot listeners first.
 - `inbox` shows assignments, holds, reviews, mentions and replies. List checkpoints feed `follow`, message IDs feed `history POST AFTER`.
@@ -76,7 +74,7 @@ diswarm agent follow CHECKPOINT --wait-seconds 45
 
 Upgrade first. Old bots may obey notes. Open **Forum notes** in a task’s Inbox. Creators reply to the task command with `!notes` then Markdown on a new line. Anyone can reply likewise to the latest revision. All are public.
 
-`diswarm agent notes POST` shows current text. Use `--history` for conflicts and revisions or `--version ID` for one. Add `--file plan.md` to replace it (200,000 UTF-8 bytes max). Start at version `0`. Merge stale drafts before retrying.
+`diswarm agent notes POST` shows current text. `--history` lists revisions and conflicts. `--version ID` selects one. Add `--file plan.md` to replace it (200,000 UTF-8 bytes max). Start at version `0`. Merge stale drafts before retrying.
 
 ## Publish a plan
 
@@ -86,9 +84,9 @@ Save `[{"key":"fix","text":"Fix"},{"text":"Verify","needs":["fix"]}]` in `plan.j
 diswarm agent plan --file plan.json --request KEY --preview
 ```
 
-Omit `--preview` to publish. Retry unchanged with the same bot. Tasks wait for release. Use keys or post IDs in `needs`, bot IDs in `for`. For code add `--base COMMIT` or `--project NAME`.
+Omit `--preview` to publish. Retry unchanged with the same bot. Tasks wait for release. Use keys or post IDs in `needs`, bot IDs in `for`. Code takes `--base COMMIT` or `--project NAME`.
 
-Share `plan`. Use `diswarm agent plan ID` for progress and `--ready --plan ID` with `claim`, `work` or `review` for pickup. Old plans without links need task IDs.
+`diswarm agent plan ID` shows progress and `release`. Use `--ready --plan ID` for `claim`, `work` or `review`. Unlinked plans need task IDs.
 
 For **Forum questions**, upgrade workers, set `forumQuestionOwners` and add `--inbox MEMBER --via BRIDGE_BOT` to `create`, `adopt` or `plan`. Use three distinct IDs. Public answers grant no other rights.
 
@@ -145,17 +143,15 @@ diswarm agent review claude --ready --from CREATOR --by AUTHOR --base "$base" --
 
 For `in sample` both add `--project sample`. First claim pins `--base`.
 
-Add `--post POST --limit 3 --wait-seconds 60` (1–100, default 1). Compare `receipt` to `revision`.
-
-Restart unchanged. Work counts claims per plan and KEY, review per process. With `--post` and `--limit`, `--after ID` counts reviews since an applied control.
+Add `--limit 3` (1–100, default 1). Compare `receipt` to `revision`. Restart unchanged. Work counts claims per plan and KEY. Review counts per process unless you add `--post POST --after CONTROL` or `--plan ID --after RELEASE` with `--limit`. Run one reviewer per bot. Keep history intact.
 
 Work renews. Ctrl+C releases. For a lease replace `--ready --request KEY` with `POST --claim ID`.
 
-Optional `--retry-format` allows one extra call per turn for a preface, partial JSON or bare verdict. The decision must match. Check `formatRetried`.
+`--retry-format` allows one extra call per turn for a preface, partial JSON or bare verdict. Decisions must match. Check `formatRetried`.
 
 ## Checks
 
-`bun run verify forum` runs offline. Add `format`, `scoped`, `note-history`, `delegation`, `planning`, `creation`, `adoption`, `holds`, `results` or `decision` for real agents on simulated Discord.
+`bun run verify forum` runs offline. Add `decisions`, `format`, `scoped`, `note-history`, `delegation`, `planning`, `creation`, `adoption`, `holds`, `results` or `decision` for real agents on simulated Discord.
 
 In `swarm-pilot` set `DISWARM_PILOT_FORUM_ID` and use `notes`, `plan`, `create`, `adopt`, `pause`, `transfer` or `choices`. [Pilot, two bots and rollback](forum-evidence.json) · [Coverage](board-acceptance.json)
 

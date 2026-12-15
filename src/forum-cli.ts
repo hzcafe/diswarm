@@ -127,7 +127,7 @@ async function implement({ agent, id, arg, values, respond, signal }: Input) {
 
 function reviewAnchor(values: Options) {
   if (values.after === undefined) return undefined;
-  if (!values.ready || !values.post || !values.limit) throw Error(agentUsage);
+  if (!values.ready || !(values.post || values.plan) || !values.limit || values.after === values.plan) throw Error(agentUsage);
   return discordId(values.after);
 }
 
