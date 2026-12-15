@@ -1,5 +1,6 @@
 import { Routes } from 'discord.js';
 import { sha256Json } from './digest.js';
+import { stopRelay } from './forum-delegation.js';
 import type { Discussion } from './forum-agent.js';
 import type { ForumMessage, Transport } from './forum-api.js';
 import { compareIds, discordId, type ForumTask } from './forum-task.js';
@@ -77,13 +78,15 @@ function planOpening(view: Gate) {
   const { task, thread, messages } = view;
   const [root] = messages;
   const brief = root && draftBrief(root);
-  const start = brief && /^Preparing ([1-9]\d*) tasks\. Publication releases them together\.\n-# Plan SHA-256 ([a-f0-9]{64})(?:\n-# Stop access · <@([1-9]\d{16,19})>)?(?:\n-# Task kinds SHA-256 ([a-f0-9]{64}))?$/.exec(brief);
+  const start = brief && /^Preparing ([1-9]\d*) tasks\. Publication releases them together\.\n-# Plan SHA-256 ([a-f0-9]{64})(?:\n-# Stop access · <@([1-9]\d{16,19})>)?(?:\n-# Task kinds SHA-256 ([a-f0-9]{64}))?(?:\n-# Stop via <@([1-9]\d{16,19})>)?$/.exec(brief);
   const adoption = task.adoption;
   const opened = messages.find(m => m.id === adoption?.message);
   if (!start || !adoption || task.state !== 'done' || task.holder !== thread.owner_id ||
       opened?.content !== '!task <@' + thread.owner_id + '>' + starterLine(adoption.version))
     throw Error('Choose a released plan post.');
-  return { count: start[1], digest: start[2], operator:start[3], kinds:start[4] };
+  const operator = start[3], stopVia = start[5];
+  stopRelay(thread.owner_id, operator, stopVia);
+  return { count:start[1], digest:start[2], operator, kinds:start[4], stopVia };
 }
 
 export function checkKinds(gate: Gate, members: { task:ForumTask }[]) {
@@ -108,8 +111,8 @@ export function governedRelease(log: Discussion, task: ForumTask) {
   if (!task.adoption || !log.messages[0]?.content.includes('-# Stop access · ')) return undefined;
   const view = { ...log, task };
   try {
-    const { operator } = planOpening(view);
-    if (operator) return { operator, members:new Set(releasedIds(view)) };
+    const { operator, stopVia } = planOpening(view);
+    if (operator) return { operator, stopVia, members:new Set(releasedIds(view)) };
   } catch {
     // Discord can briefly return a partial history during publication.
   }

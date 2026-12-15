@@ -3,7 +3,8 @@ import { buttonRows, discordButton, displayText, pageButtons } from './component
 import type { PanelInput } from './discord-board-interaction.js';
 import { connect, link, readable, type Reader } from './discord-forum-inbox.js';
 import { taskDestination, taskPeople, taskStatus } from './discord-forum-tasks.js';
-import type { RecordView } from './forum-agent.js';
+import { stopButton, stopPanel, type Plan, type Stop } from './discord-forum-stop.js';
+import type { ForumAgent, RecordView } from './forum-agent.js';
 import { taskKind } from './forum-publication.js';
 import { originalPlan, planProgress, readPlan } from './forum-plan-scope.js';
 import type { ReportReceipt } from './forum-report.js';
@@ -11,7 +12,7 @@ import { discordId } from './forum-task.js';
 import { planStarter } from './session-post.js';
 import { pageOf } from './pagination.js';
 
-type Request = { kind: 'plan'; publish?: string; focus: boolean; page: number };
+type Request = { kind: 'plan'; publish?: string; stop?: Stop; focus: boolean; page: number };
 
 function privateButton(input: PanelInput) {
   return input.isButton() && input.message.flags.has(MessageFlags.Ephemeral);
@@ -24,14 +25,23 @@ export function planPage(input: PanelInput, prefix: string): Request | null | un
     return undefined;
   }
   if (!input.customId.startsWith(prefix)) return undefined;
-  const publish = /^publish:([a-f0-9]{32})$/.exec(input.customId.slice(prefix.length));
+  return planControl(input, input.customId.slice(prefix.length));
+}
+
+function planControl(input: PanelInput, key: string): Request | null | undefined {
+  if (!/^(?:plan-stop|publish|plan):/.test(key)) return undefined;
+  if (!privateButton(input)) return null;
+  const stop = /^plan-stop:(ask|yes):([a-f0-9]{32})$/.exec(key);
+  if (stop?.[2]) {
+    return { kind:'plan', focus:false, page:0, stop:{ confirm:stop[1] === 'yes', token:stop[2] } };
+  }
+  const publish = /^publish:([a-f0-9]{32})$/.exec(key);
   if (publish) {
-    if (!privateButton(input)) return null;
     return { kind:'plan', focus:false, page:0, publish:publish[1] };
   }
-  const match = /^plan:(\d+):([01]):(\d{1,9})$/.exec(input.customId.slice(prefix.length));
+  const match = /^plan:(\d+):([01]):(\d{1,9})$/.exec(key);
   if (!match) return undefined;
-  if (!privateButton(input) || input.channelId !== match[1]) return null;
+  if (input.channelId !== match[1]) return null;
   return { kind:'plan', focus:match[2] === '1', page:Number(match[3]) };
 }
 
@@ -54,7 +64,7 @@ function audience(reader: Reader) {
     if (!seen.has(id)) await allow([id]);
     check([id]);
   }
-  return { origin, allow, beforeRead, recheck: () => allow([...seen]) };
+  return { origin, version, allow, beforeRead, recheck: () => allow([...seen]) };
 }
 
 function attention({ task, thread }: RecordView) {
@@ -106,21 +116,26 @@ function receiptDetails(report?: ReportReceipt): { message?:string; conflict?:st
   return { ...report, line };
 }
 
-type Plan = Awaited<ReturnType<typeof readPlan>> & { post: string; report?: ReportReceipt };
-function panel(reader: Reader, result: Plan, request: Request): InteractionEditReplyOptions {
+function stopDetails(reader: Reader, result: Plan, lines: string[], stop?: ButtonBuilder) {
+  if (result.stopped) {
+    const label = result.views.some(v => v.task.stopped) ? 'Stopped by' : 'Late stop request from';
+    lines.splice(1,0,label + ' <@' + result.stopped.by + '>.');
+  }
+  else if (reader.owner === result.operator && result.views.some(v => !['done','cancelled'].includes(v.task.state)))
+    lines.splice(1,0, stop ? 'Use **Stop plan** or reply `!stop-plan` to the release.' :
+      'To cancel all unfinished tasks, open the plan and reply `!stop-plan` to the release.');
+}
+
+function panel(reader: Reader, result: Plan, request: Request, stop?: ButtonBuilder): InteractionEditReplyOptions {
   const receipt = receiptDetails(result.report);
   const { page, lines, links } = rows(result, reader, request, receipt.conflict);
   const id = reader.prefix + 'plan:' + reader.channel + ':';
   const navigate = (label: string, target: number) => discordButton(id + Number(request.focus) + ':' + target, label);
   const buttons = pageButtons(page.index, page.more, navigate);
   buttons.push(navigate('Refresh', page.index), discordButton(id + Number(!request.focus) + ':0', request.focus ? 'All tasks' : 'Needs attention'));
-  if (result.stopped) {
-    const label = result.views.some(v => v.task.stopped) ? 'Stopped by' : 'Late stop request from';
-    lines.splice(1,0,label + ' <@' + result.stopped.by + '>.');
-  }
-  else if (reader.owner === result.operator && result.views.some(v => !['done','cancelled'].includes(v.task.state)))
-    lines.splice(1,0,'To cancel all unfinished tasks, open the plan and reply `!stop-plan` to the release.');
+  stopDetails(reader, result, lines, stop);
   const actions = [jump(reader, 'Open plan', result.post, result.release), discordButton(reader.prefix + 'forum:0', 'Forum questions')];
+  if (stop) actions.push(stop);
   if (receipt.line) lines.splice(1,0,receipt.line);
   if (receipt.message) actions.push(jump(reader, 'View report', reader.channel, receipt.message));
   if (result.stopped) actions.push(jump(reader, 'Stop receipt', result.post, result.stopped.id));
@@ -128,12 +143,9 @@ function panel(reader: Reader, result: Plan, request: Request): InteractionEditR
     flags:MessageFlags.SuppressEmbeds, allowedMentions:{ parse:[] } };
 }
 
-export async function planPanel(input: PanelInput, reader: Reader, request: Request) {
-  const post = discordId(reader.channel);
-  if (post === reader.board.tasks.forum) throw Error();
-  const access = audience(reader);
+async function loadPlan(agent: ForumAgent, reader: Reader, request: Request, access: ReturnType<typeof audience>) {
+  const post = reader.channel;
   await access.allow([post]);
-  const agent = await connect(input, reader);
   const source = await agent.snapshot(id => id !== post || reader.exclude(id))(post);
   if (planStarter(source.messages[0]?.content ?? '')) {
     const { publishPanel, checkSource } = await import('./discord-forum-publish.js');
@@ -149,12 +161,30 @@ export async function planPanel(input: PanelInput, reader: Reader, request: Requ
     const { reportReceipt } = await import('./forum-report.js');
     const report = reportReceipt(agent, fresh, result);
     await access.recheck();
-    return panel(reader, { ...result, post:plan, report }, request);
+    return { ...result, post:plan, report };
   }
   if (request.publish) throw Error();
   const plan = originalPlan(source) ?? post;
   if (plan !== post) await access.allow([plan]);
   const result = await readPlan(agent, plan, new Set([source.thread.owner_id]), { audience:access });
   await access.recheck();
-  return panel(reader, { ...result, post:plan }, request);
+  return { ...result, post:plan };
+}
+
+export async function planPanel(input: PanelInput, reader: Reader, request: Request) {
+  const post = discordId(reader.channel);
+  if (post === reader.board.tasks.forum) throw Error();
+  const access = audience(reader);
+  const agent = await connect(input, reader);
+  const ctx = { agent, reader, memberVersion:access.version, recheck:access.recheck };
+  const initial = await loadPlan(agent, reader, request, access);
+  if (!('gate' in initial)) return initial;
+  const reload = async () => {
+    const next = await loadPlan(agent, reader, request, access);
+    if (!('gate' in next) || next.post !== initial.post || next.release !== initial.release) throw Error();
+    return next;
+  };
+  const result = request.stop ? await stopPanel(ctx, initial, request.stop, reload) : initial;
+  if (!('gate' in result)) return result;
+  return panel(reader, result, request, stopButton(ctx, result));
 }

@@ -65,7 +65,7 @@ diswarm agent create "Ship" "Verify the release" --needs POST --request KEY
 - `inbox` shows assignments, holds, reviews, mentions and replies. `list` gives `follow CHECKPOINT`. For `history POST AFTER` use a message ID.
 - Retry uploads (≤10 MiB) with identical key, post, bot, caption, name and bytes.
 - `diswarm agent file POST MESSAGE ATTACHMENT --output PATH [--sha256 HASH] [--version DIGEST]` checks bytes and message before saving.
-- First valid claim by ID wins. Recheck ownership. Edits and deletions change replay.
+- First valid claim by ID wins. Recheck ownership after edits or deletions.
 
 ## Shared notes
 
@@ -77,9 +77,11 @@ Upgrade first. Old bots may obey notes. In **Forum notes** (task Inbox), creator
 
 `[{"key":"pick","kind":"text","text":"Choose"},{"text":"Build","needs":["pick"]}]`
 
-**Phone** · Upgrade all bots first. Old listeners may answer drafts. Enable `forumPlanPublishers`. Post **Plan** with `!plan @Publisher in sample` then JSON with local keys on the next line. **Forum plan** confirms, tracks and stops work. Keep history intact.
+**Phone** · Upgrade all bots first. Old listeners may answer drafts. Enable `forumPlanPublishers`. Post **Plan** with `!plan @Publisher in sample` then JSON with local keys. Confirm in **Forum plan**. Keep history intact.
 
-Use `--text` for written steps. Code needs an approved patch. Use separate request keys and `--from PUBLISHER_ID`. Repeat on the publisher.
+New confirmations let the bridge relay **Stop plan** from any step. Review counts and confirm publicly. Older plans use `!stop-plan`.
+
+Use `--text` for writing. Code needs approval. Use distinct keys and `--from PUBLISHER_ID`. Repeat on the publisher.
 
 ```sh
 diswarm agent publish --ready --from MEMBER --via BRIDGE_BOT
@@ -104,7 +106,7 @@ Omit `--preview` to publish. Retry unchanged, same bot. Use keys or post IDs in 
 
 `diswarm agent plan ID` shows progress and `release`. Use `--ready --plan ID` for `claim`, `work` or `review`. Unlinked plans need task IDs.
 
-`--operator MEMBER` enables `!stop-plan` replies to the release. Keep it. Publishers use `diswarm agent stop-plan POST RELEASE`. Workers stop at the next check.
+`--operator MEMBER` enables `!stop-plan` replies to the release. Publishers use `diswarm agent stop-plan POST RELEASE`. Workers stop on recheck.
 
 For **Forum questions**, set `forumQuestionOwners` and add `--inbox MEMBER --via BRIDGE_BOT` to `create`, `adopt` or `plan`. Use three distinct IDs. Public answers grant no other rights.
 
@@ -171,6 +173,6 @@ Work renews. Ctrl+C releases. For a lease replace `--ready --request KEY` with `
 
 ## Checks
 
-`bun run verify forum` runs offline. Add `mixed`, `assembly` or `writing-rehearsal` for real agents on simulated Discord. Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
+`bun run verify forum` runs offline. Add `stop-panel` or `mixed` for real agents on simulated Discord. Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
 
 [Checks and rollback](forum-evidence.json) · [Coverage](board-acceptance.json) · `bun run verify performance`

@@ -1,6 +1,6 @@
 import { references } from './forum-reference.js';
 export { addressed, directReason, references, replyTo } from './forum-reference.js';
-import { inboxTarget, mention } from './forum-delegation.js';
+import { inboxTarget, mention, stopPlan } from './forum-delegation.js';
 import type { ForumMessage, ForumThread } from './forum-api.js';
 
 export function discordId(value: string | undefined) {
@@ -30,7 +30,8 @@ export type ForumTask = {
   state: Status;
   plan?: string;
   operator?: string;
-  stopped?: { id: string; by: string };
+  stopVia?: string;
+  stopped?: { id: string; by: string; via?: string };
   assignee?: string;
   inboxBot?: string;
   inboxFor?: string;
@@ -104,6 +105,7 @@ function current(task: ForumTask, thread: ForumThread, message: ForumMessage) {
 }
 
 function invalidSubmission(m: ForumMessage) {
+  if (firstLine(m.content) === '!stop-plan' && m.content.includes('\n-#')) return !!(m.attachments.length || m.components.length);
   if (!/^!submit(?:\s|$)/.test(m.content.trimStart())) return false;
   const [file] = m.attachments;
   return m.attachments.length !== 1 || file?.filename !== patchName || file.size < 1 || file.size > fileLimit;
@@ -299,12 +301,6 @@ function assigneeId(args: string[]) {
 
 function allowed(state: Status, command: string) {
   return state !== 'failed' || command === '!reopen' || command === '!cancel';
-}
-
-function stopPlan(task: ForumTask, publisher: string, input: Command) {
-  if (!task.operator || task.stopped || input.content.trim() !== '!stop-plan') return undefined;
-  if (input.bot ? input.actor !== publisher : input.actor !== task.operator) return undefined;
-  return input.receipt ? { ...task, stopped: { id:input.receipt, by:input.actor } } : task;
 }
 
 export function stoppedTask(task: ForumTask, stopped: ForumTask['stopped']): ForumTask {

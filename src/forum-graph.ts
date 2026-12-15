@@ -84,7 +84,7 @@ function settle(frame: Frame, log: Discussion, command?: string) {
   if (command !== '!done') return frame;
   const released = governedRelease(log, frame.task);
   if (!released) return frame;
-  return { ...frame, task:{ ...frame.task, operator:released.operator }, members:released.members };
+  return { ...frame, task:{ ...frame.task, operator:released.operator, ...released.stopVia && { stopVia:released.stopVia } }, members:released.members };
 }
 
 async function claimFrame(task: ForumTask, read: Read): Promise<Frame | undefined> {

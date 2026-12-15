@@ -1,7 +1,7 @@
 import { ButtonBuilder, ButtonStyle, MessageFlags, type InteractionEditReplyOptions } from 'discord.js';
 import { buttonRows, discordButton, displayText } from './components.js';
 import { sha256Json } from './digest.js';
-import { access, deliveries, link, type Reader } from './discord-forum-inbox.js';
+import { access, canPublish, deliveries, link, type Reader } from './discord-forum-inbox.js';
 import type { Discussion, ForumAgent } from './forum-agent.js';
 import { planRequest, planTitle } from './forum-publish.js';
 import { discordId } from './forum-task.js';
@@ -26,7 +26,7 @@ function stepLabel(plan: Request['plan'], i: number) {
   return plan.kinds[i] === 'text' ? 'Text · ' : 'Code · ';
 }
 
-function preview(reader: Reader, request: Request, token: string) {
+function preview(reader: Reader, request: Request, token: string, bridge: string) {
   const { plan, publisher, project, base } = request;
   const scope = project ?? base ?? 'No checkout';
   const lines = ['**Publish a forum plan** · ' + scope, 'Release order by dependency'];
@@ -38,7 +38,7 @@ function preview(reader: Reader, request: Request, token: string) {
     lines.push('**' + (row.key ?? i + 1) + '** · ' + displayText(row.title, 68).toWellFormed() + ' · ' + stepLabel(plan, i) + target + after);
   }
   lines.push('', 'Confirm publicly as <@' + reader.owner + '>. <@' + publisher + '> will create ' + (plan.steps.length + 1) +
-    ' forum posts. Workers can start and spend tokens. You can answer questions and stop unfinished work.');
+    ' forum posts. Workers can start and spend tokens. You can answer questions and stop unfinished work through <@' + bridge + '>.');
   const body = lines.join('\n');
   if (body.length > 2000) return response('This preview is too long. Split the plan into smaller posts.');
   return response(body, discordButton(reader.prefix + 'publish:' + token, 'Confirm publication', ButtonStyle.Primary));
@@ -61,10 +61,6 @@ async function confirm(agent: ForumAgent, reader: Reader, request: Request, memb
   return progress(reader, fresh);
 }
 
-function authorized(reader: Reader, publisher: string) {
-  return reader.publishers?.includes(publisher) && reader.questionOwners?.[publisher] === reader.owner;
-}
-
 export async function publishPanel(agent: ForumAgent, reader: Reader, view: Discussion, publish?: string) {
   const { owner, board, channel:post } = reader;
   const memberVersion = board.memberAccess.status(owner).version;
@@ -76,12 +72,12 @@ export async function publishPanel(agent: ForumAgent, reader: Reader, view: Disc
   } catch {
     return response('Use a new, unedited post with `!plan @Publisher` and a JSON task list on the next line. Use unique keys and local dependencies.');
   }
-  if (!authorized(reader, request.publisher)) throw Error();
+  if (!canPublish(reader, request.publisher)) throw Error();
   const token = sha256Json([request.digest, memberVersion]).slice(0, 32);
   if (publish && publish !== token) throw Error();
   if (request.confirmation) return progress(reader, request);
   if (!planTitle(view.thread.name)) return response('Start the post title with `Plan` so the publisher can find it. Then reopen **Forum plan**.');
-  if (!publish) return preview(reader, request, token);
+  if (!publish) return preview(reader, request, token, agent.me);
   return deliveries.run(post, () => confirm(agent, reader, request, memberVersion));
 }
 

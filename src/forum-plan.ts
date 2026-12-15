@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { readSharedFile } from './artifacts.js';
 import { sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
+import { stopRelay } from './forum-delegation.js';
 import type { Transport } from './forum-api.js';
 import { checkDraft, drafts, planEntry, publishDraft, requestFor, requestKey } from './forum-create.js';
 import { checkPages, mixedDigest, publication, stagePages, starterLine } from './forum-publication.js';
@@ -50,19 +51,28 @@ function planKinds(steps: ReturnType<typeof parse>['steps'], { base, project }: 
   return { kinds, mixed, kindsLine };
 }
 
-export function prepare(agent: Pick<ForumAgent, 'me' | 'forum'>, document: unknown, options: PlanOptions) {
+type Preparation = PlanOptions & { stopVia?:string };
+
+function relayLine(publisher: string, operator: string | undefined, { inbox, via, stopVia }: Preparation) {
+  if (stopVia && (inbox !== operator || via !== stopVia)) throw Error('Use the same operator and bridge for questions.');
+  return stopRelay(publisher, operator, stopVia && discordId(stopVia));
+}
+
+export function prepare(agent: Pick<ForumAgent, 'me' | 'forum'>, document: unknown, options: Preparation) {
   const { steps, order, local, external } = parse(document);
   const { base, project, inbox, via } = options;
   const { kinds, mixed, kindsLine } = planKinds(steps, options);
   const operator = options.operator === undefined ? undefined : discordId(options.operator);
   const access = operator ? '\n-# Stop access · <@' + operator + '>' : '';
+  const { stopVia } = options;
+  const relay = relayLine(agent.me, operator, options);
   const tags = [...new Set((options.tag ?? []).map(discordId))].toSorted();
   if (tags.length > 5) throw Error('Choose up to five tags.');
-  const digest = sha256Json([steps, base, project, tags, ...inbox ? [inbox, via] : [], ...operator ? [{operator}] : []]);
+  const digest = sha256Json([steps, base, project, tags, ...inbox ? [inbox, via] : [], ...operator ? [{operator,stopVia}] : []]);
   const name = 'plan/' + requestKey(options.request) + '/';
   const gate = requestFor(agent, {
     title: 'Publish plan · ' + digest.slice(0, 12),
-    brief: 'Preparing ' + steps.length + ' tasks. Publication releases them together.\n-# Plan SHA-256 ' + digest + access + kindsLine,
+    brief: 'Preparing ' + steps.length + ' tasks. Publication releases them together.\n-# Plan SHA-256 ' + digest + access + kindsLine + relay,
     options: { for: agent.me }
   }, tags, name + 'release');
   const markers = new Map([[gate.marker, gate.title]]);

@@ -37,6 +37,10 @@ export async function connect(input: PanelInput, reader: Reader, bot?: string) {
   return agent;
 }
 
+export function canPublish(reader: Reader, publisher: string) {
+  return reader.publishers?.includes(publisher) && reader.questionOwners?.[publisher] === reader.owner;
+}
+
 export function questionOwner(reader: Reader, { task, thread, messages }: RecordView, bot: string) {
   if (!task.inboxFor) return thread.owner_id === reader.owner;
   return !!messages[0]?.author.bot && task.inboxBot === bot && task.inboxFor === reader.owner &&
