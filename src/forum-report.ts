@@ -2,7 +2,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { sha256Json } from './digest.js';
 import type { Discussion, ForumAgent, RecordView } from './forum-agent.js';
 import type { Transport } from './forum-api.js';
-import { checkoutEvidence, downloadPatch } from './forum-evidence.js';
+import { assemble, outcomeEvidence, type Source } from './forum-assembly.js';
+import { scratch } from './forum-review.js';
+import { PatchConflict } from './swarm-provider.js';
+import { downloadPatch } from './forum-evidence.js';
 import { planProgress, readPlan } from './forum-plan-scope.js';
 import { planRequest, proposals, type Confirmed, type PublishOptions } from './forum-publish.js';
 
@@ -10,32 +13,80 @@ type Released = Confirmed & { result: NonNullable<Confirmed['result']> };
 type Progress = ReturnType<typeof planProgress>;
 const changed = 'The proposal, release or outcome changed. Check the original posts before retrying.';
 
-function evidence(view: RecordView) {
-  const { task, thread } = view;
-  return [thread.id, task.state, task.revision, task.holder, task.result, task.stopped, task.approved, checkoutEvidence(view)];
-}
+type Checked = { combined?: string; conflict?: string };
+type Inspection = { plan: Awaited<ReturnType<typeof readPlan>>; progress: Progress };
 
-function body(agent: ForumAgent, request: Released, views: RecordView[], progress: Progress) {
+function body(agent: ForumAgent, request: Released, { plan:{ views }, progress }: Inspection, checked: Checked) {
   const { result, digest, confirmation } = request;
   const { phase, done, total, cancelled, approved } = progress;
   const root = 'https://discord.com/channels/' + agent.guild + '/';
-  const lines = ['**Plan ' + phase + '** · ' + done + '/' + total + ' done'];
+  const label = checked.conflict ? 'needs integration' : phase;
+  const lines = ['**Plan ' + label + '** · ' + done + '/' + total + ' done'];
   if (cancelled) lines.push(cancelled + ' cancelled');
   if (approved) lines.push('Verified patch downloads · ' + approved);
+  if (checked.combined) lines.push('Combined commit `' + checked.combined + '` · tests not run');
+  if (checked.conflict) lines.push('Git conflict at <#' + checked.conflict + '>');
   const release = root + result.plan + '/' + result.release;
-  const proof = sha256Json([digest, confirmation, result, views.map(evidence)]);
+  const proof = sha256Json([digest, confirmation, result, views.map(outcomeEvidence), ...Object.keys(checked).length ? [checked] : []]);
   const links = views.flatMap(({ task, thread }, i) => task.approved ?
     ['[Patch ' + (i + 1) + '](' + root + thread.id + '/' + task.approved.message + ')'] : []);
   const patches = links.length && links.join(' · ').length < 1500 ? '\n' + links.join(' · ') : '';
   return lines.join(' · ') + '\n[Open plan](' + release + ')' + patches + '\n-# Outcome SHA-256 ' + proof;
 }
 
+export type ReportReceipt = Checked & { message:string } | { invalid:true };
+
+function details(text: string): Checked {
+  const combined = /Combined commit `([a-f0-9]{40}|[a-f0-9]{64})` · tests not run/.exec(text)?.[1];
+  const conflict = /Git conflict at <#(\d+)>/.exec(text)?.[1];
+  if (combined) return { combined };
+  if (conflict) return { conflict };
+  return {};
+}
+
+function consistent(checked: Checked, progress: Progress, views: RecordView[]) {
+  if (!checked.combined && !checked.conflict) return true;
+  if (progress.phase !== 'completed' || progress.approved !== progress.total) return false;
+  return !checked.conflict || views.some(v => v.thread.id === checked.conflict);
+}
+
+export function reportReceipt(agent: ForumAgent, request: ReturnType<typeof planRequest>, plan: Inspection['plan']): ReportReceipt | undefined {
+  const { result, confirmation } = request;
+  if (!confirmation || !result) return undefined;
+  try {
+    const reply = request.report();
+    if (!reply) return undefined;
+    const checked = details(reply.content);
+    const progress = planProgress(plan.views);
+    if (!progress.terminal || !consistent(checked, progress, plan.views)) return { invalid:true };
+    const content = body(agent, { ...request, result, confirmation }, { plan, progress }, checked);
+    if (reply.content !== content) return { invalid:true };
+    return { message:reply.id, ...checked };
+  } catch {
+    return { invalid:true };
+  }
+}
+
 async function inspect(agent: ForumAgent, request: Released) {
   const { plan, release } = request.result;
-  const { views } = await readPlan(agent, plan, new Set([agent.me]), { release, expected:request.plan });
-  const progress = planProgress(views);
-  const content = progress.terminal ? body(agent, request, views, progress) : undefined;
-  return { views, progress, content };
+  const snapshot = await readPlan(agent, plan, new Set([agent.me]), { release, expected:request.plan });
+  return { plan:snapshot, progress:planProgress(snapshot.views) };
+}
+
+async function checkPatches({ plan, progress }: Inspection, source?: Source): Promise<Checked> {
+  if (source && progress.phase === 'completed') {
+    try {
+      const { combined } = await scratch(cwd => assemble(cwd, plan, source));
+      return { combined };
+    } catch (error) {
+      if (!(error instanceof PatchConflict)) throw error;
+      // An earlier conflict can prevent Git from reaching later downloads.
+      await verify(plan.views);
+      return { conflict:error.task };
+    }
+  }
+  await verify(plan.views);
+  return {};
 }
 
 async function verify(views: RecordView[]) {
@@ -55,13 +106,18 @@ function current(view: Discussion, route: PublishOptions, request: Released) {
 
 async function prepare(agent: ForumAgent, route: PublishOptions, request: Released) {
   const { source, result } = request;
-  const { views, progress, content } = await inspect(agent, request);
+  const original = await inspect(agent, request);
+  const { progress } = original;
   const prior = request.report();
-  if (prior && prior.content !== content) throw Error(changed);
   const status = { source, plan:result.plan, release:result.release, ...progress };
-  if (!content) return { status };
-  await verify(views);
-  if ((await inspect(agent, request)).content !== content) throw Error(changed);
+  if (!progress.terminal) {
+    if (prior) throw Error(changed);
+    return { status };
+  }
+  const checked = await checkPatches(original, route.source);
+  const content = body(agent, request, original, checked);
+  if (prior && prior.content !== content) throw Error(changed);
+  if (body(agent, request, await inspect(agent, request), checked) !== content) throw Error(changed);
   const send = async () => {
     const reply = await agent.answer(source, source, content, view => {
       const existing = current(view, route, request);
@@ -72,17 +128,24 @@ async function prepare(agent: ForumAgent, route: PublishOptions, request: Releas
     if (saved?.id !== reply.id || saved.content !== content) throw Error(changed);
     return reply.id;
   };
-  return { status, send };
+  return { status:{ ...status, ...checked }, send };
+}
+
+function matches(request: Confirmed, { source, post }: PublishOptions): request is Released {
+  if (!request.result) return false;
+  if (!source || (source.project ? request.project === source.project : request.base === source.commit)) return true;
+  if (post) throw Error('Check the proposal’s project and base commit.');
+  return false;
 }
 
 async function next(agent: ForumAgent, rest: Transport, options: PublishOptions) {
   const unavailable = [];
   for await (const request of proposals(agent, rest, options)) {
-    if (!request.result) continue;
+    if (!matches(request, options)) continue;
     let prepared;
     try {
       if (!options.post && request.report()) continue;
-      prepared = await prepare(agent, options, { ...request, result:request.result });
+      prepared = await prepare(agent, options, request);
     } catch (error) {
       if (options.post) throw error;
       unavailable.push(request.source);

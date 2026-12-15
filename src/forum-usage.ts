@@ -9,13 +9,14 @@ export const agentUsage = `diswarm agent · Discord forum
   create TITLE BRIEF [--request KEY] [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
   plan POST | plan --file PLAN.json --request KEY [--preview] [--operator MEMBER] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
   publish (--ready | --post POST) --from MEMBER --via BRIDGE_BOT [--wait-seconds N]
-  report (--ready | --post POST) --from MEMBER --via BRIDGE_BOT [--wait-seconds N]
+  report (--ready | --post POST) --from MEMBER --via BRIDGE_BOT [--wait-seconds N] [--base COMMIT [--project NAME] [--repo LOCAL_REPO]]
     Report final outcomes in phone proposals. Use the proposal post ID.
   stop-plan POST RELEASE (publisher). A named operator can reply !stop-plan to the release.
   adopt POST --version DIGEST [--for USER] [--needs POST ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
   notes POST [--history | --version MESSAGE_ID [--file NOTES.md]] (version 0 to start public notes)
   needs POST (--needs POST ... | --none) [--version REVISION]
   checkout POST --output PARENT [--repo LOCAL_REPO]
+  checkout --plan POST --after RELEASE --from PUBLISHER --base COMMIT [--project NAME] [--version COMBINED_COMMIT] --output PARENT [--repo LOCAL_REPO]
   submit POST REVIEWER --file PATCH [--repo LOCAL_REPO]
   work codex|claude (POST --claim ID | --ready --request KEY [--lease-seconds N] [--wait-seconds N] [--post POST | --plan POST] [--limit 1-100])
     --from CREATOR ... --base COMMIT [--project NAME] --reviewer ID --path FILE ... [--repo LOCAL_REPO] [--images]

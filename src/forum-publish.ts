@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { sha256Json } from './digest.js';
 import { ForumAgent, type Discussion } from './forum-agent.js';
+import type { Source } from './forum-assembly.js';
 import { getMessage, type ForumMessage, type ForumThread, type Transport } from './forum-api.js';
 import { mention } from './forum-delegation.js';
 import { missing } from './forum-discussion.js';
@@ -8,7 +9,7 @@ import { planStarter } from './session-post.js';
 import { prepare, releasePlan } from './forum-plan.js';
 import { controlText, discordId, references } from './forum-task.js';
 
-export type PublishOptions = { report?: boolean; from: string; via: string; post?: string; seconds: number };
+export type PublishOptions = { report?: boolean; source?: Source; from: string; via: string; post?: string; seconds: number };
 type Route = Pick<PublishOptions, 'from' | 'via'>;
 const changed = 'Check the original plan post, its author and the confirmation from the bridge.';
 const released = '**Plan published** · ';

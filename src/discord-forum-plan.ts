@@ -5,6 +5,7 @@ import { connect, link, readable, type Reader } from './discord-forum-inbox.js';
 import { taskDestination, taskPeople, taskStatus } from './discord-forum-tasks.js';
 import type { RecordView } from './forum-agent.js';
 import { originalPlan, planProgress, readPlan } from './forum-plan-scope.js';
+import type { ReportReceipt } from './forum-report.js';
 import { discordId } from './forum-task.js';
 import { planStarter } from './session-post.js';
 import { pageOf } from './pagination.js';
@@ -69,15 +70,15 @@ const phaseLabel = {
   review:'Awaiting review', blocked:'Blocked', failed:'Failed', waiting:'Waiting on prerequisites'
 };
 
-function rows(views: RecordView[], reader: Reader, request: Request) {
+function rows(views: RecordView[], reader: Reader, request: Request, conflict?: string) {
   const items = views.map((view, i) => ({ view, number:i + 1 }));
   const steps = new Map(items.map(item => [item.view.thread.id, item.number]));
   const { done, cancelled, phase } = planProgress(views);
   const cancelledIds = new Set(views.filter(v => v.task.state === 'cancelled').map(v => v.thread.id));
   const stranded = (view: RecordView) => view.task.state === 'ready' && view.waitingFor.some(id => cancelledIds.has(id));
-  const pending = items.filter(({ view }) => attention(view) || stranded(view) || (phase === 'waiting' && view.task.state === 'ready'));
+  const pending = items.filter(({ view }) => view.thread.id === conflict || attention(view) || stranded(view) || (phase === 'waiting' && view.task.state === 'ready'));
   const page = pageOf(request.focus ? pending : items, 3, request.page);
-  const counts = ['**Forum plan** · ' + done + '/' + items.length + ' done', phaseLabel[phase]];
+  const counts = ['**Forum plan** · ' + done + '/' + items.length + ' done', conflict ? 'Needs integration' : phaseLabel[phase]];
   if (cancelled) counts.push(cancelled + ' cancelled');
   if (pending.length) counts.push('Needs attention (' + pending.length + ')');
   const lines = [counts.join(' · ')];
@@ -86,6 +87,7 @@ function rows(views: RecordView[], reader: Reader, request: Request) {
     const title = displayText(view.thread.name, 72).toWellFormed();
     lines.push('', '**' + number + ' · ' + taskStatus(view) + '** · ' + title);
     const labels = taskPeople(view, steps);
+    if (view.thread.id === conflict) labels.push('Git conflict');
     if (stranded(view)) labels.push('Prerequisite cancelled');
     if (view.thread.thread_metadata?.archived) labels.push('Archived');
     if (labels.length) lines.push('-# ' + labels.join(' · '));
@@ -95,9 +97,17 @@ function rows(views: RecordView[], reader: Reader, request: Request) {
   return { page, lines, links };
 }
 
-type Plan = Awaited<ReturnType<typeof readPlan>> & { post: string };
+function receiptDetails(report?: ReportReceipt): { message?:string; conflict?:string; line?:string } {
+  if (!report) return {};
+  if ('invalid' in report) return { line:'Could not verify the publisher’s report.' };
+  const line = report.combined ? 'Publisher built `' + report.combined + '` · tests not run.' : undefined;
+  return { ...report, line };
+}
+
+type Plan = Awaited<ReturnType<typeof readPlan>> & { post: string; report?: ReportReceipt };
 function panel(reader: Reader, result: Plan, request: Request): InteractionEditReplyOptions {
-  const { page, lines, links } = rows(result.views, reader, request);
+  const receipt = receiptDetails(result.report);
+  const { page, lines, links } = rows(result.views, reader, request, receipt.conflict);
   const id = reader.prefix + 'plan:' + reader.channel + ':';
   const navigate = (label: string, target: number) => discordButton(id + Number(request.focus) + ':' + target, label);
   const buttons = pageButtons(page.index, page.more, navigate);
@@ -109,6 +119,8 @@ function panel(reader: Reader, result: Plan, request: Request): InteractionEditR
   else if (reader.owner === result.operator && result.views.some(v => !['done','cancelled'].includes(v.task.state)))
     lines.splice(1,0,'To cancel all unfinished tasks, open the plan and reply `!stop-plan` to the release.');
   const actions = [jump(reader, 'Open plan', result.post, result.release), discordButton(reader.prefix + 'forum:0', 'Forum questions')];
+  if (receipt.line) lines.splice(1,0,receipt.line);
+  if (receipt.message) actions.push(jump(reader, 'View report', reader.channel, receipt.message));
   if (result.stopped) actions.push(jump(reader, 'Stop receipt', result.post, result.stopped.id));
   return { content:lines.join('\n'), components:buttonRows(links, buttons, actions), embeds:[],
     flags:MessageFlags.SuppressEmbeds, allowedMentions:{ parse:[] } };
@@ -131,9 +143,11 @@ export async function planPanel(input: PanelInput, reader: Reader, request: Requ
     const result = await readPlan(agent, plan, new Set([draft.publisher]), {
       audience:{ ...access, origin:plan }, release, expected:draft.expected
     });
-    await checkSource(agent, reader, draft);
+    const fresh = await checkSource(agent, reader, draft);
+    const { reportReceipt } = await import('./forum-report.js');
+    const report = reportReceipt(agent, fresh, result);
     await access.recheck();
-    return panel(reader, { ...result, post:plan }, request);
+    return panel(reader, { ...result, post:plan, report }, request);
   }
   if (request.publish) throw Error();
   const plan = originalPlan(source) ?? post;

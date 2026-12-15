@@ -9,7 +9,7 @@ export function originalPlan({ messages, task }: RecordView) {
 }
 
 export type Audience = { origin: string; allow: (ids: string[]) => Promise<void>; beforeRead: (id: string) => Promise<void> };
-type ReadOptions = { audience?: Audience; release?: string; expected?: Plan };
+type ReadOptions = { audience?: Audience; release?: string; expected?: Plan; internal?: boolean };
 
 function memberIds(gate: RecordView, release?: string, origin?: string) {
   if (release !== undefined && gate.task.revision !== release) throw Error('Use this plan’s release ID for --after.');
@@ -26,12 +26,12 @@ function verifyMembers(views: RecordView[], gate: RecordView, expected?: Plan) {
   if (expected) verifyPublished(expected, gate, views);
 }
 
-export async function readPlan(agent: ForumAgent, plan: string, trusted?: Set<string>, { audience, release, expected }: ReadOptions = {}) {
+export async function readPlan(agent: ForumAgent, plan: string, trusted?: Set<string>, { audience, release, expected, internal }: ReadOptions = {}) {
   const [thread] = await agent.threads(true, plan);
   if (!thread || (trusted && !trusted.has(thread.owner_id))) throw Error('Choose a trusted plan publisher with --from.');
   const scope = new Set([plan]);
   const read = agent.snapshot(undefined, async id => {
-    if (expected && !scope.has(id)) throw Error(unavailable);
+    if ((expected || internal) && !scope.has(id)) throw Error(unavailable);
     await audience?.beforeRead(id);
   }, release !== undefined);
   const gate = await read(plan, thread);
@@ -42,7 +42,7 @@ export async function readPlan(agent: ForumAgent, plan: string, trusted?: Set<st
   const views = await Promise.all(ids.map(id => read(id)));
   verifyMembers(views, gate, expected);
   const { operator, stopped } = gate.task;
-  return { publisher: thread.owner_id, release: gate.task.revision, operator, stopped, views };
+  return { publisher: thread.owner_id, release: gate.task.revision, operator, stopped, views, gate };
 }
 
 function activeState(views: RecordView[]) {

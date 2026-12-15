@@ -65,6 +65,19 @@ interface PrerequisitePatch {
   task: string; entry: number | string; hash: string; read: () => Buffer | Promise<Buffer>;
   expectedBase?: string;
 }
+export class PatchConflict extends Error {
+  constructor(readonly task: string, cause: unknown) {
+    super('Conflicting reviewed patch for task ' + task + '.', { cause });
+  }
+}
+async function applyReviewed(git: (cwd: string, ...args: string[]) => Promise<string>, stage: string, patch: string, task: string) {
+  try { await git(stage, 'apply', '--3way', '--index', '--whitespace=nowarn', '--', patch); }
+  catch (error) {
+    if (await git(stage, 'ls-files', '--unmerged')) throw new PatchConflict(task, error);
+    throw error;
+  }
+}
+
 const commitSettings = ['-c', 'user.name=Discordex', '-c', 'user.email=board@localhost', '-c', 'commit.gpgSign=false'];
 const commitMessage = (manifest: string[]) => ['-m', 'Reviewed prerequisites', '-m', manifest.join('\n')];
 
@@ -131,7 +144,7 @@ export async function prepareWorkerCheckout(spec: WorkerSpec, candidate?: { hash
         const data = await input.read();
         if (sha256Hex(data) !== input.hash) throw new Error('Prerequisite patch digest mismatch');
         await writeFile(patch, data, { mode: 0o600 });
-        await git(stage, 'apply', '--3way', '--index', '--whitespace=nowarn', '--', patch);
+        await applyReviewed(git, stage, patch, input.task);
         manifest.push(`${input.task} entry ${input.entry} sha256 ${input.hash}`);
       }
       await rm(patch);

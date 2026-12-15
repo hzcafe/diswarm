@@ -70,9 +70,13 @@ async function claim({ agent, id, values }: Input) {
 }
 
 function publication(report: boolean): Spec {
-  return { min:0, options:['ready','post','from','via','wait-seconds'], run: async ({ agent, values }) => {
+  const options: (keyof Options)[] = ['ready','post','from','via','wait-seconds'];
+  if (report) options.push('base','project','repo');
+  return { min:0, options, run: async ({ agent, values }) => {
     if (values.from?.length !== 1 || !!values.ready === (values.post !== undefined)) throw Error(agentUsage);
-    return agent.publish({ report, from:discordId(values.from[0]), via:discordId(values.via),
+    const source = ['base','project','repo'].some(key => key in values)
+      ? (await import('./forum-assembly.js')).localSource(values) : undefined;
+    return agent.publish({ report, source, from:discordId(values.from[0]), via:discordId(values.via),
       post:expectedId(values.post), seconds:waitSeconds(values) });
   } };
 }
@@ -204,11 +208,8 @@ const commands = new Map<string, Spec>([
     if (!output) throw Error(agentUsage);
     return agent.download(id, discordId(arg), discordId(note), { output, sha256, version });
   } }],
-  ['checkout', { min: 1, options: ['output', 'repo', 'claim'], run: async ({ agent, id, values }) => {
-    if (!values.output) throw Error(agentUsage);
-    const { checkout } = await import('./forum-review.js');
-    return checkout(agent, id, values.output, { repo: values.repo, ...proof(values) });
-  } }],
+  ['checkout', { min:0, max:1, options:['output','repo','claim','plan','from','after','base','project','version'],
+    run: async ({ agent, id, values }) => (await import('./forum-assembly.js')).checkoutCommand(agent, id, values) }],
   ['submit', { min: 2, options: ['file', 'repo', 'claim'], run: async ({ agent, id, arg, values }) => {
     if (!values.file) throw Error(agentUsage);
     const { submit } = await import('./forum-review.js');

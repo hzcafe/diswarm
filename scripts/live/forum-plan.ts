@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Routes } from 'discord.js';
 import { z } from 'zod';
@@ -187,5 +189,11 @@ if (import.meta.main) {
   const { agent, forum, production: gate } = await archivedTrial(discordId(posts[0]), title);
   const production = [gate];
   for (const [i, name] of [first, last].entries()) production.push((await archivedTrial(discordId(posts[i + 1]), name)).production);
-  console.log(JSON.stringify({ checkedAt: new Date(), forum, archived: true, ...await check(agent, posts, process.env.DISWARM_CHECK_STOP === '1'), production }));
+  const result = await check(agent, posts, process.env.DISWARM_CHECK_STOP === '1');
+  await using output = await temporaryDirectory(join(tmpdir(),'plan-denial-'));
+  const args = ['checkout','--plan',discordId(posts[0]),'--after',result.release,'--from',agent.me,
+    '--base','a'.repeat(40),'--output',output.path];
+  await assert.rejects(forumCommand(agent,args), /completed plan with approved patches/);
+  assert.deepEqual(await readdir(output.path),[]);
+  console.log(JSON.stringify({ checkedAt: new Date(), forum, archived: true, ...result, production, checkoutDenied:true, remainingFiles:0 }));
 }

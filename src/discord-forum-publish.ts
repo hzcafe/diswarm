@@ -88,4 +88,5 @@ export async function checkSource(agent: ForumAgent, reader: Reader, prior: Publ
   if (fresh.digest !== prior.digest || fresh.confirmation !== prior.confirmation ||
       fresh.result?.receipt !== prior.published.receipt || fresh.result.plan !== prior.published.plan ||
       fresh.result.release !== prior.published.release) throw Error();
+  return fresh;
 }

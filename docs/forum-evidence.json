@@ -211,6 +211,169 @@
     },
     "rollback": "Stop the affected listeners and reviewers before downgrading. Check each active review and keep stopped conversations out of an older listener's scope. Older versions can answer stopped messages and treat !stop as chat. No schema or credential changes."
   },
+  "combinedCheckout": {
+    "date": "2026-12-15",
+    "feature": "Rebuild the complete reviewed change from the original release in an isolated checkout. An optional Git check on the publisher reports the combined commit or the task with a Git conflict. The original proposal shows the publisher result in Forum plan. Needs attention takes the member to the conflicting task even after every individual approval.",
+    "decision": "Deliver a reproducible checkout without executing instructions from a patch. Board releases dependents when the necessary results exist. The msgboard restore test compares attachment bytes and replayed request IDs. Neither of those checks establishes that sibling changes can coexist. The scaling article describes a service that integrated approvals serially and ran shared tests on the combined code. The Discordex design asked for a verified dependent checkout with traceable evidence. This extends the same checkout to every plan member and compares the publisher, a separate clone and a dependent. Testing the resulting program is a separate action. There is no shared Git service or automatic merge into a branch.",
+    "sources": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md (merge figure and dependent checkouts)",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/messageboard.ts#L915-L938",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_replicate.py#L23-L41",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt (Breaking and fixing Git for swarm collaboration, local copy SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f)",
+      "planOutcomes, prerequisiteResults and dependentCheckout in this file"
+    ],
+    "setup": "Use the forum bot and release procedure under phonePublication. On the publisher choose a trusted local Git repository and commit. Use a single report mode per proposal. The plain command still verifies downloads alone. A plain report already sent cannot be upgraded in place. For named projects add --project NAME on both hosts. A publisher with --base filters by pinned commit or named project. A conflicting project pin after work finishes is unavailable. Use --post for details.",
+    "commands": [
+      "diswarm agent report --ready --from MEMBER --via BRIDGE_BOT --base COMMIT --repo PATH",
+      "diswarm agent plan PLAN",
+      "diswarm agent checkout --plan PLAN --after RELEASE --from PUBLISHER --base COMMIT --repo PATH --version COMBINED --output PARENT"
+    ],
+    "receipt": "Use the plan post and release message from Open plan, the publisher bot ID, and the full combined commit in View report. The bridge verifies the publisher reply, target, release, current evidence and digest before displaying its result. It does not run Git. A changed report loses its link. From the CLI, omitting --version computes a fresh result without comparing it to a prior commitment. The output includes cwd, base, combined and patches in application order. Each patch points to its task, submission and SHA-256. Inspect the detached commit, run your project checks in isolation and remove the new checkout when finished.",
+    "rules": "Use only the named release, its publisher and its members. Refuse outside prerequisites before following the link. Every member needs an approved, completed code result for the same base and project. Visit dependencies first in release order, include shared ancestors once and verify each reviewed base against its own ancestors. Validate downloads and Git inputs using the same implementation as dependent checkouts. Recheck the graph and approval evidence after building. A mismatch or access failure removes the partial directory. For a genuine unmerged index the publisher checks every download before identifying the conflicting task. Other failures withhold the reply.",
+    "limits": "Only plans whose entire dependency graph is internal to the release. A clean Git application is insufficient to establish semantic compatibility, quality or safety. The report runs no project scripts or tests. No public upload of combined code, no shared checkout, and no edits to the source repository. The reporter discards its scratch copy. A recipient needs the pinned source locally and all referenced messages and files still readable. The same Git inputs and compatible Git behavior are needed to reproduce the commit. The Discord history and race limitations in planOutcomes still apply. Conflict reports are final for that release. Use a new plan to resolve a conflict.",
+    "checks": {
+      "bun run verify full": {
+        "passed": 1237,
+        "files": 133
+      },
+      "bun run verify forum": {
+        "passed": 510,
+        "files": 45
+      },
+      "bun run verify flake": {
+        "passed": 21,
+        "files": 1
+      },
+      "bun test test/lint.test.ts test/prose.test.ts test/docs.test.ts": {
+        "passed": 10,
+        "files": 3
+      }
+    },
+    "checkScope": "Isolated copies of fc317e9112b8f55e887c7fd26bb76c7ec2e05c52 with these changes on Bun 1.4.4. Full verification ran on the command and publisher changes before the phone receipt display and extra live and rollback assertions. Final sources passed the forum tier and changed-test repetitions, type check, rule checks, build, Linux x64 executable and archive smoke tests. agent --help listed both options.",
+    "offline": "test/forum-assembly.test.ts covers a binary diamond with a dirty source, archive and retry, genuine Git conflict, tampered report, a corrupt download after an earlier conflict, a missing repository, scoped project pickup, stale approvals, unrelated dependencies, changed release and publisher, wrong commit and cleanup.",
+    "nativeCommand": "bun run verify forum assembly",
+    "nativeScope": "Real Codex and Claude Code, simulated Discord and scripted phone interactions. Each implemented one change and reviewed the other. The first approval was archived. The publisher exited after writing without acknowledging the report. A fresh process reproduced it, and the original proposal showed the commit and report link. A separate CLI as another bot on a second local clone used --version and matched the detached commit, both expected files, clean status, the dependent checkout and the patch manifest. No live cross-bot assembly or second physical machine is claimed.",
+    "native": {
+      "discord": "simulated",
+      "scope": "plan",
+      "creatorProcesses": 5,
+      "operator": "100000000000000004",
+      "phonePublication": true,
+      "publicRequests": 1,
+      "releaseLinks": 1,
+      "outcomeReplies": 1,
+      "verifiedDownloads": 2,
+      "lostOutcomeReplies": 1,
+      "earlyReports": 0,
+      "release": "1582246972390113281",
+      "decisions": [
+        "1582246978169864196",
+        "1582246978169864199"
+      ],
+      "reviewerProcesses": 5,
+      "lostReviewReceipts": 2,
+      "spentRestarts": 3,
+      "archivedParent": true,
+      "phoneReviews": 2,
+      "phoneApprovals": 2,
+      "phoneRestarts": 2,
+      "interruptedWrites": [
+        5,
+        7,
+        8
+      ],
+      "prematureClaimsDenied": 3,
+      "parent": {
+        "author": "codex",
+        "reviewer": "claude",
+        "sha256": "ca111031956e6e857712396e4c6362777e0cbc676cb84e6fabfb6b1b24af924a"
+      },
+      "child": {
+        "author": "claude",
+        "reviewer": "codex",
+        "sha256": "997e41ec65a725943e828f03a0eb9243d5650d145d1b2b5f6b9ed7a686d054e1"
+      },
+      "aggregate": {
+        "combined": "1cf9e4e54d9b67feccd204c392a3541ef89c54d4",
+        "patches": [
+          {
+            "task": "1582246964932640772",
+            "message": "1582246978169864195",
+            "sha256": "ca111031956e6e857712396e4c6362777e0cbc676cb84e6fabfb6b1b24af924a"
+          },
+          {
+            "task": "1582246964932640773",
+            "message": "1582246978169864198",
+            "sha256": "997e41ec65a725943e828f03a0eb9243d5650d145d1b2b5f6b9ed7a686d054e1"
+          }
+        ],
+        "clean": true,
+        "filesChecked": 2
+      },
+      "replayWrites": 0,
+      "dependentMatched": true,
+      "unrelatedReads": 0
+    },
+    "depthProbe": "Additional disposable rehearsal with reviewFixture and ordinary agent commands. Publish a file plan in reverse order with keys p0 to p19. Each step i >= 4 needs p(i-4). In increasing order claim, check out, write change i to lane(i mod 4).txt, submit to another bot and accept. Archive the first sixteen tasks and the release post. Add 1,000 unrelated chat posts, clear observed reads, then check out as the reviewer and repeat as the author on its own clone with --version. Compare both clean trees and all four final files, every submission hash and all Discord messages.",
+    "depthResult": {
+      "discord": "simulated",
+      "posts": 20,
+      "lanes": 4,
+      "depth": 5,
+      "archivedTasks": 16,
+      "releaseArchived": true,
+      "uniquePatches": 20,
+      "cleanCopies": 2,
+      "combined": "7de38dedb18a0f50684da01e0ac6560f2eaaf10e",
+      "otherPosts": 1000,
+      "unrelatedReads": 0,
+      "checkoutWrites": 0
+    },
+    "readOnlyPilotScope": "Reran planStop.readBackCommand, planScope.archiveCommand and the managed receipt check. In the real pilot forum both the stopped and the text-only release refused the new checkout with zero remaining files. The managed pilot is separate evidence of the scripted approval, independent review and exact 170-byte download. All previous values except timestamps matched.",
+    "pilot": [
+      {
+        "matches": "planStop.readBack",
+        "checkedAt": "2026-12-15T04:01:41.788Z",
+        "phase": "stopped",
+        "terminal": true,
+        "checkoutDenied": true,
+        "remainingFiles": 0
+      },
+      {
+        "matches": "planScope.archive",
+        "checkedAt": "2026-12-15T04:01:46.812Z",
+        "phase": "completed",
+        "terminal": true,
+        "phone": {
+          "interaction": "simulated",
+          "entries": 3,
+          "targetsMatched": true
+        },
+        "checkoutDenied": true,
+        "remainingFiles": 0
+      },
+      {
+        "matches": "phonePublication.managedReadBack",
+        "checkedAt": "2026-12-15T04:01:55.204Z"
+      }
+    ],
+    "rollback": "Stop the optional Git check and remove --base, --repo and --project from report. Before reverting, save any combined checkout you need. Older clients can read tasks and retrieve individual approvals. A normal older --ready scan skips the existing outcome. Explicit old --post replay rejects the newer wording. Keep all messages intact. No migration or new credentials.",
+    "rollbackCommand": "bun scripts/live/forum-rollback.ts --assembly",
+    "rollbackTrial": {
+      "discord": "simulated",
+      "revision": "fc317e9112b8f55e887c7fd26bb76c7ec2e05c52",
+      "cases": [
+        {
+          "previousPublication": true,
+          "previousReportSkipped": true,
+          "previousExplicitReplayDenied": true,
+          "previousTaskCheckout": "f3a074ab5683de9896e7124e9ddb59575f463cc17ef7fbc1be3d2f03d1bda11c",
+          "combined": "7b5cc3399bc6e492cdb2215789572eaf6bddd9d1",
+          "replayWrites": 0
+        }
+      ]
+    }
+  },
   "planOutcomes": {
     "date": "2026-12-15",
     "feature": "Open Forum plan at the original phone proposal to see the private plan, including progress, evidence, questions and stop instructions. The CLI returns phase and terminal with the counts. A separate, optional report command sends a single final summary and links back to that proposal.",

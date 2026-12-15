@@ -7,9 +7,10 @@ import { afterPreface } from '../../src/forum-inference.js';
 import { nativeReply, type Harness } from '../../src/forum-native.js';
 import { phone } from '../../test/fixtures/forum-phone.js';
 import { alice, bob, forum, inboxBot, other, owner, publisher } from '../../test/fixtures/forum.js';
-import { reviewFixture } from '../../test/fixtures/forum-review.js';
+import { git, reviewFixture } from '../../test/fixtures/forum-review.js';
 import { checkpointReview, forumProcess } from './forum-process.js';
 
+const assembly = process.argv.includes('--assembly');
 const scoped = process.argv.includes('--scoped');
 const mobile = process.argv.includes('--mobile');
 const controlled = process.argv.includes('--operator');
@@ -68,6 +69,7 @@ function publish(d: Trial, source?: string, stop?: number) {
 function report(d: Trial, source: string, loseResponse = false) {
   const cmd = [process.execPath,'--no-env-file','--preload',join(import.meta.dir,'../../test/fixtures/forum-plan.ts'),
     join(import.meta.dir,'../../src/cli.ts'),'agent','report','--from',owner,'--via',publisher,'--post',source];
+  if (assembly) cmd.push('--base',d.base,...d.repo);
   const env = { PATH:process.env.PATH, DISWARM_AGENT_TOKEN_FILE:join(d.dir,'fixture-token'),
     DISWARM_AGENT_FORUM_ID:forum, DISWARM_AGENT_BOT_ID:inboxBot };
   const log = join(d.dir,'posts.json');
@@ -86,7 +88,24 @@ function report(d: Trial, source: string, loseResponse = false) {
   return null;
 }
 
-async function reported(d: Trial, source: string) {
+function reproduce(d: Trial, result: { plan:string; release:string; combined:string }, code: string) {
+  const { plan, release, combined } = result;
+  const cmd = [process.execPath,'--no-env-file','--preload',join(import.meta.dir,'../../test/fixtures/forum-plan.ts'),
+    join(import.meta.dir,'../../src/cli.ts'),'agent','checkout','--plan',plan,'--after',release,'--from',inboxBot,
+    '--base',d.base,'--repo',d.second,'--output',d.output,'--version',combined];
+  const env = { PATH:process.env.PATH, DISWARM_AGENT_TOKEN_FILE:join(d.dir,'fixture-token'),
+    DISWARM_AGENT_FORUM_ID:forum, DISWARM_AGENT_BOT_ID:bob };
+  const child = Bun.spawnSync(cmd,{ cwd:d.dir,env,timeout:30000 });
+  assert.equal(child.exitCode,0,child.stderr.toString());
+  const checkout = JSON.parse(child.stdout.toString());
+  assert.equal(checkout.combined,combined);
+  assert.equal(git(checkout.cwd,'rev-parse','HEAD').toString().trim(),combined);
+  assert.equal(git(checkout.cwd,'status','--porcelain').length,0);
+  for (const name of ['receipt.txt','copy.txt']) assert.equal(readFileSync(join(checkout.cwd,name),'utf8'),code+'\n');
+  return { combined, patches:checkout.patches, clean:true, filesChecked:2 };
+}
+
+async function reported(d: Trial, source: string, code: string) {
   report(d,source,true);
   const result = report(d,source);
   const messages = d.posts.get(source)!.messages;
@@ -99,6 +118,11 @@ async function reported(d: Trial, source: string) {
   const outcome = await ui.interact('plan');
   assert(outcome.content.includes('Completed') && outcome.content.includes('2/2 done'));
   assert.equal(outcome.buttons.filter(b => b.label.startsWith('Open ')).length,3);
+  if (!assembly) return undefined;
+  assert(result.combined && messages.at(-1)?.content.includes(result.combined));
+  assert(outcome.content.includes(result.combined) && outcome.content.includes('tests not run'));
+  assert(outcome.buttons.find(b => b.label === 'View report')?.url?.endsWith('/' + source + '/' + result.report));
+  return reproduce(d,result,code);
 }
 
 async function reviewOnPhone(d: Trial, post: string, message: string) {
@@ -206,9 +230,14 @@ async function verify() {
     assert.deepEqual(publish(d, source), receipt);
     assert.equal(JSON.stringify([...d.posts.values()]),before);
     d.advance(Date.now() - d.now() + 1000);
-    if (source) await reported(d,source);
+    const aggregate = source && await reported(d,source,code);
     const checkout = await d.checkout(alice, await d.code(copy));
     assert.deepEqual(checkout.prerequisites.map(item => item.sha256), [parent, child]);
+    if (assembly) {
+      assert(aggregate);
+      assert.equal(aggregate.combined,checkout.base);
+      assert.deepEqual(aggregate.patches,checkout.prerequisites);
+    }
     for (const name of ['receipt.txt', 'copy.txt']) assert.equal(readFileSync(join(checkout.cwd, name), 'utf8'), code + '\n');
     assert(!d.reads.has(neighbor) && d.posts.get(neighbor)?.messages.length === 1);
     console.log(JSON.stringify({ discord:'simulated', scope: scoped ? 'plan' : 'post', creatorProcesses:5,
@@ -218,7 +247,7 @@ async function verify() {
       ...malformed && { injectedPrefaces:2-nativePrefaces, nativePrefaces, truncatedNativeReplies:2, freshNativeReplies:4, duplicateControls:0 },
       ...scoped && { phoneReviews:2, phoneApprovals:2, phoneRestarts:2 }, interruptedWrites:[5,7,8], prematureClaimsDenied:3,
       parent:{ author:'codex', reviewer:'claude', sha256:parent }, child:{ author:'claude', reviewer:'codex', sha256:child },
-      replayWrites:0, dependentMatched:true, unrelatedReads:0 }));
+      ...aggregate && { aggregate }, replayWrites:0, dependentMatched:true, unrelatedReads:0 }));
   } finally { d.cleanup(); }
 }
 

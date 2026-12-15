@@ -33,7 +33,7 @@ async function rootFor(view: View, repository = process.cwd()): Promise<Commit> 
   return { repository: await realpath(repository), revision };
 }
 
-async function scratch<T>(work: (path: string) => Promise<T>) {
+export async function scratch<T>(work: (path: string) => Promise<T>) {
   const dir = await mkdtemp(join(tmpdir(), 'diswarm-verify-'));
   try { return await work(join(dir, 'checkout')); }
   finally { await rm(dir, { recursive: true, force: true }); }
@@ -62,7 +62,7 @@ async function planStep(root: Commit, patch: Evidence, parents: Evidence[], orde
   return patch;
 }
 
-async function prerequisites(root: Commit, view: View, read: Read) {
+export async function prerequisites(root: Commit, roots: string[], read: Read) {
   const visited = new Map<string, Evidence[]>();
   const ordered: Step[] = [];
   const visit = async (id: string): Promise<Evidence[]> => {
@@ -85,7 +85,7 @@ async function prerequisites(root: Commit, view: View, read: Read) {
     for (const id of ids) for (const input of await visit(id)) inputs.set(input.task, input);
     return [...inputs.values()];
   }
-  for (const id of view.task.needs) await visit(id);
+  for (const id of roots) await visit(id);
   return ordered;
 }
 
@@ -115,7 +115,7 @@ function details(view: View) {
 }
 
 async function build(cwd: string, { root, view, read, candidate }: Plan) {
-  const inputs = await prerequisites(root, view, read);
+  const inputs = await prerequisites(root, view.task.needs, read);
   const spec = { ...root, cwd, id: view.thread.id, reviewInMetadata: true as const };
   const base = await prepareWorkerCheckout(spec, candidate, undefined, inputs);
   const approved = view.task.approved;
@@ -126,6 +126,15 @@ async function build(cwd: string, { root, view, read, candidate }: Plan) {
     sha256: candidate?.hash, prerequisites: inputs.map(({ task, entry, hash }) => ({ task, message: entry, sha256: hash })) };
 }
 
+export async function inCheckout<T>(output: string, work: (cwd: string) => Promise<T>) {
+  const dir = await mkdtemp(join(await realpath(output), 'diswarm-'));
+  try { return await work(join(dir, 'work')); }
+  catch (error) {
+    await rm(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 type CheckoutOptions = { repo?: string; claim?: string; check?: (view: View) => void };
 
 export async function checkout(agent: ForumAgent, id: string, output: string, options: CheckoutOptions = {}) {
@@ -133,19 +142,15 @@ export async function checkout(agent: ForumAgent, id: string, output: string, op
   checkClaim(view.task, agent.me, options.claim);
   options.check?.(view);
   const root = await rootFor(view, options.repo);
-  const dir = await mkdtemp(join(await realpath(output), 'diswarm-'));
-  try {
-    const result = await build(join(dir, 'work'), { root, view, read, candidate: await submitted(view) });
+  return inCheckout(output, async cwd => {
+    const result = await build(cwd, { root, view, read, candidate: await submitted(view) });
     const current = await agent.snapshot()(id);
     checkClaim(current.task, agent.me, options.claim);
     options.check?.(current);
     checkEvidence(current, checkoutEvidence(view));
     if (!options.check && current.task.revision !== view.task.revision) throw Error('The task changed during verification.');
     return result;
-  } catch (error) {
-    await rm(dir, { recursive: true, force: true });
-    throw error;
-  }
+  });
 }
 
 type Submission = { repo?: string; claim?: string } & (

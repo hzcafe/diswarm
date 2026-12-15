@@ -1,0 +1,78 @@
+import { realpath } from 'node:fs/promises';
+import { sha256Json } from './digest.js';
+import type { ForumAgent, RecordView } from './forum-agent.js';
+import { checkoutEvidence } from './forum-evidence.js';
+import { readPlan } from './forum-plan-scope.js';
+import { matchesSource, validateSource } from './forum-project.js';
+import { checkout, inCheckout, prerequisites } from './forum-review.js';
+import { discordId, gitCommit } from './forum-task.js';
+import { agentUsage } from './forum-usage.js';
+import { prepareWorkerCheckout } from './swarm-provider.js';
+
+type Release = Awaited<ReturnType<typeof readPlan>>;
+type SourceOptions = { base?: string; project?: string; repo?: string };
+export type Source = { commit: string; project?: string; repo?: string };
+type Options = SourceOptions & { plan?: string; from?: string[]; after?: string; output?: string; claim?: string; version?: string };
+
+export function localSource({ base, project, repo }: SourceOptions): Source {
+  if (!base || repo === '') throw Error(agentUsage);
+  const source = { commit:base, project, repo };
+  validateSource(source);
+  return source;
+}
+
+export function outcomeEvidence(view: RecordView) {
+  const { task, thread } = view;
+  return [thread.id, task.state, task.revision, task.holder, task.result, task.stopped, task.approved, checkoutEvidence(view)];
+}
+
+function fingerprint({ gate, views }: Release) {
+  return sha256Json([outcomeEvidence(gate), views.map(outcomeEvidence)]);
+}
+
+export async function assemble(cwd: string, release: Release, source: Source) {
+  const { gate, views } = release;
+  if (!views.length || views.some(v => v.task.state !== 'done' || !v.task.approved || v.waitingFor.length))
+    throw Error('Choose a completed plan with approved patches for every task.');
+  if (views.some(v => !matchesSource(v.task, source))) throw Error('Check the plan’s project and base commit.');
+  const root = { repository:await realpath(source.repo ?? process.cwd()), revision:source.commit };
+  const members = new Map([gate, ...views].map(v => [v.thread.id, v]));
+  const ids = views.map(v => v.thread.id);
+  const inputs = await prerequisites(root, ids, async id => {
+    const member = members.get(id);
+    if (!member) throw Error('Prerequisite outside this release.');
+    return member;
+  });
+  const plan = gate.thread.id;
+  const combined = await prepareWorkerCheckout({ ...root, cwd, id:plan }, undefined, undefined, inputs);
+  const patches = inputs.map(({ task, entry, hash }) => ({ task, message:entry, sha256:hash }));
+  return { cwd, plan, release:release.release, publisher:release.publisher, base:source.commit, combined, patches };
+}
+
+export async function checkoutCommand(agent: ForumAgent, id: string, options: Options) {
+  if (!options.output) throw Error(agentUsage);
+  if (options.plan === undefined) {
+    if (!id || ['from','after','base','project','version'].some(key => key in options)) throw Error(agentUsage);
+    const claim = options.claim === undefined ? undefined : discordId(options.claim);
+    return checkout(agent, id, options.output, { repo:options.repo, claim });
+  }
+  return checkoutPlan(agent, id, options, options.output);
+}
+
+async function checkoutPlan(agent: ForumAgent, id: string, options: Options, output: string) {
+  const { from, version } = options;
+  if (id || options.claim !== undefined || from?.length !== 1) throw Error(agentUsage);
+  if (version !== undefined && !gitCommit.test(version)) throw Error('Supply the full combined commit ID.');
+  const source = localSource(options);
+  const plan = discordId(options.plan), release = discordId(options.after);
+  const publishers = new Set([discordId(from[0])]);
+  const read = () => readPlan(agent, plan, publishers, { release, internal:true });
+  const original = await read();
+  const expected = fingerprint(original);
+  return inCheckout(output, async cwd => {
+    const result = await assemble(cwd, original, source);
+    if (version && result.combined !== version) throw Error('Combined commit differs from the reported version.');
+    if (fingerprint(await read()) !== expected) throw Error('Plan evidence changed during checkout.');
+    return result;
+  });
+}
