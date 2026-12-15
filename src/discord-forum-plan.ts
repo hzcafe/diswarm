@@ -1,3 +1,4 @@
+import { checkLabel, type PlanCheck } from './forum-checks.js';
 import { queueButton, queueControl, queuePanel } from './discord-forum-queue.js';
 import type { QueueFilter } from './forum-queue.js';
 import { manageButtons, manageControl, managePanel, type ManageControl } from './discord-forum-manage.js';
@@ -137,11 +138,20 @@ function rows(plan: Plan, reader: Reader, request: Request, conflict?: string) {
   return { page, lines, links };
 }
 
-function receiptDetails(report?: ReportReceipt): { message?:string; conflict?:string; line?:string } {
+function checkLink(reader:Reader, checks:PlanCheck[]) {
+  const check=checks.find(c=>c.status==='failed') ?? checks.find(c=>c.status==='unverified') ?? checks[0];
+  if (!check || check.status==='unverified') return '';
+  return ' · [Reviewer]('+link(reader,{post:reader.channel},check.message)+')';
+}
+
+function receiptDetails(reader:Reader, report?: ReportReceipt): { message?:string; conflict?:string; line?:string } {
   if (!report) return {};
   if ('invalid' in report) return { line:'Could not verify the publisher’s report.' };
   const line = report.combined ? 'Publisher built `' + report.combined + '` · tests not run.' : undefined;
-  return { ...report, line };
+  const label = checkLabel(report.checks);
+  if (!report.combined || !label) return { ...report,line };
+  const ref = checkLink(reader,report.checks ?? []);
+  return { ...report,line:'Publisher built `'+report.combined+'` · '+label+ref };
 }
 
 function stopDetails(reader: Reader, result: Plan, lines: string[], stop?: ButtonBuilder) {
@@ -172,7 +182,7 @@ function planActions(ctx:Parameters<typeof stopButton>[0], result:Plan, id:strin
   const inbox = reader.selection?.inbox ?? reader.prefix;
   const actions = [jump(reader,'Open plan',result.post,result.release),discordButton(inbox+'forum:0','Forum questions')];
   if (result.invitation) actions.push(discordButton(id+'3:0','Join plan'));
-  else if (result.discussion) actions.push(discordButton(id+'4:0','Discuss results'));
+  if (result.discussion && (!result.invitation || (result.report && !result.stopped))) actions.push(discordButton(id+'4:0','Discuss results'));
   const add = addButton(ctx,result);
   if (add) actions.push(add);
   if (stop) actions.push(stop);
@@ -182,7 +192,7 @@ function planActions(ctx:Parameters<typeof stopButton>[0], result:Plan, id:strin
 function panel(ctx:Parameters<typeof stopButton>[0], result: Plan, request: Request): InteractionEditReplyOptions {
   const { reader } = ctx;
   const stop = stopButton(ctx,result);
-  const receipt = receiptDetails(result.report);
+  const receipt = receiptDetails(reader,result.report);
   const { page, lines, links } = rows(result, reader, request, receipt.conflict);
   const id = reader.prefix + 'plan:' + reader.channel + ':';
   const navigate = (label: string, target: number) => discordButton(id + Number(request.focus) + ':' + target, label);
@@ -208,7 +218,7 @@ async function participation(agent:ForumAgent, result:Awaited<ReturnType<typeof 
   if (report && 'invalid' in report) return {};
   const { invitation, canDiscuss, resultCommand } = await import('./forum-join.js');
   return {
-    invitation:!report && !planProgress(result).terminal ? invitation(agent,fresh) : undefined,
+    invitation:report?.combined || (!report && !planProgress(result).terminal) ? invitation(agent,fresh) : undefined,
     discussion:canDiscuss(result,agent.now()) ? resultCommand(agent,fresh) : undefined
   };
 }

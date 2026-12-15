@@ -1,3 +1,4 @@
+import { reviewers } from './forum-checks.js';
 import { canWork } from './forum-team.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import type { Options } from './forum-options.js';
@@ -124,18 +125,26 @@ export async function readJoined(agent:ForumAgent, scope:Scope) {
   return {request,result,team,plan,release,source,report};
 }
 
+function checkCommand(agent:ForumAgent, {report,request,result}:Awaited<ReturnType<typeof readJoined>>) {
+  if (!report?.combined || !reviewers(result.views).has(agent.me)) return undefined;
+  return 'diswarm agent check-plan --join '+destination(agent,request)+sourceArgs(request)+
+    ' --version '+report.combined+' --check FILE --sha256 HASH';
+}
+
 export async function inspectJoin(agent:ForumAgent, url:string, values:Options) {
   const scope = joinScope(agent,url,values);
-  const {request,result,team,plan,release} = await readJoined(agent,scope);
+  const joined = await readJoined(agent,scope);
+  const {request,result,team,plan,release,report} = joined;
   const progress = planProgress(result);
   const tasks = result.views.map(member);
   const kinds = new Set(result.views.filter(unfinished).map(view=>taskKind(view.task)));
   if (result.pending) kinds.add(result.pending.kind);
   return { readOnly:true, bot:agent.me, guild:agent.guild, forum:agent.forum, ...scope, plan, release, progress, queue:planQueue(result), ...team && {team},
+    report, checkPlan:checkCommand(agent,joined),
     activity:'diswarm agent activity --join '+destination(agent,request)+' --state PATH',
     ...!result.stopped && !elapsed(result.gate.task,agent.now()) && {planChat:resultCommand(agent,request)+' --plan-chat'},
     ...canDiscuss(result,agent.now(),agent.me) && { discussion:resultCommand(agent,request) },
     project:request.project, base:request.base, guidance:request.guidance, publicUsage:request.usage, tasks,
-    instructions:'Review the posts and trusted identities. For read-only activity, use a private PATH per plan. Choose codex or claude for HARNESS. Supply local files and a trusted full commit for projects. Use different bots for author and reviewer. Work and review scan once. Omit --once to wait through failures and archived tasks until reopened, stopped or out of turns. Use planChat for @mentions in the proposal and discussion for completed tasks. Each listener can spend tokens and reply publicly.',
+    instructions:'Review the posts and trusted identities. For read-only activity, use a private PATH per plan. Choose codex or claude for HARNESS. Supply local files and a trusted full commit for projects. Use different bots for author and reviewer. Work and review scan once. Omit --once to wait through failures and archived tasks until reopened, stopped or out of turns. Use planChat for @mentions in the proposal and discussion for completed tasks. Each listener can spend tokens and reply publicly. Use checkPlan only with your own trusted Bun script in an isolated environment. It posts the script hash and exit status.',
     commands:commands(agent,scope,request,{kinds,paused:progress.pickup?.paused}) };
 }

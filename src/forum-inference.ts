@@ -18,7 +18,7 @@ async function watch(halt: AbortSignal, check: () => Promise<void>) {
 }
 
 // A Discord read already in flight can invalidate even a model response that finished first.
-export async function whileCurrent(parent: AbortSignal | undefined, check: () => Promise<void>, run: (signal: AbortSignal) => Promise<string>) {
+export async function whileCurrent<T>(parent: AbortSignal | undefined, check: () => Promise<void>, run: (signal: AbortSignal) => Promise<T>) {
   parent?.throwIfAborted();
   const lost = new AbortController(), done = new AbortController();
   const signal = parent ? AbortSignal.any([parent, lost.signal]) : lost.signal;

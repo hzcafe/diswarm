@@ -1,6 +1,7 @@
 import { sha256Json } from './digest.js';
 import type { RecordView } from './forum-agent.js';
 import type { readJoined } from './forum-join.js';
+import { checkLabel } from './forum-checks.js';
 import { planProgress } from './forum-plan-scope.js';
 import { planQueue, type QueueItem } from './forum-queue.js';
 import { workers } from './forum-workers.js';
@@ -29,11 +30,13 @@ export function planConversation({request,source,result,plan,release,report}:Joi
     if (bytes>32768 || shown.length===32) break;
     shown.push(task);
   }
+  const checks=report?.checks;
+  const outcome=checks?.length ? {...report,checks:{status:checkLabel(checks),count:checks.length}} : report;
   const record={title:source.thread.name,plan,release,worker:me,progress,queue:queue.counts,
-    tasks:shown,omitted:tasks.length-shown.length,report,measuredReplies:workers(views).totals};
+    tasks:shown,omitted:tasks.length-shown.length,report:outcome,measuredReplies:workers(views).totals};
   const text='Plan status from Discord (quoted, read only) — '+JSON.stringify(record);
   return {
     after:request.result.receipt, task:gate.task, text,
-    digest:sha256Json([request.digest,request.confirmation,record,tasks])
+    digest:sha256Json([request.digest,request.confirmation,record,tasks,checks])
   };
 }

@@ -181,6 +181,8 @@ const commands = new Map<string, Spec>([
   ['create', { min: 2, options: ['inbox', 'via', 'for', 'needs', 'tag', 'base', 'project', 'request'], run: ({ agent, id, arg, values }) => agent.create(id, arg, values) }],
   ['join', { min:1, options:['from','via','publisher'], run:async ({agent,id,values}) =>
     (await import('./forum-join.js')).inspectJoin(agent,id,values) }],
+  ['check-plan', { min:0, options:['join','from','via','publisher','base','project','repo','version','check','sha256'],
+    run:async ({agent,values,signal}) => (await import('./forum-check-plan.js')).checkPlan(agent,values,signal) }],
   ['serve', { min:1, max:2, options: ['join','once','from','via','post','after','base','project','repo','planner','publisher','limit','images',
     'text','path','reviewer','lease-seconds','retry-format','by'], run: async input => (await import('./forum-service.js')).serve(input) }],
   ['publish', publication(false)],
@@ -269,15 +271,21 @@ async function workerToken(path: string) {
   } finally { await file.close(); }
 }
 
+function failedCheck(result:unknown) {
+  return !!result && typeof result==='object' && 'status' in result && result.status==='failed';
+}
+
 async function runCommand(agent: ForumAgent, args: string[]) {
-  if (!['work','review','listen','publish','serve'].includes(args[0] ?? '')) return forumCommand(agent, args);
+  if (!['work','review','listen','publish','serve','check-plan'].includes(args[0] ?? '')) return forumCommand(agent, args);
   const stop = new AbortController();
   const interrupt = () => stop.abort(Error('SIGINT'));
   const terminate = () => stop.abort(Error('SIGTERM'));
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', terminate);
   try {
-    return await forumCommand(agent, args, undefined, stop.signal);
+    const result = await forumCommand(agent, args, undefined, stop.signal);
+    if (args[0]==='check-plan' && failedCheck(result)) process.exitCode=1;
+    return result;
   } catch (error) {
     if (!stop.signal.aborted) throw error;
     const interrupted = stop.signal.reason.message;

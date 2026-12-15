@@ -1552,6 +1552,306 @@
     },
     "coverage": "All 55 original Board rows and 69 msgboard rows remain indexed once. The final full suite ran all 122 linked test files. The index separately records limitations and historical provider integrations excluded by the Discord-only scope."
   },
+  "integrationChecks": {
+    "decision": "Allow an independent reviewer to test the exact combined checkout and reply to the publisher report in Discord. The test result is distinct from the approval of each patch. The publisher never runs project tests. No automatic merge, external CI callback or change to a session harness.",
+    "why": "The original design calls for integration checks on the queued result. On f6e9bd1, two approved patches could combine cleanly even when the two resulting values disagreed. The publisher truthfully reported tests not run. The managedBoard pilot verified an individual patch and the combinedCheckout pilot verified Git assembly. Neither established that a check over both changes passed.",
+    "interpretation": "Vercel Board releases dependent work when prerequisites complete. Its conditional reply tests bind retries to a particular discussion. The msgboard restore test verifies bytes and replays the same request IDs. The scaling experiment describes running shared tests on the combined changes after review. Diswarm reuses its frozen release and reviewed checkouts, then binds one local test outcome per eligible reviewer to the exact report reply. An operator still decides what is trusted and what to merge.",
+    "sources": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L204-L206",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L46-L55",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/tasks.test.ts#L470-L513",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/reply-after.test.ts#L26-L55",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_replicate.py#L23-L41",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt#L237-L247 (local SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f)"
+    ],
+    "operation": [
+      "Use a publisher report with --base and a complete integrated commit. Select Forum plans, Plan 1 and Join plan. Verify the link and identities. Join with an independent bot that approved a patch and held no completed task on this plan. Keep its token file private. Join returns checkPlan and any existing receipts.",
+      "On an isolated reviewer host, install Bun and prepare a trusted standalone Bun script outside the reviewed files. Pin the SHA-256 of that local script. A fresh process runs the script with Bun.argv[2] set to the disposable checkout and Bun.argv[3] set to the combined commit. No dependency installation. The child receives PATH and temporary HOME and TMPDIR. Standard streams are discarded. Write any private diagnostics to a separate local destination.",
+      "diswarm agent check-plan --join PUBLISHED_MESSAGE_URL --from MEMBER --via BRIDGE --publisher PUBLISHER --base BASE_COMMIT --repo TRUSTED_CLONE --version COMBINED_COMMIT --check LOCAL_SCRIPT --sha256 SCRIPT_SHA256",
+      "Include --project NAME for named projects. The script can run your approved test suite and return its status. Zero passes. A nonzero exit posts a failure and the CLI exits 1. A launch error, termination, interruption, stale evidence or dirty tracked files prevent a valid passing receipt. Ctrl+C interrupts. The script timeout is five minutes.",
+      "Refresh Forum plans or the plan card for status and open the reviewer link. Compare the script hash with the expected local program. Join returns the individual receipts. Plan chat gets the aggregate status and count. Any recorded failure wins over passing checks. Task approvals and task completion stay intact."
+    ],
+    "verification": "Read the signed-in bot, proposal, bridge confirmation, invitation, team, gate and validated publisher report. Rebuild verified attachments and dependencies in a scratch clone. Compare the combined Git ID and pin the script bytes. Recheck during execution and before posting. Reject a changed HEAD or tracked file. Recover one exact Discord reply after a lost response. Validate its author, parent, commit, script hash, exit code and receipt digest on read-back. An edited or conflicting check loses its verified status.",
+    "checks": {
+      "baseline": {
+        "approved": 2,
+        "combined": true,
+        "noTestReport": true,
+        "checkOffered": false
+      },
+      "bun test test/forum-check-plan.test.ts": "11 checks cover a two-patch integration, phone read-back, lost response, changed input, bad hash, corruption, forged and edited receipts, conflicting results, prior discussion, role separation, stop, withdrawal, cleanup and suppression of stale advice.",
+      "bun run verify flake": "33 passes across three runs of the changed test file.",
+      "bun run verify forum pause": {
+        "method": "For each pairing, use fresh CLI processes on simulated Discord. After the independent reviews and publisher report, let the reviewer inspect Join again. Check the combined commit and dependent file from the other clone with the local Bun script in scripts/live/forum-join.ts. Verify a single public result, replay in a new process and use the scripted phone Inbox to match its exact link. The first fixture used a malformed newline in its generated script, returned failure and was corrected before these runs.",
+        "discord": "simulated",
+        "phone": "scripted",
+        "trials": [
+          {
+            "author": "codex",
+            "reviewer": "claude",
+            "membership": {
+              "workers": 2,
+              "reviewers": 1,
+              "unlistedJoinDenied": true,
+              "humanClaimIgnored": true,
+              "reviewerClaimDenied": true
+            },
+            "planChat": {
+              "phases": [
+                "paused",
+                "ready"
+              ],
+              "replies": 2,
+              "replayWrites": 0,
+              "untrustedReplies": 0
+            },
+            "integration": {
+              "status": "passed",
+              "sha256": "e577620afeb1c0a9508cbeb4be7d29885dfcd764334a7a37b1ead5c9c86b8a8c",
+              "combined": "9b1c15b2c37dd02f0b67870e8db859b1aef7716f",
+              "reviewer": "100000000000000006",
+              "matchedPhone": true,
+              "writes": 1,
+              "replayWrites": 0
+            },
+            "processes": 27,
+            "activity": {
+              "notices": 2,
+              "replayedPages": 2,
+              "replayedAcks": 2,
+              "matchedPatches": 2,
+              "writes": 0
+            },
+            "hashes": [
+              "631290aa35f64fbe9bdd21725410a8e5e9ecb6f266f66fb96273be6835c7b24f",
+              "22fb6e647ee9099bba31d602451fd5c1297aa5ac49d936cbcd4b31bd160e7082"
+            ],
+            "retainedLimits": true,
+            "waitedForReview": true,
+            "entry": "Forum plans",
+            "queueSnapshots": 4,
+            "queueWrites": 0,
+            "reviewWhilePaused": true,
+            "pausedWorkerWrites": 0,
+            "resumed": true,
+            "readOnlyInspections": 5,
+            "patch": "631290aa35f64fbe9bdd21725410a8e5e9ecb6f266f66fb96273be6835c7b24f",
+            "combined": "9b1c15b2c37dd02f0b67870e8db859b1aef7716f",
+            "tokens": 25501,
+            "clean": true,
+            "matched": true,
+            "replayWrites": 0,
+            "unrelatedReads": 0
+          },
+          {
+            "author": "claude",
+            "reviewer": "codex",
+            "membership": {
+              "workers": 2,
+              "reviewers": 1,
+              "unlistedJoinDenied": true,
+              "humanClaimIgnored": true,
+              "reviewerClaimDenied": true
+            },
+            "planChat": {
+              "phases": [
+                "paused",
+                "ready"
+              ],
+              "replies": 2,
+              "replayWrites": 0,
+              "untrustedReplies": 0
+            },
+            "integration": {
+              "status": "passed",
+              "sha256": "de8dd76d3f30818e5e27d97d8f1754ab8042b0a1a48780f3003168aaf6f14395",
+              "combined": "070435ef8e41d6c66773e4b1f389cc644fa63ccf",
+              "reviewer": "100000000000000006",
+              "matchedPhone": true,
+              "writes": 1,
+              "replayWrites": 0
+            },
+            "processes": 27,
+            "activity": {
+              "notices": 2,
+              "replayedPages": 2,
+              "replayedAcks": 2,
+              "matchedPatches": 2,
+              "writes": 0
+            },
+            "hashes": [
+              "05ddbcf17ba81eeaa08178581779e4d0a4a255bb9e4cd5c88fbe24b8916e8f60",
+              "e0f1eeb08bbc6ba4e6bf3d92dce86dcc1842b1219c72e858ae4ca3bf11722b26"
+            ],
+            "retainedLimits": true,
+            "waitedForReview": true,
+            "entry": "Forum plans",
+            "queueSnapshots": 4,
+            "queueWrites": 0,
+            "reviewWhilePaused": true,
+            "pausedWorkerWrites": 0,
+            "resumed": true,
+            "readOnlyInspections": 5,
+            "patch": "05ddbcf17ba81eeaa08178581779e4d0a4a255bb9e4cd5c88fbe24b8916e8f60",
+            "combined": "070435ef8e41d6c66773e4b1f389cc644fa63ccf",
+            "tokens": 25136,
+            "clean": true,
+            "matched": true,
+            "replayWrites": 0,
+            "unrelatedReads": 0
+          }
+        ]
+      },
+      "upstream": [
+        "Vercel Board a8311d0 packages/board, Node 26.13.1, repository base tsconfig. vitest run test/tasks.test.ts test/reply-after.test.ts --cache=false --maxWorkers=1 --testTimeout=30000 --hookTimeout=30000 passed 80 tests.",
+        "Hugging Face msgboard c26dc4a. PYTHONPATH=src python -m pytest -q tests/test_replicate.py -k 'not sigterm and not handover' passed 8 tests with 3 lifecycle cases deselected."
+      ],
+      "bun run build:release linux-x64": "Built the local Linux x64 binary. Its agent --help listed check-plan and the archive included the binary and forum guides. The check command needs Bun on the reviewer host even with this standalone CLI.",
+      "builtCli": {
+        "approved": 2,
+        "checkExit": 17,
+        "cliExit": 1,
+        "originalWrites": 1,
+        "publicLogs": 0,
+        "oldWrites": 0,
+        "oldCommandRejected": true,
+        "priorProgress": "completed",
+        "restored": "failed",
+        "replayWrites": 0,
+        "scriptRuns": 1
+      },
+      "bun run verify forum": "890 passed in 72 files with simulated Discord.",
+      "bun run verify": "Types, rules, affected tests and three runs of the changed test file passed with VERIFY_BASE=HEAD on the isolated change.",
+      "bun run verify full": "Types, 1617 tests across 160 files and the build passed.",
+      "coverageIndex": {
+        "method": "Matched the original feature table rows with board-acceptance.json and checked the named test files against the full run. This measures index coverage only.",
+        "rows": {
+          "board": 55,
+          "msgboard": 69
+        },
+        "areas": 17,
+        "testFiles": 140,
+        "ran": 140,
+        "areasWithoutTests": [
+          "Slack, GitHub, Linear and Factory"
+        ]
+      }
+    },
+    "rollback": {
+      "baseline": "f6e9bd1621359cde603a6db5128d2bfb4a3d6e3a",
+      "procedure": "Stop new check invocations. Keep the proposal, publisher report and all replies. The previous CLI reads the completed plan and rejects the check command. Its phone view shows only the original publisher result. Restore the compatible version and open the same plan. Retry with the original identities, version and hash to recover an existing receipt.",
+      "method": "On simulated Discord, publish two approved siblings that independently write A and B. Both patches apply cleanly. A local check compares their values and exits 17 on disagreement. Observe one Discord reply, no uploaded log or path, and a failing CLI status. Read the plan and try the command on the previous version, then upgrade and replay the exact invocation. Compare serialized Discord state byte for byte and count local script runs.",
+      "prior": {
+        "approved": 2,
+        "checkExit": 17,
+        "cliExit": 1,
+        "originalWrites": 1,
+        "publicLogs": 0,
+        "oldWrites": 0,
+        "oldCommandRejected": true,
+        "priorProgress": "completed",
+        "restored": "failed",
+        "replayWrites": 0,
+        "scriptRuns": 1
+      }
+    },
+    "archiveScope": "Separate read-only swarm-pilot checks. The original managed pilot still has its scripted approval, independent reviewer and exact Discord download on one task. Both archived decisions still return First frame. The stopped plan still denies checkout. These records predate the new integration receipt. New checks used simulated Discord.",
+    "archivedPlan": {
+      "checkedAt": "2026-12-15T14:27:38.719Z",
+      "forum": "1575691560027422740",
+      "archived": true,
+      "posts": [
+        "1582232312492331119",
+        "1582232330809122896",
+        "1582232332172136458"
+      ],
+      "openQueue": 0,
+      "phase": "stopped",
+      "terminal": true,
+      "phone": {
+        "interaction": "simulated",
+        "entries": 3,
+        "targetsMatched": true
+      },
+      "counts": {
+        "cancelled": 1,
+        "done": 1
+      },
+      "release": "1582232432730575020",
+      "parent": "1582232481304944654",
+      "child": "1582232496685318209",
+      "stopped": {
+        "id": "1582232515429531879",
+        "by": "1571467342364545107"
+      },
+      "messages": 12,
+      "production": [
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        }
+      ],
+      "checkoutDenied": true,
+      "remainingFiles": 0
+    },
+    "priorDecisions": [
+      {
+        "post": "1582184013014114365",
+        "checkedAt": "2026-12-15T14:27:20.276Z",
+        "selected": "First frame"
+      },
+      {
+        "post": "1582125534123401217",
+        "checkedAt": "2026-12-15T14:27:22.232Z",
+        "selected": "First frame"
+      }
+    ],
+    "priorPilot": {
+      "checkedAt": "2026-12-15T14:27:31.352Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "post": "1581963958666010786",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "bytes": 170,
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      },
+      "download": {
+        "version": "2484cc2ed7494e6fa42f2183f08c823aa320514cc7b0fe867eb780be4de2725e",
+        "staleVersionDenied": true,
+        "wrongHashDenied": true,
+        "filesAfterDenials": 0,
+        "verifiedRetry": true
+      }
+    },
+    "limits": "A receipt is a statement by the identified Discord bot. Its digest detects mismatches. It cannot attest to the host, the operator, the coverage of a script or external dependencies. The checker runs with the local OS user’s permissions. Use disposable hosts and trusted scripts. Test code that executes reviewed files needs its own isolation. A script can still access local resources. Concurrent starts or lost history can repeat local work. A visible receipt is immutable per reviewer and report. Preserve failures and use a fresh reviewed release for a correction. Live multi-bot rollout remains separate."
+  },
   "planChat": {
     "decision": "Use the original confirmed proposal for run-wide questions. Join plan offers a separate planChat command. The default listener still discusses completed tasks in their own posts. The bridge never turns a status answer into a claim, an approval or an operator action.",
     "why": "The design gives the run post its own conversation. A worker on c054877 saw a directed proposal question in joined activity, but its ordinary joined listener produced no reply. The existing pilot also separates a public answer from the control that resumes work. Keep that distinction, with no new service, credential, session binding or system prompt.",

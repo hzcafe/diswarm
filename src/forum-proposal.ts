@@ -152,7 +152,9 @@ function publication(view: Discussion, ctx: Context, rows: unknown, draft?: Foru
   if (reply && reply.content !== content) throw Error(changed);
   const result = reply && published(view, publisher, reply.id, ctx.pin);
   const report = () => direct(view, publisher, source);
-  return { ...ctx, ...releaseScope(ctx,plan,bind,result), bind, manage, target, digest, content, confirmation:reply?.id, result, report, generated:!!draft };
+  const replies = (targetId:string) => view.messages.filter(m=>m.author.id!==publisher && m.author.id!==via &&
+    m.channel_id===source && references(m,view.thread,targetId));
+  return { ...ctx, ...releaseScope(ctx,plan,bind,result), bind, manage, target, digest, content, confirmation:reply?.id, result, report, replies, generated:!!draft };
 }
 
 function parse(body: string): unknown {

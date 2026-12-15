@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
+import { sha256Hex } from '../../src/digest.js';
 import type { assemble } from '../../src/forum-assembly.js';
 import { forumCommand } from '../../src/forum-cli.js';
 import { nativeReply, type Harness, type Respond } from '../../src/forum-native.js';
@@ -255,6 +256,33 @@ async function discuss(d:Fixture, context:Launch, extra:string, command:string) 
   return {phases:['paused','ready'],replies:2,replayWrites:0,untrustedReplies:0};
 }
 
+async function checkCombined(d:Fixture, context:Launch, added:{id:string;word:string}, combined:string) {
+  const {task,post,plan,inspect} = context;
+  const report = d.posts.get(post)!.messages.at(-1)!;
+  const reviewer = await joinProcess(d,task,[plan,post,added.id],{actor:bob,args:inspect,writes:0});
+  assert.equal(reviewer.report.combined,combined);
+  const file = join(d.dir,'integration.ts');
+  const script = String.raw`import assert from 'node:assert/strict';
+    assert.equal(process.env.DISWARM_AGENT_TOKEN_FILE,undefined);
+    assert.equal(Bun.argv[3],'${combined}');
+    assert.equal(await Bun.file(Bun.argv[2]+'/receipt.txt').text(),'${added.word}\n');
+    console.log('local only');`;
+  await Bun.write(file,script);
+  const sha256 = sha256Hex(script);
+  const args = [...commandArgs(reviewer.checkPlan.replace('FILE',file).replace('HASH',sha256)),'--repo',d.second];
+  const run = (writes:number)=>joinProcess(d,post,[plan,task,added.id],{actor:bob,args,writes});
+  const result = await run(1);
+  const reply = d.posts.get(post)!.messages.at(-1)!;
+  assert.deepEqual(result,{reviewer:bob,message:reply.id,post,report:report.id,combined,sha256,status:'passed',exit:0});
+  assert.equal(reply.message_reference?.message_id,report.id);
+  assert(reply.content.includes(sha256) && !reply.content.includes('local only'));
+  assert.deepEqual(await run(0),result);
+  await using ui = phone(d,settings);
+  const panel = await fromInbox(ui,post);
+  assert(panel.content.includes('Checks passed') && panel.content.includes('/'+post+'/'+reply.id));
+  return {status:result.status,sha256,combined,reviewer:bob,matchedPhone:true,writes:1,replayWrites:0};
+}
+
 async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   const neighbor = d.create('Plan private','Secret',other);
   const word = randomBytes(6).toString('hex');
@@ -325,6 +353,7 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   const report = d.posts.get(post)!.messages.at(-1)!.content;
   const combined = /Combined commit `([a-f0-9]+)`/.exec(report)?.[1];
   assert(combined);
+  const integration = pause && added ? await checkCombined(d,context,added,combined) : undefined;
   const saved = JSON.stringify([...d.posts]);
   const finished = await run(alice,inspect);
   assert.deepEqual(finished.commands,[]);
@@ -338,10 +367,10 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   assert.equal(git(result.cwd,'status','--porcelain').length,0);
   assert.equal(JSON.stringify([...d.posts]),saved);
   assert(!d.reads.has(neighbor));
-  return { author,reviewer,membership,interrupted,planChat,processes:pause ? 24 : replace ? 14 : added ? 11 : 7,
+  return { author,reviewer,membership,interrupted,planChat,integration,processes:pause ? 27 : replace ? 14 : added ? 11 : 7,
     ...pause && {activity:{notices:2,replayedPages:2,replayedAcks:2,matchedPatches:2,writes:0}},
     ...replace && {transfers:2,lostResponses:2,priorReviewerWrites:0,matchingSubmissions:true},
-    ...added && {hashes,retainedLimits:true,waitedForReview:true},...pause && {entry:'Forum plans',queueSnapshots:4,queueWrites:0,reviewWhilePaused:true,pausedWorkerWrites:0,resumed:true},readOnlyInspections:replace || pause ? 4 : 3,patch:approved.hash,combined,tokens:workers.totals.tokens,
+    ...added && {hashes,retainedLimits:true,waitedForReview:true},...pause && {entry:'Forum plans',queueSnapshots:4,queueWrites:0,reviewWhilePaused:true,pausedWorkerWrites:0,resumed:true},readOnlyInspections:pause ? 5 : replace ? 4 : 3,patch:approved.hash,combined,tokens:workers.totals.tokens,
     clean:true, matched:true, replayWrites:0, unrelatedReads:0 };
 }
 

@@ -3,6 +3,7 @@ import { sha256Json } from './digest.js';
 import type { Discussion, ForumAgent, RecordView } from './forum-agent.js';
 import type { Transport } from './forum-api.js';
 import { assemble, outcomeEvidence, type Source } from './forum-assembly.js';
+import { planChecks, type PlanCheck } from './forum-checks.js';
 import { scratch } from './forum-review.js';
 import { PatchConflict } from './swarm-provider.js';
 import { downloadPatch, verifyResult } from './forum-evidence.js';
@@ -45,7 +46,7 @@ function body(agent: ForumAgent, request: Released, { plan:{ views, mixed }, pro
   return lines.join(' · ') + '\n[Open plan](' + release + ')' + evidence + '\n-# Outcome SHA-256 ' + proof;
 }
 
-export type ReportReceipt = Checked & { message:string } | { invalid:true };
+export type ReportReceipt = Checked & { message:string; checks?:PlanCheck[] } | { invalid:true };
 
 function details(text: string): Checked {
   const combined = /Combined commit `([a-f0-9]{40}|[a-f0-9]{64})` · tests not run/.exec(text)?.[1];
@@ -73,7 +74,8 @@ export function reportReceipt(agent: ForumAgent, request: ReturnType<typeof plan
     if (!progress.terminal || !consistent(checked, progress, plan.views)) return { invalid:true };
     const content = body(agent, { ...request, result, confirmation }, { plan, progress }, checked);
     if (reply.content !== content) return { invalid:true };
-    return { message:reply.id, ...checked };
+    const checks = checked.combined ? planChecks(plan.views,{combined:checked.combined,message:reply.id},request.replies(reply.id)) : [];
+    return { message:reply.id, ...checked, ...checks.length && {checks} };
   } catch {
     return { invalid:true };
   }

@@ -1,3 +1,4 @@
+import { checkLabel } from './forum-checks.js';
 import { ButtonBuilder, ButtonStyle, MessageFlags, type InteractionEditReplyOptions } from 'discord.js';
 import { buttonRows, discordButton, displayText, pageButtons } from './components.js';
 import type { PanelInput } from './discord-board-interaction.js';
@@ -54,7 +55,7 @@ async function progressLabel(agent:ForumAgent, request:Request, audience:ReturnT
   const {done,total,phase} = planProgress(result);
   const receipt = reportReceipt(agent,request,result);
   if (receipt && 'invalid' in receipt) return 'Check report';
-  const label = receipt?.conflict ? 'Needs integration' : phaseLabel[phase];
+  const label = receipt?.conflict ? 'Needs integration' : checkLabel(receipt?.checks) ?? phaseLabel[phase];
   return label+' · '+done+'/'+total+' done';
 }
 
