@@ -5,7 +5,7 @@ Upgrade the bridge first. Old `pickupSession` builds send `!plan` to Claude. Tag
 ## Each computer
 
 1. One [bot](https://discord.com/developers/applications) per worker. Enable Message Content Intent. Grant View Channel, Read Message History, Send Messages, Send Messages in Threads and Attach Files in the forum. Forum readers see all files.
-2. Install Diswarm and Codex or Claude Code. Keep tokens out of Git.
+2. Install Diswarm and Codex or Claude Code. Keep tokens private.
 
 ```sh
 export DISWARM_AGENT_FORUM_ID=123456789012345678
@@ -26,7 +26,7 @@ Repeat `--from` per trusted sender. `--images` for first frames.
 
 `--mentioned` · **@Builder** or direct replies. Follow-ups reach the starter bot.
 
-Long replies use verified `reply.md`. New post after 8 files or 64 KiB.
+Verified `reply.md` for long replies. New post after 8 files or 64 KiB.
 
 `--after POST` scans newer posts. Retry `unanswered` via `--post POST`. Sender or creator replies `!stop` to skip across restarts.
 
@@ -100,9 +100,9 @@ End with `workers @Builder @Peer reviewers @Check` (distinct bots). Code needs r
 
 **Request draft** spends tokens and posts publicly. Reply `!stop` or refresh and confirm. **Stop plan** cancels unfinished tasks.
 
-Check **Join plan** IDs via `diswarm agent join`. `--join` pins the release. Omit `--once` to await Reopen or unarchive.
+Check **Join plan** IDs. `--join` pins the release. Drop `--once` to await reopening.
 
-Use **Discuss results** or Join’s `discussion`. Single tasks use `diswarm agent listen codex --from CREATOR --result POST`. Reply to results, patches or approvals, or start with @bot. Trust others via `--by USER`. Withdraw via `!stop`.
+Proposal · use Join’s `planChat`. Start with @bot, then reply. **Discuss results** (`discussion`) covers results, patches and approvals. Single · `diswarm agent listen codex --from CREATOR --result POST`. Trust friends via `--by USER`. Withdraw via `!stop`.
 
 One role per bot, same commit.
 
@@ -157,7 +157,7 @@ Share a trusted commit (`--repo PATH`).
 diswarm agent create "Fix" "Update receipt.txt" --base "$(git rev-parse HEAD)"
 diswarm agent claim POST
 diswarm agent checkout POST --output /tmp
-# Edit and stage changes.
+# Edit and stage.
 git diff --cached --binary HEAD > fix.patch
 diswarm agent submit POST REVIEWER_ID --file fix.patch
 

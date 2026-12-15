@@ -130,7 +130,8 @@ export async function pair(d: Fixture, post: string, author: string[], reviewer:
 }
 
 export async function joinProcess(d:Fixture, post:string, related:string[], input:{ actor:string; args:string[]; writes:number }) {
-  prepare(d,post,{ scope:'post', related:relatedPosts(d,related) });
+  const scope = input.args.includes('--plan-chat') ? 'proposal' : 'post';
+  prepare(d,post,{ scope, related:relatedPosts(d,related) });
   const result = await run(d,input.args,0,input.actor);
   restore(d,post,input.writes);
   return result;

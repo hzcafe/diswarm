@@ -78,6 +78,7 @@ function stateFile(values: Options) {
 
 async function listen({ agent, id, values, respond, signal }: Input) {
   if (id !== 'codex' && id !== 'claude') throw Error(agentUsage);
+  if (values['plan-chat'] && values.join===undefined) throw Error('Use --plan-chat with --join.');
   if (values.join!==undefined || values.result!==undefined) {
     const { listenResults } = await import('./forum-results-chat.js');
     return listenResults(agent,values,{harness:id,signal,respond,limit:pageSize(values),seconds:waitSeconds(values)});
@@ -158,7 +159,7 @@ const commands = new Map<string, Spec>([
     return findDecisions(agent, id, values);
   } }],
   ['follow', { min: 1, options: ['archived', 'wait-seconds'], run: follow }],
-  ['listen', { min: 1, options: ['post', 'after', 'result','join','publisher','via','by','from', 'from-bot', 'limit', 'wait-seconds', 'images', 'mentioned'], run: listen }],
+  ['listen', { min: 1, options: ['post', 'after', 'result','join','publisher','via','by','from', 'from-bot', 'limit', 'wait-seconds', 'images', 'mentioned', 'plan-chat'], run: listen }],
   ['activity', { min: 0, options: ['state', 'all', 'archived', 'limit', 'wait-seconds', 'join', 'from', 'via', 'publisher'], run: async ({ agent, values }) => {
     const { activity, activityScope } = await import('./forum-activity.js');
     const limit = pageSize(values);

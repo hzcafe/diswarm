@@ -1,5 +1,5 @@
 import { sha256Json } from './digest.js';
-import type { Discussion, RecordView } from './forum-agent.js';
+import type { Discussion, ForumAgent, RecordView } from './forum-agent.js';
 import type { ForumThread } from './forum-api.js';
 
 type Plan = { gate:RecordView; views:RecordView[] };
@@ -39,6 +39,21 @@ function snapshot({source,sourceHead}:Proposal, {gate,views}:Plan, start:number)
     until = Math.min(until,view.task.lease?.expiresAt ?? Infinity);
   }
   return {heads,until};
+}
+
+export function idleConversation(agent:ForumAgent, source:Discussion, gate:RecordView) {
+  const proposal = {source:source.thread.id,sourceHead:observedHead(source)};
+  const idle = snapshot(proposal,{gate,views:[]},agent.now());
+  if (!idle) return undefined;
+  return async () => {
+    if (agent.now()>=idle.until) return false;
+    const active = new Map<string,ForumThread>();
+    for (const id of idle.heads.keys()) {
+      const [thread] = await agent.threads(true,id);
+      if (thread) active.set(id,thread);
+    }
+    return agent.now()<idle.until && same(idle.heads,active);
+  };
 }
 
 export function idlePlans(now:()=>number) {

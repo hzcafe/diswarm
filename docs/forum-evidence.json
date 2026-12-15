@@ -1552,6 +1552,329 @@
     },
     "coverage": "All 55 original Board rows and 69 msgboard rows remain indexed once. The final full suite ran all 122 linked test files. The index separately records limitations and historical provider integrations excluded by the Discord-only scope."
   },
+  "planChat": {
+    "decision": "Use the original confirmed proposal for run-wide questions. Join plan offers a separate planChat command. The default listener still discusses completed tasks in their own posts. The bridge never turns a status answer into a claim, an approval or an operator action.",
+    "why": "The design gives the run post its own conversation. A worker on c054877 saw a directed proposal question in joined activity, but its ordinary joined listener produced no reply. The existing pilot also separates a public answer from the control that resumes work. Keep that distinction, with no new service, credential, session binding or system prompt.",
+    "sources": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L41-L47",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L40-L55",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L175-L183",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/reply-after.test.ts#L26-L55",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/mentions-by-id.test.ts",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_mentions.py",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_thread_subscriptions.py#L9-L77",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt#L209-L213"
+    ],
+    "interpretation": "Vercel tests conditional replies within a thread, retries and platform-specific mention IDs. Msgboard tests visibility, stable identity across renames and separate thread subscriptions. The scaling article reports that agents forgot to poll and describes harness delivery. Diswarm uses an explicit Discord listener to find addressed questions, with bot IDs and reply references. The leading mention, trusted member list and status snapshot are local choices.",
+    "operation": [
+      "Open Forum plans from the Inbox, choose the proposal and press Join plan. Verify the IDs and published message link. Run the inspection command with a separate worker token. Copy planChat and choose codex or claude.",
+      "diswarm agent listen HARNESS --join PUBLISHED_MESSAGE_URL --from MEMBER --via BRIDGE --publisher PUBLISHER --wait-seconds 300 --limit 4 --plan-chat",
+      "In the proposal after publication, begin with @Worker and a question. Continue by replying in that exchange. The owner is trusted. Add --by USER per trusted participant. Everyone with post access can see replies. Each turn can spend tokens. The sender or owner can withdraw a pending question by replying !stop.",
+      "Pause pickup leaves discussion available. Stopping the release or reaching the deadline closes it. On a conflicting update check the plan and rerun the same listener to reconsider a pending question. Ctrl+C ends the listener."
+    ],
+    "verification": "Recheck the confirmation, team, publisher, release, task membership and any report. Quote current progress, queue totals, measured usage and task status. List open tasks first in queue order, then finished tasks. Show up to 32 rows within a 32 KiB row budget, mark the omitted count and include every task in the change check. Recheck during inference and before sending. Discord replies reference the exact question and suppress notifications.",
+    "checks": {
+      "baseline": {
+        "inFeed": true,
+        "planChat": false,
+        "defaultReplies": 0,
+        "phase": "ready"
+      },
+      "idleWake": {
+        "method": "Supplemental scripted check with the real CLI and test/fixtures/forum-restart.ts in proposal mode. Inspect a ready one-task plan, launch planChat with 18 seconds of wait and limit 1, and observe the first quiet proposal and gate GETs. Claim the task and append an owner mention asking for progress.phase. Verify the answer and exact reply reference. Restart with zero wait and compare the saved Discord state byte for byte. Repeated the same check against dist/cli.js after the full build. Both harnesses produced the same results. The checked-in idle polling tests reproduce the timing with a scripted model.",
+        "discord": "simulated",
+        "trials": [
+          {
+            "harness": "codex",
+            "initialPhase": "ready",
+            "quietPoll": 2,
+            "answer": "running",
+            "matchedReply": true,
+            "writes": 1,
+            "restartWrites": 0,
+            "unrelatedReads": 0
+          },
+          {
+            "harness": "claude",
+            "initialPhase": "ready",
+            "quietPoll": 2,
+            "answer": "running",
+            "matchedReply": true,
+            "writes": 1,
+            "restartWrites": 0,
+            "unrelatedReads": 0
+          }
+        ]
+      },
+      "idleTraffic": {
+        "method": "Using test/fixtures/forum-idle.ts, publish one proposal with independent text tasks. After connection, count fixture GETs for listen --plan-chat with zero wait, then subtract that initial cost from a one-second wait on the same quiet plan. Before idle checks the repeat cost equaled the initial read. A change to the proposal or gate, an inconsistent message head, a deadline or a minute elapsed triggers a full check. No directory calls or writes. This measures simulated API calls per poll. It does not measure elapsed time.",
+        "rows": [
+          {
+            "tasks": 1,
+            "initial": 10,
+            "repeat": 2,
+            "other": 0,
+            "writes": 0
+          },
+          {
+            "tasks": 8,
+            "initial": 24,
+            "repeat": 2,
+            "other": 0,
+            "writes": 0
+          },
+          {
+            "tasks": 16,
+            "initial": 40,
+            "repeat": 2,
+            "other": 0,
+            "writes": 0
+          },
+          {
+            "tasks": 32,
+            "initial": 72,
+            "repeat": 2,
+            "other": 0,
+            "writes": 0
+          }
+        ]
+      },
+      "bun test test/forum-plan-chat.test.ts": "19 tests cover idle refreshes, phone discovery, role checks, addressing, withdrawn questions, lost responses, isolation, a change outside the displayed 32 rows, deadlines, stop, forged controls and the completed report.",
+      "bun run verify flake": "57 passes across three consecutive runs of the new test file.",
+      "bun run verify forum pause": {
+        "method": "In both harness pairings the worker answered the owner while pickup was paused, ignored an untrusted member and replayed without a write. A fresh process answered a reply to its own message after Resume. The plan stayed unchanged across both answers. The independent reviewer checked each patch. The combined checkout matched the reported commit and both hashes.",
+        "retry": "One run halted on an ambiguous dependent review. The same command passed on fresh fixtures without changing verdict validation.",
+        "discord": "simulated",
+        "phone": "scripted",
+        "trials": [
+          {
+            "author": "codex",
+            "reviewer": "claude",
+            "membership": {
+              "workers": 2,
+              "reviewers": 1,
+              "unlistedJoinDenied": true,
+              "humanClaimIgnored": true,
+              "reviewerClaimDenied": true
+            },
+            "planChat": {
+              "phases": [
+                "paused",
+                "ready"
+              ],
+              "replies": 2,
+              "replayWrites": 0,
+              "untrustedReplies": 0
+            },
+            "processes": 24,
+            "activity": {
+              "notices": 2,
+              "replayedPages": 2,
+              "replayedAcks": 2,
+              "matchedPatches": 2,
+              "writes": 0
+            },
+            "hashes": [
+              "f882c236399e726155e6b118d90832824e1af00ce4df68ad3fd041e83c11b1e4",
+              "0995de174d10700310a5f551e008b435ef5a9138611a5cd1dcc26f31460967e7"
+            ],
+            "retainedLimits": true,
+            "waitedForReview": true,
+            "entry": "Forum plans",
+            "queueSnapshots": 4,
+            "queueWrites": 0,
+            "reviewWhilePaused": true,
+            "pausedWorkerWrites": 0,
+            "resumed": true,
+            "readOnlyInspections": 4,
+            "patch": "f882c236399e726155e6b118d90832824e1af00ce4df68ad3fd041e83c11b1e4",
+            "combined": "fc5d9463beb5f5435519a952981075f682dfe2b2",
+            "tokens": 25441,
+            "clean": true,
+            "matched": true,
+            "replayWrites": 0,
+            "unrelatedReads": 0
+          },
+          {
+            "author": "claude",
+            "reviewer": "codex",
+            "membership": {
+              "workers": 2,
+              "reviewers": 1,
+              "unlistedJoinDenied": true,
+              "humanClaimIgnored": true,
+              "reviewerClaimDenied": true
+            },
+            "planChat": {
+              "phases": [
+                "paused",
+                "ready"
+              ],
+              "replies": 2,
+              "replayWrites": 0,
+              "untrustedReplies": 0
+            },
+            "processes": 24,
+            "activity": {
+              "notices": 2,
+              "replayedPages": 2,
+              "replayedAcks": 2,
+              "matchedPatches": 2,
+              "writes": 0
+            },
+            "hashes": [
+              "ec52c1cc2f64676f753dd92fd7c40b12195b336ccb36ebd2f26edef5162bcb5a",
+              "5d20bd4cdd0ee087580681ddf89f6b58ca5b2e0c768fa9c0ead70c5b6671aa72"
+            ],
+            "retainedLimits": true,
+            "waitedForReview": true,
+            "entry": "Forum plans",
+            "queueSnapshots": 4,
+            "queueWrites": 0,
+            "reviewWhilePaused": true,
+            "pausedWorkerWrites": 0,
+            "resumed": true,
+            "readOnlyInspections": 4,
+            "patch": "ec52c1cc2f64676f753dd92fd7c40b12195b336ccb36ebd2f26edef5162bcb5a",
+            "combined": "e4b5da53df546977783b448a3a89a3711f597176",
+            "tokens": 25231,
+            "clean": true,
+            "matched": true,
+            "replayWrites": 0,
+            "unrelatedReads": 0
+          }
+        ]
+      },
+      "upstream": [
+        "Vercel Board a8311d0, packages/board with the repository base tsconfig, Node 26.13.1. vitest run test/reply-after.test.ts test/mentions-by-id.test.ts --maxWorkers=1 --cache=false passed 10 tests.",
+        "Hugging Face msgboard c26dc4a. PYTHONPATH=src python -m pytest -q tests/test_mentions.py tests/test_thread_subscriptions.py passed 15 tests."
+      ],
+      "bun run verify forum": "879 passed in 71 files with simulated Discord.",
+      "bun run verify": "Types, rules, affected tests and three runs of the changed test file passed with VERIFY_BASE=HEAD on the isolated change.",
+      "bun run verify full": "Types, 1606 tests across 159 files and the build passed.",
+      "coverageIndex": {
+        "method": "Matched the original feature table rows with board-acceptance.json and checked the named test files against the full run. This measures index coverage only.",
+        "rows": {
+          "board": 55,
+          "msgboard": 69
+        },
+        "areas": 17,
+        "testFiles": 139,
+        "ran": 139,
+        "areasWithoutTests": [
+          "Slack, GitHub, Linear and Factory"
+        ]
+      }
+    },
+    "rollback": {
+      "baseline": "c0548771268697a8c6668ef6cdbbae1cf0c38ec7",
+      "procedure": "Stop the planChat listener. Remove --plan-chat from startup commands before using an older build. Leave the original proposal, receipts and replies intact. Restart with the same identity and verified invitation after upgrading. Check for pending questions first.",
+      "prior": {
+        "oldFlagRejected": true,
+        "oldWrites": 0,
+        "defaultReplies": 0,
+        "restoredReplies": 1,
+        "replayWrites": 0,
+        "planUnchanged": true
+      }
+    },
+    "archiveScope": "Read-only checks of separate swarm-pilot records. Both prior decisions still resolved to First frame. The stopped plan still denied checkout. The original scripted approval, independent reviewer and downloaded Discord patch still match one task. These checks establish historical continuity only. The new conversation used simulated Discord.",
+    "archivedPlan": {
+      "checkedAt": "2026-12-15T13:58:00.336Z",
+      "forum": "1575691560027422740",
+      "archived": true,
+      "posts": [
+        "1582232312492331119",
+        "1582232330809122896",
+        "1582232332172136458"
+      ],
+      "openQueue": 0,
+      "phase": "stopped",
+      "terminal": true,
+      "phone": {
+        "interaction": "simulated",
+        "entries": 3,
+        "targetsMatched": true
+      },
+      "counts": {
+        "cancelled": 1,
+        "done": 1
+      },
+      "release": "1582232432730575020",
+      "parent": "1582232481304944654",
+      "child": "1582232496685318209",
+      "stopped": {
+        "id": "1582232515429531879",
+        "by": "1571467342364545107"
+      },
+      "messages": 12,
+      "production": [
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        }
+      ],
+      "checkoutDenied": true,
+      "remainingFiles": 0
+    },
+    "priorDecisions": [
+      {
+        "post": "1582184013014114365",
+        "checkedAt": "2026-12-15T13:57:43.843Z",
+        "selected": "First frame"
+      },
+      {
+        "post": "1582125534123401217",
+        "checkedAt": "2026-12-15T13:57:45.713Z",
+        "selected": "First frame"
+      }
+    ],
+    "priorPilot": {
+      "checkedAt": "2026-12-15T13:57:54.417Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "post": "1581963958666010786",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "bytes": 170,
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      },
+      "download": {
+        "version": "2484cc2ed7494e6fa42f2183f08c823aa320514cc7b0fe867eb780be4de2725e",
+        "staleVersionDenied": true,
+        "wrongHashDenied": true,
+        "filesAfterDenials": 0,
+        "verifiedRetry": true
+      }
+    },
+    "limits": "One public conversation per worker and proposal, reconstructed from visible Discord history. A final recheck and a send are separate requests. Changes between them and deleted history can escape detection. The 64 KiB conversation budget includes status, history and text attachments. A prompt that will not fit remains unanswered. The model sees status excerpts. Full patch and task conversations stay in the task posts. Use the task discussion for evidence. Real users, separate live bot identities and deployment are outside this rehearsal."
+  },
   "joinedActivity": {
     "decision": "Give a worker the activity command for its joined plan alongside the work and review commands. Follow the confirmed proposal, the release and its verified task posts, including later additions. A poll uses the original Discord link and trusted identities. It does not enumerate the forum or send prompts.",
     "why": "The original design separates session chat, public work and private notification positions. The independentMachines check proved workers could recover assignments using only Discord, but activity still opened histories outside the release. Vercel Board supports filtered waits with a continuation cursor. msgboard keeps thread subscriptions separate from channel reads, and a mute preserves direct mentions. The scaling study found that models often forgot to poll. A caller can now poll a specific plan outside the harness and retry unhandled events. Local page acknowledgements, invitation validation and the choice to expose a command are Diswarm decisions.",

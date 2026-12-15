@@ -2,14 +2,16 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import { attachmentVersion } from './forum-api.js';
-import { ReplyStopped, resultContext } from './forum-chat.js';
+import { ReplyStopped, addressedContext } from './forum-chat.js';
 import { beforeDeadline, elapsed } from './forum-deadline.js';
 import { checkoutEvidence, downloadPatch, verifyResult } from './forum-evidence.js';
 import { pickupGuidance } from './forum-guidance.js';
+import { idleConversation } from './forum-idle.js';
 import { whileCurrent } from './forum-inference.js';
 import { joinScope, readJoined, resultAnchor } from './forum-join.js';
 import { nativeReply, type Harness, type Respond } from './forum-native.js';
 import type { Options } from './forum-options.js';
+import { planConversation } from './forum-plan-chat.js';
 import { chatPrompt } from './forum-prompt.js';
 import { draftBrief } from './forum-publication.js';
 import { decisions } from './forum-question.js';
@@ -17,7 +19,7 @@ import { compareIds, discordId, textLimit } from './forum-task.js';
 import { agentUsage } from './forum-usage.js';
 
 type Runner = { harness:Harness; limit:number; seconds:number; respond?:Respond; signal?:AbortSignal };
-type Snapshot = { views:RecordView[]; release?:string; closed:boolean };
+type Snapshot = { views:RecordView[]; release?:string; closed:boolean; conversation?:ReturnType<typeof planConversation>; idle?:()=>Promise<boolean> };
 type Source = { read:()=>Promise<Snapshot>; owner:string; me:string; actors:Set<string>; bot:false };
 type Delivery = { post:string; input:string; reply:string };
 type Prompt = ReturnType<typeof chatPrompt>;
@@ -37,8 +39,12 @@ function direct(agent:ForumAgent, values:Options, owner:string) {
 function joined(agent:ForumAgent, url:string, values:Options) {
   const scope = joinScope(agent,url,values);
   return async () => {
-    const {result,release} = await readJoined(agent,scope);
-    return { views:result.views, release, closed:!!result.stopped || elapsed(result.gate.task,agent.now()) };
+    const verified = await readJoined(agent,scope);
+    const {result,release} = verified;
+    const closed = !!result.stopped || elapsed(result.gate.task,agent.now());
+    if (values['plan-chat']) return {views:[verified.source],closed,conversation:planConversation(verified,agent.me),
+      idle:idleConversation(agent,verified.source,result.gate)};
+    return {views:result.views,release,closed};
   };
 }
 
@@ -56,15 +62,22 @@ function sourceFor(agent:ForumAgent, values:Options):Source {
   return {read,owner,me:agent.me,actors,bot:false};
 }
 
-function pending(view:RecordView, source:Source, release?:string, target?:string) {
-  const message = resultAnchor(view,source.me);
+function completed(view:RecordView, me:string, release?:string) {
+  const message = resultAnchor(view,me);
   if (!message) return undefined;
   const { task,thread,messages,accepted } = view;
-  const turn = resultContext(view,source,{completion:task.revision,message,owner:source.owner},target);
-  if (!turn) return undefined;
   const controls = messages.filter(m=>m.id===thread.id || accepted.has(m.id)).map(attachmentVersion);
-  const digest = sha256Json([release,thread.name,thread.owner_id,task,controls,checkoutEvidence(view),turn.digest]);
-  return {view,turn,digest,post:thread.id};
+  const digest = sha256Json([release,thread.name,thread.owner_id,task,controls,checkoutEvidence(view)]);
+  return {task,after:task.revision,message,digest};
+}
+
+function pending(view:RecordView, source:Source, snapshot:Snapshot, target?:string) {
+  const topic = snapshot.conversation ?? completed(view,source.me,snapshot.release);
+  if (!topic) return undefined;
+  const turn = addressedContext(view,source,{...topic,owner:source.owner},target);
+  if (!turn) return undefined;
+  const digest = sha256Json([topic.digest,turn.digest]);
+  return {view,turn,digest,post:view.thread.id,task:topic.task,status:snapshot.conversation?.text};
 }
 type Pending = NonNullable<ReturnType<typeof pending>>;
 
@@ -89,10 +102,10 @@ async function patchText(view:RecordView, patch:NonNullable<RecordView['task']['
 function guard(source:Source, selected:Pending, signal?:AbortSignal) {
   return async ()=>{
     signal?.throwIfAborted();
-    const {views,release,closed} = await source.read();
-    const view = views.find(v=>v.thread.id===selected.post);
-    if (closed || !view) throw new ReplyStopped();
-    const fresh = pending(view,source,release,selected.turn.input.id);
+    const current = await source.read();
+    const view = current.views.find(v=>v.thread.id===selected.post);
+    if (current.closed || !view) throw new ReplyStopped();
+    const fresh = pending(view,source,current,selected.turn.input.id);
     if (!fresh || fresh.digest!==selected.digest) throw Error('The task or discussion changed before delivery.');
     signal?.throwIfAborted();
     return view;
@@ -104,21 +117,32 @@ async function deliver(agent:ForumAgent, selected:Pending, prompt:Awaited<Return
   const current = guard(options.source,selected,signal);
   const check = async ()=>{await current();};
   await check();
-  const reply = await whileCurrent(signal,check,parent=>beforeDeadline(selected.view.task,agent.now,parent,active=>
+  const reply = await whileCurrent(signal,check,parent=>beforeDeadline(selected.task,agent.now,parent,active=>
     respond(harness,prompt.text,active,{pngs:prompt.pngs})));
   const input = selected.turn.input.id;
   const sent = await agent.answer(selected.post,input,reply.trim(),async ()=>{
     const fresh = await current();
-    await evidence(fresh);
-    if (fresh.task.approved || checkoutEvidence(fresh).resultFile) await check();
+    if (!selected.status) {
+      await evidence(fresh);
+      if (fresh.task.approved || checkoutEvidence(fresh).resultFile) await check();
+    }
     signal?.throwIfAborted();
   });
   return {post:selected.post,input,reply:sent.id};
 }
 
 function ordered(source:Source, snapshot:Snapshot) {
-  const turns = snapshot.views.flatMap(view=>pending(view,source,snapshot.release) ?? []);
+  const turns = snapshot.views.flatMap(view=>pending(view,source,snapshot) ?? []);
   return turns.toSorted((a,b)=>compareIds(a.turn.input.id,b.turn.input.id));
+}
+
+async function waitForChange(end:number, signal?:AbortSignal, idle?:Snapshot['idle']) {
+  for (;;) {
+    const remaining = end-Date.now();
+    if (remaining<=0) return false;
+    await sleep(Math.min(remaining,3000),undefined,{signal});
+    if (!await idle?.()) return true;
+  }
 }
 
 export async function listenResults(agent:ForumAgent, values:Options, runner:Runner) {
@@ -128,7 +152,7 @@ export async function listenResults(agent:ForumAgent, values:Options, runner:Run
   async function next(snapshot:Snapshot) {
     for (const item of ordered(source,snapshot)) {
       let prompt;
-      try { prompt = await prepare(item.turn.history,agent.me,await evidence(item.view)); }
+      try { prompt = await prepare(item.turn.history,agent.me,item.status ?? await evidence(item.view)); }
       catch (error) {
         if (values.result!==undefined) throw error;
         failed.set(item.post,item.turn.input.id);
@@ -152,8 +176,7 @@ export async function listenResults(agent:ForumAgent, values:Options, runner:Run
       end = Date.now()+duration;
       continue;
     }
-    if (Date.now()>=end) break;
-    await sleep(Math.min(end-Date.now(),3000),undefined,{signal:runner.signal});
+    if (!await waitForChange(end,runner.signal,failed.size ? undefined : snapshot.idle)) break;
   }
   const unanswered = [...failed].map(([post,input])=>({post,input,reason:'prompt'}));
   return {me:agent.me,harness:runner.harness,receipts,...unanswered.length && {unanswered}};

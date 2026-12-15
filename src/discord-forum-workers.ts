@@ -66,6 +66,7 @@ export function joinPanel(reader:Reader, plan:Plan):InteractionEditReplyOptions 
     '', 'Verify the member, bridge and publisher IDs before running this read-only check.',
     '```sh', plan.invitation, '```',
     'Choose a command from the result and replace the placeholders. Use codex or claude for HARNESS. Work and review can spend tokens and post publicly.',
+    'Use `planChat` for progress questions in the proposal. Start with @Bot, then reply to it. Answers are public.',
     ...plan.discussion ? ['Use the optional `discussion` command to answer questions on completed tasks.'] : [],
     '-# Share only with trusted participants who already have forum access. Never share your bot token.'
   ];

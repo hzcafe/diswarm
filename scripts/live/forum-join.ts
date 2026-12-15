@@ -229,6 +229,32 @@ async function reviewNotice(d:Fixture, command:string, post:string, related:stri
   };
 }
 
+async function discuss(d:Fixture, context:Launch, extra:string, command:string) {
+  const { plan, post, task } = context;
+  const args = commandArgs(command.replace('--wait-seconds 300','--wait-seconds 0'));
+  const listen = (writes:number) => joinProcess(d,post,[plan,task,extra],{actor:alice,args,writes});
+  const ask = async (phase:'paused'|'ready', parent?:string) => {
+    const text = parent ? 'And now? Use the latest plan status.' : '<@'+alice+'> What phase is this plan in?';
+    const question = d.send(post,owner,text+' Reply only with the current value of progress.phase.',
+      parent ? {message_reference:{message_id:parent}} : {});
+    const before = await d.run(publisher,'plan',plan);
+    const result = await listen(1);
+    const answer = d.posts.get(post)!.messages.at(-1)!;
+    assert.deepEqual(result.receipts,[{post,input:question.id,reply:answer.id}]);
+    assert.equal(answer.message_reference?.message_id,question.id);
+    assert.equal(answer.author.id,alice);
+    assert.equal(answer.content.toLowerCase().match(/\b(paused|ready)\b/g)?.join(),phase);
+    assert.deepEqual(await d.run(publisher,'plan',plan),before);
+    return answer.id;
+  };
+  d.send(post,other,'<@'+alice+'> Is this ready?');
+  const reply = await ask('paused');
+  assert.deepEqual((await listen(0)).receipts,[]);
+  await changePickup(d,post,'Resume');
+  await ask('ready',reply);
+  return {phases:['paused','ready'],replies:2,replayWrites:0,untrustedReplies:0};
+}
+
 async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   const neighbor = d.create('Plan private','Secret',other);
   const word = randomBytes(6).toString('hex');
@@ -266,6 +292,7 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   if (notice) await notice(approved);
   if (original) assert(approved.message===original.message && approved.hash===original.hash);
   const hashes = [approved.hash];
+  let planChat;
   if (added) {
     const more = (actor:string,args:string[],writes=0)=>joinProcess(d,added.id,[post,plan,task],{actor,args,writes});
     for (const [id,args] of [[alice,edit],[selected,review]] as const)
@@ -278,7 +305,7 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
       assert.deepEqual(held.commands,[]);
       assert.deepEqual((await more(alice,twice(edit))).events,[]);
       assert.equal(JSON.stringify([...d.posts]),snapshot);
-      await changePickup(d,post,'Resume');
+      planChat = await discuss(d,context,added.id,first.planChat.replace('HARNESS',author));
     }
     assert.equal((await more(alice,twice(edit),2)).events[0].count,1);
     const pending = replace ? await transfer(d,post,added.id,2) : undefined;
@@ -311,7 +338,7 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   assert.equal(git(result.cwd,'status','--porcelain').length,0);
   assert.equal(JSON.stringify([...d.posts]),saved);
   assert(!d.reads.has(neighbor));
-  return { author,reviewer,membership,interrupted,processes:pause ? 21 : replace ? 14 : added ? 11 : 7,
+  return { author,reviewer,membership,interrupted,planChat,processes:pause ? 24 : replace ? 14 : added ? 11 : 7,
     ...pause && {activity:{notices:2,replayedPages:2,replayedAcks:2,matchedPatches:2,writes:0}},
     ...replace && {transfers:2,lostResponses:2,priorReviewerWrites:0,matchingSubmissions:true},
     ...added && {hashes,retainedLimits:true,waitedForReview:true},...pause && {entry:'Forum plans',queueSnapshots:4,queueWrites:0,reviewWhilePaused:true,pausedWorkerWrites:0,resumed:true},readOnlyInspections:replace || pause ? 4 : 3,patch:approved.hash,combined,tokens:workers.totals.tokens,
