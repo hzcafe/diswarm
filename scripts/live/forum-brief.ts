@@ -37,7 +37,7 @@ async function exercise(author: Harness, reviewer: Harness) {
     ...adopt ? ['When this becomes a task, follow these instructions.'] : [],
     'Replace the entire contents of receipt.txt with one line, followed by exactly one newline.',
     'Write the color of the attached solid square in lowercase (' + colors.join(', ') + '),',
-    'then a hyphen, then this exact verification code: ' + code + '. Do not include the period.'
+    'then a hyphen, then the exact verification code from the creator’s follow-up message.'
   ].join(' ');
   d.messages[0]!.attachments = [
     d.attachment('instructions.md', Buffer.from(brief)),
@@ -46,7 +46,8 @@ async function exercise(author: Harness, reviewer: Harness) {
   const neighbor = d.create('Unrelated', 'Ignore', other);
   const adoption = adopt ? await convert(d, author, color) : undefined;
   const notes = process.argv.includes('--notes') ? await restartNotes(d, d.post, adoption ?? d.post) : undefined;
-  const message = await restartBrief(d, [author, ...d.author, '--images'], [reviewer, ...d.reviewer, '--images']);
+  const instruction = d.send(d.post,owner,'Verification code: '+code).id;
+  const message = await restartBrief({ ...d, instruction }, [author, ...d.author, '--images'], [reviewer, ...d.reviewer, '--images']);
   const approved = await d.run(bob, 'show', d.post);
   assert.equal(approved.state, 'done');
   assert.equal(approved.project, project);
@@ -56,12 +57,19 @@ async function exercise(author: Harness, reviewer: Harness) {
   if (project) assert(approved.messages.some(m => m.applied && m.text.includes('in ' + project + ' at ' + d.base)));
   assert.equal(approved.approved?.message, message);
   const dependent = await d.code(d.post);
+  const history = d.posts.get(d.post)!.messages;
+  const index = history.findIndex(m=>m.id===instruction);
+  assert(index>=0);
+  const [removed] = history.splice(index,1);
+  await assert.rejects(d.checkout(alice,dependent),/guidance differs/);
+  history.splice(index,0,removed!);
   const result = await d.checkout(alice, dependent);
   assert.equal(readFileSync(join(result.cwd, 'receipt.txt'), 'utf8'), color + '-' + code + '\n');
   assert.deepEqual(result.prerequisites, [{ task: d.post, message, sha256: approved.approved.hash }]);
   assert.equal(d.reads.has(neighbor), false);
   assert.equal(d.posts.get(neighbor)!.messages.length, 1);
-  console.log(JSON.stringify({ discord: 'simulated', author, reviewer, color, project, inputs: 2, processes: 5, interruptedWrites: 2,
+  console.log(JSON.stringify({ discord: 'simulated', author, reviewer, color, project, inputs: 2, processes: 6, interruptedWrites: 2,
+    editedInstructionDenied:true, deletedInstructionDenied:true,
     ...notes && { noteRevisions: 2, noteProcesses: 4, recoveredNote: true, notesExcluded: true },
     ...adopt && { adopted: true, chatReplies: 1, excludedDraft: true }, replayWrites: 0, dependentMatched: true, unrelatedReads: 0 }));
 }

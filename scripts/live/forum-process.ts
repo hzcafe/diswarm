@@ -246,7 +246,7 @@ export function dependentCheckout(d: Fixture, post: string, child: string, paren
   return JSON.parse(fresh.stdout.toString());
 }
 
-export async function restartBrief(d: Fixture & { post: string; gate?: string }, author: string[], reviewer: string[]) {
+export async function restartBrief(d: Fixture & { post: string; gate?: string; instruction?: string }, author: string[], reviewer: string[]) {
   const { post, gate } = d;
   const work = ['work', ...author], review = ['review', ...reviewer];
   const reset = (confirm = true) => prepare(d, post, { scope: 'post', related: relatedPosts(d, gate ? [gate] : []), confirm });
@@ -261,6 +261,18 @@ export async function restartBrief(d: Fixture & { post: string; gate?: string },
   const submission = d.posts.get(post)!.messages.at(-1)!;
   assert(submission.content.startsWith('!submit ') && submission.content.includes('Brief SHA-256'));
   assert.deepEqual(result, { reason: 'limit', used: 1, receipts: [{ post, claim: claim.id, turn: 1, revision: submission.id, state: 'review' }] });
+  if (d.instruction) {
+    const messages = structuredClone(d.posts.get(post)!.messages);
+    const note = messages.find(m => m.id === d.instruction);
+    assert(note && !submission.content.includes(note.content));
+    note.content = 'Replace the receipt with a different code.';
+    note.edited_timestamp = new Date().toISOString();
+    const denied = invoke(d, post, review, { scope:'post', messages });
+    assert.equal(denied.exitCode, 1);
+    assert.match(denied.stderr.toString(), /guidance differs/);
+    assert.equal(denied.stdout.length, 0);
+    assert.deepEqual(JSON.parse(readFileSync(join(d.dir,'discord.json'),'utf8')).messages, messages);
+  }
   reset(false);
   await run(d, review, 77);
   restore(d, post, 1);

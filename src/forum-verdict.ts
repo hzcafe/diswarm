@@ -110,13 +110,12 @@ function verdict(text: string, review: string, hash: string, view: RecordView) {
   throw Error('No clear review verdict. Read the candidate and retry.');
 }
 
-async function readDecision(run: () => Promise<string>, interpret: (text: string) => string, retry?: () => Promise<void>) {
+async function readDecision(run: () => Promise<string>, interpret: (text: string) => string, retry?: boolean) {
   const first = (await run()).trim();
   const body = retry && first.length <= 2000 ? afterPreface(first) : undefined;
   if (!retry || (!body && !/^(APPROVE|CHANGES|QUESTION)$/.test(first))) return { command: interpret(first) };
   if (body) interpret(body);
   const choice = (body ?? first).split(/\r?\n/, 1)[0];
-  await retry();
   const answer = (await run()).trim();
   if (answer.split(/\r?\n/, 1)[0] !== choice) throw Error('Review decision changed. Read the candidate and retry.');
   return { command: interpret(answer), formatRetried: true };
@@ -181,17 +180,15 @@ async function decide(agent: ForumAgent, runner: Runner, { post, review }: Selec
   const run = async () => {
     await checkPlan(agent, target, post, check);
     await refresh();
-    return whileCurrent(runner.signal, refresh, signal =>
+    const answer = await whileCurrent(runner.signal, refresh, signal =>
       beforeDeadline(view.task,agent.now,signal,active =>
         (runner.respond ?? nativeReply)(runner.harness, prompt, active, { pngs:brief.pngs, observe:usage.turn() })));
-  };
-  const recheck = async () => {
     await brief.recheck(agent, check);
     await verifyReview(agent, post, review, { repo: runner.repo, check });
+    return answer;
   };
   const interpret = (text: string) => verdict(text, review, candidate.hash, view);
-  const { command, ...receipt } = await readDecision(run, interpret, runner.retryFormat ? recheck : undefined);
-  await recheck();
+  const { command, ...receipt } = await readDecision(run, interpret, runner.retryFormat);
   const approved = command.startsWith('!accept ');
   const beforeWrite = async (fresh: RecordView) => {
     check(fresh);

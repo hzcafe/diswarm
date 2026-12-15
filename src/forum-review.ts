@@ -8,7 +8,7 @@ import { readSharedFile } from './artifacts.js';
 import { sha256Hex } from './digest.js';
 import { summary, type ForumAgent } from './forum-agent.js';
 import { checkClaim } from './forum-claims.js';
-import { checkEvidence, checkoutEvidence, downloadPatch, expandedResults, guidanceLine, resultsLine, verifyResult } from './forum-evidence.js';
+import { checkEvidence, checkoutEvidence, downloadPatch, expandedResults, instructionsLine, resultsLine, verifyResult } from './forum-evidence.js';
 import { attachmentVersion } from './forum-api.js';
 import { compareIds, discordId, fileLimit } from './forum-task.js';
 import { pickupGuidance } from './forum-guidance.js';
@@ -184,12 +184,16 @@ export async function submit(agent: ForumAgent, id: string, reviewer: string, op
   check?.(view);
   checkSubmission(view,agent.me,target);
   const { base, bytes, hash } = await verifiedPatch(view, read, options);
-  const extra = briefLine(options.brief) + resultsLine(view) + guidanceLine(view);
+  const instructions = instructionsLine(view, target);
+  const extra = briefLine(options.brief) + resultsLine(view) + instructions;
   const command = `!submit <@${target}> ${base} ${hash}` + extra;
   // Drain a renewal before replying to the latest control, including one confirmed during verification.
   if (finish) await finish();
   const expected = check ? undefined : view.task.revision;
-  const result = await agent.change(id, command, { expected, usage:options.usage, patch: bytes, claim: options.claim, check, evidence: checkoutEvidence(view) });
+  const confirm = check ?? ((fresh: View) => {
+    if (instructionsLine(fresh, target) !== instructions) throw Error('Task instructions changed before submission.');
+  });
+  const result = await agent.change(id, command, { expected, usage:options.usage, patch: bytes, claim: options.claim, check:confirm, evidence: checkoutEvidence(view) });
   const fresh = await agent.snapshot()(id);
   checkEvidence(fresh, checkoutEvidence(view));
   const message = fresh.messages.find(m => m.id === result.receipt?.revision);

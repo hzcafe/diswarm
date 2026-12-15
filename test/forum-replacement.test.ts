@@ -44,6 +44,8 @@ test('the operator can switch a pending review once without an upload or new aut
   await using t = await setup();
   expect(t.proposal.content).toContain('change reviewers');
   expect((await t.menu()).buttons.map(b=>b.label)).not.toContain(change);
+  const original=t.send(t.post,bob,'One line.');
+  const unrelated=t.send(t.post,carol,'Outside the original discussion.');
   const patch = await t.submit();
   const before = t.snapshot();
   const picker = await t.picker();
@@ -66,12 +68,15 @@ test('the operator can switch a pending review once without an upload or new aut
   expect(status.workers.participants.find(p=>p.id===carol)?.awaiting).toBe(1);
   await expect(t.accept(t.post,view.revision)).rejects.toThrow('stale');
   await expect(t.run(carol,'accept',t.post,patch.message,...t.repo)).rejects.toThrow('stale');
+  unrelated.content='Edited by the incoming reviewer.';
   await t.run(carol,'accept',t.post,view.revision,'Verified','--repo',t.second);
   expect((await t.show()).approved).toEqual({...patch,reviewer:carol});
   expect((await t.ui.interact(confirm)).content).toBe(a.content);
   const result = await t.checkout(alice,t.child);
   expect(result.prerequisites).toContainEqual({task:t.post,message:patch.message,sha256:patch.hash});
   expect(await Bun.file(join(result.cwd,'receipt.txt')).text()).toBe('Aqua\n');
+  original.content='Two lines.';
+  await expect(t.checkout(alice,t.child)).rejects.toThrow('guidance differs');
 });
 
 test('the unanswered question keeps its author, evidence and exact reply after replacement',async()=>{
@@ -124,6 +129,21 @@ test('an in-flight verdict loses authority, including a fresh reply against the 
   expect((await t.show()).revision).toBe(revision);
   await t.run(carol,'reject',t.post,revision,'Not quite');
   expect(await t.show()).toMatchObject({state:'claimed',holder:alice});
+});
+
+test('a replacement takes precedence over a malformed verdict from the previous reviewer',async()=>{
+  await using t = await setup();
+  const patch = await t.submit();
+  const confirm = (await t.preview()).press('Confirm change');
+  let calls = 0;
+  const args = ['review','codex',t.post,patch.message,...t.repo];
+  await expect(forumCommand(await t.open(bob),args,async ()=>{
+    calls++;
+    await t.ui.interact(confirm);
+    return 'APPROVE';
+  })).rejects.toThrow('stale');
+  expect(calls).toBe(1);
+  expect((await t.show()).review?.reviewer).toBe(carol);
 });
 
 test('a reviewer change is bound to the confirmed team, bridge, candidate and current message',async()=>{

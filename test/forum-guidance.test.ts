@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { forumCommand } from '../src/forum-cli.js';
+import { sha256Json } from '../src/digest.js';
 import { guidanceBody } from '../src/forum-guidance.js';
 import { alice, bob, discord, inboxBot, other, owner, publisher } from './fixtures/forum.js';
 import { phone } from './fixtures/forum-phone.js';
@@ -203,6 +204,25 @@ test('the author and reviewer see the same instructions. A later note applies on
       return 'APPROVE\nMatches current guidance.';
     });
     expect(accepted).toMatchObject({ state:'done' });
+  } finally { d.cleanup(); }
+});
+
+test('a pre-upgrade submission keeps its original pickup note check',async()=>{
+  const d=reviewFixture();
+  try {
+    await using t=await code(d);
+    await note(t.ui,1,'Use aqua');
+    await forumCommand(await t.open(alice),[...t.author,'--request','one'],async ()=>patch('aqua'));
+    const log=t.posts.get(t.task)!.messages;
+    const entry=log.find(m=>m.content.startsWith('!plan-guide'))!;
+    const digest=sha256Json([{id:entry.id,member:owner,text:'Use aqua'}]);
+    const sent=log.at(-1)!;
+    sent.content=sent.content.split('\n-# Guidance SHA-256')[0]+'\n-# Guidance SHA-256 `'+digest+'`';
+    const accept=()=>d.accept(t.task,sent.id);
+    entry.edited_timestamp='changed';
+    await expect(accept()).rejects.toThrow('guidance differs');
+    delete entry.edited_timestamp;
+    expect((await accept()).state).toBe('done');
   } finally { d.cleanup(); }
 });
 

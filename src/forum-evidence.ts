@@ -4,9 +4,11 @@ import { sha256Hex, sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import { attachmentBytes, attachmentVersion, messageVersion, type ForumMessage } from './forum-api.js';
 import { planDecisions, recentDecisions } from './forum-decisions.js';
+import { mention } from './forum-delegation.js';
 import { attachedReply, readReply, replyHash } from './forum-reply.js';
 import { pickupGuidance } from './forum-guidance.js';
 import { textLimit } from './forum-task.js';
+import { discussion } from './forum-text.js';
 import { temporaryDirectory } from './temporary-directory.js';
 
 export type FileTarget = { output: string; sha256?: string; version?: string };
@@ -85,15 +87,35 @@ export async function expandedResults({ prerequisiteResults, prerequisiteFiles }
 }
 
 const guidanceMarker = '\n-# Guidance SHA-256 ';
-export function guidanceLine(view: RecordView) {
-  return view.guidance ? guidanceMarker + '`' + sha256Json(pickupGuidance(view)) + '`' : '';
+const instructionsMarker = guidanceMarker + 'v2 ';
+
+export function instructionsLine(view: RecordView, reviewer: string) {
+  const { thread, task } = view;
+  const history = discussion(view, reviewer).map(attachmentVersion);
+  const digest = sha256Json([thread.id, thread.name, thread.owner_id, task.holder, reviewer, history, view.guidance && pickupGuidance(view)]);
+  return instructionsMarker + '`' + digest + '`';
 }
 
-function checkGuidance(view:RecordView, notes:string) {
-  const proof = guidanceLine(view);
-  if (!proof && !notes.includes(guidanceMarker)) return notes;
-  if (!proof || !notes.endsWith(proof)) throw Error('The guidance differs from the submission. Inspect the original task.');
-  return notes.slice(0,-proof.length);
+// A rejection or reassignment can reach Discord before the author confirms the upload.
+function originalInstructions(view: RecordView, submission: ForumMessage) {
+  if (!submission.content.includes(instructionsMarker)) return '';
+  const reviewer = submission.content.split(' ', 2)[1]?.match(mention)?.[1];
+  const index = view.messages.findIndex(m => m.id === submission.id);
+  if (!reviewer || index < 0) throw Error('Missing original review assignment.');
+  const task = { ...view.task, holder: submission.author.id, review: undefined };
+  return instructionsLine({ ...view, task, messages: view.messages.slice(0, index) }, reviewer);
+}
+
+function checkGuidance(view: RecordView, submission: ForumMessage) {
+  const notes = submission.content.replace(/^[^\n]*/, '');
+  const start = notes.indexOf(guidanceMarker);
+  if (start < 0 && !view.guidance) return notes;
+  // The first format covered only the operator notes at pickup.
+  const proof = originalInstructions(view, submission) ||
+    (view.guidance && guidanceMarker + '`' + sha256Json(pickupGuidance(view)) + '`');
+  if (!proof || start < 0 || notes.slice(start) !== proof)
+    throw Error('The guidance differs from the submission. Check the original evidence and operator notes.');
+  return notes.slice(0, start);
 }
 
 const resultsMarker = '\n-# Results SHA-256 ';
@@ -107,7 +129,7 @@ export function resultsLine({ prerequisiteResults, prerequisiteDecisions }: Reco
 
 // Older submissions have no result digest. Their Git base still identifies the reviewed patches.
 export function submissionBrief(view: RecordView, submission: ForumMessage) {
-  const notes = checkGuidance(view, submission.content.replace(/^[^\n]*/, ''));
+  const notes = checkGuidance(view, submission);
   const start = notes.indexOf(resultsMarker);
   if (start < 0 && notes.includes(decisionsMarker)) throw Error('Missing prerequisite results.');
   if (start < 0) return notes;
@@ -138,7 +160,9 @@ export function checkoutEvidence(view: RecordView): CheckoutEvidence {
   }
   const message = messages.find(m => m.id === candidate.message);
   if (!message) throw Error('Missing patch evidence.');
-  return { base, submission: attachmentVersion(message) };
+  const instructions = originalInstructions(view, message);
+  const version = attachmentVersion(message);
+  return { base, submission: instructions ? sha256Json([version, instructions]) : version };
 }
 
 function usesDecisions({ task, messages }: RecordView) {

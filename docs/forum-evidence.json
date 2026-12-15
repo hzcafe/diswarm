@@ -1552,6 +1552,144 @@
     },
     "coverage": "All 55 original Board rows and 69 msgboard rows remain indexed once. The final full suite ran all 122 linked test files. The index separately records limitations and historical provider integrations excluded by the Discord-only scope."
   },
+  "submissionInstructions": {
+    "finding": "On 1b7633b a scripted author saw “Only write Aqua.” Editing the creator’s message before pickup gave the reviewer “Only write Red.” The scripted approval succeeded on the original patch. The new reader leaves it pending without calling a model.",
+    "decision": "New automated and manual CLI submissions include Guidance SHA-256 v2. It covers the post, title, creator, holder, original reviewer, versions of messages selected for the author and pickup guidance. The version includes edits and stable attachment paths. File contents and prerequisite proofs retain their own checks. A manual submission records the discussion at submission time. It cannot attest to what the person read earlier.",
+    "why": "The Discordex design binds a review to a candidate, base and hash. Vercel Board rejects edits against a stale revision. msgboard keeps message versions. The swarm study requires an independent review of the change. Discord only exposes the currently visible discussion to the next worker, so Diswarm verifies it against a digest on the patch. The first prototype used a separate field that the previous CLI silently ignored. Versioning the existing guidance field makes that reader reject unfamiliar evidence.",
+    "sources": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L32, docs/msgboard-design.md#L15 and docs/swarm-design-context.md#L40",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/edit-revision.test.ts#L27-L46",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_edits.py#L10-L77",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt#L233-L247 (SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f)"
+    ],
+    "operation": "Upgrade readers before writers. No new credentials, prompts, storage or flags. Append a clarification instead of editing earlier instructions. A replacement reviewer can still use the discussion the author saw. Reject a stale pending submission by its current review ID and resubmit against the updated task. If an approved task has lost the original evidence, create a fresh task for review.",
+    "limits": "The proof detects differences in the selected messages through submission. It does not store deleted text, authenticate a human, or make Discord history immutable. Later review questions and clarifications remain visible and are outside this submission digest. Legacy submissions keep their original checks. Handwritten Discord controls without the v2 field have no instruction digest.",
+    "rollback": "Pause new submissions. Keep an upgraded reader for outstanding reviews and dependent checkouts before restoring an older executable. The previous CLI rejects v2 in both paths. No data migration is required.",
+    "races": "A first run caught a rapid rejection clearing the current holder before upload confirmation. Reconstruct the author from the accepted submission itself. A separate native run returned an ambiguous verdict after the phone had reassigned that review. Validate the assignment and evidence after each model call before parsing or retrying any verdict.",
+    "checks": {
+      "reproduction": {
+        "before": {
+          "seen": true,
+          "asked": true,
+          "changed": true,
+          "state": "done"
+        },
+        "after": {
+          "seen": true,
+          "asked": false,
+          "changed": false,
+          "state": "review",
+          "error": "The guidance differs from the submission. Check the original evidence and operator notes."
+        }
+      },
+      "bun run verify forum brief": [
+        {
+          "discord": "simulated",
+          "author": "codex",
+          "reviewer": "claude",
+          "color": "red",
+          "inputs": 2,
+          "processes": 6,
+          "interruptedWrites": 2,
+          "editedInstructionDenied": true,
+          "deletedInstructionDenied": true,
+          "replayWrites": 0,
+          "dependentMatched": true,
+          "unrelatedReads": 0
+        },
+        {
+          "discord": "simulated",
+          "author": "claude",
+          "reviewer": "codex",
+          "color": "yellow",
+          "inputs": 2,
+          "processes": 6,
+          "interruptedWrites": 2,
+          "editedInstructionDenied": true,
+          "deletedInstructionDenied": true,
+          "replayWrites": 0,
+          "dependentMatched": true,
+          "unrelatedReads": 0
+        }
+      ],
+      "method": "A text attachment and image specify the layout and color. The creator supplies a random code in an ordinary Discord follow-up. A reviewer process sees an edited copy and exits without writing. The original history permits independent approval. Deleting the instruction blocks dependent checkout. Restoring the fixture verifies the patch bytes. Actual Discord edits can leave a changed timestamp even if the text is restored.",
+      "bun run verify forum results": "Both native pairings rejected an incorrect written result and recovered after a simulated history loss without duplicate writes.",
+      "bun test test/forum-{instructions,brief,handoff,review-decision,format,review,work,adopt,guidance,results,dependent-answers,replacement,verdict,assembly,verify}.test.ts --timeout=20000": "139 passed, including deletion, title and timestamp changes, late clarifications, replacement, failed download cleanup, legacy guidance, manual submit and recovery by rejection.",
+      "bun run verify flake": "132 passed over three runs of four changed test files.",
+      "upgrade": "Built 1b7633b and this revision with Bun. Ran dist/cli.js as separate processes on the same simulated forum using test/fixtures/forum-restart.ts. The old reader refused a new receipt at approval and checkout. The new reader denied edited instructions at each step. Both original patches checked out with the matching approval and hash.",
+      "built": [
+        {
+          "legacyAuthor": false,
+          "calls": 9,
+          "denials": 4,
+          "approvalCount": 1,
+          "hashMatched": true,
+          "deniedWrites": 0
+        },
+        {
+          "legacyAuthor": true,
+          "calls": 5,
+          "denials": 0,
+          "approvalCount": 1,
+          "hashMatched": true,
+          "deniedWrites": 0
+        }
+      ],
+      "references": "76 Board checks passed in tasks and edit-revision. 23 msgboard checks passed in test_tasks and test_edits.",
+      "bun run verify forum replacement": "Each pairing recovered the original patch after transfer. Replacing the active reviewer left zero late writes. One verdict applied per run despite 1,000 simulated invalid attempts. Dependent checkout succeeded.",
+      "bun run verify forum guidance": "Both native pairings recovered two lost responses, verified the operator notes at pickup and produced a clean checkout without duplicate writes.",
+      "bun run verify forum adoption": "Both pairings converted a chat starter into a task and verified the instruction checks across lost responses and checkout. Each recorded a single chat reply and no unrelated reads.",
+      "bun run verify forum dependent-answers": "Both pairings verified an archived Inbox answer in a reviewed dependent patch. Each checkout was clean. Replays added nothing.",
+      "bun run verify package linux-x64": "Build and executable smoke test passed. The packaged forum guide matched the source.",
+      "bun run verify forum": "910 passed in 76 files with simulated Discord.",
+      "bun run verify": "Types, rules, 1350 affected tests and three runs of each changed test file passed with VERIFY_BASE=HEAD on the isolated change.",
+      "bun run verify full": "Types, 1637 tests across 164 files and the build passed.",
+      "coverageIndex": {
+        "method": "Matched the original feature table rows with board-acceptance.json and checked the named test files against the full run. This measures index coverage only.",
+        "rows": {
+          "board": 55,
+          "msgboard": 69
+        },
+        "areas": 17,
+        "testFiles": 144,
+        "ran": 144,
+        "areasWithoutTests": [
+          "Slack, GitHub, Linear and Factory"
+        ]
+      }
+    },
+    "archiveScope": "Read-only verification of the earlier scripted approval, independent reviewer and Discord patch, Inbox answer, task hold, linked results and stopped plan. The archives predate v2. The two-bot handoff stopped before posting at the missing DISWARM_PILOT_RESPONDER_ID check. DISWARM_AGENT_TOKEN_FILE was also unset. Member sign-off and rollout are separate.",
+    "priorPilot": {
+      "checkedAt": "2026-12-15T15:46:31.344Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "post": "1581963958666010786",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "bytes": 170,
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      },
+      "download": {
+        "version": "2484cc2ed7494e6fa42f2183f08c823aa320514cc7b0fe867eb780be4de2725e",
+        "staleVersionDenied": true,
+        "wrongHashDenied": true,
+        "filesAfterDenials": 0,
+        "verifiedRetry": true
+      }
+    }
+  },
   "proposalWithdrawal": {
     "finding": "In eb1c1f1 a joined worker and a reviewer checked the original proposal before and after inference. Both delivered stale replies when a simulated Discord 403 lasted 6.4 seconds and access returned before their replies arrived. The claim and task controls stayed readable throughout.",
     "decision": "Check the proposal during each service model call, including formatting retries. Reuse the existing five-second watch. Wait for a pending read before accepting a response. A read error, an invalid confirmation, a changed release or a terminal report ends that call. Preserve the separate checks before and after inference and before publication. The claim remains eligible for normal recovery until it expires.",

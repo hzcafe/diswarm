@@ -72,7 +72,7 @@ diswarm agent create "Ship" "Verify the release" --needs POST --request KEY
 
 ## Shared notes
 
-Upgrade first. Old bots may obey notes. **Forum notes** · creators post `!notes` then Markdown.
+Old bots may obey notes. **Forum notes** · creators post `!notes` then Markdown.
 
 `diswarm agent notes POST` adds revisions and conflicts with `--history`. Replace via `--version ID --file plan.md` (200,000 UTF-8 bytes). Start at `0`. Merge stale drafts first.
 
@@ -80,7 +80,7 @@ Upgrade first. Old bots may obey notes. **Forum notes** · creators post `!notes
 
 `[{"key":"pick","kind":"text","text":"Choose"},{"text":"Build","needs":["pick"]}]`
 
-Upgrade all bots. Older clients reject patches bound to answers.
+Upgrade all bots for v2 patches.
 
 Set `forumPlanPublishers`. Title **Plan**. `!plan @Publisher in sample` then goal or JSON.
 
@@ -173,9 +173,9 @@ diswarm agent reject POST REVIEW_ID "Missing coverage"
 diswarm agent ask POST REVIEW_ID "Which color?"
 ```
 
-Refresh `reviewId` via checkout after edits or answers.
+Refresh `reviewId` via checkout. Title or instruction edits break v2 verification. Reject and resubmit.
 
-`!task @Builder in sample after #POST` waits for prerequisites. Checkout applies approved patches. In plans, direct dependents also get recent Inbox answers.
+`!task @Builder in sample after #POST` waits for #POST. Checkout applies approved patches. Direct plan dependents get recent Inbox answers.
 
 Before claims use `!needs #POST #OTHER` or `!needs none`. Questions stay open.
 

@@ -131,10 +131,11 @@ test('the attached brief and the written result are verified separately and earl
   d.messages[0]!.attachments = [file];
   await d.work(async () => change);
   const submission = d.messages.at(-1)!;
-  const [command, brief, results] = submission.content.split('\n');
+  const [command, brief, results, instructions] = submission.content.split('\n');
+  expect(instructions).toContain('Guidance SHA-256 v2');
   expect(brief).toContain('Brief SHA-256');
   expect(results).toContain('Results SHA-256');
-  submission.content += '\n' + results;
+  submission.content = [command, brief, results, results, instructions].join('\n');
   await expect(d.review(never)).rejects.toThrow('results changed');
   submission.content = [command, brief, results].join('\n');
   d.files.set(file.id, Buffer.from('Two rows'));
