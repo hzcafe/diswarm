@@ -1,5 +1,3 @@
-import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parse, duration, pageSize, type Options } from './forum-options.js';
 import type { ForumAgent } from './forum-agent.js';
@@ -259,30 +257,20 @@ export async function forumCommand(agent: ForumAgent, args: string[], respond?: 
   return spec.run({ agent, ...argumentsFor(params), values, respond, signal });
 }
 
-async function workerToken(path: string) {
-  const file = await open(path, constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
-  try {
-    const stat = await file.stat();
-    if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) || stat.size > 1024)
-      throw Error('Use a private worker bot token file owned by your user (mode 0600).');
-    const token = (await file.readFile('utf8')).trim();
-    if (!token) throw Error('Missing Discord bot token.');
-    return token;
-  } finally { await file.close(); }
-}
-
 function failedCheck(result:unknown) {
   return !!result && typeof result==='object' && 'status' in result && result.status==='failed';
 }
 
-async function runCommand(agent: ForumAgent, args: string[]) {
-  if (!['work','review','listen','publish','serve','check-plan'].includes(args[0] ?? '')) return forumCommand(agent, args);
+async function runCommand(connect: (signal?:AbortSignal) => Promise<ForumAgent>, args: string[]) {
+  if (!['work','review','listen','publish','serve','check-plan'].includes(args[0] ?? '')) return forumCommand(await connect(), args);
   const stop = new AbortController();
   const interrupt = () => stop.abort(Error('SIGINT'));
   const terminate = () => stop.abort(Error('SIGTERM'));
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', terminate);
   try {
+    const agent = await connect(stop.signal);
+    stop.signal.throwIfAborted();
     const result = await forumCommand(agent, args, undefined, stop.signal);
     if (args[0]==='check-plan' && failedCheck(result)) process.exitCode=1;
     return result;
@@ -301,25 +289,8 @@ export async function forumCli(args: string[], env = process.env) {
   if (!args.length || args[0] === 'help' || args[0] === '--help') return agentUsage;
   const path = env.DISWARM_AGENT_TOKEN_FILE, forum = env.DISWARM_AGENT_FORUM_ID, expected = env.DISWARM_AGENT_BOT_ID;
   if (!path || !forum) throw Error(agentUsage);
-  const token = await workerToken(path);
-  const { DefaultRestOptions, REST } = await import('discord.js');
-  const { ForumAgent } = await import('./forum-agent.js');
-  const rest = new REST({
-    retries: 0,
-    makeRequest(url, init) {
-      if (new URL(url).origin !== 'https://discord.com') throw Error('Unexpected Discord API origin.');
-      return DefaultRestOptions.makeRequest(url, { ...init, redirect:'error' });
-    }
-  }).setToken(token);
-  const agent = await ForumAgent.connect({
-    get: rest.get.bind(rest),
-    post(route, options) {
-      if (JSON.stringify(options?.body ?? {}).includes(token) ||
-          options?.files?.some(file => Buffer.isBuffer(file.data) && file.data.includes(token)))
-        throw Error('Refusing to share the worker token.');
-      return rest.post(route, options);
-    }
-  }, forum);
-  if (expected !== undefined && agent.me !== discordId(expected)) throw Error('Unexpected worker bot identity.');
-  return JSON.stringify(await runCommand(agent, args), null, 2);
+  const { workerConnection } = await import('./forum-connection.js');
+  const continuous = args[0] === 'serve' && !parse(args).values.once;
+  const connect = await workerConnection(path,forum,{expected,continuous});
+  return JSON.stringify(await runCommand(connect, args), null, 2);
 }

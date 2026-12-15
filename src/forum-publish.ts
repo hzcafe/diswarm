@@ -67,7 +67,7 @@ async function candidate(agent: ForumAgent, rest: Transport, id: string, route: 
     return confirmed(await agent.discussion(id), route, route.publisher ?? agent.me);
   } catch (error) {
     if (missing(error)) return undefined;
-    if (route.unavailable) { route.unavailable(id); return undefined; }
+    if (route.unavailable) { route.unavailable(id,error); return undefined; }
     throw error;
   }
 }
@@ -83,7 +83,7 @@ function discoverable(thread: ForumThread, options: Discovery) {
   return !!options.post || (planTitle(thread.name) && thread.last_message_id !== thread.id);
 }
 
-export type Discovery = Route & { publisher?: string; post?: string; after?: string; signal?: AbortSignal; reconcile?:(threads:ForumThread[])=>void; skip?: (thread: ForumThread) => boolean; unavailable?: (id:string) => void };
+export type Discovery = Route & { publisher?: string; post?: string; after?: string; signal?: AbortSignal; reconcile?:(threads:ForumThread[])=>void; skip?: (thread: ForumThread) => boolean; unavailable?: (id:string,error:unknown) => void };
 export type Request = NonNullable<ReturnType<typeof confirmed>>;
 
 export async function* requests(agent: ForumAgent, rest: Transport, options: Discovery) {

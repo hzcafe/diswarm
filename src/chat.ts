@@ -36,8 +36,7 @@ export function invalidDelivery(error: unknown): boolean {
     && 'code' in error && [50006, 50035].includes(Number(error.code)));
 }
 
-/** Known temporary upload failures can deliver text now and retry files separately. */
-export function temporaryUploadFailure(error: unknown): boolean {
+export function temporaryDiscordFailure(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false;
   if ('status' in error && (error.status === 429 || Number(error.status) >= 500)) return true;
   if ('code' in error && ['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT', 'EAI_AGAIN',

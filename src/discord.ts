@@ -60,7 +60,7 @@ import { modelPickerPayload, parseModelControl } from './models.js';
 import { InputCapacityError, Store, type SteerStatus } from './store.js';
 import { type IncomingMedia, type InputAttachment, downloadBoardAttachment, discordMediaURL, MediaRetryError, prepareIncomingMedia } from './inbound-media.js';
 import { InboundMediaCache } from './inbound-cache.js';
-import { discordNotFound, messagesAfter, InactiveBoardPost, MissingMessageError, MissingThreadError, temporaryUploadFailure, uploadRejected } from './chat.js';
+import { discordNotFound, messagesAfter, InactiveBoardPost, MissingMessageError, MissingThreadError, temporaryDiscordFailure, uploadRejected } from './chat.js';
 import { artifactUploads } from './artifacts.js';
 import { rejectedReviewNotice, retryingReviewNotice, withoutGeneratedFile } from './uploads.js';
 import { storedApproval, sameNamedFile, sentMessage, type SentMessage, type Binding, type ChatPort, type Delivery, type DeliveryReceipt, type ThreadDescriptor, type UploadedFile, type UploadFile } from './types.js';
@@ -1104,7 +1104,7 @@ export class DiscordAdapter implements ChatPort {
     let message: Message, retryAttachments = false;
     try { message = await write(); }
     catch (error) {
-      retryAttachments = temporaryUploadFailure(error);
+      retryAttachments = temporaryDiscordFailure(error);
       if ((!uploadRejected(error) && !retryAttachments) || !plan.payload.files.length) throw error;
       console.error(`Discord file upload rejected: ${compact(String(error), 1000)}`);
       plan = prepareDiscordPayload(withoutFiles(delivery, retryAttachments), [], [], this.config.artifacts);

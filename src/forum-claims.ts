@@ -23,6 +23,16 @@ export function changePayload(id:string, task:ForumTask, content:string, proof:C
   return { body,files };
 }
 
+export function matchesAdoption({ task, messages }: RecordView, content: string) {
+  const id = task.adoption?.message;
+  return !!id && messages.some(m => m.id === id && m.content === content);
+}
+
+export function matchesEdit(view: RecordView, expected: string, content: string) {
+  const last = view.messages.find(m => m.id === view.task.revision);
+  return last?.content === content && last.message_reference?.message_id === expected && view.accepted.has(last.id);
+}
+
 export function needsAttention({ task, thread, evidenceIssue }: RecordView, me: string) {
   if (evidenceIssue && [thread.owner_id, task.holder, task.approved?.reviewer].includes(me)) return true;
   if (['blocked', 'failed'].includes(task.state) && thread.owner_id === me) return true;

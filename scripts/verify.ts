@@ -10,7 +10,7 @@
 //     Chat       bridge, routing, directed, images, listener, long, restart, stop, approvals, picker, native-questions
 //     Tasks      work, review, rounds, handoff, contention, results, project, brief, creation, adoption,
 //                note-history, writing-rehearsal, holds, delegation, decision, discussion
-//     Plans      planning, scoped, assembly, publishing, drafting, mixed, service, machines, decisions, format,
+//     Plans      planning, scoped, assembly, publishing, drafting, mixed, service, read-recovery, machines, decisions, format,
 //                guidance, usage, join, plan-answers, dependent-answers, team, pin, reopen, idle, replacement, management, follow-ups,
 //                pause (plan pickup), deadline, stopping, stop-panel, withdrawal
 //   Live swarm-pilot modes with DISWARM_PILOT_FORUM_ID
@@ -127,6 +127,8 @@ export const tiers = {
     ? [{ name: 'operator guidance through pickup and independent review', command: ['bun','scripts/live/forum-guidance.ts'] }]
     : mode === 'machines'
     ? [{ name: 'independent CLI processes with real agents and simulated Discord', command: ['bun','scripts/live/forum-machines.ts'] }]
+    : mode === 'read-recovery'
+    ? [{ name: 'continuous forum roles recover from Discord read outages', command: ['bun','scripts/live/forum-service.ts','--outage'] }]
     : mode === 'service'
     ? [{ name: 'autonomous forum roles with real harnesses and simulated Discord', command: ['bun','scripts/live/forum-service.ts'] }]
     : mode === 'drafting'

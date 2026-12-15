@@ -1,10 +1,10 @@
 import { limitConcurrency } from './keyed-queue.js';
 import { ChannelType, Routes } from 'discord.js';
-import { connectForum, forumThreads, scanConcurrency, getMessage, getPost, messageBody, messageSchema, postReceipt,
+import { connectForum, observedTransport, forumThreads, scanConcurrency, getMessage, getPost, messageBody, messageSchema, postReceipt,
   type ForumMessage, type ForumThread, type Transport } from './forum-api.js';
 import { addressedStarter, missing, MissingPost, readDiscussion, SessionPost } from './forum-discussion.js';
 import { compareIds, control, controlText, directReason, discordId, replyTo, type ForumTask } from './forum-task.js';
-import { changePayload, checkChange, confirmChange, needsAttention, type ChangeProof } from './forum-claims.js';
+import { changePayload, checkChange, confirmChange, matchesAdoption, matchesEdit, needsAttention, type ChangeProof } from './forum-claims.js';
 import { createTask, ordinaryStarter, taskHeader, type CreateOptions, type Opening } from './forum-create.js';
 import { notesVersion, isNote } from './forum-note-log.js';
 import { answer } from './forum-answer.js';
@@ -81,16 +81,6 @@ function inboxItem(view: RecordView, me: string) {
   return { ...summary(view), messages: replies.map(m => entry(m, view.thread, accepted)) };
 }
 
-function matchesAdoption({ task, messages }: RecordView, content: string) {
-  const id = task.adoption?.message;
-  return !!id && messages.some(m => m.id === id && m.content === content);
-}
-
-function matchesEdit(view: RecordView, expected: string, content: string) {
-  const last = view.messages.find(m => m.id === view.task.revision);
-  return last?.content === content && last.message_reference?.message_id === expected && view.accepted.has(last.id);
-}
-
 export type Discussion = Pick<RecordView, 'thread' | 'messages'>;
 type Check = string | ((view: Discussion) => void | Promise<void>);
 
@@ -127,6 +117,10 @@ export class ForumAgent {
 
   static async connect(rest: Transport, id: string, now: () => number = Date.now) {
     return new ForumAgent(rest, await connectForum(rest, id), now);
+  }
+
+  observeRequests(write: () => void, readFailed: (error: unknown) => never) {
+    return new ForumAgent(observedTransport(this.rest,write,readFailed),this,this.now,this.beforeChange);
   }
 
   withChangeGuard(check:()=>Promise<void>) {

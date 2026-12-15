@@ -4,6 +4,8 @@ import { forumCommand } from '../src/forum-cli.js';
 import type { Respond } from '../src/forum-native.js';
 import { serviceScan } from '../src/forum-service.js';
 import { alice, bob, discord, forum, inboxBot, other, owner, publisher } from './fixtures/forum.js';
+import { proposal } from './fixtures/forum-idle.js';
+import { invite } from './fixtures/forum-plan-answers.js';
 import { phone } from './fixtures/forum-phone.js';
 import { reviewFixture } from './fixtures/forum-review.js';
 
@@ -209,4 +211,150 @@ test('interrupting the running service releases the claim, and the next process 
   const replies = task.messages.filter(m => m.content.startsWith('!done'));
   expect(replies).toHaveLength(1);
   expect(replies[0]!.content).toMatch(/^!done Resumed\n-# Inputs SHA-256 `[a-f0-9]{64}`$/);
+});
+
+test('a worker recovers after three temporary Discord read failures with no restart or extra claim',async()=>{
+  const d=discord();
+  const after=d.create('Anchor','Start');
+  const target=await release(d,plan('Delayed'));
+  const values={publisher,via:inboxBot,from:[owner],limit:'1',text:true,after};
+  let reads=0, calls=0;
+  d.beforeRead.set(target.id,()=>{reads++;throw Object.assign(Error('Unavailable'),{status:503});});
+  const tick=serviceScan({agent:await d.open(alice),id:'work',arg:'codex',values,
+    respond:async()=>{calls++;return 'Ready';}});
+  for(let i=0;i<3;i++){
+    expect((await tick()).unavailable).toEqual([target.post]);
+    d.advance(120000);
+  }
+  expect(reads).toBe(3);
+  expect(calls).toBe(0);
+  d.beforeRead.delete(target.id);
+  expect(await tick()).toMatchObject({events:[{post:target.post,action:'limit',used:1,count:1}],suspended:[]});
+  expect(await tick()).toEqual(empty);
+  expect(calls).toBe(1);
+  const task=[...d.posts.values()].find(p=>p.thread.name==='Delayed')!;
+  expect(task.messages.filter(m=>m.content.startsWith('!claim '))).toHaveLength(1);
+});
+
+const temporary = () => Object.assign(Error('Temporary error'), {status:503});
+
+test('a failed discovery read waits for the server delay without starving a newer plan or trusting withdrawn consent',async()=>{
+  const d=discord();
+  const after=d.create('Anchor','Start');
+  const first=await release(d,plan('Wait'));
+  const second=await release(d,plan('Now'));
+  const values={publisher,via:inboxBot,from:[owner],limit:'1',text:true,after};
+  const replies:string[]=[];
+  const tick=serviceScan({agent:await d.open(alice),id:'work',arg:'codex',values,respond:async(_,prompt)=>{
+    replies.push(JSON.parse(prompt.split('\n').at(-1)!).title);
+    return 'Done';
+  }});
+  d.beforeRead.set(first.post,()=>{throw Object.assign(Error('Busy'),{status:429,retryAfter:75000});});
+  expect(await tick()).toMatchObject({events:[{post:second.post}],unavailable:[first.post],suspended:[],
+    retrying:[{post:first.post,retryMs:75000}]});
+  d.beforeRead.delete(first.post);
+  d.advance(74999);
+  d.reads.clear();
+  expect(await tick()).toEqual(empty);
+  expect(d.reads.size).toBe(0);
+  d.posts.get(first.post)!.messages.splice(1,1);
+  d.advance(1);
+  await tick();
+  expect(d.reads.has(first.post)).toBeTrue();
+  expect(d.reads.has(first.id)).toBeFalse();
+  expect(replies).toEqual(['Now']);
+});
+
+test.each(['model','after model','after write','permission'])('a failure from %s stays subject to suspension',async phase=>{
+  const d=discord();
+  const {post,id}=await release(d,plan('Hold'));
+  const values={publisher,via:inboxBot,from:[owner],limit:'1',text:true,post};
+  const api=d.api(alice), deliver=api.post;
+  let calls=0,writes=0;
+  let failRead=false;
+  d.beforeRead.set(id,()=>{
+    if(phase==='permission') throw Object.assign(Error('Forbidden'),{status:403});
+    if(failRead){failRead=false;throw temporary();}
+  });
+  api.post=async(...args)=>{
+    writes++;
+    if(phase==='after write'){failRead=true;throw temporary();}
+    return deliver(...args);
+  };
+  const tick=serviceScan({agent:await ForumAgent.connect(api,forum,d.now),id:'work',arg:'codex',values,respond:async()=>{
+    calls++;
+    if(phase==='model') throw temporary();
+    failRead=true;
+    return 'Do not publish';
+  }});
+  for(let i=0;i<3;i++) expect((await tick()).unavailable).toEqual([post]);
+  expect(await tick()).toEqual({events:[],unavailable:[],suspended:[post]});
+  const invoked=phase==='model'||phase==='after model';
+  expect(calls).toBe(invoked?3:0);
+  expect(writes).toBe(invoked?1:phase==='after write'?3:0);
+  expect([...d.posts.values()].find(t=>t.thread.name==='Hold')!.messages.some(m=>m.content.startsWith('!done'))).toBeFalse();
+});
+
+test('the same lease survives a temporary read failure on a resumed worker and a later release still wins',async()=>{
+  const d=discord();
+  const {post,id}=await release(d,plan('Resume'));
+  const task=[...d.posts.values()].find(p=>p.thread.name==='Resume')!.thread.id;
+  const values={publisher,via:inboxBot,from:[owner],limit:'1',text:true,post};
+  const actor=await d.open(alice);
+  const first=serviceScan({agent:actor,id:'work',arg:'codex',values,respond:async()=>{throw temporary();}});
+  expect((await first()).unavailable).toEqual([post]);
+  expect((await d.run(bob,'show',task)).holder).toBe(alice);
+  const next=serviceScan({agent:await d.open(alice),id:'work',arg:'codex',values,respond:unexpected});
+  d.beforeRead.set(id,()=>{throw Object.assign(Error('Disconnected'),{code:'ECONNRESET'});});
+  for(let i=0;i<3;i++){
+    expect(await next()).toMatchObject({unavailable:[post],suspended:[],retrying:[{post}]});
+    d.advance(60000);
+  }
+  d.beforeRead.delete(id);
+  await d.run(publisher,'release',task);
+  expect(await next()).toMatchObject({events:[{action:'limit',used:1,count:0}],suspended:[]});
+  expect((await d.run(bob,'show',task)).state).toBe('ready');
+});
+
+test('a joined role can shut down during a read outage without claiming or invoking the harness', async () => {
+  const d = discord();
+  const target = await proposal(d, [{text:'Offline'}]);
+  const before = structuredClone(d.posts);
+  const stop = new AbortController();
+  const args = ['serve','work','codex','--join',...invite(target),'--text','--limit','1'];
+  let reads = 0;
+  d.beforeRead.set(target.plan, () => {
+    reads++;
+    setTimeout(() => stop.abort(Error('Offline shutdown')), 25);
+    throw Object.assign(Error('Unavailable'),{status:503});
+  });
+  await expect(forumCommand(await d.open(alice),args,unexpected,stop.signal)).rejects.toThrow('Offline shutdown');
+  expect(reads).toBe(1);
+  expect(d.posts).toEqual(before);
+});
+
+test('read outages neither spend nor reset a failing model’s attempt limit', async () => {
+  const d = discord();
+  const {post,id} = await release(d,plan('Intermittent'));
+  const values = {publisher,via:inboxBot,from:[owner],limit:'1',text:true,post};
+  let calls = 0;
+  const tick = serviceScan({agent:await d.open(alice),id:'work',arg:'codex',values,respond:async () => {
+    calls++;
+    throw temporary();
+  }});
+  for (let attempt=1; attempt<=2; attempt++) {
+    expect(await tick()).toMatchObject({unavailable:[post],suspended:[]});
+    expect(calls).toBe(attempt);
+    d.beforeRead.set(id, () => { throw temporary(); });
+    for (const delay of [5000,10000,20000,40000,50000,50000]) {
+      expect(await tick()).toMatchObject({suspended:[],retrying:[{post,retryMs:expect.any(Number)}]});
+      d.advance(delay - 1);
+      expect(await tick()).toEqual(empty);
+      d.advance(delay/5 + 1);
+    }
+    d.beforeRead.delete(id);
+  }
+  expect(await tick()).toMatchObject({unavailable:[post],suspended:[post]});
+  expect(await tick()).toEqual({events:[],unavailable:[],suspended:[post]});
+  expect(calls).toBe(3);
 });

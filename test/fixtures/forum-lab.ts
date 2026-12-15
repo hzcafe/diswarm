@@ -22,7 +22,7 @@ async function payload(request: Request) {
   return { body: JSON.parse(json), files };
 }
 
-export function forumLab(d: Fixture) {
+export function forumLab(d: Fixture, failure?:(actor:string,path:string)=>number|undefined) {
   const accounts = new Map<string, {actor:string; reads:Set<string>}>();
   const directories = new Map<string, number>();
   const downloads: { actor: string; post: string; file: string }[] = [];
@@ -52,6 +52,8 @@ export function forumLab(d: Fixture) {
       const api = d.api(actor, undefined, reads);
       const path = url.pathname.replace(/^\/api\/v10/, '') as RouteLike;
       if (request.method === 'GET') {
+        const status = failure?.(actor,path);
+        if (status) return Response.json({code:0,message:'Unavailable test route'},{status});
         if (path === Routes.guildActiveThreads(guild)) directories.set(actor, (directories.get(actor) ?? 0) + 1);
         try { return Response.json(await api.get(path, { query: url.searchParams })); }
         catch (error) {

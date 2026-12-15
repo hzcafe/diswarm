@@ -6,6 +6,16 @@ import { compareIds, discordId, fileLimit } from './forum-task.js';
 
 export const scanConcurrency = 16;
 export type Transport = Pick<REST, 'get' | 'post'>;
+export function observedTransport(rest:Transport, write:()=>void, readFailed:(error:unknown)=>never):Transport {
+  return {
+    async get(...args) {
+      try { return await rest.get(...args); }
+      catch (error) { return readFailed(error); }
+    },
+    post(...args) { write(); return rest.post(...args); }
+  };
+}
+
 const user = z.object({ id: z.string(), username: z.string().optional(), bot: z.boolean().optional() });
 const forumChannel = z.object({ id: z.string(), type: z.enum(ChannelType), guild_id: z.string() });
 const app = z.object({ id: z.string(), bot: user.optional(), flags: z.number().default(0) });

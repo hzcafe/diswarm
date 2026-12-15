@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { alice, bob, carol, other, publisher } from './fixtures/forum.js';
+import { Routes } from 'discord.js';
+import { alice, bob, carol, inboxBot, other, owner, publisher } from './fixtures/forum.js';
 import { forumLab, machine, once } from './fixtures/forum-lab.js';
 import { git, reviewFixture } from './fixtures/forum-review.js';
 
@@ -70,3 +71,44 @@ test('a worker provisioned with another bot’s token cannot claim an assigned t
     expect(lab.errors).toEqual([]);
   } finally { d.cleanup(); }
 }, 30_000);
+
+test('only a continuous CLI retries startup reads and a shutdown ends its wait',async()=>{
+  const d=reviewFixture();
+  try {
+    const after=d.create('Before','Private',other);
+    let status=503, attempts=0;
+    await using lab=forumLab(d,(_,path)=>{
+      if(path!==Routes.user('@me')) return undefined;
+      attempts++;
+      return status || undefined;
+    });
+    const host=machine(lab,join(d.dir,'listener'),publisher,{source:d.seed});
+    const command=['serve','publish','--after',after,'--from',owner,'--via',inboxBot];
+    await using single=host.run([...command,'--once']);
+    expect((await single.result).code).not.toBe(0);
+    expect(attempts).toBe(1);
+    status=403;
+    await using denied=host.run(command);
+    expect((await denied.result).code).not.toBe(0);
+    expect(attempts).toBe(2);
+    status=503;
+    await using worker=host.run(command);
+    const wait=async(until:()=>boolean)=>{
+      const end=Date.now()+12000;
+      while(!until() && Date.now()<end && worker.child.exitCode===null) await Bun.sleep(25);
+      expect(until()).toBeTrue();
+    };
+    await wait(()=>attempts===3);
+    status=0;
+    await wait(()=>lab.directories.has(publisher));
+    expect(attempts).toBe(4);
+    worker.stop();
+    const exit=await worker.result;
+    expect(exit.code).toBe(143);
+    expect(exit.err).toContain('"role":"connect","readFailed":true');
+    expect(exit.err).not.toContain('fixture-');
+    expect(lab.writes).toHaveLength(0);
+    expect(lab.reads.has(after)).toBeFalse();
+    expect(lab.errors).toEqual([]);
+  } finally {d.cleanup();}
+},30000);

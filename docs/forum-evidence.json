@@ -6274,7 +6274,7 @@
       "After an idle scan with verified history, retain IDs, hashes of thread metadata, archived markers and the earliest refresh time in memory per service. No cached task bodies, review decisions or permissions are used to write or prompt a model.",
       "Compare the proposal, release post and each member of that plan on each directory pass. A changed head, different tags, archive, unarchive or missing active thread triggers a fresh read. If a live thread lacks a head or the head disagrees with its history, skip the optimization. Other quiet plans keep their own hints.",
       "A lease expiry or plan deadline brings the next read forward, including when no new message arrives. Renewal updates the timer. A fallback read at the first poll after 60 seconds covers edits, deleted controls, changes inside archives and stale directory data. A busy host or Discord backoff can delay the next poll.",
-      "The hints are installed only after a successful, uneventful check. Failures still count toward suspension. A service restart retries from Discord. Completed reports, exhausted claim limits and suspended proposals keep their existing separate rules."
+      "The hints are installed only after a successful, uneventful check. See readRecovery for how temporary read failures affect suspension. A service restart retries from Discord. Completed reports, exhausted claim limits and suspended proposals keep their existing separate rules."
     ],
     "authority": {
       "prior": "186ada708a0bfbde02f760542d4dfd4502fc96a1",
@@ -6464,6 +6464,77 @@
     },
     "rollback": "Stop the service and restart the same role on the previous build with the original flags and identity. There is no persisted cache or Discord format change. The prior version rereads waiting plans each poll and lacks the extra pre-write proposal check on discovery and --post. Prefer --join when rolling back a worker on a confirmed plan."
   },
+  "readRecovery": {
+    "date": "2026-12-15",
+    "failure": "On dce3731 three simulated Discord 503 responses while reading a plan left a continuous worker suspended even when Discord became readable after six simulated minutes. Three directory failures ended the process. One startup failure prevented it from entering the service loop.",
+    "decision": "The original design separates unavailable history from lost permissions and requires independent work to continue. Vercel Board delays watcher retries and limits failed deliveries. msgboard retries transient HTTP errors with backoff, jitter and a server delay. The scaling article describes agents trying to compensate for a service outage. Diswarm handles reconnection inside the host using the same Discord identity, forum and confirmation. Keeping read retries alive until recovery or shutdown and limiting retries after a model call or a write are local choices.",
+    "references": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L159-L167",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L42",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/server/registered.ts#L18",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/http-watchers.test.ts#L226-L267",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/client.py#L120-L152",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_load_shedding.py#L11-L22",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_messages.py#L51",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt (L109, L123, L249-L257, SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f)",
+      "roleService, idleServices, proposalWithdrawal and independentMachines in this file"
+    ],
+    "operation": [
+      "Run the continuous serve commands in docs/forum-agents.md with the usual bot settings. No new credentials or configuration. With --once the host makes one attempt. A startup 403 or unexpected identity still stops it.",
+      "Temporary Discord GET failures can delay connection, directory scans, a joined worker or an individual proposal. The service waits 5, 10, 20, 40 then 50 seconds with up to 20 percent added jitter. A longer retryAfter in milliseconds from the transport takes precedence within the timer range. Individual proposals resume on the next eligible poll. Other readable proposals remain eligible during that wait.",
+      "Look for readFailed and retryMs on standard error during connection or scan retries. Per-proposal results include unavailable and retrying with the post ID and retryMs. These delays are local to the process. Restart with the same role, bot and options to read Discord again.",
+      "Each retry starts with current history. Once the role attempts a model call or Discord post, a subsequent failure still counts toward the existing three-failure limit. A permission error also counts. A temporary read error cannot erase earlier failed attempts. Inspect suspended IDs and correct the cause before restart."
+    ],
+    "checks": {
+      "upstream": "26 Board tests passed from http-watchers.test.ts and reply-after.test.ts. Six msgboard tests passed from test_load_shedding.py and test_sdk_retry_after_lost_response_posts_once. The runs used disposable copies of the pinned sources.",
+      "bun test test/forum-service.test.ts test/forum-machines.test.ts test/forum-verify.test.ts": "A Bun CLI subprocess saw a simulated 503 then recovered, exited on 403 and made a single startup attempt with --once. Other cases cover shutdown on a joined worker, cancellation on a live lease, mixed failures, server delay, consent withdrawal, a healthy sibling plan, released claims and the suspension limit after a model call or write.",
+      "bun run verify forum read-recovery": {
+        "discord": "simulated",
+        "phone": "scripted",
+        "continuousRoles": 3,
+        "planner": "codex",
+        "author": "claude",
+        "reviewer": "codex",
+        "publicationConfirmed": true,
+        "planIdsProvidedToWorkers": 0,
+        "operatorShellActionsAfterStart": 0,
+        "combined": "45fd29a545d67a3a2a165afb98dc0b56ebb355a5",
+        "patch": "0d33061dbb332e7c50e64ab9ac76594833bfecfae15cb9961907a755f404d6b1",
+        "cleanSecondCheckout": true,
+        "replayWrites": 0,
+        "unrelatedReads": 0,
+        "readFailures": {
+          "directory": 3,
+          "proposal": 3
+        },
+        "restarts": 0,
+        "claims": 1,
+        "verdicts": 1
+      },
+      "bun run verify forum service": {
+        "discord": "simulated",
+        "phone": "scripted",
+        "continuousRoles": 3,
+        "planner": "codex",
+        "author": "claude",
+        "reviewer": "codex",
+        "publicationConfirmed": true,
+        "planIdsProvidedToWorkers": 0,
+        "operatorShellActionsAfterStart": 0,
+        "combined": "1f823b6087171ab089de854c7e95119d64f6a140",
+        "patch": "660c8f0f2413c180b53866f3051ddc91d0986e2a453311ac6a3d3ac44bd53050",
+        "cleanSecondCheckout": true,
+        "replayWrites": 0,
+        "unrelatedReads": 0
+      },
+      "bun run verify full": "Bun 1.4.4 on an isolated dce3731 checkout with this change. Type checking, 1,676 tests across 165 files and the build passed. The acceptance index covered 55 Board and 69 msgboard rows exactly once. All 145 test files listed there recorded passing tests. Only this evidence record changed after the full run.",
+      "VERIFY_BASE=HEAD bun run verify flake": "From the same checkout before committing, all 63 executions passed across three changed test files, three runs each.",
+      "managedBoard.readBack": "Read-only check at 2026-12-15T18:42:09.575Z of the earlier live scripted approval. All returned fields except the check time matched managedBoard.receipt, including the reviewer turn, downloaded patch, rejection checks and production isolation. No live outage was injected.",
+      "live cutover": "With the separate bot ID and token file absent, cutover-codex and handoff-claude stopped at the responder check before posting. Live multi-bot recovery remains unverified."
+    },
+    "rehearsal": "With signed-in Codex and Claude Code, a scripted phone requests a draft and confirms it. Simulated Discord refuses three active forum listings to the author and three proposal starter reads to the reviewer. The check counts one claim, submission and independent approval, applies the exact patch in a second checkout and checks the result and isolation. All roles ran on one host. This check makes no live Discord writes.",
+    "rollback": "Stop the affected serve processes. Run their prior build with the same credentials and scope. There is no schema or forum migration. Older processes can require a manual restart after temporary Discord failures."
+  },
   "roleService": {
     "date": "2026-12-15",
     "feature": "Keep the publisher, text worker, patch author and independent reviewer running on their respective machines. Start each role once. A member can then request a draft, confirm publication, answer questions and stop a plan from Discord. Jobs, approvals and outcomes use existing forum messages. The service needs no coordinator, shared disk or new model instructions.",
@@ -6483,7 +6554,7 @@
       "Use serve work codex|claude with --publisher BOT and --limit N. Choose --text for writing, including text steps in mixed plans. For code set --base, --path for each permitted file and --reviewer. On the reviewer use serve review codex|claude with --publisher BOT, --by AUTHOR, --base and --limit N. Set matching --project on code hosts for a named project. Use --repo for a separate clone."
     ],
     "authorization": "Check the proposal owner, bridge receipt and publisher before following a release. Bind the pickup and review reads to the exact release and verified original task definitions. Recheck the proposal before and after inference. Keep using the normal lease, candidate, stop and outcome checks. Keep all posts and receipts intact. Discord does not provide atomic cross-post writes or immutable history.",
-    "recovery": "Use unchanged identities and options after restarting. Work counts accepted claims with the plan-scoped request key serve. Review counts applied decisions after the release. The limit is per bot and plan. There is no aggregate spend cap. A failed inference can retry on a held claim. Three failures on one proposal suspend it in that process. Inspect unavailable and suspended IDs with the individual commands and restart after correcting the problem. Three consecutive scan failures terminate the service. A fresh --once invocation has no in-memory failure history.",
+    "recovery": "Use unchanged identities and options after restarting. Work counts accepted claims with the plan-scoped request key serve. Review counts applied decisions after the release. The limit is per bot and plan. There is no aggregate spend cap. A failed inference can retry on a held claim. Three failures on one proposal suspend it in that process, excluding temporary reads before work starts. See readRecovery. Inspect unavailable and suspended IDs with the individual commands and restart after correcting the problem. Three consecutive scan failures outside the temporary read retry loop terminate the service. A fresh --once invocation has no in-memory failure history.",
     "unit": "test/forum-service.test.ts covers separate draft and publication consent, a scripted member Inbox answer, a redirected receipt, a failed read alongside valid work, author and reviewer restarts after rejection, changed confirmation during inference, operator stop, configuration rejection, per-proposal suspension and active interruption.",
     "bun run verify forum service": {
       "discord": "simulated",

@@ -1,3 +1,4 @@
+import { readRecovery, retryRead, serviceTraffic } from './forum-service-retry.js';
 import { idlePlans, type ObservePlan } from './forum-idle.js';
 import { canWork, type Team } from './forum-team.js';
 import type { ForumAgent } from './forum-agent.js';
@@ -142,10 +143,11 @@ function workerRole(input:Input, publisher:string):Role {
 }
 
 function watcher(agent:ForumAgent, scope:Discovery, run:Role) {
-  const failed = new Map<string,number>(), completed = new Map<string,string>(), exhausted = new Set<string>();
+  const completed = new Map<string,string>(), exhausted = new Set<string>();
+  const failures = readRecovery(agent.now);
   const idle = scope.after ? idlePlans(agent.now) : undefined;
   const skip:Discovery['skip'] = ({ id, last_message_id:head }) =>
-    (failed.get(id) ?? 0) >= 3 || exhausted.has(id) || (!!head && completed.get(id) === head) || !!idle?.skip(id);
+    failures.skip(id) || exhausted.has(id) || (!!head && completed.get(id) === head) || !!idle?.skip(id);
   async function process(request:Request) {
     const report = 'plan' in request && request.report();
     if (report) { completed.set(request.source,report.id); return undefined; }
@@ -157,23 +159,26 @@ function watcher(agent:ForumAgent, scope:Discovery, run:Role) {
   return async () => {
     const events = [];
     const unavailable:string[] = [];
-    const fail = (post:string) => {
+    const retrying:{post:string;retryMs:number}[] = [];
+    const fail = (post:string,error:unknown) => {
       unavailable.push(post);
-      failed.set(post,(failed.get(post) ?? 0)+1);
+      const retryMs = failures.record(post,error);
+      if (retryMs) retrying.push({post,retryMs});
     };
+    if (failures.skip(scope.post)) return {events:[],unavailable:[],suspended:failures.suspended()};
     for await (const request of agent.requests({ ...scope, skip, reconcile:idle?.reconcile, unavailable:fail })) {
       const post = request.source;
       scope.signal?.throwIfAborted();
       try {
         const result = await process(request);
         if (result) events.push({ post, ...result });
-        failed.delete(post);
+        failures.clear(post);
       } catch (error) {
         if (scope.signal?.aborted) throw error;
-        fail(post);
+        fail(post,error);
       }
     }
-    return { events, unavailable, suspended:[...failed].filter(([,n]) => n >= 3).map(([post]) => post) };
+    return { events, unavailable, suspended:failures.suspended(), ...retrying.length && { retrying } };
   };
 }
 
@@ -188,10 +193,10 @@ async function checkRole(request:Released, input:Input) {
   await verifyLocalBase(source);
 }
 
-function joinedScan(input:Input, url:string) {
+function joinedScan(input:Input & ReturnType<typeof serviceTraffic>, url:string) {
   const { agent, values, signal } = input;
   const scope = joinScope(agent,url,values);
-  const run = workerRole(input,scope.publisher);
+  const run = input.guard(workerRole(input,scope.publisher));
   const reserved = new Set([scope.from,scope.via,scope.publisher]);
   const peers = values.reviewer ? [values.reviewer] : values.by ?? [];
   if (peers.some(id=>reserved.has(id))) throw Error('Choose separate worker and reviewer bots.');
@@ -205,11 +210,12 @@ function joinedScan(input:Input, url:string) {
   };
 }
 
-export function serviceScan(input:Input) {
+export function serviceScan(options:Input) {
+  const input = { ...options, ...serviceTraffic(options.agent, options.respond) };
   if (input.values.join!==undefined) return joinedScan(input,input.values.join);
   const scope = route(input);
   const run = input.id === 'publish' ? publisherRole(input) : workerRole(input,scope.publisher);
-  return watcher(input.agent,{ ...scope, signal:input.signal },run);
+  return watcher(input.agent,{ ...scope, signal:input.signal },input.guard(run));
 }
 
 function finishedScan(result: { events:unknown[]; closed?:boolean }) {
@@ -220,16 +226,17 @@ export async function serve(input:Input) {
   const { id, values } = input;
   const signal = input.signal ?? new AbortController().signal;
   const scan = serviceScan({ ...input, signal });
+  signal.throwIfAborted();
+  if (values.once) return scan();
   let errors = 0;
   for (;;) {
-    signal.throwIfAborted();
     try {
-      const result = await scan();
-      if (values.once || finishedScan(result)) return result;
+      const result = await retryRead(scan,id,signal);
+      if (finishedScan(result)) return result;
       if (result.events.length + result.unavailable.length) console.log(JSON.stringify({ role:id, ...result }));
       errors = 0;
     } catch (error) {
-      if (values.once || signal.aborted || ++errors >= 3) throw error;
+      if (signal.aborted || ++errors >= 3) throw error;
       console.error(JSON.stringify({ role:id, scanFailed:true, attempts:errors }));
     }
     await pause(5000 * 2 ** errors,signal);

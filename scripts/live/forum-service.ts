@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Routes } from 'discord.js';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -6,7 +7,7 @@ import { ForumAgent } from '../../src/forum-agent.js';
 import type { assemble } from '../../src/forum-assembly.js';
 import { forumCommand } from '../../src/forum-cli.js';
 import { planRequest } from '../../src/forum-proposal.js';
-import { alice, bob, forum, inboxBot, other, owner, publisher } from '../../test/fixtures/forum.js';
+import { alice, bob, forum, guild, inboxBot, other, owner, publisher } from '../../test/fixtures/forum.js';
 import { phone } from '../../test/fixtures/forum-phone.js';
 import { git, reviewFixture } from '../../test/fixtures/forum-review.js';
 import { receiptGoal, receiptProgress } from './forum-process.js';
@@ -25,6 +26,27 @@ function roles(d:Fixture, after:string):Role[] {
   ];
 }
 
+function outageTrial(d:Fixture, reads:Set<string>) {
+  const faults={ directory:0, proposal:0 };
+  let message:string|undefined;
+  function connect(actor:string) {
+    const api=d.api(actor,undefined,reads), get=api.get;
+    api.get=async(path,options)=>{
+      if (actor===alice && path===Routes.guildActiveThreads(guild) && faults.directory<3) {
+        faults.directory++;
+        throw Object.assign(Error('Directory unavailable'),{status:502});
+      }
+      if (actor===bob && path===message && faults.proposal<3) {
+        faults.proposal++;
+        throw Object.assign(Error('Proposal unavailable'),{status:503});
+      }
+      return get(path,options);
+    };
+    return ForumAgent.connect(api,forum);
+  }
+  return {connect,faults, watch:(post:string)=>{ message=Routes.channelMessage(post,post); }};
+}
+
 async function run(d:Fixture) {
   const anchor = d.create('Plan older','!plan <@'+publisher+'>\nOlder');
   d.send(anchor,owner,'Ignore');
@@ -32,7 +54,8 @@ async function run(d:Fixture) {
   d.send(unrelated,other,'Secret');
   const team = roles(d,anchor);
   const reads = new Set<string>();
-  const connect = (actor:string) => ForumAgent.connect(d.api(actor,undefined,reads),forum,d.now);
+  const outage = process.argv.includes('--outage') ? outageTrial(d,reads) : undefined;
+  const connect = outage?.connect ?? ((actor:string) => ForumAgent.connect(d.api(actor,undefined,reads),forum,d.now));
   const stop = new AbortController();
   const running = team.map(async ({ actor,args }) => {
     try { await forumCommand(await connect(actor),args,undefined,stop.signal); }
@@ -42,6 +65,7 @@ async function run(d:Fixture) {
   const word = randomBytes(6).toString('hex');
   const goal = receiptGoal(word);
   const post = d.create('Plan receipt','!plan <@'+publisher+'> at '+d.base+'\n'+goal);
+  outage?.watch(post);
   const messages = d.posts.get(post)!.messages;
   const until = async (phase:string, count:number) => {
     try {
@@ -90,9 +114,14 @@ async function run(d:Fixture) {
   assert.equal(await Bun.file(join(restored.cwd,'receipt.txt')).text(),word+'\n');
   assert.equal(JSON.stringify([...d.posts]),before);
   assert(!reads.has(unrelated) && !reads.has(anchor));
+  if (outage) {
+    assert.deepEqual(outage.faults,{directory:3,proposal:3});
+    for (const action of ['!claim','!submit','!accept'])
+      assert.equal(history.filter(m=>m.content.startsWith(action+' ')).length,1);
+  }
   return { discord:'simulated', phone:'scripted', continuousRoles:3, planner:'codex', author:'claude', reviewer:'codex',
     publicationConfirmed:true, planIdsProvidedToWorkers:0, operatorShellActionsAfterStart:0, combined, patch:approved.hash,
-    cleanSecondCheckout:true, replayWrites:0, unrelatedReads:0 };
+    cleanSecondCheckout:true, replayWrites:0, unrelatedReads:0, ...outage && {readFailures:outage.faults,restarts:0,claims:1,verdicts:1} };
 }
 
 const trial = reviewFixture();
