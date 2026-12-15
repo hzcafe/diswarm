@@ -8,6 +8,7 @@ import { compareIds } from './forum-task.js';
 import { KeyedQueue } from './keyed-queue.js';
 
 export type Reader = {
+  selection?: import('./discord-forum-plans.js').PlanSelection & { back:string; inbox:string };
   publishers?: string[];
   questionOwners?: Record<string, string>;
   board: BoardService; owner: string; guild: string; channel: string; prefix: string; exclude: (id: string) => boolean;

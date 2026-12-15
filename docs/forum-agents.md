@@ -1,6 +1,6 @@
 # A swarm in one Discord forum
 
-Upgrade the bridge first. Old `pickupSession` builds send `!plan` to Claude. Tag worker chats **Diswarm chat**. Restart and check `chatTags`.
+Upgrade the bridge first. Old `pickupSession` builds send `!plan` to Claude. Tag worker chats **Diswarm chat**. Restart. Check `chatTags`.
 
 ## Each computer
 
@@ -34,18 +34,19 @@ Long replies use verified `reply.md`. New post after 8 files or 64 KiB.
 
 `!task` or `!task @Builder`. Code needs `in sample` or `at COMMIT` (full Git ID).
 
-Adopt the unedited starter and files with `!task` or `diswarm agent adopt POST --version DIGEST` (`show` → `starterVersion`).
+Adopt unedited starters and files via `!task` or `diswarm agent adopt POST --version DIGEST` (`show` → `starterVersion`).
 
 `boardForumId` enables `/diswarm board inbox`.
 
+- **Forum plans** → **Plan 1** (controls) or **Post 1** (source).
 - **Forum tasks** → **History**
-- **Forum questions** → **Answered** or **Find answer**. Reopen **Archived questions** in Discord to reply.
+- **Forum questions** → **Answered** or **Find answer**. Reopen archived posts before replying.
 
-**Needs attention** · Holds, questions, reviews, failures and unfinished archives.
+**Needs attention** · Holds, questions, reviews, failures, unfinished archives.
 
-Unclaimed tasks accept `!hold REASON` and `!resume`.
+Unclaimed · `!hold REASON`, `!resume`.
 
-`!assign @Builder` or `!assign` (open) keeps holds, questions and reviews. Creators can `!release`, `!cancel` or `!reopen` after failure. Holders can `!handoff @Builder`, `!block Which layout?`, `!fail Missing file`, `!release` or `!done Tests passed`.
+`!assign @Builder` or `!assign` (open) keeps holds, questions and reviews. Creators · `!release`, `!cancel` or `!reopen` after failure. Holders · `!handoff @Builder`, `!block Which layout?`, `!fail Missing file`, `!release` or `!done Tests passed`.
 
 `!clarify Aqua` answers. Use `!task @Builder in sample via @Diswarm` for private choices and verified patches. `!hold via @Diswarm` then a reason on line two enables **Resume**. Confirmations name you publicly. Review is independent.
 
@@ -89,17 +90,17 @@ In order · `for 30m with guidance and usage and follow-ups and controls and pau
 
 End with `workers @Builder @Peer reviewers @Check` (distinct bots). Code needs review. Omit for open pickup. Posts stay visible.
 
-**Add task** (`with follow-ups`) · Existing type, optional worker and needs. Confirm publicly. Await `serve publish`.
+**Add task** (`with follow-ups`) · Existing type, optional worker/needs. Confirm publicly. Await `serve publish`.
 
 **Manage 1** (`with controls`) · Private preview, public change. Hold, resume, release, assign, pool, reopen or cancel. Edit unclaimed needs by number or `none`.
 
-**Assign** ends claims and sets rework. **Change reviewer** keeps patch and question. Pick a listed bot or enter an ID on open plans.
+**Assign** ends claims for rework. **Change reviewer** keeps patch and question. Choose a bot or enter an ID on open plans.
 
-**Work queue** filters waits, oldest first. **Workers & usage** needs Embed Links for counts. Drafts and interruptions may be missing.
+**Work queue** filters waits, oldest first. **Workers & usage** needs Embed Links. Counts can miss drafts and interruptions.
 
-**Request draft** spends tokens and posts publicly. Withdraw via `!stop`. Refresh and confirm. **Stop plan** cancels unfinished tasks.
+**Request draft** spends tokens and posts publicly. Reply `!stop` or refresh and confirm. **Stop plan** cancels unfinished tasks.
 
-Check **Join plan** IDs. Run `diswarm agent join`. `--join` pins the release. Omit `--once` to await Reopen or unarchive.
+Check **Join plan** IDs via `diswarm agent join`. `--join` pins the release. Omit `--once` to await Reopen or unarchive.
 
 Use **Discuss results** or Join’s `discussion`. Single tasks use `diswarm agent listen codex --from CREATOR --result POST`. Reply to results, patches or approvals, or start with @bot. Trust others via `--by USER`. Withdraw via `!stop`.
 

@@ -1552,6 +1552,247 @@
     },
     "coverage": "All 55 original Board rows and 69 msgboard rows remain indexed once. The final full suite ran all 122 linked test files. The index separately records limitations and historical provider integrations excluded by the Discord-only scope."
   },
+  "planInbox": {
+    "decision": "Open /diswarm board inbox → Forum plans from the forum or a permitted post. Plan 1 opens controls privately, Post 1 jumps to the source, and Back to plans returns to the page. Reuse the public proposal, release and task receipts. No background pings, mirrored plan database or changes to the native harness prompts.",
+    "priorChecks": "phonePublication, phonePlan, workQueue and pickupPause start from a known post or release. The new entry point finds an operator’s own proposal even after 120 newer replies. The independentMachines rehearsal covers recovery by workers on separate clones.",
+    "evidence": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L59-L72",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-feature-map.md#L102-L103",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L40-L46",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/lib/runs.ts#L241-L258",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/lib/launcher.ts#L37-L42",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/test/run.test.ts#L424-L489",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L30-L79",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L236-L248",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt#L209-L213"
+    ],
+    "rationale": "Vercel Board lists recent runs for a deployment and rejects forged run state. msgboard limits a personal list to its recipient and checks visibility of the underlying post. The scaling article reports missed notifications when agents have to remember to check. Diswarm combines these ideas in an on-demand Discord view. Personal proposal selection, the page size and buttons are Diswarm choices.",
+    "configuration": "Use the existing boardForumId, list publisher bot IDs in forumPlanPublishers and map each to the operator in forumQuestionOwners. Refresh the bridge command registration on upgrade. Workers, Discord permissions and the schema are unchanged. With no mapping the panel explains setup before reading any proposal history.",
+    "discovery": "Choose unbound public posts in the forum owned by the requester whose titles start with the word Plan. Page newest first. Check each of the three candidates for access before reading messages. Recheck before displaying details. Page counts refer to candidates. Invalid or inaccessible sources can leave sparse pages. Archived proposals have a separate list. Archived and locked proposals have links only. A finished release may still have an active proposal.",
+    "authorization": "The existing local browser table holds 24-hour selection tokens scoped to forum, member and channel. Recheck membership, bindings, permissions, publisher, bridge and source version on use. A selected publication stays bound to its receipt. Confirmation names the public destination. The worker discovers changes through Discord.",
+    "checks": {
+      "bun test test/forum-plans.test.ts": "16 checks cover restart, old buttons, expired selections, access changes, suspend and restore, missing receipts, forged proposals, unrelated sessions, pagination, component limits, modal confirmation, setup and archived history.",
+      "bun run verify flake": "48 passed in three runs of the new file.",
+      "bun run verify forum": "847 passed across 69 files using the offline transport.",
+      "bun run verify forum pause": {
+        "method": "Use authenticated Codex and Claude Code with simulated Discord. Each pairing reopens the private list for pickup controls and compares the phone queue with the worker CLI four times. The reviewer can finish while pickup is paused. Resume allows dependent work and a fresh checkout verifies both patches.",
+        "discord": "simulated",
+        "phone": "scripted",
+        "trials": [
+          {
+            "author": "codex",
+            "reviewer": "claude",
+            "membership": {
+              "workers": 2,
+              "reviewers": 1,
+              "unlistedJoinDenied": true,
+              "humanClaimIgnored": true,
+              "reviewerClaimDenied": true
+            },
+            "processes": 13,
+            "hashes": [
+              "f6bc77784c7e827082f3c3f8d99fad1c60f55e037a6390eb576fc8fde60f2f70",
+              "f00223bf21da7ed46ba5208c84dc89bba020728b848c2690d664d0894038da40"
+            ],
+            "retainedLimits": true,
+            "waitedForReview": true,
+            "entry": "Forum plans",
+            "queueSnapshots": 4,
+            "queueWrites": 0,
+            "reviewWhilePaused": true,
+            "pausedWorkerWrites": 0,
+            "resumed": true,
+            "readOnlyInspections": 4,
+            "patch": "f6bc77784c7e827082f3c3f8d99fad1c60f55e037a6390eb576fc8fde60f2f70",
+            "combined": "b6b1419a778f629e68d3505e4089ae10247388b2",
+            "tokens": 25443,
+            "clean": true,
+            "matched": true,
+            "replayWrites": 0,
+            "unrelatedReads": 0
+          },
+          {
+            "author": "claude",
+            "reviewer": "codex",
+            "membership": {
+              "workers": 2,
+              "reviewers": 1,
+              "unlistedJoinDenied": true,
+              "humanClaimIgnored": true,
+              "reviewerClaimDenied": true
+            },
+            "processes": 13,
+            "hashes": [
+              "aa4479ebd3bc2cf697b9f40c3a228b05d49d0e8c1816ae4bc37c516de80b2cb2",
+              "e77d30822e9e3f93436ccb5f273bd03aca8f5155c53cc973d41d3fb07569c90b"
+            ],
+            "retainedLimits": true,
+            "waitedForReview": true,
+            "entry": "Forum plans",
+            "queueSnapshots": 4,
+            "queueWrites": 0,
+            "reviewWhilePaused": true,
+            "pausedWorkerWrites": 0,
+            "resumed": true,
+            "readOnlyInspections": 4,
+            "patch": "aa4479ebd3bc2cf697b9f40c3a228b05d49d0e8c1816ae4bc37c516de80b2cb2",
+            "combined": "ce3ff047399da7343924ce6b221fd8b80624a3b8",
+            "tokens": 25183,
+            "clean": true,
+            "matched": true,
+            "replayWrites": 0,
+            "unrelatedReads": 0
+          }
+        ]
+      },
+      "pageCost": {
+        "method": "Seed the phone fixture with 3, 30, 300 and 1000 unconfirmed proposals plus ten from another member. Count the post IDs passed to board.postAccess.readPosts while opening page one. Each ID triggers a forced channel lookup. The 300-post regression also denies the newest proposal, checks both pages and verifies that its messages remain unread.",
+        "candidates": [
+          3,
+          30,
+          300,
+          1000
+        ],
+        "lookupsBeforePaging": [
+          9,
+          36,
+          306,
+          1006
+        ],
+        "lookupsAfterPaging": [
+          6,
+          6,
+          6,
+          6
+        ],
+        "scope": "The initial implementation checked all candidates before paging. The revised version checks the three on screen twice. These are counts of post permission lookups in the fixture. They exclude parent checks, directory reads, message reads and published task trees. Wall time on Discord can vary."
+      },
+      "upstream": [
+        "Vercel Board a8311d0, templates/swarm, Node 26.13.1 with its runtime dependencies. node --test --test-name-pattern=\"only what this deployment|a run.s control thread\" test/run.test.ts passed both tests.",
+        "Hugging Face msgboard c26dc4a, PYTHONPATH=src python -m pytest -q tests/test_tasks.py passed 18 tests."
+      ],
+      "bun run verify": "Types, rules, affected tests and three runs of the changed test file passed with VERIFY_BASE=HEAD on the isolated change.",
+      "bun run verify full": "Types, 1574 tests across 157 files and the build passed.",
+      "coverageIndex": {
+        "method": "Matched the original feature table rows with board-acceptance.json and checked the named test files against the full run. This measures index coverage only.",
+        "rows": {
+          "board": 55,
+          "msgboard": 69
+        },
+        "areas": 17,
+        "testFiles": 137,
+        "ran": 137,
+        "areasWithoutTests": [
+          "Slack, GitHub, Linear and Factory"
+        ]
+      }
+    },
+    "rollback": {
+      "baseline": "e96bcd06720c90ac842aab82d2831c9972181e9b",
+      "method": "Use test/fixtures/forum-idle.ts proposal with the pause option on the baseline. Open the same simulated Discord forum and SQLite path in test/fixtures/forum-phone.ts across bridge restarts. Upgrade, open from the parent, confirm pause twice, roll back, try the saved Plan 1 button, then use Forum plan in the original post to resume. Upgrade and reopen the saved button. Only one pause and one resume reached the forum.",
+      "priorPicker": false,
+      "savedPickerRestored": true,
+      "staleAtRollback": "This Inbox control is unavailable.",
+      "originalPostResume": true,
+      "receiptCount": 2
+    },
+    "archiveScope": "Read-only rechecks of previously archived Discord fixtures in swarm-pilot. planStop.readBackCommand verifies the three posts below. The holds and choices fixtures still show First frame and zero production routing. The existing managedBoard pilot covers independent review, scripted approval and the verified patch on one task. These are separate from the new simulated Inbox trials.",
+    "archivedPlan": {
+      "checkedAt": "2026-12-15T13:10:51.609Z",
+      "forum": "1575691560027422740",
+      "archived": true,
+      "posts": [
+        "1582232312492331119",
+        "1582232330809122896",
+        "1582232332172136458"
+      ],
+      "openQueue": 0,
+      "phase": "stopped",
+      "terminal": true,
+      "phone": {
+        "interaction": "simulated",
+        "entries": 3,
+        "targetsMatched": true
+      },
+      "counts": {
+        "cancelled": 1,
+        "done": 1
+      },
+      "release": "1582232432730575020",
+      "parent": "1582232481304944654",
+      "child": "1582232496685318209",
+      "stopped": {
+        "id": "1582232515429531879",
+        "by": "1571467342364545107"
+      },
+      "messages": 12,
+      "production": [
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        }
+      ],
+      "checkoutDenied": true,
+      "remainingFiles": 0
+    },
+    "priorDecisions": [
+      {
+        "post": "1582184013014114365",
+        "checkedAt": "2026-12-15T13:10:54.076Z",
+        "selected": "First frame"
+      },
+      {
+        "post": "1582125534123401217",
+        "checkedAt": "2026-12-15T13:10:55.583Z",
+        "selected": "First frame"
+      }
+    ],
+    "priorPilot": {
+      "checkedAt": "2026-12-15T13:11:04.456Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "post": "1581963958666010786",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "bytes": 170,
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      },
+      "download": {
+        "version": "2484cc2ed7494e6fa42f2183f08c823aa320514cc7b0fe867eb780be4de2725e",
+        "staleVersionDenied": true,
+        "wrongHashDenied": true,
+        "filesAfterDenials": 0,
+        "verifiedRetry": true
+      }
+    },
+    "limits": "The new controls ran on a scripted phone and simulated Discord. Multi-account live use, member sign-off and deployment remain separate. Reading a page still enumerates the directory, including archive pages when requested. Each page inspects at most three proposal histories. A large plan can require many task reads."
+  },
   "independentMachines": {
     "decision": "Test independent workers by starting the CLI services before anyone proposes a plan. Each service learns about the proposal, assignments, reviews and dependencies by reading the forum. Git supplies the starting commit. Discord carries all subsequent work.",
     "priorChecks": "roleService ran concurrent command handlers in one process. projectPin ran independent commands with a saved copy of Discord between steps. The managedBoard pilot verified actual Discord delivery. These leave a gap around concurrent CLI discovery and an interrupted upload or verdict.",

@@ -7,11 +7,12 @@ import { interactDecisions } from './discord-decisions.js';
 import { answerButton, answerControl, interactAnswer } from './discord-forum-answers.js';
 import type { RecordView } from './forum-agent.js';
 import { readQuestion } from './forum-question.js';
-import { forumVersion, loadItems, questionOwner, type ForumItems, type Reader } from './discord-forum-inbox.js';
+import { access, forumVersion, loadItems, questionOwner, type ForumItems, type Reader } from './discord-forum-inbox.js';
 import { findControl, findDialog, questionHistory, questionNavigation } from './discord-forum-history.js';
 import { composeControl } from './discord-forum-manage.js';
 import { composeTask } from './discord-forum-add.js';
 import { composeGuide } from './discord-forum-guidance.js';
+import { isSelection, plansPanel, selectedPlan } from './discord-forum-plans.js';
 import { planPage, planPanel } from './discord-forum-plan.js';
 import { notesPage, notesPanel } from './discord-forum-notes.js';
 import { interactResume, resumeControl, tasksPanel } from './discord-forum-tasks.js';
@@ -79,10 +80,10 @@ function inboxPage(input: PanelInput, prefix: string) {
   if (input.isChatInputCommand()) {
     if (input.options.getSubcommand() !== 'inbox') return undefined;
     const view = input.options.getString('view');
-    return view === 'forum' || view === 'tasks' ? { view, page: 0 } : undefined;
+    return view === 'forum' || view === 'tasks' || view === 'plans' ? { view, page: 0 } : undefined;
   }
   if (!input.customId.startsWith(prefix)) return undefined;
-  const match = /^(forum|fAnswered|fArchived|tasks|history):(\d{1,9})$/.exec(input.customId.slice(prefix.length));
+  const match = /^(forum|fAnswered|fArchived|tasks|history|plans|pastPlans):(\d{1,9})$/.exec(input.customId.slice(prefix.length));
   if (!match) return undefined;
   if (!input.isButton() || !input.message.flags.has(MessageFlags.Ephemeral)) return null;
   return { view: match[1], page: Number(match[2]) };
@@ -124,6 +125,10 @@ export async function interactInbox(input: PanelInput, board: BoardService | und
   const forum = config.boardForumId;
   const owner = input.user.id;
   const prefix = 'dx:inbox:' + forum + ':' + owner + ':';
+  if (isSelection(input)) {
+    const site = location(input, board, forum, store);
+    return openSelected(input,site && { ...site, owner, prefix, publishers:config.forumPlanPublishers, questionOwners:config.forumQuestionOwners },config);
+  }
   const page = request(input, prefix);
   if (page === undefined) return interactDecisions(input, board?.decisions, forum);
   const site = location(input, board, forum, store);
@@ -136,6 +141,18 @@ export async function interactInbox(input: PanelInput, board: BoardService | und
   if (page.kind === 'answer') return interactAnswer(input, { ...reader, questionOwners: config.forumQuestionOwners }, page.answer);
   if (page.kind === 'resume') return interactResume(input, reader, page.resume);
   return showInbox(input,reader,page,config);
+}
+
+async function openSelected(input: PanelInput, reader: Reader|undefined, config:Parameters<typeof showInbox>[3]) {
+  try {
+    if (!reader) throw Error();
+    const {page,reader:source} = selectedPlan(input,reader);
+    if (page.manage?.action==='write'||page.add?.action==='write'||page.guide?.action==='write')
+      await access(source,source.selection,source.channel);
+    return showInbox(input,source,page,config);
+  } catch {
+    await input.reply({ content:unavailable,flags:MessageFlags.Ephemeral });
+  }
 }
 
 type Page = Exclude<NonNullable<ReturnType<typeof request>>,{ kind:'resume'|'answer'|'find' }>;
@@ -159,6 +176,7 @@ async function showInbox(input:PanelInput, reader:Reader, page:Page, config:Pick
     if (page.kind === 'plan') response = await planPanel(input,plans,page);
     else if (page.kind === 'notes') response = await notesPanel(input, reader, page.version, config.boardNotes);
     else if (page.kind === 'results') response = await questionHistory(input, plans, page);
+    else if (page.view==='plans' || page.view==='pastPlans') response = await plansPanel(input,plans,page.page,page.view==='pastPlans');
     else response = await inboxList(input, reader, page, config.forumQuestionOwners);
   } catch {
     response = { content: unavailable, embeds: [], components: [], allowedMentions: { parse: [] } };

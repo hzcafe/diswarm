@@ -74,10 +74,14 @@ function published(view: Discussion, publisher: string, confirmation: string, pi
 function starter(view: Discussion, from: string) {
   const { thread, messages } = view;
   const root = messages[0];
-  if (!root || root.id !== thread.id || thread.owner_id !== from || root.author.id !== from ||
-      thread.thread_metadata?.archived || thread.thread_metadata?.locked) throw Error(changed);
+  if (!root || root.id !== thread.id || thread.owner_id !== from || root.author.id !== from) throw Error(changed);
   if (messages.slice(1).some(m => m.author.id === from && controlText(m.content))) throw Error(changed);
   return root;
+}
+
+function active(view: Discussion) {
+  const meta = view.thread.thread_metadata;
+  if (meta?.archived || meta?.locked) throw Error(changed);
 }
 
 function context(view: Discussion, { from, via }: Route) {
@@ -220,13 +224,19 @@ function natural(view: Discussion, ctx: Context) {
 }
 
 export function draftState(view: Discussion, route: Route) {
+  active(view);
   return requests(view, context(view, route));
 }
 
-export function proposal(view: Discussion, route: Route) {
-  const ctx = context(view, route);
+export function listedProposal(view: Discussion, route:Route) {
+  const ctx = context(view,route);
   if (['[','{','`'].some(start => ctx.body.startsWith(start))) return publication(view, ctx, parse(ctx.body));
   return natural(view, ctx);
+}
+
+export function proposal(view:Discussion, route:Route) {
+  active(view);
+  return listedProposal(view,route);
 }
 
 export function planRequest(view: Discussion, route: Route) {

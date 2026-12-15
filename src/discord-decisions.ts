@@ -175,7 +175,8 @@ async function listing(decisions: BoardDecisions, owner: string, prefix: string,
   controls.push(row(...filters));
   const navigation = pageButtons(location.page, location.page + 1 < pages,
     (label, page) => button(prefix + 'browse:' + locationKey({ ...location, page }), label));
-  if (navigation.length) controls.push(row(...navigation));
+  navigation.push(button(prefix + 'plans:0', 'Forum plans'));
+  controls.push(row(...navigation));
   return {
     content: '**My Inbox · ' + location.filter + '**\n' + (count ? countLabel(count, 'question') + ' · ' : '') + sortNames[location.sort][location.direction === 'asc' ? 0 : 1]
       + (pages > 1 ? ' · Page ' + (location.page + 1) + ' of ' + pages : '') + (items.length ? '' : '\nNo questions on this page.'),

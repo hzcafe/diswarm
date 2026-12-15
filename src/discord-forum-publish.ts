@@ -1,3 +1,4 @@
+import { attachmentVersion } from './forum-api.js';
 import { teamLine } from './forum-team.js';
 import { ButtonBuilder, ButtonStyle, MessageFlags, type InteractionEditReplyOptions } from 'discord.js';
 import { buttonRows, discordButton, displayText } from './components.js';
@@ -39,6 +40,7 @@ function draftPanel(reader: Reader, request: DraftRequest, token: string) {
   const details = ['**Request a plan** · ' + scope + deadlineLine(request.minutes), displayText(request.body, 950).toWellFormed(), '',
     'Ask <@' + request.publisher + '> to draft tasks from the full opening message. This uses model tokens. ' +
     'Your request and the draft will be public. Review the draft before starting work.'];
+  if (reader.selection) details.push('Public destination · <#'+reader.channel+'>');
   if (request.usage) details.push(disclosure);
   if (request.team) details.push(teamLine(request.team));
   if (details.join('\n').length>2000) return response('Shorten the proposal or team.');
@@ -77,6 +79,7 @@ function preview(reader: Reader, request: Request, token: string, bridge: string
   else lines.push(...summary(plan));
   lines.push('', 'Confirm publicly as <@' + reader.owner + '>. <@' + publisher + '> will create ' + (plan.steps.length + 1) +
     ' forum posts. Workers can start and spend tokens. You can answer questions and stop unfinished work through <@' + bridge + '>.');
+  if (reader.selection) lines.push('Public destination · <#'+reader.channel+'>');
   permissions(request,lines);
   const body = lines.join('\n');
   if (body.length > 2000) return response('This preview is too long. Split the plan into smaller posts.');
@@ -100,18 +103,33 @@ async function confirm(agent: ForumAgent, reader: Reader, request: Request, memb
   return progress(reader, fresh);
 }
 
+function checkSelection(reader:Reader, view:Discussion, request:Request, memberVersion:number) {
+  const selected = reader.selection;
+  if (!selected) return;
+  const root = view.messages[0];
+  if (!root || selected.version!==attachmentVersion(root) || selected.memberVersion!==memberVersion ||
+      selected.publisher!==request.publisher) throw Error();
+  if (selected.receipt && (!('plan' in request) || request.result?.receipt!==selected.receipt)) throw Error();
+}
+
+function readProposal(view:Discussion, reader:Reader, via:string) {
+  try {
+    return proposal(view,{from:reader.owner,via});
+  } catch (error) {
+    if (reader.selection) throw error;
+    return undefined;
+  }
+}
+
 export async function publishPanel(agent: ForumAgent, reader: Reader, view: Discussion, publish?: string) {
   const { owner, board, channel:post } = reader;
   const memberVersion = board.memberAccess.status(owner).version;
   await access(reader, { post, memberVersion }, post);
   if (view.thread.owner_id !== owner) throw Error();
-  let request: Request;
-  try {
-    request = proposal(view, { from:owner, via:agent.me });
-  } catch {
-    return response('Use a new, unedited post with `!plan @Publisher` and a goal or JSON task list on the next line. Use local dependencies. Optional time limit on line one, e.g. `for 30m` (5–240 minutes).');
-  }
+  const request = readProposal(view,reader,agent.me);
+  if (!request) return response('Use a new, unedited post with `!plan @Publisher` and a goal or JSON task list on the next line. Use local dependencies. Optional time limit on line one, e.g. `for 30m` (5–240 minutes).');
   if (!canPublish(reader, request.publisher)) throw Error();
+  checkSelection(reader,view,request,memberVersion);
   const token = sha256Json([request.digest, memberVersion]).slice(0, 32);
   if (publish && publish !== token) throw Error();
   if (request.confirmation) return progress(reader, request);

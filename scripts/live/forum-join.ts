@@ -176,9 +176,17 @@ function roleCommand(info:{commands:string[]},role:'work'|'review') {
   return command;
 }
 
+async function fromInbox(ui:ReturnType<typeof phone>, post:string) {
+  const list = await ui.interact((await ui.interact('open')).press('Forum plans'));
+  assert(list.buttons.some(b=>b.label==='Post 1' && b.url?.endsWith('/'+post+'/'+post)));
+  const panel = await ui.interact(list.press('Plan 1'));
+  assert(panel.content.includes('**Forum plan**'));
+  return panel;
+}
+
 async function changePickup(d:Fixture, post:string, action:'Pause'|'Resume') {
-  await using ui = phone(d,{...settings,channelId:post});
-  const preview = await ui.interact((await ui.interact('plan')).press(action+' pickup'));
+  await using ui = phone(d,settings);
+  const preview = await ui.interact((await fromInbox(ui,post)).press(action+' pickup'));
   const confirm = preview.press('Confirm '+action.toLowerCase());
   const card = await ui.interact(confirm);
   assert(card.content.includes(action==='Pause'?'Pickup paused':'Ready for pickup'));
@@ -192,8 +200,8 @@ async function checkQueue(d:Fixture,{plan,post}:Launch,joined:unknown,states:str
   const {queue} = await d.run(publisher,'plan',plan);
   assert.deepEqual(joined,JSON.parse(JSON.stringify(queue)));
   assert.deepEqual(queue.items.map(i=>i.state).toSorted(),states.toSorted());
-  await using ui = phone(d,{...settings,channelId:post});
-  const card = await ui.interact((await ui.interact('plan')).press('Work queue'));
+  await using ui = phone(d,settings);
+  const card = await ui.interact((await fromInbox(ui,post)).press('Work queue'));
   assert(card.press('All '+queue.counts.all));
   for (const item of queue.items) {
     assert(card.buttons.some(b=>b.label==='Open '+item.number && b.url?.includes('/'+item.post+'/')));
@@ -282,7 +290,7 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   assert(!d.reads.has(neighbor));
   return { author,reviewer,membership,interrupted,processes:pause ? 13 : replace ? 14 : added ? 11 : 7,
     ...replace && {transfers:2,lostResponses:2,priorReviewerWrites:0,matchingSubmissions:true},
-    ...added && {hashes,retainedLimits:true,waitedForReview:true},...pause && {queueSnapshots:4,queueWrites:0,reviewWhilePaused:true,pausedWorkerWrites:0,resumed:true},readOnlyInspections:replace || pause ? 4 : 3,patch:approved.hash,combined,tokens:workers.totals.tokens,
+    ...added && {hashes,retainedLimits:true,waitedForReview:true},...pause && {entry:'Forum plans',queueSnapshots:4,queueWrites:0,reviewWhilePaused:true,pausedWorkerWrites:0,resumed:true},readOnlyInspections:replace || pause ? 4 : 3,patch:approved.hash,combined,tokens:workers.totals.tokens,
     clean:true, matched:true, replayWrites:0, unrelatedReads:0 };
 }
 

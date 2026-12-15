@@ -24,7 +24,7 @@ function privateButton(input: PanelInput) {
   return input.isButton() && input.message.flags.has(MessageFlags.Ephemeral);
 }
 
-export function planPage(input: PanelInput, prefix: string): Request | null | undefined {
+export function planPage(input: PanelInput, prefix: string, channel=input.channelId): Request | null | undefined {
   if (input.isChatInputCommand()) {
     if (input.options.getSubcommand() === 'inbox' && input.options.getString('view') === 'plan')
       return { kind:'plan', focus:false, page:0 };
@@ -32,12 +32,12 @@ export function planPage(input: PanelInput, prefix: string): Request | null | un
   }
   if (!input.customId.startsWith(prefix)) return undefined;
   const key = input.customId.slice(prefix.length);
-  return planAction(input,key);
+  return planAction(input,key,channel);
 }
 
-function planAction(input:PanelInput,key:string):Request | null | undefined {
+function planAction(input:PanelInput,key:string,channel:string|null):Request | null | undefined {
   if (key.startsWith('plan-queue:')) {
-    const queue = privateButton(input) && queueControl(key,input.channelId);
+    const queue = privateButton(input) && queueControl(key,channel);
     return queue ? {kind:'plan',focus:false,...queue} : null;
   }
   const manage = manageControl(input,key);
@@ -46,10 +46,10 @@ function planAction(input:PanelInput,key:string):Request | null | undefined {
   if (add!==undefined) return add && { kind:'plan',focus:false,page:0,add };
   const guide = guideControl(input,key);
   if (guide !== undefined) return guide && { kind:'plan', focus:false, page:0, guide };
-  return planControl(input,key);
+  return planControl(input,key,channel);
 }
 
-function planControl(input: PanelInput, key: string): Request | null | undefined {
+function planControl(input: PanelInput, key: string, channel:string|null): Request | null | undefined {
   if (!/^(?:plan-stop|plan-pickup|publish|plan):/.test(key)) return undefined;
   if (!privateButton(input)) return null;
   const run = /^plan-(stop|pickup):(ask|yes):([a-f0-9]{32})$/.exec(key);
@@ -60,17 +60,17 @@ function planControl(input: PanelInput, key: string): Request | null | undefined
   if (publish) {
     return { kind:'plan', focus:false, page:0, publish:publish[1] };
   }
-  return navigation(input,key);
+  return navigation(channel,key);
 }
 
-function navigation(input: PanelInput, key:string):Request | null | undefined {
+function navigation(channel:string|null, key:string):Request | null | undefined {
   const match = /^plan:(\d+):([01234]):(\d{1,9})$/.exec(key);
   if (!match) return undefined;
-  if (input.channelId !== match[1]) return null;
+  if (channel !== match[1]) return null;
   return { kind:'plan', entry:match[2] === '4' ? 'discussion' : match[2] === '3' ? 'join' : undefined, workers:match[2] === '2', focus:match[2] === '1', page:Number(match[3]) };
 }
 
-function audience(reader: Reader) {
+export function planAudience(reader: Reader) {
   const { board, owner, channel:origin } = reader;
   const version = board.memberAccess.status(owner).version;
   const seen = new Set<string>();
@@ -101,7 +101,7 @@ function jump(reader: Reader, label: string, post: string, message: string) {
   return new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(label).setURL(link(reader, { post }, message));
 }
 
-const phaseLabel = {
+export const phaseLabel = {
   paused:'Pickup paused', completed:'Completed', timedOut:'Time limit reached', stopped:'Stopped', cancelled:'Cancelled', ready:'Ready for pickup', running:'Work claimed',
   review:'Awaiting review', blocked:'Blocked', failed:'Failed', waiting:'Waiting on prerequisites'
 };
@@ -167,6 +167,18 @@ function pickupLinks(ctx:Parameters<typeof stopButton>[0], result:Plan, links:Bu
   if (receipt?.via) links.push(jump(ctx.reader,'Pickup receipt',result.post,receipt.id));
 }
 
+function planActions(ctx:Parameters<typeof stopButton>[0], result:Plan, id:string, stop?:ButtonBuilder) {
+  const {reader} = ctx;
+  const inbox = reader.selection?.inbox ?? reader.prefix;
+  const actions = [jump(reader,'Open plan',result.post,result.release),discordButton(inbox+'forum:0','Forum questions')];
+  if (result.invitation) actions.push(discordButton(id+'3:0','Join plan'));
+  else if (result.discussion) actions.push(discordButton(id+'4:0','Discuss results'));
+  const add = addButton(ctx,result);
+  if (add) actions.push(add);
+  if (stop) actions.push(stop);
+  return actions;
+}
+
 function panel(ctx:Parameters<typeof stopButton>[0], result: Plan, request: Request): InteractionEditReplyOptions {
   const { reader } = ctx;
   const stop = stopButton(ctx,result);
@@ -179,18 +191,14 @@ function panel(ctx:Parameters<typeof stopButton>[0], result: Plan, request: Requ
   buttons.push(discordButton(id + '2:0','Workers & usage'));
   stopDetails(reader, result, lines, stop);
   pickupLinks(ctx,result,links,stop);
-  const actions = [jump(reader, 'Open plan', result.post, result.release), discordButton(reader.prefix + 'forum:0', 'Forum questions')];
-  if (result.invitation) actions.push(discordButton(id+'3:0','Join plan'));
-  else if (result.discussion) actions.push(discordButton(id+'4:0','Discuss results'));
-  const add = addButton(ctx,result);
-  if (add) actions.push(add);
+  const actions = planActions(ctx,result,id,stop);
   followUpStatus(result,lines);
-  if (stop) actions.push(stop);
   if (receipt.line) lines.splice(1,0,receipt.line);
   if (receipt.message) actions.push(jump(reader, 'View report', reader.channel, receipt.message));
   if (result.stopped) actions.push(jump(reader, 'Stop receipt', result.post, result.stopped.id));
   const manage = manageButtons(ctx,result,page.items);
   manage.push(queueButton(reader));
+  if (reader.selection) manage.push(discordButton(reader.selection.back,'Back to plans'));
   return { content:lines.join('\n'), components:buttonRows(links,manage,guideButtons(ctx,result,page.items),buttons,actions), embeds:[],
     flags:MessageFlags.SuppressEmbeds, allowedMentions:{ parse:[] } };
 }
@@ -205,7 +213,7 @@ async function participation(agent:ForumAgent, result:Awaited<ReturnType<typeof 
   };
 }
 
-async function loadPlan(agent: ForumAgent, reader: Reader, request: Request, access: ReturnType<typeof audience>) {
+async function loadPlan(agent: ForumAgent, reader: Reader, request: Request, access: ReturnType<typeof planAudience>) {
   const post = reader.channel;
   await access.allow([post]);
   const source = await agent.snapshot(id => id !== post || reader.exclude(id))(post);
@@ -226,7 +234,7 @@ async function loadPlan(agent: ForumAgent, reader: Reader, request: Request, acc
     const actions = await participation(agent,result,fresh,report);
     return { ...result, post:plan, report, ...actions,proposalReceipt:draft.published.receipt };
   }
-  if (request.publish) throw Error();
+  if (request.publish || reader.selection) throw Error();
   const plan = originalPlan(source) ?? post;
   if (plan !== post) await access.allow([plan]);
   const result = await readPlan(agent, plan, new Set([source.thread.owner_id]), { audience:access });
@@ -241,14 +249,19 @@ function inspect(ctx:Parameters<typeof stopButton>[0],initial:Plan,request:Reque
   return undefined;
 }
 
+function withBack(reader:Reader, response:InteractionEditReplyOptions) {
+  if (reader.selection) response.components = [...response.components ?? [], ...buttonRows([discordButton(reader.selection.back,'Back to plans')])];
+  return response;
+}
+
 export async function planPanel(input: PanelInput, reader: Reader, request: Request) {
   const post = discordId(reader.channel);
   if (post === reader.board.tasks.forum) throw Error();
-  const access = audience(reader);
-  const agent = await connect(input, reader);
+  const access = planAudience(reader);
+  const agent = await connect(input, reader, reader.selection?.bot);
   const ctx = { agent, reader, memberVersion:access.version, recheck:access.recheck };
   const initial = await loadPlan(agent, reader, request, access);
-  if (!('gate' in initial)) return initial;
+  if (!('gate' in initial)) return withBack(reader,initial);
   const reload = async () => {
     const next = await loadPlan(agent, reader, request, access);
     if (!('gate' in next) || next.post !== initial.post || next.release !== initial.release) throw Error();
