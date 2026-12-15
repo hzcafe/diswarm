@@ -1552,6 +1552,151 @@
     },
     "coverage": "All 55 original Board rows and 69 msgboard rows remain indexed once. The final full suite ran all 122 linked test files. The index separately records limitations and historical provider integrations excluded by the Discord-only scope."
   },
+  "independentMachines": {
+    "decision": "Test independent workers by starting the CLI services before anyone proposes a plan. Each service learns about the proposal, assignments, reviews and dependencies by reading the forum. Git supplies the starting commit. Discord carries all subsequent work.",
+    "priorChecks": "roleService ran concurrent command handlers in one process. projectPin ran independent commands with a saved copy of Discord between steps. The managedBoard pilot verified actual Discord delivery. These leave a gap around concurrent CLI discovery and an interrupted upload or verdict.",
+    "evidence": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L40-L46",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L53-L55",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L191-L204",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L18-L21",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L54-L81",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L80-L107",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L189-L206",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L236-L248",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt#L209-L213",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt#L233-L259"
+    ],
+    "rationale": "Vercel Board keeps a task log in a thread, filters claimable work by owner and waits for completed dependencies. msgboard persists personal answer receipts and resolves concurrent retries. Scaling Swarms to Thousands of Agents describes notification gaps and the use of separate orchestration and Git services for review and integration. For the Discord-only design, an independently restarted worker has to recover from current post history. The check for this design is to lose two acknowledgements, replay from new clones and compare both the patch digests and the combined commit. These are Diswarm acceptance criteria.",
+    "configuration": [
+      "Run bun run verify forum for offline checks. Run bun run verify forum machines with Git, an authenticated Codex app-server daemon and a signed-in Claude Code SDK. This second check uses model allowance. It needs no guild, worker token or production configuration.",
+      "The fixture creates separate temporary homes and Git clones with no remotes. Each CLI receives an individual fixture credential and the expected bot ID. A loopback server handles the Discord REST routes and attachment reads. Only the test preload redirects Discord. The agents use the normal native harnesses.",
+      "Start serve publish, two serve work processes and serve review with the same after cursor, project and commit, owner and bridge. Workers name their publisher and reviewer. The reviewer permits both authors. The per-plan limit is two. No role receives a proposal or task ID on startup or restart."
+    ],
+    "checks": {
+      "bun test test/forum-machines.test.ts": "A submitted patch survives process exit before the response. A replacement reads the open review. The reviewer refuses corrupted bytes, downloads the original, checks its digest and accepts it. The next checkout contains the verified prerequisite. A mismatched worker identity fails before any task history read or write.",
+      "bun run verify forum machines": {
+        "method": "After all four services poll, a scripted phone previews a pinned proposal. The publisher scans before confirmation with zero writes. The operator confirms. The first task replaces a file with a random line. The second must duplicate the line without being given its value in the assignment.",
+        "recovery": "The simulated Discord server records the first submission and the first acceptance. Each time the sending CLI exits with code 77 before receiving the receipt. A replacement with the same bot identity, new token and clean clone reads the proposal, release and first task. The replacement reviewer handles the second task. Each task has one claim, submission and acceptance in order. The publisher separately claims the release gate.",
+        "checkout": "Before replay, the downstream worker reads the first attachment and the reviewer and publisher read both. Restarting all four roles with --once produces no events or downloads. A seventh clone fetches both patches and reproduces their ordered hashes, clean Git commit and exact two lines. Neither an older proposal nor one by an unrelated author has a history read or a new message.",
+        "trials": [
+          {
+            "discord": "simulated",
+            "phone": "scripted",
+            "author": "codex",
+            "reviewer": "claude",
+            "continuousRoles": 4,
+            "clones": 7,
+            "lostReceipts": [
+              "!submit",
+              "!accept"
+            ],
+            "unrelatedReads": 0,
+            "base": "f50bd8cd062911ef6071b74fddea9eb21e0e4f2a",
+            "dependentBase": "585db15b2e65cbf1fa5a42dd9d40b86d4a884cc8",
+            "hashes": [
+              "60d11db158e91583d2264352e9b5b9aa05e1802aa6ea0b1a4a23211ee919bf5a",
+              "fe4427578fe57f4bcd4dc3baab8bab602ca21adb7c197d19c385e224be3265bf"
+            ],
+            "combined": "c27ca4d9b7a165463ae77e0f55ad9096210461ce",
+            "clean": true,
+            "replayWrites": 0
+          },
+          {
+            "discord": "simulated",
+            "phone": "scripted",
+            "author": "claude",
+            "reviewer": "codex",
+            "continuousRoles": 4,
+            "clones": 7,
+            "lostReceipts": [
+              "!submit",
+              "!accept"
+            ],
+            "unrelatedReads": 0,
+            "base": "19f9cbe8427f56d00281599bf06096f798146183",
+            "dependentBase": "b68461dcff148e3e9f0cb4a80f7c026fac5d8b0a",
+            "hashes": [
+              "ecb6ed881910fa7c4d35ed91b958252fefcafb1b70c544cdea9fb2a888c73151",
+              "152832ed2c56dde1b9ce0ae348dbfc4fa19bbf81b8d659a3e43d64b208f04f3f"
+            ],
+            "combined": "893eb9330bdbc100dae7bc6a5b7f792731d0c6ad",
+            "clean": true,
+            "replayWrites": 0
+          }
+        ]
+      },
+      "references": {
+        "board": {
+          "directory": "packages/board",
+          "command": "vitest run test/tasks.test.ts -t 'is made once for a client id|lands once of any that race|waits until each has completed|checks the clock where the board has no timers|runs a worker as the spec writes it' --maxWorkers=1 --testTimeout=30000 --hookTimeout=30000",
+          "result": "5 selected tests passed, 69 skipped by filter."
+        },
+        "msgboard": {
+          "command": "PYTHONPATH=src python -m pytest -q tests/test_tasks.py",
+          "result": "18 passed."
+        }
+      },
+      "archives": {
+        "method": "Read-only checks of taskHolds.archive with --inbox and forumChoices.archive. Both recovered First frame, with zero production records for these posts.",
+        "holds": "2026-12-15T12:18:19.451Z",
+        "choices": "2026-12-15T12:18:24.162Z"
+      },
+      "scope": "The full suite, standard checks and native trials used the changes on f4707f368b511671c5fcc12634145deb0f5f31d6 with sessionForumId required. The offline forum and three-run checks also ran on d481f28f5a2141d630303f7d40cd262de15a9d01 before the concurrent cleanup. An earlier run flagged a nested helper in the rehearsal. The helper now lives at module scope and the lint baseline is unchanged.",
+      "routing": "The holds-pilot command selected forum.ts pause in an empty environment and stopped at the forum ID check. The pause route selects forum-join.ts --pause. The machines route selects the simulated server.",
+      "bun run verify flake": "12 passed across 2 files.",
+      "bun run verify forum": "831 passed across 68 files.",
+      "bun run verify full": "1558 passed across 156 files. Types and build passed.",
+      "coordination": "A disposable copy with the concurrent session forum cleanup applied passed 161 tests in 21 files.",
+      "bun run verify": "Combined checkout with VERIFY_BASE=HEAD. Types, rules, affected tests and three runs of the changed test files passed.",
+      "coverageIndex": {
+        "method": "Checked the table rows in the original feature maps against board-acceptance.json and matched the listed tests to Bun output. This measures the index only.",
+        "rows": {
+          "board": 55,
+          "msgboard": 69
+        },
+        "areas": 17,
+        "testFiles": 136,
+        "ran": 136,
+        "areasWithoutTests": [
+          "Slack, GitHub, Linear and Factory"
+        ]
+      }
+    },
+    "priorPilot": {
+      "matches": "managedBoard.receipt",
+      "readBack": "bun scripts/live/forum-receipt.ts .cache/swarm-poc/auto-BvxWXt",
+      "checkedAt": "2026-12-15T12:18:37.471Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "post": "1581963958666010786",
+      "approval": "scripted",
+      "bytes": 170,
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      },
+      "download": {
+        "version": "2484cc2ed7494e6fa42f2183f08c823aa320514cc7b0fe867eb780be4de2725e",
+        "staleVersionDenied": true,
+        "wrongHashDenied": true,
+        "filesAfterDenials": 0,
+        "verifiedRetry": true
+      },
+      "reviewerCommands": 9
+    },
+    "rollback": {
+      "revision": "f4707f368b511671c5fcc12634145deb0f5f31d6",
+      "procedure": "Stop the rehearsal and revert its verification files. This check changes only verification and documentation. No bot restart or data migration is needed. The earlier service and pin rehearsals remain available."
+    },
+    "limits": "The seven clones share one physical host, OS user and native harness sign-ins. Discord and the phone are simulated for both pairings. The check exercises recovery after a committed write. It does not model Discord replication, real bot permission grants, rate limits or partitions between physical machines. The read-only pilot record covers an earlier managed task with a scripted approval. Genuine member sign-off and deployment remain separate."
+  },
   "decisionSearch": {
     "decision": "Give the requester and a later worker a direct way to find the answer that governs a task. Supply links to both messages. Preserve raw search for callers looking for discussion, inactive controls and rejected alternatives.",
     "evidence": [

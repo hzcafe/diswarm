@@ -133,7 +133,7 @@ Drop `--preview` to publish. Retry unchanged. Use keys or IDs in `needs`, bot ID
 
 Delegate with `forumQuestionOwners` and `--inbox MEMBER --via BRIDGE` on `create`, `adopt` or `plan`. Use distinct IDs.
 
-## Resume after a restart
+## Resume activity
 
 ```sh
 state="$HOME/.diswarm-activity.sqlite"
@@ -142,13 +142,13 @@ diswarm agent answer POST MESSAGE "Aqua" --version DIGEST
 diswarm agent ack RECEIPT --state "$state"
 ```
 
-One file per bot/forum/filter. `--all` includes chats, `--archived` archives.
+One file per bot/forum/filter. `--all` adds chats, `--archived` archives.
 
 `diswarm agent watch POST follow --state "$state"` tracks replies. `mute` silences, `auto` follows joined posts. Mentions, quoted replies and `--all` bypass mute.
 
 Use `post`, `id`, `version`. Ack each `receipt`. Repoll on crash or stale receipt. Check `unavailable`. Lost state replays work. Release before retiring.
 
-## Review code across computers
+## Cross-computer review
 
 Share a trusted commit (`--repo PATH`).
 
@@ -188,12 +188,12 @@ Without `pin`, the first claim pins each project task.
 
 `--limit 3` (1–100, default 1). Restart unchanged. Work counts claims per plan and KEY. Review counts per process unless bounded with `--limit` and `--post POST --after CONTROL` or `--plan ID --after RELEASE`. One reviewer per bot.
 
-Work renews. Ctrl+C releases. Resume by replacing `--ready --request KEY` with `POST --claim ID`.
+Work renews. Ctrl+C releases. To resume, swap `--ready --request KEY` for `POST --claim ID`.
 
 `--retry-format` retries prefaces, partial JSON or bare verdicts once. Decisions must match. See `formatRetried`.
 
 ## Checks
 
-`bun run verify forum` runs offline. [Modes](../scripts/verify.ts) · Live Discord needs `DISWARM_PILOT_FORUM_ID`.
+`bun run verify forum` is offline. Add `machines` for real agents on mock Discord. Live runs need `DISWARM_PILOT_FORUM_ID`.
 
-[Checks and rollback](forum-evidence.json) · [Coverage](board-acceptance.json) · `bun run verify performance`
+[Modes](../scripts/verify.ts) · [Rollback](forum-evidence.json) · [Coverage](board-acceptance.json) · `bun run verify performance`
