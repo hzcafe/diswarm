@@ -4,6 +4,7 @@ import type { PanelInput } from './discord-board-interaction.js';
 import { connect, link, readable, type Reader } from './discord-forum-inbox.js';
 import { taskDestination, taskPeople, taskStatus } from './discord-forum-tasks.js';
 import type { RecordView } from './forum-agent.js';
+import { taskKind } from './forum-publication.js';
 import { originalPlan, planProgress, readPlan } from './forum-plan-scope.js';
 import type { ReportReceipt } from './forum-report.js';
 import { discordId } from './forum-task.js';
@@ -70,7 +71,7 @@ const phaseLabel = {
   review:'Awaiting review', blocked:'Blocked', failed:'Failed', waiting:'Waiting on prerequisites'
 };
 
-function rows(views: RecordView[], reader: Reader, request: Request, conflict?: string) {
+function rows({ views, mixed }: Plan, reader: Reader, request: Request, conflict?: string) {
   const items = views.map((view, i) => ({ view, number:i + 1 }));
   const steps = new Map(items.map(item => [item.view.thread.id, item.number]));
   const { done, cancelled, phase } = planProgress(views);
@@ -87,6 +88,7 @@ function rows(views: RecordView[], reader: Reader, request: Request, conflict?: 
     const title = displayText(view.thread.name, 72).toWellFormed();
     lines.push('', '**' + number + ' · ' + taskStatus(view) + '** · ' + title);
     const labels = taskPeople(view, steps);
+    if (mixed) labels.unshift(taskKind(view.task) === 'text' ? 'Text' : 'Code');
     if (view.thread.id === conflict) labels.push('Git conflict');
     if (stranded(view)) labels.push('Prerequisite cancelled');
     if (view.thread.thread_metadata?.archived) labels.push('Archived');
@@ -107,7 +109,7 @@ function receiptDetails(report?: ReportReceipt): { message?:string; conflict?:st
 type Plan = Awaited<ReturnType<typeof readPlan>> & { post: string; report?: ReportReceipt };
 function panel(reader: Reader, result: Plan, request: Request): InteractionEditReplyOptions {
   const receipt = receiptDetails(result.report);
-  const { page, lines, links } = rows(result.views, reader, request, receipt.conflict);
+  const { page, lines, links } = rows(result, reader, request, receipt.conflict);
   const id = reader.prefix + 'plan:' + reader.channel + ':';
   const navigate = (label: string, target: number) => discordButton(id + Number(request.focus) + ':' + target, label);
   const buttons = pageButtons(page.index, page.more, navigate);

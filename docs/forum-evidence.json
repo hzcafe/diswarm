@@ -211,6 +211,193 @@
     },
     "rollback": "Stop the affected listeners and reviewers before downgrading. Check each active review and keep stopped conversations out of an older listener's scope. Older versions can answer stopped messages and treat !stop as chat. No schema or credential changes."
   },
+  "mixedPlans": {
+    "date": "2026-12-15",
+    "feature": "One Discord plan can request a written decision, use it to implement a change and require independent review of the patch. A later text step can depend on a reviewed change. The next code checkout inherits that patch through the intervening text task.",
+    "rationale": "The original GIF example asks for one attributed choice before implementation. Vercel Board uses different roles in a dependency graph. Its review scenario gathers verified findings into a report and its pipeline creates a review for each implementation. The msgboard test preserves a versioned choice and the exact reply destination on retry. The scaling study values work beyond writing code and describes a separate merge queue for approved changes. Diswarm uses a per-step kind to select the deliverable, keeps the personal question in the Inbox and still requires a reviewed patch for each code step. The JSON field, Discord receipt format and local combined checkout are Diswarm choices. A text task can describe a change or ask a question. It cannot approve, replace or apply a patch.",
+    "sources": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L55-L59",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L3",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L28-L40",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/lib/scenarios.ts#L80-L102",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/test/run.test.ts#L112-L141",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L80-L100",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt (team roles and the Git merge queue, local SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f)",
+      "phonePublication, textWork, combinedCheckout, planStop and delegatedQuestions in this record"
+    ],
+    "setup": "Upgrade the bridge, publisher, workers and reporters together. Use the forum settings in forum-agents.md with a bot per worker. For the phone path use the existing forumPlanPublishers and forumQuestionOwners configuration. Give the post a title starting with Plan and use !plan @Publisher in sample or !plan @Publisher at COMMIT, followed by the JSON on a new line. Inspect Text and Code in Forum plan before confirming. For a file, use the same array with agent plan --file. No additional credentials, services or system prompts.",
+    "example": [
+      {
+        "key": "pick",
+        "kind": "text",
+        "text": "Ask the owner to choose Aqua or Blue. Return just the chosen color."
+      },
+      {
+        "key": "build",
+        "text": "Write the selected color and a newline to receipt.txt.",
+        "needs": [
+          "pick"
+        ]
+      }
+    ],
+    "commands": [
+      "diswarm agent plan --file plan.json --request colors --project sample --preview",
+      "diswarm agent plan PLAN",
+      "diswarm agent work codex --text --ready --plan PLAN --from PUBLISHER --request choices --limit 2",
+      "diswarm agent work claude --ready --plan PLAN --from PUBLISHER --request changes --base COMMIT --project sample --path receipt.txt --reviewer REVIEWER --limit 1",
+      "diswarm agent review codex --ready --plan PLAN --from PUBLISHER --by AUTHOR --base COMMIT --project sample --after RELEASE --limit 1",
+      "diswarm agent report --post PROPOSAL --from MEMBER --via BRIDGE_BOT --base COMMIT --project sample",
+      "diswarm agent checkout --plan PLAN --after RELEASE --from PUBLISHER --base COMMIT --project sample --version COMBINED --output /tmp"
+    ],
+    "semantics": "A project or pinned commit defaults every unspecified row to code. Without either, the default is text. An explicit code step needs a project or commit. A plan containing only written steps takes neither. Keep distinct request keys for different work. A question consumes a claim. After the answer, repeat work with the same limit if it has room or raise it. A member choice answers the question only. The bridge posts that choice publicly in the task. Independent review is still required.",
+    "integrity": "Kind participates in the proposal digest, task opening and plan replay. Mixed releases include the SHA-256 of the ordered kinds in the release starter. The plan reader checks that sequence before scoped pickup, display, reporting and checkout. Every member has to be complete and all code members have to carry approvals for the selected source before assembly. Attached results are reread and checked before creating the combined tree. The checkout returns the original task and message IDs with separate hashes for textResults and patches. A mixed report links both when the link list fits. Conflicts identify the code task. A stopped plan can report existing answers but yields no combined tree.",
+    "limits": "The combined Git ID identifies the code. Compare the textResults separately to check written decisions. Text workers read the task and its direct results, without a checkout. Cross-post history changes can race a write. Keep the original plan, release, questions, answers and attachments available. Existing textWork and combinedCheckout limits apply, including the input limit, no automatic project tests or merge, and the requirement that combined checkout dependencies stay inside the release.",
+    "offlineScope": "test/forum-mixed.test.ts covers phone and file publication, a stale confirmation, reversed dependencies, both named and pinned repositories, a long archived answer, a reviewed patch carried through another written step, a second clone, an actual conflict, cancellation, invalid input, changed type, corrupt evidence and retry with no partial checkout.",
+    "nativeCommand": "bun run verify forum mixed",
+    "nativeScope": "Two successful rehearsals on this host. Recorded below is the run against the final code. The phone and Discord transport were simulated. Four fresh CLI processes used three distinct simulated worker bots. Codex asked a question, a scripted member selected a random code, and the Inbox restarted before confirmation. The same click was replayed. Codex resumed and returned the selected code. Claude Code authored the change from the archived decision. A separate Codex process approved the candidate. The publisher reported one text result and one patch. A second clone matched the combined commit and exact receipt file. The worker processes used their native harnesses.",
+    "native": {
+      "discord": "simulated",
+      "phone": "scripted",
+      "workerProcesses": 4,
+      "question": "codex",
+      "answers": 1,
+      "inboxRestart": true,
+      "archivedDecision": true,
+      "author": "claude",
+      "reviewer": "codex",
+      "distinctWorkerBots": 3,
+      "combined": "122d3a6f5d922f1b5da3678d913d2491b5b7b810",
+      "textResults": [
+        {
+          "task": "1582256649911926791",
+          "message": "1582256649916121103",
+          "sha256": "2b5b496d7a6f89413dad50d1acc8f983104e4e4b6a974d926d5747cd5abfc524"
+        }
+      ],
+      "patches": [
+        {
+          "task": "1582256649911926792",
+          "message": "1582256649916121105",
+          "sha256": "efdd75030d087308b2beab4be56827073e9ebfd5f04465132c2ed38cdf6c40f6"
+        }
+      ],
+      "clean": true,
+      "matched": true,
+      "replayWrites": 0,
+      "unrelatedReads": 0
+    },
+    "codeOnlyCommand": "bun run verify forum assembly",
+    "codeOnlyScope": "The earlier code-only scenario still completed with both author and reviewer pairings. It recovered two lost reviews and the lost report, and a fresh clone matched the dependent.",
+    "codeOnly": {
+      "verifiedDownloads": 2,
+      "lostReviewReceipts": 2,
+      "lostOutcomeReplies": 1,
+      "dependentMatched": true,
+      "replayWrites": 0,
+      "unrelatedReads": 0,
+      "aggregate": {
+        "combined": "0cc4df6815ffb4d68ec080c33c29718707f57ce8",
+        "patches": [
+          {
+            "task": "1582256706862186500",
+            "message": "1582256720837607427",
+            "sha256": "930d8961dee93a6ea256deb3799e19587feecd882e42a422db7b97531deaded6"
+          },
+          {
+            "task": "1582256706862186501",
+            "message": "1582256720837607430",
+            "sha256": "d824190912f24858efd16c7ea825b5989d12fe2693d68b3010945c24e217b04c"
+          }
+        ],
+        "clean": true,
+        "filesChecked": 2
+      }
+    },
+    "paginationProbe": "Additional disposable reviewFixture check with scripted workers and real Git. Publish 100 tasks in reverse order with --base and --operator. Index 0 edits receipt.txt. Each index i from 1 to 98 is text and needs max(0,i-10). Index 99 edits last.txt and needs indices 89 through 98. Create 1,000 same-publisher neighbors. Approve and archive the first patch. Run work --text --plan PLAN --limit 98 with an attached answer on each task. Verify each predecessor and archive the written results. Check the last checkout gets the first patch once and the final ten complete answers. Approve the second patch and archive the release. Check out twice using --version on the second attempt. Compare all text hashes and files. Corrupt the second written result and check that a third checkout fails without leaving a directory.",
+    "pagination": {
+      "discord": "simulated",
+      "actors": "scripted",
+      "tasks": 100,
+      "pages": 2,
+      "archived": 100,
+      "patches": 2,
+      "verifiedAnswers": 98,
+      "neighbors": 1000,
+      "unrelatedReads": 0,
+      "combined": "7362e3cc9d1bb194fa9ff14bb7cbeee754850fd9",
+      "cleanCopies": 2,
+      "duplicateWrites": 0,
+      "tamperDenied": true,
+      "partialOutputs": 0
+    },
+    "realDiscordScope": "Read-only checks in the authorized pilot forum. Archived text-only and stopped plans still refused assembly without writing files. The earlier three-post handoff still matched its 2,450-byte attachment. The separate managed approval pilot again matched the scripted permission, independent reviewer, 170-byte patch and production isolation checks. Use the original commands in planScope, planStop and textWork. None of these is a live mixed release. Distinct real bot accounts, separate machines and member sign-off remain unverified.",
+    "readBack": [
+      {
+        "matches": "planScope.archive",
+        "checkedAt": "2026-12-15T04:42:57.285Z",
+        "phase": "completed",
+        "terminal": true,
+        "phone": {
+          "interaction": "simulated",
+          "entries": 3,
+          "targetsMatched": true
+        },
+        "checkoutDenied": true,
+        "remainingFiles": 0
+      },
+      {
+        "matches": "planStop.readBack",
+        "checkedAt": "2026-12-15T04:43:03.671Z",
+        "phase": "stopped",
+        "terminal": true,
+        "checkoutDenied": true,
+        "remainingFiles": 0
+      },
+      {
+        "matches": "textWork.readBack",
+        "checkedAt": "2026-12-15T04:43:08.402Z"
+      },
+      {
+        "matches": "phonePublication.managedReadBack",
+        "checkedAt": "2026-12-15T04:43:16.926Z"
+      }
+    ],
+    "rollback": {
+      "discord": "simulated",
+      "revision": "f6f030463a85873b7b49a5127d5149307ee22849",
+      "cases": [
+        {
+          "previousPlainPlanReplay": true,
+          "previousMixedPublisherDenied": true,
+          "previousScopedPickupDenied": true,
+          "previousGovernedClaimDenied": true,
+          "replayWrites": 0,
+          "upgradedCancellations": 2
+        }
+      ]
+    },
+    "rollbackScope": "The preceding build replayed an ordinary file plan, rejected the new field, rejected scoped pickup and left the first governed task waiting. The upgraded publisher replayed without new messages and stopped both tasks.",
+    "rollbackCommand": "bun --no-env-file scripts/live/forum-rollback.ts --mixed",
+    "package": "bun run verify package linux-x64 checked the standalone binary and archived executable. The binary’s agent --help advertised the new field.",
+    "checks": {
+      "bun run verify forum": {
+        "passed": 536,
+        "files": 47
+      },
+      "bun run verify flake": {
+        "passed": 24,
+        "files": 1
+      },
+      "bun test test/forum-mixed.test.ts": {
+        "passed": 8,
+        "files": 1
+      },
+      "bun run verify full": {
+        "passed": 1263,
+        "files": 135
+      }
+    }
+  },
   "textWork": {
     "date": "2026-12-15",
     "feature": "Run a writing or analysis task without a checkout. A trusted worker picks up an ordinary !task, asks a question in the same post when needed and delivers its answer for the next worker. Existing repository work still goes through patch submission and independent review.",

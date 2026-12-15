@@ -5,7 +5,7 @@ import { sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import type { Transport } from './forum-api.js';
 import { checkDraft, drafts, planEntry, publishDraft, requestFor, requestKey } from './forum-create.js';
-import { checkPages, publication, stagePages, starterLine } from './forum-publication.js';
+import { checkPages, mixedDigest, publication, stagePages, starterLine } from './forum-publication.js';
 import { discordId } from './forum-task.js';
 import { dependencyOrder } from './task-dependencies.js';
 
@@ -14,6 +14,7 @@ const rows = z.array(z.strictObject({
   key: z.string().regex(/^[a-zA-Z_][\w.-]{0,99}$/).optional(),
   title: z.string().trim().min(1).max(100).optional(),
   text: z.string().trim().min(1).max(2000),
+  kind: z.enum(['code','text']).optional(),
   for: z.string().optional(),
   needs: z.array(z.string()).max(20).default([])
 })).min(1);
@@ -40,9 +41,19 @@ function parse(document: unknown) {
   return { steps, order, local, external };
 }
 
+function planKinds(steps: ReturnType<typeof parse>['steps'], { base, project }: PlanOptions) {
+  const hasSource = base !== undefined || project !== undefined;
+  const kinds = steps.map(row => row.kind ?? (hasSource ? 'code' : 'text'));
+  if (kinds.includes('code') !== hasSource) throw Error('Choose a Git commit or project only for plans containing code tasks.');
+  const mixed = mixedDigest(kinds);
+  const kindsLine = mixed ? '\n-# Task kinds SHA-256 ' + mixed : '';
+  return { kinds, mixed, kindsLine };
+}
+
 export function prepare(agent: Pick<ForumAgent, 'me' | 'forum'>, document: unknown, options: PlanOptions) {
   const { steps, order, local, external } = parse(document);
   const { base, project, inbox, via } = options;
+  const { kinds, mixed, kindsLine } = planKinds(steps, options);
   const operator = options.operator === undefined ? undefined : discordId(options.operator);
   const access = operator ? '\n-# Stop access · <@' + operator + '>' : '';
   const tags = [...new Set((options.tag ?? []).map(discordId))].toSorted();
@@ -51,19 +62,21 @@ export function prepare(agent: Pick<ForumAgent, 'me' | 'forum'>, document: unkno
   const name = 'plan/' + requestKey(options.request) + '/';
   const gate = requestFor(agent, {
     title: 'Publish plan · ' + digest.slice(0, 12),
-    brief: 'Preparing ' + steps.length + ' tasks. Publication releases them together.\n-# Plan SHA-256 ' + digest + access,
+    brief: 'Preparing ' + steps.length + ' tasks. Publication releases them together.\n-# Plan SHA-256 ' + digest + access + kindsLine,
     options: { for: agent.me }
   }, tags, name + 'release');
   const markers = new Map([[gate.marker, gate.title]]);
   const request = (i: number, needs: string[]) => {
     const row = steps[i];
     if (!row) throw Error(conflict);
-    return requestFor(agent, { title: row.title, brief: row.text, options: { for: row.for, base, project, needs, inbox, via, governed:!!operator } }, tags, name + i);
+    const source = kinds[i] === 'code' ? { base, project } : {};
+    const opening = { for: row.for, ...source, needs, inbox, via, governed:!!operator };
+    return requestFor(agent, { title: row.title, brief: row.text, options:opening }, tags, name + i);
   };
   for (const [i, row] of steps.entries()) {
     markers.set(request(i, []).marker, row.title);
   }
-  return { steps, order, local, external, digest, gate, markers, request, operator };
+  return { steps, kinds, mixed, order, local, external, digest, gate, markers, request, operator };
 }
 
 async function checkExternal(agent: ForumAgent, plan: Plan) {

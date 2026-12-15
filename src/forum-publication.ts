@@ -65,17 +65,31 @@ function pageLinks(view: Gate, receipt: string) {
   return Array.from({ length: pages.size }, (_, i) => pages.get(i + 1) ?? []).flat();
 }
 
+export function taskKind(task: Pick<ForumTask, 'project' | 'commit'>) {
+  return task.project || task.commit ? 'code' : 'text';
+}
+
+export function mixedDigest(kinds: ('code' | 'text')[]) {
+  return kinds.includes('text') && kinds.includes('code') ? sha256Json(kinds) : undefined;
+}
+
 function planOpening(view: Gate) {
   const { task, thread, messages } = view;
   const [root] = messages;
   const brief = root && draftBrief(root);
-  const start = brief && /^Preparing ([1-9]\d*) tasks\. Publication releases them together\.\n-# Plan SHA-256 ([a-f0-9]{64})(?:\n-# Stop access · <@([1-9]\d{16,19})>)?$/.exec(brief);
+  const start = brief && /^Preparing ([1-9]\d*) tasks\. Publication releases them together\.\n-# Plan SHA-256 ([a-f0-9]{64})(?:\n-# Stop access · <@([1-9]\d{16,19})>)?(?:\n-# Task kinds SHA-256 ([a-f0-9]{64}))?$/.exec(brief);
   const adoption = task.adoption;
   const opened = messages.find(m => m.id === adoption?.message);
   if (!start || !adoption || task.state !== 'done' || task.holder !== thread.owner_id ||
       opened?.content !== '!task <@' + thread.owner_id + '>' + starterLine(adoption.version))
     throw Error('Choose a released plan post.');
-  return { count: start[1], digest: start[2], operator:start[3] };
+  return { count: start[1], digest: start[2], operator:start[3], kinds:start[4] };
+}
+
+export function checkKinds(gate: Gate, members: { task:ForumTask }[]) {
+  const digest = mixedDigest(members.map(view => taskKind(view.task)));
+  if (planOpening(gate).kinds !== digest) throw Error(unavailable);
+  return !!digest;
 }
 
 export function releasedIds(view: Gate) {

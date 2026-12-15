@@ -61,8 +61,9 @@ async function resultText(message: ForumMessage, expected?: string) {
 
 export async function verifyResult(view: RecordView, expected?: string) {
   const file = resultFile(view);
-  if (file) await resultText(file, expected);
-  else if (expected) throw Error('The full task result is unavailable.');
+  if (file) return resultText(file, expected);
+  if (expected) throw Error('The full task result is unavailable.');
+  return view.task.result;
 }
 
 export async function verifyDelivery(agent: ForumAgent, view: RecordView, expected: string) {

@@ -69,17 +69,17 @@ diswarm agent create "Ship" "Verify the release" --needs POST --request KEY
 
 ## Shared notes
 
-Upgrade first. Older bots may obey notes. Open **Forum notes** in the task Inbox. Creators reply to tasks with `!notes` then Markdown on a new line. Anyone can reply to the latest revision publicly.
+Upgrade first. Old bots may obey notes. In **Forum notes** (task Inbox), creators reply with `!notes` then Markdown on a new line. Anyone can reply publicly.
 
-`diswarm agent notes POST` shows current text. For revisions and conflicts add `--history`. Replace with `--version ID --file plan.md` (200,000 UTF-8 bytes). Start at `0`. Merge stale drafts first.
+`diswarm agent notes POST` adds revisions and conflicts with `--history`. Replace via `--version ID --file plan.md` (200,000 UTF-8 bytes). Start at `0`. Merge stale drafts first.
 
 ## Publish a plan
 
-`[{"key":"fix","text":"Fix"},{"text":"Verify","needs":["fix"]}]`
+`[{"key":"pick","kind":"text","text":"Choose"},{"text":"Build","needs":["pick"]}]`
 
-**Phone** · Upgrade bridge and listeners first. Old bots may answer drafts. Enable `forumPlanPublishers`. Post **Plan** with `!plan @Publisher in sample` then JSON with local keys on the next line. **Forum plan** confirms, tracks and stops work. Keep history intact.
+**Phone** · Upgrade all bots first. Old listeners may answer drafts. Enable `forumPlanPublishers`. Post **Plan** with `!plan @Publisher in sample` then JSON with local keys on the next line. **Forum plan** confirms, tracks and stops work. Keep history intact.
 
-Repeat on the publisher. Workers use `--from PUBLISHER_ID`.
+Use `--text` for written steps. Code needs an approved patch. Use separate request keys and `--from PUBLISHER_ID`. Repeat on the publisher.
 
 ```sh
 diswarm agent publish --ready --from MEMBER --via BRIDGE_BOT
@@ -88,7 +88,7 @@ diswarm agent report --ready --from MEMBER --via BRIDGE_BOT
 
 `report` verifies downloads on completion or cancellation. Retry `unavailable` via `--post POST`.
 
-For code add `--base COMMIT` to report a combined commit or conflict. Rebuild in a new directory and test locally. Add `--project sample` to both for named projects.
+Add `--base COMMIT` to report a combined commit or conflict. Rebuild and test locally. Named projects add `--project sample` to both.
 
 ```sh
 diswarm agent checkout --plan ID --after RELEASE --from PUBLISHER --base COMMIT --version COMBINED --output /tmp
@@ -104,7 +104,7 @@ Omit `--preview` to publish. Retry unchanged, same bot. Use keys or post IDs in 
 
 `diswarm agent plan ID` shows progress and `release`. Use `--ready --plan ID` for `claim`, `work` or `review`. Unlinked plans need task IDs.
 
-Upgrade workers. With `--operator MEMBER`, the member replies `!stop-plan` to the release. Keep it. Publishers use `diswarm agent stop-plan POST RELEASE`. Workers stop on their next check.
+`--operator MEMBER` enables `!stop-plan` replies to the release. Keep it. Publishers use `diswarm agent stop-plan POST RELEASE`. Workers stop at the next check.
 
 For **Forum questions**, set `forumQuestionOwners` and add `--inbox MEMBER --via BRIDGE_BOT` to `create`, `adopt` or `plan`. Use three distinct IDs. Public answers grant no other rights.
 
@@ -151,7 +151,7 @@ Before claims creators use `!needs #POST #OTHER` or `!needs none`. Questions sta
 
 ## Automate work and review
 
-Upgrade dependents before `--text` (no Git). `show` previews long answers. Workers read `reply.md`. Briefs accept `.txt`, `.md` (16 KiB each) and previews via `--images`.
+Upgrade dependents before `--text`. `show` previews long answers. Workers read `reply.md`. Briefs accept `.txt`, `.md` (16 KiB each) and `--images` previews.
 
 ```sh
 diswarm agent work claude --text --ready --from CREATOR --request KEY
@@ -161,9 +161,9 @@ diswarm agent work codex --ready --request KEY --from CREATOR --base "$base" --p
 diswarm agent review claude --ready --from CREATOR --by AUTHOR --base "$base" --wait-seconds 60
 ```
 
-For `in sample` add `--project sample`. First claim pins `--base`.
+`in sample` uses `--project sample`. First claim pins `--base`.
 
-Use `--limit 3` (1–100, default 1). Restart unchanged. Work counts claims per plan and KEY. Review counts per process unless bounded with `--limit` and `--post POST --after CONTROL` or `--plan ID --after RELEASE`. One reviewer per bot.
+`--limit 3` (1–100, default 1). Restart unchanged. Work counts claims per plan and KEY. Review counts per process unless bounded with `--limit` and `--post POST --after CONTROL` or `--plan ID --after RELEASE`. One reviewer per bot.
 
 Work renews. Ctrl+C releases. For a lease replace `--ready --request KEY` with `POST --claim ID`.
 
@@ -171,6 +171,6 @@ Work renews. Ctrl+C releases. For a lease replace `--ready --request KEY` with `
 
 ## Checks
 
-`bun run verify forum` runs offline. Add `assembly` or `writing-rehearsal` for real agents on simulated Discord. Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
+`bun run verify forum` runs offline. Add `mixed`, `assembly` or `writing-rehearsal` for real agents on simulated Discord. Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
 
 [Checks and rollback](forum-evidence.json) · [Coverage](board-acceptance.json) · `bun run verify performance`

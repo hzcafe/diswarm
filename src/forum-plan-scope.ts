@@ -1,6 +1,6 @@
 import { summary, type ForumAgent, type RecordView } from './forum-agent.js';
 import { verifyOpening, verifyPublished, type Plan } from './forum-plan.js';
-import { draftBrief, releasedIds, unavailable } from './forum-publication.js';
+import { checkKinds, draftBrief, releasedIds, taskKind, unavailable } from './forum-publication.js';
 
 export function originalPlan({ messages, task }: RecordView) {
   const opening = messages.find(m => m.id === task.adoption?.message);
@@ -41,8 +41,9 @@ export async function readPlan(agent: ForumAgent, plan: string, trusted?: Set<st
   for (const id of ids) scope.add(id);
   const views = await Promise.all(ids.map(id => read(id)));
   verifyMembers(views, gate, expected);
+  const mixed = checkKinds(gate, views);
   const { operator, stopped } = gate.task;
-  return { publisher: thread.owner_id, release: gate.task.revision, operator, stopped, views, gate };
+  return { publisher: thread.owner_id, release: gate.task.revision, operator, stopped, views, gate, mixed };
 }
 
 function activeState(views: RecordView[]) {
@@ -68,12 +69,12 @@ export function planProgress(views: RecordView[]) {
 }
 
 export async function planStatus(agent: ForumAgent, plan: string) {
-  const { publisher, release, views, operator, stopped } = await readPlan(agent, plan);
+  const { publisher, release, views, operator, stopped, mixed } = await readPlan(agent, plan);
   const counts: Record<string, number> = {};
   const tasks = views.map(view => {
     const { id, title, state, url, assignee, holder, review, waitingFor, archived, revision } = summary(view);
     counts[state] = (counts[state] ?? 0) + 1;
-    return { id, title, state, url, assignee, holder, reviewer: review?.reviewer, waitingFor, archived, revision };
+    return { id, title, ...mixed && { kind:taskKind(view.task) }, state, url, assignee, holder, reviewer: review?.reviewer, waitingFor, archived, revision };
   });
   return { plan, publisher, release, ...planProgress(views), ...operator && { operator }, ...stopped && { stopped }, counts, tasks };
 }

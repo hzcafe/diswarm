@@ -1,7 +1,8 @@
 import { realpath } from 'node:fs/promises';
-import { sha256Json } from './digest.js';
+import { sha256Hex, sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
-import { checkoutEvidence } from './forum-evidence.js';
+import { checkoutEvidence, verifyResult } from './forum-evidence.js';
+import { taskKind } from './forum-publication.js';
 import { readPlan } from './forum-plan-scope.js';
 import { matchesSource, validateSource } from './forum-project.js';
 import { checkout, inCheckout, prerequisites } from './forum-review.js';
@@ -32,9 +33,16 @@ function fingerprint({ gate, views }: Release) {
 
 export async function assemble(cwd: string, release: Release, source: Source) {
   const { gate, views } = release;
-  if (!views.length || views.some(v => v.task.state !== 'done' || !v.task.approved || v.waitingFor.length))
-    throw Error('Choose a completed plan with approved patches for every task.');
-  if (views.some(v => !matchesSource(v.task, source))) throw Error('Check the plan’s project and base commit.');
+  const code = views.filter(v => taskKind(v.task) === 'code');
+  if (!code.length || views.some(v => v.task.state !== 'done' || v.waitingFor.length) || code.some(v => !v.task.approved))
+    throw Error('Choose a completed plan with approved patches for every code task.');
+  if (code.some(v => !matchesSource(v.task, source))) throw Error('Check the plan’s project and base commit.');
+  const textResults = [];
+  for (const view of views) {
+    if (taskKind(view.task) === 'code') continue;
+    const text = await verifyResult(view);
+    textResults.push({ task:view.thread.id, message:view.task.revision, sha256:sha256Hex(text ?? '') });
+  }
   const root = { repository:await realpath(source.repo ?? process.cwd()), revision:source.commit };
   const members = new Map([gate, ...views].map(v => [v.thread.id, v]));
   const ids = views.map(v => v.thread.id);
@@ -46,7 +54,7 @@ export async function assemble(cwd: string, release: Release, source: Source) {
   const plan = gate.thread.id;
   const combined = await prepareWorkerCheckout({ ...root, cwd, id:plan }, undefined, undefined, inputs);
   const patches = inputs.map(({ task, entry, hash }) => ({ task, message:entry, sha256:hash }));
-  return { cwd, plan, release:release.release, publisher:release.publisher, base:source.commit, combined, patches };
+  return { cwd, plan, release:release.release, publisher:release.publisher, base:source.commit, combined, patches, ...textResults.length && { textResults } };
 }
 
 export async function checkoutCommand(agent: ForumAgent, id: string, options: Options) {

@@ -6,6 +6,7 @@ import { assemble, outcomeEvidence, type Source } from './forum-assembly.js';
 import { scratch } from './forum-review.js';
 import { PatchConflict } from './swarm-provider.js';
 import { downloadPatch, verifyResult } from './forum-evidence.js';
+import { taskKind } from './forum-publication.js';
 import { planProgress, readPlan } from './forum-plan-scope.js';
 import { planRequest, proposals, type Confirmed, type PublishOptions } from './forum-publish.js';
 
@@ -16,7 +17,7 @@ const changed = 'The proposal, release or outcome changed. Check the original po
 type Checked = { combined?: string; conflict?: string };
 type Inspection = { plan: Awaited<ReturnType<typeof readPlan>>; progress: Progress };
 
-function body(agent: ForumAgent, request: Released, { plan:{ views }, progress }: Inspection, checked: Checked) {
+function body(agent: ForumAgent, request: Released, { plan:{ views, mixed }, progress }: Inspection, checked: Checked) {
   const { result, digest, confirmation } = request;
   const { phase, done, total, cancelled, approved } = progress;
   const root = 'https://discord.com/channels/' + agent.guild + '/';
@@ -28,10 +29,13 @@ function body(agent: ForumAgent, request: Released, { plan:{ views }, progress }
   if (checked.conflict) lines.push('Git conflict at <#' + checked.conflict + '>');
   const release = root + result.plan + '/' + result.release;
   const proof = sha256Json([digest, confirmation, result, views.map(outcomeEvidence), ...Object.keys(checked).length ? [checked] : []]);
-  const links = views.flatMap(({ task, thread }, i) => task.approved ?
-    ['[Patch ' + (i + 1) + '](' + root + thread.id + '/' + task.approved.message + ')'] : []);
-  const patches = links.length && links.join(' · ').length < 1500 ? '\n' + links.join(' · ') : '';
-  return lines.join(' · ') + '\n[Open plan](' + release + ')' + patches + '\n-# Outcome SHA-256 ' + proof;
+  const links = views.flatMap(({ task, thread }, i) => {
+    const kind = task.approved ? 'Patch' : mixed && task.state === 'done' ? 'Text' : undefined;
+    const message = task.approved?.message ?? task.revision;
+    return kind ? ['[' + kind + ' ' + (i + 1) + '](' + root + thread.id + '/' + message + ')'] : [];
+  });
+  const evidence = links.length && links.join(' · ').length < 1500 ? '\n' + links.join(' · ') : '';
+  return lines.join(' · ') + '\n[Open plan](' + release + ')' + evidence + '\n-# Outcome SHA-256 ' + proof;
 }
 
 export type ReportReceipt = Checked & { message:string } | { invalid:true };
@@ -46,8 +50,9 @@ function details(text: string): Checked {
 
 function consistent(checked: Checked, progress: Progress, views: RecordView[]) {
   if (!checked.combined && !checked.conflict) return true;
-  if (progress.phase !== 'completed' || progress.approved !== progress.total) return false;
-  return !checked.conflict || views.some(v => v.thread.id === checked.conflict);
+  const code = views.filter(v => taskKind(v.task) === 'code');
+  if (progress.phase !== 'completed' || !code.length || progress.approved !== code.length) return false;
+  return !checked.conflict || code.some(v => v.thread.id === checked.conflict);
 }
 
 export function reportReceipt(agent: ForumAgent, request: ReturnType<typeof planRequest>, plan: Inspection['plan']): ReportReceipt | undefined {

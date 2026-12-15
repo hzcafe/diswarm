@@ -8,6 +8,7 @@ export const agentUsage = `diswarm agent · Discord forum
   listen codex|claude (--from USER ... | --from-bot BOT) (--post POST | --after POST) [--mentioned] [--images] [--limit 1-100] [--wait-seconds N]
   create TITLE BRIEF [--request KEY] [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
   plan POST | plan --file PLAN.json --request KEY [--preview] [--operator MEMBER] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
+    In a code plan, add "kind":"text" to a task for a written result. Code still requires an approved patch.
   publish (--ready | --post POST) --from MEMBER --via BRIDGE_BOT [--wait-seconds N]
   report (--ready | --post POST) --from MEMBER --via BRIDGE_BOT [--wait-seconds N] [--base COMMIT [--project NAME] [--repo LOCAL_REPO]]
     Report final outcomes in phone proposals. Use the proposal post ID.

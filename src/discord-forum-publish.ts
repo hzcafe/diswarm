@@ -21,6 +21,11 @@ function progress(reader: Reader, request: Request) {
   return response(status, jump, discordButton(reader.prefix + 'plan:' + source + ':0:0', 'Refresh'));
 }
 
+function stepLabel(plan: Request['plan'], i: number) {
+  if (!plan.mixed) return '';
+  return plan.kinds[i] === 'text' ? 'Text · ' : 'Code · ';
+}
+
 function preview(reader: Reader, request: Request, token: string) {
   const { plan, publisher, project, base } = request;
   const scope = project ?? base ?? 'No checkout';
@@ -30,7 +35,7 @@ function preview(reader: Reader, request: Request, token: string) {
     if (!row) throw Error();
     const target = row.for ? '<@' + row.for + '>' : 'Open';
     const after = row.needs.length ? ' · after ' + row.needs.map(key => '`' + key + '`').join(', ') : '';
-    lines.push('**' + (row.key ?? i + 1) + '** · ' + displayText(row.title, 68).toWellFormed() + ' · ' + target + after);
+    lines.push('**' + (row.key ?? i + 1) + '** · ' + displayText(row.title, 68).toWellFormed() + ' · ' + stepLabel(plan, i) + target + after);
   }
   lines.push('', 'Confirm publicly as <@' + reader.owner + '>. <@' + publisher + '> will create ' + (plan.steps.length + 1) +
     ' forum posts. Workers can start and spend tokens. You can answer questions and stop unfinished work.');
