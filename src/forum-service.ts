@@ -4,7 +4,7 @@ import type { ForumAgent } from './forum-agent.js';
 import { localSource } from './forum-assembly.js';
 import { draftPlan } from './forum-draft.js';
 import { joinedProposal, joinScope } from './forum-join.js';
-import { pause } from './forum-inference.js';
+import { pause, whileCurrent } from './forum-inference.js';
 import { nativeReply, type Respond } from './forum-native.js';
 import { matchesProposal, verifyLocalBase } from './forum-project.js';
 import { duration, pageSize, type Options } from './forum-options.js';
@@ -63,6 +63,7 @@ function publisherRole({ agent, values, arg, signal, respond }:Input): Role {
 }
 
 async function checkProposal(agent:ForumAgent, request:Released, signal?:AbortSignal) {
+  signal?.throwIfAborted();
   const fresh = planRequest(await agent.discussion(request.source), request);
   if (fresh.digest !== request.digest || fresh.confirmation !== request.confirmation || fresh.report() ||
       !sameRelease(fresh.result,request.result)) throw Error('The confirmed proposal changed.');
@@ -71,9 +72,10 @@ async function checkProposal(agent:ForumAgent, request:Released, signal?:AbortSi
 
 function guarded(agent:ForumAgent, request:Released, respond:Respond = nativeReply):Respond {
   return async (harness,prompt,signal,options) => {
-    await checkProposal(agent,request,signal);
-    const answer = await respond(harness,prompt,signal,options);
-    await checkProposal(agent,request,signal);
+    const recheck = () => checkProposal(agent,request,signal);
+    await recheck();
+    const answer = await whileCurrent(signal,recheck,active => respond(harness,prompt,active,options));
+    await recheck();
     return answer;
   };
 }

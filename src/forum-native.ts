@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Query } from '@anthropic-ai/claude-agent-sdk';
 import { withDeadline } from './deadline.js';
 import { temporaryDirectory } from './temporary-directory.js';
 import type { CodexPort, RpcNotification, ServerRequest, Thread, Turn } from './types.js';
@@ -119,18 +120,23 @@ async function claudeAnswer(cwd: string, prompt: Prompt, signal?: AbortSignal) {
   const { claudeSdkModule, responseTokens } = await import('./claude-query.js');
   signal?.throwIfAborted();
   const abortController = new AbortController();
-  const abort = () => abortController.abort();
+  let stream: Query | undefined;
+  const close = () => { try { stream?.close(); } catch { /* Already closed. */ } };
+  const abort = () => { abortController.abort(signal?.reason); close(); };
   signal?.addEventListener('abort', abort, { once: true });
-  const timer = setTimeout(() => abortController.abort(), 90000);
+  const timer = setTimeout(abort, 90000);
   async function* input() {
     yield { type: 'user' as const, parent_tool_use_id: null, message: { role: 'user' as const, content: claudeInput(prompt) } };
   }
   try {
-    const stream = await claudeSdkModule().query(input(), {
+    stream = await claudeSdkModule().query(input(), {
       cwd, tools: [], settingSources: [], strictMcpConfig: true, mcpServers: {}, persistSession: false, abortController
     });
+    if (abortController.signal.aborted) close();
+    abortController.signal.throwIfAborted();
     for await (const m of stream)
       if (m.type === 'result' && m.subtype === 'success' && !m.is_error) {
+        abortController.signal.throwIfAborted();
         prompt.observe?.(responseTokens(m.usage));
         return m.result;
       }

@@ -118,7 +118,7 @@ diswarm agent serve review codex $route $job $code --by AUTHOR
 diswarm agent serve work codex $route $job --text
 ```
 
-`--after POST` follows new plans, rechecking edits each minute. `--post PROPOSAL` pins one. JSON needs no `--planner`. Bot/plan limits survive Reopen. No spend cap. Fix `unavailable`. Restart after 3 failures (`suspended`).
+`--after POST` follows plans (idle recheck 1m). `--post ID` pins one. Workers recheck consent every 5s. JSON skips `--planner`. Limits survive Reopen. No spend cap. Fix `unavailable`. Restart at 3 failures (`suspended`).
 
 Publisher verifies downloads. `--base` reports a commit or conflict.
 
