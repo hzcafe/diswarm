@@ -8859,6 +8859,61 @@
     "checks": "bun run verify forum passed 100 tests. The seven work tests passed three times each. The type check, 40 rule checks, build and compiled CLI help passed on a fixed copy with the same forum files. A first run timed out under memory pressure. Repeating it exposed early cleanup on submission failure. Awaiting the final Discord operation before deleting the checkout fixed the race. The reruns used unchanged test timeouts.",
     "rollback": "Stop invoking work. Inspect the last task with show. Release an outstanding lease with release POST --claim ID or let it expire. Keep the existing review client for submitted patches. Continue with checkout and submit. No new Discord control, schema migration or bot permission is required."
   },
+  "nativeWorkerQuestions": {
+    "date": "2026-12-15",
+    "problem": "On 88d9417 a Codex agentMessage with delivery async and structured questions followed by turn completion made work --text publish !done. The writing worker treated the unanswered question as its result. In a separate native probe the worker received both choices and then hit the 90-second deadline waiting for turn completion.",
+    "decision": "Hand off the first public question from the matching disposable Codex turn immediately. End that turn with a scoped interrupt. Use the existing task and independent review inputs so publication still checks the claim or candidate, brief, deadline, proposal and audience. An author blocks work, a reviewer asks about the same patch, and ordinary chat quotes the question in the same conversation. No model instructions or permissions changed.",
+    "why": "Board distinguishes a hold for a person from completion. msgboard validates the owner, version and choices, then delivers one reply to the chosen destination. The scaling experiment found that relying on agents to check notifications left messages unseen. The Diswarm design asks for an attributed answer in the original discussion that another worker can recover. Capturing native questions in the adapter is a Diswarm decision. The existing scripted approval pilot demonstrates why patch review, human input and execution approval need independent receipts.",
+    "references": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/tasks.test.ts#L920-L953",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L55-L144",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt#L199-L215",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L27-L42",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L59-L59"
+    ],
+    "upstream": "80 tests across Board tasks and reply-after passed at the pinned revision. 18 msgboard task tests passed. The article text used for this comparison has SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f.",
+    "operation": "Upgrade author and reviewer CLIs. To use private controls, configure boardForumId and address the Inbox bot with via or the existing delegated plan controls. Ordinary creator replies use !clarify. Questions and answers are visible to readers of the post. A single set of 2–12 eligible options uses the menu. Grouped questions and longer sets ask for one written reply. Discord message size limits still apply.",
+    "verification": {
+      "bun run verify forum native-questions": "Bun with Codex and Claude Code signed in. Simulated Discord, disposable repositories, real model replies, scripted phone controls. The writing trial requires a native tool event. Both trials reopen the Inbox after preview, lose the first delivery response, and retry. A second worker completes the writing task using the chosen random value. An independent reviewer sees the same patch after clarification and its exact bytes reach a dependent checkout.",
+      "trials": [
+        {
+          "discord": "simulated",
+          "native": "request_user_input_async",
+          "phoneRestart": true,
+          "lostReceipt": true,
+          "answers": 1,
+          "resumedBy": "claude",
+          "matched": true,
+          "dependent": "ready",
+          "unrelatedReads": 0
+        },
+        {
+          "discord": "simulated",
+          "author": "claude",
+          "reviewer": "codex",
+          "nativeQuestions": 0,
+          "answers": 1,
+          "phoneRestart": true,
+          "lostReceipt": true,
+          "patch": "22b3ee85c4fb1ec04748061adc25c9f7389ca640578d30187fc82890cf84fac4",
+          "verifiedCheckout": true
+        }
+      ],
+      "scope": "The reviewer used the ordinary QUESTION response in the recorded native run. The scripted daemon test exercises a native question in both the patch author and reviewer paths. No bot sent a message to a real forum during these checks.",
+      "offline": "bun test test/forum-listen.test.ts test/forum-choices.test.ts test/forum-writing.test.ts test/forum-work.test.ts test/forum-review-decision.test.ts. The listener suite includes early and missing completion, simultaneous foreign events, synchronous user input, hidden and malformed output, explicit refusal of secret and tool requests, cancellation before dispatch acknowledgement, conversation routing, hold and review handoff.",
+      "managedReadBack": "At 2026-12-15T17:53:02.777Z the existing managedBoard.readBack matched all returned fields except the timestamp for task fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d. The prior approval was scripted. The original reviewer ran nine successful commands. This read-only check verifies the earlier Discord-delivered patch and isolation independently of the new simulated trials.",
+      "finalChecks": {
+        "bun run verify full": "Types, 1,661 tests across 165 files and the Bun build passed on an isolated copy. All 145 files cited in board-acceptance.json logged passing tests. The 17 areas index each of the 55 Board and 69 msgboard feature table rows once. The index tracks coverage and remaining limits.",
+        "bun run verify flake": "63 passing executions across both changed test files, three runs each.",
+        "bun run verify forum native-questions": "Repeat passed with the same writing and review paths. The second patch SHA-256 was 9e649e94793888b7974fcb7b0a2fd20210e3edd783384068d2ff953eef3bd186.",
+        "bun run verify forum picker": "Real Codex and Claude Code, simulated Discord. Each delivered one answer and refused the wrong actor and a replay.",
+        "bun run verify forum usage": "Both real harness pairings reported usage for each author and reviewer turn in the scripted phone panel. Four samples, none missing. This rehearsal measured completed answers.",
+        "bun run verify forum handoff": "Simulated Discord. Both native author and reviewer pairings independently verified the 132-byte patch d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6. No reads of the neighboring task and no writes on replay."
+      }
+    },
+    "limits": "A native question needs a supported structured event. Ordinary prose still follows the task output contract. The forum tool path does not grant a permission or make a private question public. Stopping is best effort on disconnect. A count may be missing if the question arrived before native usage telemetry.",
+    "rollback": "Stop automatic pickup, let active claims finish or release them, and restore the preceding worker binary. Existing !block, !ask and !clarify replies stay readable. No new database or Discord record format. Older workers can repeat the original timeout or false completion on new native questions."
+  },
   "forumQuestions": {
     "verification": "On an isolated copy, bun run verify passed 40 rule checks, 559 affected tests and 12 repeated executions. A fresh copy including the interrupted-refresh test passed all 123 tests in bun run verify forum, types, all 40 rules, three runs of the decision and forum question files (57 executions), and the Bun build. The new mobile panel has not been tested in a live guild.",
     "entry": "With boardForumId set to the worker forum, use /diswarm board inbox and select Forum questions or choose that view directly. The bridge reads Discord when asked. A standalone worker needs no additional configuration or connection to the bridge.",

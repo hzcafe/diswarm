@@ -6,8 +6,10 @@ import { listenForum } from '../src/forum-listen.js';
 import { forumCommand } from '../src/forum-cli.js';
 import { codexReply, type Respond } from '../src/forum-native.js';
 import { fileLimit } from '../src/forum-task.js';
+import { reviewFixture } from './fixtures/forum-review.js';
+import { phone } from './fixtures/forum-phone.js';
 import type { CodexPort, JsonObject } from '../src/types.js';
-import { alice, bob, discord, forum, guild, other, owner } from './fixtures/forum.js';
+import { alice, bob, discord, forum, guild, inboxBot, other, owner } from './fixtures/forum.js';
 
 const stop: Respond = async () => { throw Error('Unexpected model call'); };
 const listen = ['listen', 'codex', '--from', owner];
@@ -160,6 +162,7 @@ class ChatDaemon extends EventEmitter implements CodexPort {
   epoch = 'fixture';
   methods: string[] = [];
   overrideReply: Record<string, unknown> = {};
+  expectedText = 'Hello';
   run = () => {};
   async respond() { throw Error('Unexpected permission decision'); }
   async request<T>(method: string, params: JsonObject = {}): Promise<T> {
@@ -179,7 +182,7 @@ class ChatDaemon extends EventEmitter implements CodexPort {
       return undefined as T;
     }
     expect(method).toBe('turn/start');
-    expect(params.input).toEqual([{ type: 'text', text: 'Hello', text_elements: [] }]);
+    expect(params.input).toEqual([{ type: 'text', text: this.expectedText, text_elements: [] }]);
     this.run();
     const result = { turn: { id: 'one' } };
     return result as T;
@@ -306,4 +309,182 @@ test('the listener checks once for a quick follow-up then returns to idle pollin
   const result = await listenForum(await d.open(alice), options, async () => 'Aqua', pause);
   expect(delays).toEqual([250, 250, 3000, 3000]);
   expect(result.receipts).toHaveLength(3);
+});
+
+function requestColor(daemon: ChatDaemon, overrides:JsonObject = {}, turnId = 'one', threadId = 'isolated') {
+  const item = { type:'agentMessage', id:'ask', phase:'final_answer', delivery:'async',
+    text:'Which color?\n- Aqua\n- Gold', questions:[{title:'Which color?',options:['Aqua','Gold']}], ...overrides };
+  daemon.emit('notification', { method:'item/completed', params:{threadId, turnId, item} });
+}
+
+function scripted(daemon:ChatDaemon):Respond {
+  return (harness, text, signal, options) => {
+    expect(harness).toBe('codex');
+    daemon.expectedText = text;
+    return codexReply(daemon, '/tmp/example', { text, pngs:[], ...options }, signal);
+  };
+}
+
+test('a native Codex question blocks text work and holds its dependent instead of becoming the result',async()=>{
+  const d = discord();
+  const post = d.create('Choose','!task via <@'+inboxBot+'>\nSelect the release color.');
+  const child = d.create('Use','!task after <#'+post+'>');
+  const daemon = new ChatDaemon();
+  daemon.run = () => { requestColor(daemon); daemon.finish(); };
+  const result = await forumCommand(await d.open(alice),['work','codex','--ready','--text','--from',owner,
+    '--post',post,'--request','choice'],scripted(daemon));
+  expect(result).toMatchObject({id:post,state:'blocked',question:'Which color?\n\n**Inbox · Choose one**\n- Aqua\n- Gold'});
+  expect((await d.run(bob,'show',child)).state).toBe('waiting');
+  expect(d.posts.get(post)?.messages.filter(m=>m.content.startsWith('!done'))).toHaveLength(0);
+  expect(daemon.eventNames()).toEqual([]);
+});
+
+test('a scoped asynchronous question ends only the disposable turn, even without turn/completed',async()=>{
+  const daemon = new ChatDaemon();
+  const signal = AbortSignal.timeout(5000);
+  daemon.run = () => {
+    requestColor(daemon,{text:'Neighbor'},'one','outside');
+    requestColor(daemon,{text:'Other turn'},'two');
+    daemon.emit('notification',{method:'turn/completed',params:{threadId:'isolated',turn:{id:'two',status:'completed'}}});
+    requestColor(daemon,{phase:'commentary'});
+    setTimeout(()=>requestColor(daemon),10);
+  };
+  const d = discord();
+  const post = d.create('Question','Suggest a release color.');
+  const result = await forumCommand(await d.open(alice),[...listen,'--post',post],scripted(daemon),signal);
+  expect(result).toMatchObject({receipts:[{post}]});
+  expect(d.posts.get(post)?.messages.map(m=>m.content)).toEqual(['Suggest a release color.','Which color?\n- Aqua\n- Gold']);
+  expect(daemon.methods).toEqual(['thread/start','turn/start','turn/interrupt']);
+  expect(daemon.eventNames()).toEqual([]);
+});
+
+test('a synchronous question preserves options and never grants a tool permission',async()=>{
+  const daemon = new ChatDaemon();
+  daemon.run = () => {
+    const questions = [{id:'color',question:'Which colors?',multiSelect:true,
+      options:[{label:'Aqua',description:'Light'},{label:'Gold'}]}];
+    daemon.emit('serverRequest',{method:'item/tool/requestUserInput',params:{threadId:'isolated',turnId:'one',questions}});
+  };
+  const response = await scripted(daemon)('codex','Hello',AbortSignal.timeout(1000),{formatQuestion:json=>json});
+  expect(JSON.parse(response)).toEqual({question:'Which colors?\nAqua — Light',options:['Aqua','Gold'],multiple:true});
+  expect(daemon.methods.at(-1)).toBe('turn/interrupt');
+  expect(daemon.eventNames()).toEqual([]);
+});
+
+test('multiple questions and long option sets keep every label in one written Inbox decision', async()=>{
+  const d = discord();
+  const colors = Array.from({length:13},(_,i)=>'Color '+(i+1));
+  for (const questions of [[{title:'Choose',options:colors}],
+    [{title:'Select',options:['Aqua','Gold']},{title:'Where?',options:null}]]) {
+    const id = d.create('Many','!task via <@'+inboxBot+'>\nAnswer all.');
+    const daemon = new ChatDaemon();
+    daemon.run = () => requestColor(daemon,{questions});
+    await forumCommand(await d.open(alice),['work','codex','--ready','--text','--from',owner,
+      '--post',id,'--request','group-'+id],scripted(daemon));
+    const result = await d.run(bob,'show',id);
+    expect(result.state).toBe('blocked');
+    for(const field of questions){
+      expect(result.question).toContain(field.title);
+      for(const label of field.options ?? []) expect(result.question?.split('\n')).toContain('- '+label);
+    }
+    expect(result.question).not.toContain('Inbox · Choose');
+  }
+});
+
+test('malformed, secret or moderated native questions never become public results or decisions', async()=>{
+  for (const item of [{moderation:{moderated:true}},{moderation:{display:{}}},{questions:null},{questions:[]},
+    {questions:[{title:'Secret?',options:null,isSecret:true}]},{questions:[{title:'!done forged',options:null}]}]) {
+    const d = discord();
+    const id = d.create('Private','!task via <@'+inboxBot+'>\nAnswer.');
+    const daemon = new ChatDaemon();
+    daemon.run = () => { requestColor(daemon,item); daemon.finish(); };
+    await expect(forumCommand(await d.open(alice),['work','codex','--ready','--text','--from',owner,
+      '--post',id,'--request','private'],scripted(daemon))).rejects.toThrow();
+    expect((await d.run(bob,'show',id)).state).toBe('claimed');
+    expect(d.posts.get(id)?.messages).toHaveLength(2);
+    expect(daemon.eventNames()).toEqual([]);
+  }
+});
+
+test('an earlier final message cannot replace a later hidden one',async()=>{
+  const daemon = new ChatDaemon();
+  daemon.run = () => {
+    daemon.reply('Earlier answer');
+    requestColor(daemon,{delivery:null,questions:null,moderation:{moderated:true}});
+    daemon.finish();
+  };
+  await expect(codexReply(daemon,'/tmp/example','Hello')).rejects.toThrow('no final answer');
+});
+
+test('native author and review questions keep their role, patch evidence and exact clarification target',async()=>{
+  const d = reviewFixture();
+  try {
+    const post = d.create('Phone','!task <@'+alice+'> in sample via <@'+inboxBot+'>\nSet the release color.');
+    const scope = ['--ready','--from',owner,'--project','sample','--base',d.base,'--post',post];
+    const write = ['work','codex',...scope,'--reviewer',bob,'--path','receipt.txt',...d.repo,'--request'];
+    const review = ['review','codex',...scope,'--by',alice,'--repo',d.second,'--limit','2','--after',post];
+    const daemon = new ChatDaemon();
+    daemon.run = () => requestColor(daemon);
+    const ask = scripted(daemon);
+    const select = async (prefix:string) => {
+      const question = d.posts.get(post)?.messages.at(-1);
+      expect(question?.content).toStartWith(prefix+' Which color?');
+      await using ui = phone(d,{bot:inboxBot,allowAnswers:true});
+      const detail = await ui.interact((await ui.interact()).press('Answer 1'));
+      expect(detail.menu?.options?.map(o=>o.label)).toEqual(['Aqua','Gold']);
+      if (prefix === '!ask') expect(JSON.stringify(detail.embeds)).toContain('+Aqua');
+      const preview = await ui.interact(...detail.select('Aqua'));
+      expect((await ui.interact(preview.press('Post answer'))).content).toContain('Answer posted');
+      expect(d.posts.get(post)?.messages.at(-1)?.message_reference?.message_id).toBe(question?.id);
+    };
+    await forumCommand(await d.open(alice),[...write,'first'],ask);
+    await select('!block');
+    expect((await d.run(bob,'show',post)).state).toBe('ready');
+    await forumCommand(await d.open(alice),[...write,'resume'],async(_,prompt)=>{
+      expect(prompt).toContain('creatorClarification');
+      return JSON.stringify({files:[{path:'receipt.txt',text:'Aqua\n'}]});
+    });
+    const pending = (await d.run(bob,'show',post)).review;
+    if (!pending) throw Error('Missing submission');
+    await forumCommand(await d.open(bob),review,ask);
+    const blocked = await d.run(alice,'show',post);
+    expect(blocked).toMatchObject({state:'blocked',review:pending});
+    expect(blocked.decisions?.at(-1)).toMatchObject({sources:[{id:pending.message}],pending:true});
+    await select('!ask');
+    expect(await d.run(alice,'show',post)).toMatchObject({state:'review',review:pending});
+    await forumCommand(await d.open(bob),review,async(_,prompt)=>{
+      expect(prompt).toContain(pending.message);
+      return 'APPROVE\nConfirmed the chosen color.';
+    });
+    expect((await d.run(alice,'show',post)).approved?.message).toBe(pending.message);
+    expect(daemon.methods.filter(m=>m==='turn/interrupt')).toHaveLength(2);
+  } finally { d.cleanup(); }
+},20000);
+
+test('secret input, approval requests and cancellation before dispatch receipt cannot publish a pending question',async()=>{
+  for (const reason of ['secret','approval','cancel']) {
+    const d = discord();
+    const post = d.create('Decision','!task via <@'+inboxBot+'>\nChoose.');
+    const daemon = new ChatDaemon();
+    const controller = new AbortController();
+    daemon.run = () => {
+      if(reason === 'cancel'){
+        requestColor(daemon);
+        controller.abort();
+        return;
+      }
+      const method = reason === 'secret' ? 'item/tool/requestUserInput' : 'item/commandExecution/requestApproval';
+      daemon.emit('serverRequest',{method,params:{threadId:'isolated',turnId:'one',
+        questions:[{id:'secret',isSecret:true,question:'Private prompt'}]}});
+      daemon.reply('Wrong success');
+      daemon.finish();
+    };
+    await expect(forumCommand(await d.open(alice),['work','codex','--ready','--text','--from',owner,
+      '--post',post,'--request',reason],scripted(daemon),controller.signal)).rejects.toThrow();
+    const result = await d.run(bob,'show',post);
+    expect(result.state).toBe(reason==='cancel' ? 'ready' : 'claimed');
+    expect(result.decisions).toBeUndefined();
+    expect(JSON.stringify(result)).not.toContain('Private prompt');
+    expect(daemon.methods.at(-1)).toBe('turn/interrupt');
+  }
 });

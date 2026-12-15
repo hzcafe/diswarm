@@ -16,13 +16,17 @@ const many = 'Choose any**';
 const sourceHeader = 'Evidence**';
 const stale = 'The question evidence is unavailable or has changed. Check the original post.';
 
+export function validChoices(input: string[]) {
+  const labels = input.map(value => value.trim());
+  return labels.length >= 2 && labels.length <= 12 && new Set(labels).size === labels.length &&
+    labels.every(label => label.length > 0 && label.length <= 100 && !/[\x00-\x1f\x7f\u2028\u2029]/.test(label));
+}
+
 function choices(input: string[], multiple: boolean) {
   if (!input.length && !multiple) return [];
-  const labels = input.map(value => value.trim());
-  if (labels.length < 2 || labels.length > 12 || new Set(labels).size !== labels.length ||
-      labels.some(label => !label || label.length > 100 || /[\x00-\x1f\x7f\u2028\u2029]/.test(label)))
+  if (!validChoices(input))
     throw Error('Supply 2–12 distinct single-line options of up to 100 characters.');
-  return labels;
+  return input.map(value => value.trim());
 }
 
 function evidence(view: RecordView, ids: string[]) {

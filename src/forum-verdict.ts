@@ -183,7 +183,8 @@ async function decide(agent: ForumAgent, runner: Runner, { post, review }: Selec
     await refresh();
     const answer = await whileCurrent(runner.signal, refresh, signal =>
       beforeDeadline(view.task,agent.now,signal,active =>
-        (runner.respond ?? nativeReply)(runner.harness, prompt, active, { pngs:brief.pngs, observe:usage.turn() })));
+        (runner.respond ?? nativeReply)(runner.harness, prompt, active, { pngs:brief.pngs, observe:usage.turn(),
+          formatQuestion: json => 'QUESTION\n' + json })));
     await brief.recheck(agent, check);
     await verifyReview(agent, post, review, { repo: runner.repo, check });
     return answer;

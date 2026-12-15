@@ -4,12 +4,14 @@ import { join } from 'node:path';
 import type { Query } from '@anthropic-ai/claude-agent-sdk';
 import { withDeadline } from './deadline.js';
 import { temporaryDirectory } from './temporary-directory.js';
-import type { CodexPort, RpcNotification, ServerRequest, Thread, Turn } from './types.js';
+import { forumQuestion, type QuestionFormat } from './forum-native-question.js';
+import { messageQuestions, visibleMessage } from './render.js';
+import type { ApprovalQuestion, CodexPort, Item, RpcNotification, ServerRequest, Thread, Turn } from './types.js';
 
 export type Harness = 'codex' | 'claude';
 type Observe = (tokens:number) => void;
-export type Respond = (harness: Harness, prompt: string, signal?: AbortSignal, options?: { pngs?: readonly string[]; observe?: Observe }) => Promise<string>;
-type Prompt = { text: string; pngs: readonly string[]; observe?: Observe };
+type Prompt = { text: string; pngs: readonly string[]; observe?: Observe; formatQuestion?: QuestionFormat };
+export type Respond = (harness: Harness, prompt: string, signal?: AbortSignal, options?: Partial<Omit<Prompt, 'text'>>) => Promise<string>;
 
 type Started = {
   thread: Thread; cwd: string; approvalPolicy: string; approvalsReviewer: string;
@@ -39,36 +41,68 @@ async function open(codex: CodexPort, cwd: string) {
   return result.thread.id;
 }
 
-function codexInput(prompt: string | Prompt) {
-  const { text, pngs } = typeof prompt === 'string' ? { text: prompt, pngs: [] } : prompt;
+function codexInput({ text, pngs }: Prompt) {
   return [{ type: 'text', text, text_elements: [] }, ...pngs.map(data => ({ type: 'image', url: 'data:image/png;base64,' + data }))];
 }
-
-function observer(prompt:string | Prompt) { return typeof prompt === 'string' ? undefined : prompt.observe; }
 
 function recordUsage(usage:Map<string,number>, params:NonNullable<RpcNotification['params']>) {
   const tokens = params.tokenUsage?.total?.totalTokens;
   if (Number.isSafeInteger(tokens) && tokens > (usage.get(params.turnId) ?? 0)) usage.set(params.turnId,tokens);
 }
 
+type Outcome = { answer: string | undefined } | { questions: ApprovalQuestion[] | undefined };
+
+// The daemon can emit items before it returns the turn ID. Only the first outcome for that ID counts.
+function turnOutcome(threadId: string, observe?: Observe) {
+  const pending = new Map<string, Outcome>();
+  const ready = Promise.withResolvers<Outcome | null>();
+  let id: string | undefined;
+  function receive(turn: string, outcome: Outcome) {
+    if (turn === id) ready.resolve(outcome);
+    else if (!id && !pending.has(turn)) pending.set(turn, outcome);
+  }
+  async function waitFor(turn: string) {
+    id = turn;
+    const early = pending.get(turn);
+    if (early) ready.resolve(early);
+    const result = await withDeadline(ready.promise, 90000, 'Codex turn timed out.');
+    const tokens = usage.get(turn);
+    if (tokens) observe?.(tokens);
+    return result;
+  }
+  const usage = new Map<string, number>();
+  const answers = new Map<string, string>();
+  function listen({ method, params }: RpcNotification) {
+    if (params?.threadId !== threadId) return;
+    if (observe && method === 'thread/tokenUsage/updated') recordUsage(usage, params);
+    if (method === 'turn/completed') {
+      const turn: Turn = params.turn;
+      receive(turn.id, { answer: turn.status === 'completed' ? answers.get(turn.id) : undefined });
+    }
+    if (method === 'item/completed') onItem(params.turnId, params.item);
+  }
+  function onItem(turn: string, item?: Item) {
+    if (item?.type !== 'agentMessage' || item.phase === 'commentary') return;
+    if (item.delivery === 'async') receive(turn, { questions: messageQuestions(item) });
+    else if (visibleMessage(item)) answers.set(turn, item.text);
+    else answers.delete(turn);
+  }
+  function requested({ method, params }: ServerRequest) {
+    if (params?.threadId !== threadId) return;
+    if (typeof params.turnId !== 'string') return stop();
+    receive(params.turnId, method === 'item/tool/requestUserInput'
+      ? { questions: params.questions ?? undefined } : { answer: undefined });
+  }
+  function stop() { ready.resolve(null); }
+  return { listen, requested, waitFor, stop };
+}
+
 export async function codexReply(codex: CodexPort, cwd: string, prompt: string | Prompt, signal: AbortSignal = new AbortController().signal) {
   signal.throwIfAborted();
   const threadId = await open(codex, cwd);
   signal.throwIfAborted();
-  const observe = observer(prompt);
-  const usage = new Map<string,number>();
-  const answers = new Map<string, string>();
-  const completed = Promise.withResolvers<Turn | null>();
-  const listen = ({ method, params }: RpcNotification) => {
-    if (params?.threadId !== threadId) return;
-    if (observe && method === 'thread/tokenUsage/updated') recordUsage(usage, params);
-    const item = params.item;
-    if (method === 'item/completed' && item?.type === 'agentMessage' && item.phase !== 'commentary')
-      answers.set(params.turnId, item.text);
-    if (method === 'turn/completed') completed.resolve(params.turn);
-  };
-  const stop = () => completed.resolve(null);
-  const requested = (request: ServerRequest) => { if (request.params?.threadId === threadId) stop(); };
+  const request: Prompt = typeof prompt === 'string' ? { text:prompt, pngs:[] } : prompt;
+  const { listen, requested, waitFor, stop } = turnOutcome(threadId, request.observe);
   signal.addEventListener('abort', stop, { once: true });
   codex.on('notification', listen);
   codex.on('serverRequest', requested);
@@ -76,17 +110,15 @@ export async function codexReply(codex: CodexPort, cwd: string, prompt: string |
   let active: string | undefined;
   try {
     const { turn } = await codex.request<{ turn: Turn }>('turn/start', {
-      threadId, input: codexInput(prompt)
+      threadId, input: codexInput(request)
     });
     active = turn.id;
-    const result = await withDeadline(completed.promise, 90000, 'Codex turn timed out.');
+    const result = await waitFor(turn.id);
     signal.throwIfAborted();
-    const answer = answers.get(turn.id);
-    if (result?.id !== turn.id || result.status !== 'completed' || !answer) throw Error('Codex gave no final answer.');
+    if (result && 'questions' in result) return forumQuestion(result.questions, request.formatQuestion);
+    if (!result?.answer) throw Error('Codex gave no final answer.');
     active = undefined;
-    const tokens = usage.get(turn.id);
-    if (tokens) observe?.(tokens);
-    return answer;
+    return result.answer;
   } finally {
     signal.removeEventListener('abort', stop);
     codex.off('notification', listen);
@@ -144,9 +176,9 @@ async function claudeAnswer(cwd: string, prompt: Prompt, signal?: AbortSignal) {
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
 }
 
-export const nativeReply: Respond = async (harness, text, signal, { pngs = [], observe } = {}) => {
+export const nativeReply: Respond = async (harness, text, signal, { pngs = [], observe, formatQuestion } = {}) => {
   signal?.throwIfAborted();
   await using dir = await temporaryDirectory(join(tmpdir(), 'diswarm-chat-'));
-  const prompt = { text, pngs, observe };
+  const prompt = { text, pngs, observe, formatQuestion };
   return harness === 'codex' ? await codexAnswer(dir.path, prompt, signal) : await claudeAnswer(dir.path, prompt, signal);
 };

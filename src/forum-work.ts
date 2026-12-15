@@ -165,7 +165,8 @@ async function implement(agent: ForumAgent, scope: Work, { post, claim }: Claime
     const infer = async (prompt: string, brief: Brief) => {
       check(await agent.snapshot()(post));
       const text = await beforeDeadline(view.task,agent.now,signal,active =>
-        (scope.respond ?? nativeReply)(scope.harness, prompt, active, { pngs:brief.pngs, observe:usage.turn() }));
+        (scope.respond ?? nativeReply)(scope.harness, prompt, active, { pngs:brief.pngs, observe:usage.turn(),
+          formatQuestion: json => scope.text ? '!block ' + json : json }));
       signal.throwIfAborted();
       return text;
     };

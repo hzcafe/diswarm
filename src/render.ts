@@ -116,8 +116,16 @@ export function progressText(said: string | undefined, doing: string | undefined
 }
 
 const asyncQuestions = z.array(z.object({
-  title: z.string().trim().min(1), options: z.array(z.string()).nullable()
+  isSecret: z.literal(false).nullish(), title: z.string().trim().min(1), options: z.array(z.string()).nullable()
 })).min(1).max(5);
+
+export function messageQuestions(item: Item, start = 0): ApprovalQuestion[] | undefined {
+  if (!visibleMessage(item) || item.delivery !== 'async' || item.phase === 'commentary') return undefined;
+  const parsed = asyncQuestions.safeParse(item.questions);
+  return parsed.data?.map(({ title, options }, index) => ({
+    id: String(start + index), question: title, options: options?.map(label => ({ label }))
+  }));
+}
 
 // Codex delivers request_user_input_async as an agent message. A reply starts a normal chat turn.
 export function chatQuestions(turn: Turn): { key: string; questions: ApprovalQuestion[] } | undefined {
@@ -126,11 +134,9 @@ export function chatQuestions(turn: Turn): { key: string; questions: ApprovalQue
   if (messages.at(-1)?.delivery !== 'async') return undefined;
   const questions: ApprovalQuestion[] = [];
   for (const item of messages.filter(m => m.delivery === 'async')) {
-    const parsed = asyncQuestions.safeParse(item.questions);
-    if (!parsed.success || questions.length + parsed.data.length > 5) return undefined;
-    for (const q of parsed.data) questions.push({
-      id: String(questions.length), question: q.title, options: q.options?.map(label => ({ label }))
-    });
+    const group = messageQuestions(item, questions.length);
+    if (!group || questions.length + group.length > 5) return undefined;
+    questions.push(...group);
   }
   return { key: sha256Json([turn.id, messages.map(m => [m.id, m.text]), questions]).slice(0, 24), questions };
 }

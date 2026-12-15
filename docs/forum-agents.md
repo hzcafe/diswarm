@@ -50,6 +50,8 @@ Unclaimed · `!hold REASON`, `!resume`.
 
 `!clarify Aqua` answers. `!task @Builder in sample via @Diswarm` adds private choices and verified patches. `!hold via @Diswarm` then a reason on line two enables **Resume**. Public attribution. Independent review.
 
+Codex questions pause work or review. Answer via **Forum questions** or reply `!clarify`. Review resumes on the same patch. Grouped questions take one reply.
+
 ## Manual work
 
 ```sh
