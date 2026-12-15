@@ -3,7 +3,7 @@ import { deadlineLine, planMinutes } from './forum-deadline.js';
 import { sha256Json } from './digest.js';
 import type { Discussion } from './forum-agent.js';
 import type { ForumMessage } from './forum-api.js';
-import { mention, stopRelay } from './forum-delegation.js';
+import { mention, pauseLine, stopRelay } from './forum-delegation.js';
 import { prepare } from './forum-plan.js';
 import type { Management } from './forum-publication.js';
 import { compareIds, controlText, discordId, gitCommit, projectName, references } from './forum-task.js';
@@ -29,10 +29,10 @@ function scope(kind?: string, value?: string) {
 }
 
 function options(value = '') {
-  const keys = ['guidance','usage','follow-ups','controls'];
+  const keys = ['guidance','usage','follow-ups','controls','pause'];
   const selected = new Set(value.split(' and '));
   if (keys.filter(key=>selected.has(key)).join(' and ')!==value) throw Error(changed);
-  return { guidance:selected.has('guidance'), usage:selected.has('usage'), additions:selected.has('follow-ups'), manage:selected.has('controls') };
+  return { guidance:selected.has('guidance'), usage:selected.has('usage'), additions:selected.has('follow-ups'), manage:selected.has('controls'), pausable:selected.has('pause') };
 }
 
 function document(root: ForumMessage) {
@@ -74,12 +74,12 @@ function starter(view: Discussion, from: string) {
 function context(view: Discussion, { from, via }: Route) {
   const { thread } = view;
   const root = starter(view, from);
-  const { publisher, project, base, body, guidance, usage, additions, manage, minutes, roster } = document(root);
+  const { publisher, project, base, body, guidance, usage, additions, manage, pausable, minutes, roster } = document(root);
   const team = parseTeam(roster,[from,via,publisher]);
   if (team && (project || base) && !team.reviewers.length) throw Error(changed);
   const forum = discordId(thread.parent_id ?? undefined);
   const identity = [thread.guild_id, forum, thread.id, root.content, publisher, via, from];
-  return { publisher, project, base, body, guidance, usage, additions, manage, minutes, team, forum, identity, source:thread.id, from, via };
+  return { publisher, project, base, body, guidance, usage, additions, manage, pausable, minutes, team, forum, identity, source:thread.id, from, via };
 }
 
 type Context = ReturnType<typeof context>;
@@ -93,7 +93,7 @@ function management(ctx:Context, reply?:ForumMessage):Management {
 
 function preparePlan(ctx: Context, rows: unknown, stopVia?: string, manage=management(ctx)) {
   const { publisher, forum, from, via, project, base, source } = ctx;
-  const plan = prepare({ me:publisher, forum }, rows, { stopVia, team:ctx.team, manage, additions:ctx.additions, minutes:ctx.minutes, usage:ctx.usage, guidance:ctx.guidance, via, inbox:from, operator:from, project, base, request:'discord-' + source });
+  const plan = prepare({ me:publisher, forum }, rows, { stopVia, team:ctx.team, manage, pausable:ctx.pausable, additions:ctx.additions, minutes:ctx.minutes, usage:ctx.usage, guidance:ctx.guidance, via, inbox:from, operator:from, project, base, request:'discord-' + source });
   if (plan.external.size) throw Error('Use keys in this plan for prerequisites.');
   return plan;
 }
@@ -126,7 +126,7 @@ function publication(view: Discussion, ctx: Context, rows: unknown, draft?: Foru
   const digest = sha256Json([...identity, ...draftIdentity(draft), plan.digest]);
   const usage = usageLine(ctx.usage);
   const grant = ctx.guidance ? '\n-# Guidance for the next pickup via <@' + via + '>' : '';
-  const content = publicationHeading + '<@' + from + '> confirmed ' + plan.steps.length + ' tasks for <@' + publisher + '>.' + relay + grant + usage + additionsLine(ctx.additions) + managementLine(manage) + teamLine(ctx.team) + deadlineLine(ctx.minutes) + '\n-# SHA-256 ' + digest;
+  const content = publicationHeading + '<@' + from + '> confirmed ' + plan.steps.length + ' tasks for <@' + publisher + '>.' + relay + grant + usage + additionsLine(ctx.additions) + managementLine(manage) + pauseLine(ctx.pausable) + teamLine(ctx.team) + deadlineLine(ctx.minutes) + '\n-# SHA-256 ' + digest;
   if (reply && reply.content !== content) throw Error(changed);
   const result = reply && published(view, publisher, reply.id);
   const report = () => direct(view, publisher, source);

@@ -76,18 +76,24 @@ function activeState(views: RecordView[]) {
   return 'waiting';
 }
 
-export function planProgress(views: RecordView[], pending?:Pending) {
+function endState(views:RecordView[], cancelled:number) {
+  if (views.some(v=>v.task.stopped)) return 'stopped';
+  if (views.some(v=>v.task.timedOut)) return 'timedOut';
+  return cancelled ? 'cancelled' : 'completed';
+}
+
+type ProgressInput = Pick<Awaited<ReturnType<typeof readPlan>>, 'gate' | 'views' | 'pending'>;
+
+export function planProgress({gate,views,pending}:ProgressInput) {
   const open = views.filter(v => !['done','cancelled'].includes(v.task.state));
   const done = views.filter(v => v.task.state === 'done').length;
   const approved = views.filter(v => v.task.approved).length;
   const total = views.length;
   const cancelled = total - done - open.length;
   const terminal = total > 0 && open.length === 0 && !pending;
-  const stopped = views.some(v => v.task.stopped);
-  const deadline = views[0]?.task.deadline;
-  const timedOut = views.some(v => v.task.timedOut);
-  const phase = !terminal ? activeState(open) : stopped ? 'stopped' : timedOut ? 'timedOut' : cancelled ? 'cancelled' : 'completed';
-  return { ...pending && { pendingTask:pending.id }, phase, terminal, done, cancelled, approved, total, ...deadline && { deadline } } as const;
+  const {deadline,pickup} = gate.task;
+  const phase = terminal ? endState(views,cancelled) : pickup?.paused ? 'paused' : activeState(open);
+  return { ...pickup && { pickup }, ...pending && { pendingTask:pending.id }, phase, terminal, done, cancelled, approved, total, ...deadline && { deadline } } as const;
 }
 
 export async function planStatus(agent: ForumAgent, plan: string) {
@@ -98,7 +104,7 @@ export async function planStatus(agent: ForumAgent, plan: string) {
     counts[state] = (counts[state] ?? 0) + 1;
     return { id, title, ...mixed && { kind:taskKind(view.task) }, state, url, assignee, holder, reviewer: review?.reviewer, waitingFor, archived, revision };
   });
-  return { plan, publisher, release, ...gate.task.team && {team:gate.task.team}, ...planProgress(views,pending), ...operator && { operator }, ...stopped && { stopped }, counts, tasks, workers:workers(views) };
+  return { plan, publisher, release, ...gate.task.team && {team:gate.task.team}, ...planProgress({gate,views,pending}), ...operator && { operator }, ...stopped && { stopped }, counts, tasks, workers:workers(views) };
 }
 
 export async function stopPlan(agent: ForumAgent, plan: string, release: string) {

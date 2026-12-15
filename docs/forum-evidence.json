@@ -2155,6 +2155,260 @@
       }
     }
   },
+  "pickupPause": {
+    "date": "2026-12-15",
+    "feature": "An operator on a phone can pause new claims on a single Discord plan and later resume them across worker hosts.",
+    "configuration": "Upgrade all bots first. Configure forumPlanPublishers and forumQuestionOwners as in the forum guide. Start a new proposal with !plan @Publisher with pause on the first line. When combining options, pause follows controls and precedes workers. Review the grant before confirming publication. Open Forum plan on the original proposal and confirm Pause pickup or Resume pickup.",
+    "decision": "The original design gives operators the choice to pause intake while work runs. The archived pilot demonstrates that stopping a plan cancels unfinished work. A reversible control needs a different effect. Vercel Board separates claim leases and task holds. The msgboard tests tie source access to the proposer, owner and current reader. The Hugging Face experiment throttled new module PRs and directed spare capacity toward reviews. Diswarm applies those ideas at the plan level. The plan-wide switch and the Discord receipt format are local design choices.",
+    "sources": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L191",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L204",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L38-L47",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L64-L73",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/tasks.test.ts#L878-L893",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L55-L78",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt lines 107–109 and 209–211, SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f"
+    ],
+    "behavior": [
+      "The operator grant is part of the confirmed digest and the release opening. The bridge rechecks member access and plan identity. A private preview names the public destination and operator. Each accepted public reply targets the release and names the prior pickup receipt. Confirming twice or retrying after a lost Discord response leaves one transition.",
+      "Discord message order determines eligibility at claim time, including replay after a restart. An attempt that loses the race to a pause consumes no turn. Resume changes the claim nonce so Discord can accept the retry. Workers on other plans remain eligible.",
+      "The plan reports phase paused until resume or termination. Existing leases can renew, finish, expire or recover. Reviewers can approve verified submissions. The deadline and stop remain effective. Individual holds survive resume. The release ID and task revisions stay stable across pickup changes.",
+      "Join omits new worker commands while paused and retains available reviewer commands. Waiting services recheck the gate on a changed head. Following a ready task delivers the pickup update through the existing acknowledgment cursor. Completed results remain quiet."
+    ],
+    "bun test test/forum-pause.test.ts": "Nine tests with scripted Discord interactions, a local Git patch, a simulated reviewer, fresh clients and a persistent activity cursor.",
+    "bun run verify forum pause": {
+      "discord": "simulated",
+      "phone": "scripted",
+      "trials": [
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "membership": {
+            "workers": 2,
+            "reviewers": 1,
+            "unlistedJoinDenied": true,
+            "humanClaimIgnored": true,
+            "reviewerClaimDenied": true
+          },
+          "processes": 13,
+          "hashes": [
+            "1974e4a644c162166b0bd8850cad7935f30b99767bb93c0243d8284bdcc159ba",
+            "119f0090a25a5253c509ba453091ea40c1d856d517759fb9d0b301b5cc2b4ffb"
+          ],
+          "retainedLimits": true,
+          "waitedForReview": true,
+          "reviewWhilePaused": true,
+          "pausedWorkerWrites": 0,
+          "resumed": true,
+          "readOnlyInspections": 4,
+          "patch": "1974e4a644c162166b0bd8850cad7935f30b99767bb93c0243d8284bdcc159ba",
+          "combined": "0a2abad44e40dc162481783d5de4e84cef224e6d",
+          "tokens": 25431,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "membership": {
+            "workers": 2,
+            "reviewers": 1,
+            "unlistedJoinDenied": true,
+            "humanClaimIgnored": true,
+            "reviewerClaimDenied": true
+          },
+          "processes": 13,
+          "hashes": [
+            "ce12ef1feaeaeff42d84d273ca56dea7273fb92aa8d3532ca082adf864d0bd07",
+            "d4bd964e3738fde7dfdd0eba3667cef2dbff5ab0578b90f086e73209cb4262e6"
+          ],
+          "retainedLimits": true,
+          "waitedForReview": true,
+          "reviewWhilePaused": true,
+          "pausedWorkerWrites": 0,
+          "resumed": true,
+          "readOnlyInspections": 4,
+          "patch": "ce12ef1feaeaeff42d84d273ca56dea7273fb92aa8d3532ca082adf864d0bd07",
+          "combined": "b11b9d465b9731fced68aa8bb99d4b7fa664be98",
+          "tokens": 25164,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        }
+      ]
+    },
+    "liveReadBack": {
+      "scope": "Read-only checks of previously archived production pilot evidence. The pause interactions above ran against simulated Discord.",
+      "managedBoard": {
+        "checkedAt": "2026-12-15T09:31:01.482Z",
+        "matches": "managedBoard.receipt",
+        "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+        "approval": "scripted",
+        "reviewer": {
+          "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+          "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+          "successfulCommands": 9
+        },
+        "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+        "bytes": 170,
+        "production": {
+          "bindings": 0,
+          "inputs": 0,
+          "approvals": 0,
+          "routedMessages": 0
+        },
+        "unrelatedDuringPilot": {
+          "before": 137,
+          "after": 137
+        }
+      },
+      "stop": {
+        "checkedAt": "2026-12-15T09:31:07.538Z",
+        "matches": "planStop.readBack",
+        "phase": "stopped",
+        "terminal": true,
+        "checkoutDenied": true,
+        "remainingFiles": 0
+      }
+    },
+    "rollback": "Finish or stop opted-in plans with the upgraded bridge and workers before rolling back all roles. Remove pause from new proposals. Older workers refuse the new release format even when pickup has resumed. Existing plans without this option retain their original grant, opening and claim format. No database migration is needed.",
+    "limits": "Retain the original proposal, release and public receipts. Deletion can change replay. A pause only gates new claims. It cannot halt a command already executing on a worker. Distinct live worker bots, genuine member approval and wider deployment remain unverified.",
+    "checks": {
+      "bun --no-env-file scripts/live/forum-rollback.ts --pause": {
+        "discord": "simulated",
+        "revision": "3fc05d699e19c19cdb620ab7eec4fac64b95409f",
+        "cases": [
+          {
+            "previousHostDenied": 9,
+            "unexpectedWrites": 0,
+            "originalPlansUsable": true
+          }
+        ]
+      },
+      "bun --no-env-file scripts/live/forum-rollback.ts --idle": {
+        "discord": "simulated",
+        "revision": "186ada708a0bfbde02f760542d4dfd4502fc96a1",
+        "cases": [
+          {
+            "idleWrites": 0,
+            "olderHostPickedUp": 1,
+            "upgradedAndPreviousReplayWrites": 0
+          }
+        ]
+      },
+      "bun --no-env-file scripts/live/forum-rollback.ts --panel-stop": {
+        "discord": "simulated",
+        "revision": "33f5e17cea525b81f034f1fd84d6523899f18140",
+        "cases": [
+          {
+            "earlierRequestReplayed": true,
+            "earlierDelegationDenied": true,
+            "earlierDirectStop": true,
+            "oldPublisherDenied": true,
+            "oldWorkerBeforeAndAfter": "waiting",
+            "upgradedState": "cancelled",
+            "replayWrites": 0
+          }
+        ]
+      },
+      "bun run verify forum contention": [
+        {
+          "discord": "simulated",
+          "model": "scripted",
+          "assigned": false,
+          "actors": 1000,
+          "workersPerTask": 40,
+          "firstClaimWrites": 1000,
+          "winners": 25,
+          "lostQuestionResponses": 25,
+          "verifiedPatches": 25,
+          "unrelatedReads": 0,
+          "contentionP95Ms": 1188,
+          "totalMs": 7108
+        },
+        {
+          "discord": "simulated",
+          "model": "scripted",
+          "assigned": true,
+          "actors": 1000,
+          "workersPerTask": 40,
+          "firstClaimWrites": 25,
+          "winners": 25,
+          "lostQuestionResponses": 25,
+          "verifiedPatches": 25,
+          "unrelatedReads": 0,
+          "contentionP95Ms": 525,
+          "totalMs": 6142
+        },
+        {
+          "discord": "simulated",
+          "model": "scripted",
+          "tasks": 100,
+          "lanes": 10,
+          "archived": 37,
+          "interruptedTurn": 38,
+          "resumed": 63,
+          "files": 100,
+          "fullResultsChecked": 90,
+          "unrelated": 1000,
+          "unrelatedReads": 0,
+          "replayWrites": 0,
+          "duplicateClaims": 0
+        }
+      ],
+      "idleRequests": {
+        "method": "Run bun scripts/bench-service.ts. Repeat with the same 32 rows and a proposal suffix of \" with pause\". Use the phone fixture from test/forum-pause.test.ts to confirm Pause pickup before the cold scan. Counts matched for each role. These are reads in a simulated minute, independent of machine speed.",
+        "perRole": [
+          {
+            "role": "work",
+            "tasks": 32,
+            "seconds": 60,
+            "cold": {
+              "directory": 1,
+              "posts": 69
+            },
+            "directory": 12,
+            "posts": 69,
+            "reads": 81,
+            "repeated": 840
+          },
+          {
+            "role": "publish",
+            "tasks": 32,
+            "seconds": 60,
+            "cold": {
+              "directory": 1,
+              "posts": 73
+            },
+            "directory": 12,
+            "posts": 73,
+            "reads": 85,
+            "repeated": 888
+          }
+        ]
+      },
+      "bun run verify flake": "27 passed across 1 file.",
+      "bun run verify forum": "788 passed across 61 files.",
+      "bun run verify full": "1515 passed across 149 files. Types and build passed.",
+      "bun run verify package linux-x64": "Release smoke test passed.",
+      "index": {
+        "method": "Compare the one-based table rows of both pinned feature maps in board-acceptance.json with the union of mapped line numbers, excluding headings and dividers. Check each named test file against the output of bun run verify full. This measures traceability only.",
+        "rows": {
+          "board": 55,
+          "msgboard": 69
+        },
+        "areas": 17,
+        "testFiles": 129,
+        "ran": 129,
+        "areasWithoutTests": [
+          "Slack, GitHub, Linear and Factory"
+        ]
+      }
+    }
+  },
   "idleServices": {
     "date": "2026-12-15",
     "feature": "An idle publisher, author or reviewer watching newer proposals can wait through a quiet poll with a single Discord directory request. Reassignment, review, stop and completion still use freshly verified Discord history.",

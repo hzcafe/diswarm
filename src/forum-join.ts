@@ -60,12 +60,12 @@ function firstReviewer({team}:Proposal) {
   return team?.reviewers[0] ?? 'REVIEWER_ID';
 }
 
-function commands(site:Site & {me:string}, scope:Scope, request:Proposal, kinds:Set<string>) {
+function commands(site:Site & {me:string}, scope:Scope, request:Proposal, {kinds,paused}:{kinds:Set<string>;paused?:boolean}) {
   const common = ' HARNESS --join '+link(site,scope)+trusted(scope)+' --once --limit 1';
   const worker = 'diswarm agent serve work'+common;
   const result = [];
   const { team } = request;
-  const author = canWork(team,site.me);
+  const author = !paused && canWork(team,site.me);
   if (author && kinds.has('text')) result.push(worker+' --text');
   if (kinds.has('code')) {
     const code = request.project ? ' --project '+request.project+' --base COMMIT' : ' --base '+request.base;
@@ -121,7 +121,7 @@ export async function readJoined(agent:ForumAgent, scope:Scope) {
 export async function inspectJoin(agent:ForumAgent, url:string, values:Options) {
   const scope = joinScope(agent,url,values);
   const {request,result,team,plan,release} = await readJoined(agent,scope);
-  const progress = planProgress(result.views,result.pending);
+  const progress = planProgress(result);
   const tasks = result.views.map(member);
   const kinds = new Set(result.views.filter(view=>!finished(view)).map(view=>taskKind(view.task)));
   if (result.pending) kinds.add(result.pending.kind);
@@ -129,5 +129,5 @@ export async function inspectJoin(agent:ForumAgent, url:string, values:Options) 
     ...canDiscuss(result,agent.now(),agent.me) && { discussion:resultCommand(agent,request) },
     project:request.project, base:request.base, guidance:request.guidance, publicUsage:request.usage, tasks,
     instructions:'Review the posts and trusted identities. Choose codex or claude for HARNESS. Supply local files and a trusted full commit for projects. Use different bots for author and reviewer. Work and review scan once. Optional discussion waits for addressed questions. All three can spend tokens and reply publicly.',
-    commands:commands(agent,scope,request,kinds) };
+    commands:commands(agent,scope,request,{kinds,paused:progress.pickup?.paused}) };
 }

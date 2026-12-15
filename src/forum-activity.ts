@@ -43,7 +43,8 @@ function taskPosition(view: RecordView) {
   const { task, readyAfter } = view;
   if (task.stopped) return task.stopped.id;
   if (task.timedOut && task.deadline) return deadlineCursor(task.deadline);
-  return readyAfter && compareIds(readyAfter, task.revision) > 0 ? readyAfter : task.revision;
+  const last = readyAfter && compareIds(readyAfter, task.revision) > 0 ? readyAfter : task.revision;
+  return task.pickup && compareIds(task.pickup.id,last)>0 ? task.pickup.id : last;
 }
 
 function relevantTask(view: RecordView, reader: Audience) {
@@ -62,7 +63,7 @@ function taskVersion(view: RecordView, reader: Audience, previous: ReturnType<Se
 }
 
 function localSource({ task }: RecordView) {
-  return task.stopped && !task.plan ? task.stopped.id : task.revision;
+  return task.plan ? task.revision : task.stopped?.id ?? task.pickup?.id ?? task.revision;
 }
 
 function taskUpdate(view: RecordView, reader: Audience, previous: ReturnType<Seen['get']>): Event | undefined {

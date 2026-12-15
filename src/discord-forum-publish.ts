@@ -62,6 +62,7 @@ function permissions(request:ReturnType<typeof planRequest>,lines:string[]) {
   if (request.usage) lines.push(disclosure);
   const reviews = request.manage==='reviewers' ? ' change reviewers,' : '';
   if (request.manage) lines.push('You can hold, release, reassign,'+reviews+' reopen, cancel and edit prerequisites through this bridge. Upgrade all bots first.');
+  if (request.pausable) lines.push('You can pause new claims. Active work, reviews and deadlines continue. Upgrade all bots first.');
   if (request.additions) lines.push('You can add public tasks during this plan. Upgrade all bots first.');
   if (request.guidance) lines.push('You can post guidance through this bridge for the next pickup. Upgrade all workers first.');
 }

@@ -8,7 +8,7 @@ import type { PanelInput } from './discord-board-interaction.js';
 import { connect, link, readable, type Reader } from './discord-forum-inbox.js';
 import { guidancePanel, guideButtons, guideControl, type GuideControl } from './discord-forum-guidance.js';
 import { taskDestination, taskPeople, taskStatus } from './discord-forum-tasks.js';
-import { stopButton, stopPanel, type Plan, type Stop } from './discord-forum-stop.js';
+import { stopButton, pickupButton, operatorPanel, type Plan, type RunControl } from './discord-forum-stop.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import { taskKind } from './forum-publication.js';
 import { originalPlan, planProgress, readPlan } from './forum-plan-scope.js';
@@ -17,7 +17,7 @@ import { discordId } from './forum-task.js';
 import { planStarter } from './session-post.js';
 import { pageOf } from './pagination.js';
 
-type Request = { kind: 'plan'; publish?: string; guide?: GuideControl; add?:AddControl; manage?:ManageControl; stop?: Stop; workers?:boolean; entry?:'join'|'discussion'; focus: boolean; page: number };
+type Request = { kind: 'plan'; publish?: string; guide?: GuideControl; add?:AddControl; manage?:ManageControl; run?: RunControl; workers?:boolean; entry?:'join'|'discussion'; focus: boolean; page: number };
 
 function privateButton(input: PanelInput) {
   return input.isButton() && input.message.flags.has(MessageFlags.Ephemeral);
@@ -45,16 +45,20 @@ function planAction(input:PanelInput,key:string):Request | null | undefined {
 }
 
 function planControl(input: PanelInput, key: string): Request | null | undefined {
-  if (!/^(?:plan-stop|publish|plan):/.test(key)) return undefined;
+  if (!/^(?:plan-stop|plan-pickup|publish|plan):/.test(key)) return undefined;
   if (!privateButton(input)) return null;
-  const stop = /^plan-stop:(ask|yes):([a-f0-9]{32})$/.exec(key);
-  if (stop?.[2]) {
-    return { kind:'plan', focus:false, page:0, stop:{ confirm:stop[1] === 'yes', token:stop[2] } };
+  const run = /^plan-(stop|pickup):(ask|yes):([a-f0-9]{32})$/.exec(key);
+  if (run?.[3]) {
+    return { kind:'plan', focus:false, page:0, run:{ action:run[1]==='stop'?'stop':'pickup', confirm:run[2] === 'yes', token:run[3] } };
   }
   const publish = /^publish:([a-f0-9]{32})$/.exec(key);
   if (publish) {
     return { kind:'plan', focus:false, page:0, publish:publish[1] };
   }
+  return navigation(input,key);
+}
+
+function navigation(input: PanelInput, key:string):Request | null | undefined {
   const match = /^plan:(\d+):([01234]):(\d{1,9})$/.exec(key);
   if (!match) return undefined;
   if (input.channelId !== match[1]) return null;
@@ -93,14 +97,15 @@ function jump(reader: Reader, label: string, post: string, message: string) {
 }
 
 const phaseLabel = {
-  completed:'Completed', timedOut:'Time limit reached', stopped:'Stopped', cancelled:'Cancelled', ready:'Ready for pickup', running:'Work claimed',
+  paused:'Pickup paused', completed:'Completed', timedOut:'Time limit reached', stopped:'Stopped', cancelled:'Cancelled', ready:'Ready for pickup', running:'Work claimed',
   review:'Awaiting review', blocked:'Blocked', failed:'Failed', waiting:'Waiting on prerequisites'
 };
 
-function rows({ views, mixed, pending:requested }: Plan, reader: Reader, request: Request, conflict?: string) {
+function rows(plan: Plan, reader: Reader, request: Request, conflict?: string) {
+  const { views,mixed } = plan;
   const items = views.map((view, i) => ({ view, number:i + 1 }));
   const steps = new Map(items.map(item => [item.view.thread.id, item.number]));
-  const { done, cancelled, phase, deadline, terminal } = planProgress(views,requested);
+  const { done, cancelled, phase, deadline, terminal } = planProgress(plan);
   const cancelledIds = new Set(views.filter(v => v.task.state === 'cancelled').map(v => v.thread.id));
   const stranded = (view: RecordView) => view.task.state === 'ready' && view.waitingFor.some(id => cancelledIds.has(id));
   const pending = items.filter(({ view }) => view.thread.id === conflict || attention(view) || stranded(view) || (phase === 'waiting' && view.task.state === 'ready'));
@@ -149,6 +154,13 @@ function followUpStatus(result:Plan, lines:string[]) {
   else if (result.extra?.rejection) lines.splice(1,0,'Last task declined because a prerequisite was cancelled.');
 }
 
+function pickupLinks(ctx:Parameters<typeof stopButton>[0], result:Plan, links:ButtonBuilder[], stop?:ButtonBuilder) {
+  const pickup = stop && pickupButton(ctx,result);
+  if (pickup) links.push(pickup);
+  const receipt = result.gate.task.pickup;
+  if (receipt?.via) links.push(jump(ctx.reader,'Pickup receipt',result.post,receipt.id));
+}
+
 function panel(ctx:Parameters<typeof stopButton>[0], result: Plan, request: Request): InteractionEditReplyOptions {
   const { reader } = ctx;
   const stop = stopButton(ctx,result);
@@ -160,6 +172,7 @@ function panel(ctx:Parameters<typeof stopButton>[0], result: Plan, request: Requ
   buttons.push(navigate('Refresh', page.index), discordButton(id + Number(!request.focus) + ':0', request.focus ? 'All tasks' : 'Needs attention'));
   buttons.push(discordButton(id + '2:0','Workers & usage'));
   stopDetails(reader, result, lines, stop);
+  pickupLinks(ctx,result,links,stop);
   const actions = [jump(reader, 'Open plan', result.post, result.release), discordButton(reader.prefix + 'forum:0', 'Forum questions')];
   if (result.invitation) actions.push(discordButton(id+'3:0','Join plan'));
   else if (result.discussion) actions.push(discordButton(id+'4:0','Discuss results'));
@@ -235,7 +248,7 @@ export async function planPanel(input: PanelInput, reader: Reader, request: Requ
   if (request.manage) return managePanel(ctx,initial,{ input,control:request.manage,reload });
   if (request.add) return addPanel(ctx,initial,{ input, control:request.add, reload });
   if (request.guide) return guidancePanel(ctx,initial,{ input, control:request.guide, reload });
-  const result = request.stop ? await stopPanel(ctx, initial, request.stop, reload) : initial;
+  const result = request.run ? await operatorPanel(ctx, initial, request.run, reload) : initial;
   if (!('gate' in result)) return result;
   return panel(ctx,result,request);
 }

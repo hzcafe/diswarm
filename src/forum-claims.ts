@@ -17,7 +17,8 @@ export function changePayload(id:string, task:ForumTask, content:string, proof:C
   const file = proof.patch ? { name:patchName, data:proof.patch } : proof.full;
   const files = file ? [{ name:file.name, data:file.data }] : undefined;
   const message_reference = { message_id: commandTarget(task, content), channel_id: id, fail_if_not_exists: true };
-  const nonce = sha256Hex(JSON.stringify([id, task.revision, content])).slice(0,24);
+  const attempt = task.pickup && /^!claim(?:\s|$)/.test(content) ? [task.pickup.id] : [];
+  const nonce = sha256Hex(JSON.stringify([id, task.revision, content, ...attempt])).slice(0,24);
   const body = { ...messageBody(content), ...task.usage && proof.usage && { embeds:[{ description:proof.usage }] }, message_reference, enforce_nonce:true, nonce };
   return { body,files };
 }
@@ -63,30 +64,34 @@ export function checkChange(view: RecordView, actor: string, content: string, pr
 type Change = { prior: ForumTask; content: string; proof: ChangeProof };
 type Sent = { id: string } | { error: unknown };
 
-function unconfirmed(fresh: RecordView, actor: string, proof: ChangeProof, sent: Sent): never {
+function unconfirmed(fresh: RecordView, actor: string, {content,proof}:Change, sent: Sent): never {
   if ('error' in sent) throw sent.error;
-  if (contested(fresh, actor, proof) && !fresh.accepted.has(sent.id) && fresh.messages.some(m => m.id === sent.id))
-    throw new ClaimTaken('Another worker took this task.');
+  if (!fresh.accepted.has(sent.id) && fresh.messages.some(m=>m.id===sent.id)) {
+    if (fresh.task.pickup?.paused && /^!claim(?:\s|$)/.test(content)) throw new ClaimTaken('Pickup paused.');
+    if (contested(fresh,actor,proof)) throw new ClaimTaken('Another worker took this task.');
+  }
   throw Error('The post changed or the command was unconfirmed. Read the current task before acting.');
 }
 
 function lastControl(task: ForumTask) {
+  if (!task.plan && task.pickup && !task.stopped) return task.pickup.id;
   return task.stopped?.id ?? task.revision;
 }
 
 // The next worker can act before Discord returns our write.
-export function confirmChange(fresh: RecordView, actor: string, { prior, content, proof }: Change, sent: Sent) {
+export function confirmChange(fresh: RecordView, actor: string, change:Change, sent: Sent) {
+  const {prior,content,proof} = change;
   const message = fresh.messages.find(m => m.author.id === actor && m.content === content &&
     m.message_reference?.message_id === commandTarget(prior, content) && fresh.accepted.has(m.id));
-  if (!message) unconfirmed(fresh, actor, proof, sent);
+  if (!message) unconfirmed(fresh, actor, change, sent);
   if ('id' in sent && message.id !== sent.id) throw Error('Discord returned a different command receipt.');
   if (proof.evidence) checkEvidence(fresh, proof.evidence);
   if (lastControl(fresh.task) === message.id) {
     if (fresh.task.expired) throw Error('The claim expired before confirmation. Read the current task.');
     if (!proof.patch) return {};
   }
-  if (/^!(claim|renew)(?:\s|$)/.test(content)) unconfirmed(fresh, actor, proof, sent);
+  if (/^!(claim|renew)(?:\s|$)/.test(content)) unconfirmed(fresh, actor, change, sent);
   const applied = transition(prior, fresh.thread, message, fresh.readyAfter);
-  if (!applied) unconfirmed(fresh, actor, proof, sent);
+  if (!applied) unconfirmed(fresh, actor, change, sent);
   return { receipt: { revision: message.id, state: applied.state, version: attachmentVersion(message) } };
 }

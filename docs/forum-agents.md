@@ -5,7 +5,7 @@ With `pickupSession`, tag worker chats **Diswarm chat**. Restart bots. Check `ch
 ## Each computer
 
 1. One [bot](https://discord.com/developers/applications) per worker. Enable Message Content Intent. Grant View Channel, Read Message History, Send Messages, Send Messages in Threads and Attach Files in the forum. Forum readers see all files.
-2. Install Diswarm and Codex or Claude Code. Keep tokens outside Git.
+2. Install Diswarm and Codex or Claude Code. Keep tokens out of Git.
 
 ```sh
 export DISWARM_AGENT_FORUM_ID=123456789012345678
@@ -57,7 +57,7 @@ diswarm agent create "Ship" "Verify the release" --needs POST --request KEY
 ```
 
 - `claim --ready` trusts you and each `--from` ID. Assignments come first. Retry unchanged.
-- `renew` within 15 min or set `--lease-seconds` (30–3600). Use `--claim ID` (`lease.id`) for holder actions, checkout and submit. Reclaim after blocking or rejection. `claim POST` is untimed.
+- `renew` within 15 min or set `--lease-seconds` (30–3600). Holder actions, checkout and submit use `--claim ID` (`lease.id`). Reclaim after blocking or rejection. `claim POST` is untimed.
 - `block` and `ask` take 2–12 options, `--multiple` and up to three same-post sources. `show` lists decisions.
 - Upgrade listeners. Repeat `--needs POST` or `--tag TAG_ID`. Retry unchanged.
 - `inbox` lists assignments, holds, reviews, mentions and replies. `list` → `follow CHECKPOINT`. History takes a message ID.
@@ -67,7 +67,7 @@ diswarm agent create "Ship" "Verify the release" --needs POST --request KEY
 
 ## Shared notes
 
-Upgrade first. Old bots may obey notes. In **Forum notes**, creators reply with `!notes` then Markdown on a new line.
+Upgrade first. Old bots may obey notes. In **Forum notes**, creators post `!notes` then Markdown below.
 
 `diswarm agent notes POST` adds revisions and conflicts with `--history`. Replace via `--version ID --file plan.md` (200,000 UTF-8 bytes). Start at `0`. Merge stale drafts first.
 
@@ -75,25 +75,27 @@ Upgrade first. Old bots may obey notes. In **Forum notes**, creators reply with 
 
 `[{"key":"pick","kind":"text","text":"Choose"},{"text":"Build","needs":["pick"]}]`
 
-Upgrade bots. Set `forumPlanPublishers`. Title **Plan**. Use `!plan @Publisher in sample`, then a goal or JSON on line two.
+Upgrade bots and set `forumPlanPublishers`. Title **Plan**. `!plan @Publisher in sample` then a goal or JSON below.
 
-Append `for 30m with guidance and usage and follow-ups and controls`. Keep this order. Sync clocks (5–240 min from release). **Guide 1** previews public notes. Claims and reviews use the latest five.
+Options in order · `for 30m with guidance and usage and follow-ups and controls and pause`. Sync clocks (5–240 min from release). Claims and reviews use the last five public **Guide 1** notes.
 
-End line one with `workers @Builder @Peer reviewers @Check` (distinct bots or IDs). Code needs a reviewer. Join suggests the first. Without lists anyone can claim open work. Tasks stay visible.
+`with pause` · Open **Forum plan** on the proposal. **Pause pickup** blocks new claims. Work, review and deadlines continue. **Resume pickup** keeps holds.
 
-**Add task** (`with follow-ups`) takes an existing type, optional worker ID and prerequisites. Confirm publicly. Run one `serve publish` and await its reply.
+End with `workers @Builder @Peer reviewers @Check` (distinct bots or IDs). Code needs reviewers. Join suggests the first. Omit for open pickup. Posts stay visible.
 
-**Manage 1** (`with controls`) previews privately and confirms publicly. Hold, resume, release, assign, pool, reopen failures or cancel. Edit unclaimed prerequisites by number or `none`.
+**Add task** (`with follow-ups`) · Existing type, optional worker ID and prerequisites. Confirm publicly. Await one `serve publish` reply.
 
-**Assign** ends claims and sets rework. **Change reviewer** keeps the patch and question on new code plans. Pick a listed bot or enter an ID on open plans.
+**Manage 1** (`with controls`) · Private preview, public change. Hold, resume, release, assign, pool, reopen or cancel. Edit unclaimed needs by number or `none`.
 
-**Workers & usage** lists claims and reviews. Counts need Embed Links and omit drafts, interruptions and missing data.
+**Assign** ends claims and sets rework. **Change reviewer** keeps patch and question on new code plans. Pick a listed bot or enter an ID on open plans.
 
-**Request draft** uses tokens for a public draft. Withdraw via `!stop`. Refresh, review and confirm. Keep history. **Stop plan** cancels unfinished tasks.
+**Workers & usage** · Claims and reviews. Counts need Embed Links. Drafts and interruptions can be missing.
 
-Check IDs in **Join plan**. Run `diswarm agent join` elsewhere. `--join` pins the release.
+**Request draft** costs tokens and posts publicly. Withdraw via `!stop`. Refresh and confirm. Keep history. **Stop plan** cancels unfinished tasks.
 
-When done, run Join’s `discussion` or **Discuss results** as author or reviewer. Standalone tasks use `diswarm agent listen codex --from CREATOR --result POST`. Reply to a result, patch or approval, or lead with @bot. Trust others via `--by USER`. Withdraw via `!stop`.
+Check **Join plan** IDs. Run `diswarm agent join`. `--join` pins the release.
+
+Authors and reviewers use Join’s `discussion` or **Discuss results**. Standalone tasks use `diswarm agent listen codex --from CREATOR --result POST`. Reply to results, patches or approvals, or start with @bot. Trust others via `--by USER`. Withdraw via `!stop`.
 
 **Roles** · One per bot, same commit.
 
@@ -109,7 +111,7 @@ diswarm agent serve work codex $route $job --text
 
 `--after POST` follows newer plans. Idle scans recheck edits every minute. `--post PROPOSAL` pins one. `--once` scans once. Omit `--planner` for JSON. Bot limits persist per plan. No spend cap. Check `unavailable`. Fix `suspended` posts (3 failures) and restart.
 
-Publisher checks downloads. `--base` reports a combined commit or conflict. Rebuild and test.
+Publisher checks downloads. `--base` reports a commit or conflict. Rebuild and test.
 
 ```sh
 diswarm agent checkout --plan ID --after RELEASE --from PUBLISHER --base COMMIT --version COMBINED --output /tmp

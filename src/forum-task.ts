@@ -3,7 +3,7 @@ import { actionable, elapsed, postedAt } from './forum-deadline.js';
 import { authorize } from './forum-management.js';
 import { current, firstLine } from './forum-reference.js';
 export { commandTarget, addressed, directReason, references, replyTo } from './forum-reference.js';
-import { inboxTarget, mention, stopPlan } from './forum-delegation.js';
+import { inboxTarget, mention, planControl } from './forum-delegation.js';
 import type { ForumMessage, ForumThread } from './forum-api.js';
 
 export function discordId(value: string | undefined) {
@@ -15,7 +15,7 @@ export const compareIds = (a: string, b: string) => a.length - b.length || a.loc
 const channel = /^<#([1-9]\d{16,19})>$/;
 export function controlText(text: string) {
   const [word = ''] = firstLine(text).split(/\s+/);
-  return ['!task','!plan','!stop-plan','!plan-add','!plan-guide','!plan-control'].includes(word) || controls.has(word);
+  return ['!task','!plan','!stop-plan','!plan-pickup','!plan-add','!plan-guide','!plan-control'].includes(word) || controls.has(word);
 }
 
 export const projectName = /^[a-z][a-z0-9_-]{0,47}$/;
@@ -40,6 +40,7 @@ export type ForumTask = {
   usage?: true;
   deadline?: number;
   timedOut?: true;
+  pickup?: { id:string; paused:boolean; by?:string; via?:string };
   stopped?: { id: string; by: string; via?: string };
   assignee?: string;
   inboxBot?: string;
@@ -94,7 +95,7 @@ function referencesBefore(args: string[], before?: string) {
 }
 
 function plainControl(content:string) {
-  return content.startsWith('!plan-control ') || (firstLine(content)==='!stop-plan' && content.includes('\n-#'));
+  return content.startsWith('!plan-pickup ') || content.startsWith('!plan-control ') || (firstLine(content)==='!stop-plan' && content.includes('\n-#'));
 }
 
 function invalidSubmission(m: ForumMessage) {
@@ -111,7 +112,7 @@ export function transition(task: ForumTask, thread: ForumThread, message: ForumM
   if (invalidSubmission(message)) return undefined;
   const ready = readyAfter !== null && compareIds(message.id, readyAfter) > 0;
   const next = control(active, thread, { actor: message.author.id, bot: message.author.bot, content: message.content, ready, receipt: message.id });
-  return next && { ...next, revision: next.stopped ? task.revision : message.id };
+  return next && { ...next, revision: task.state === 'done' ? task.revision : message.id };
 }
 
 type Command = { now?: number; actor: string; bot?: boolean; content: string; ready: boolean; receipt?: string };
@@ -170,7 +171,7 @@ function projectClaim(held: ForumTask, { args, receipt }: Context) {
 
 function claim(input: Context): ForumTask | undefined {
   const { task, actor, ready } = input;
-  if (!ready || task.state !== 'ready' || (task.assignee && task.assignee !== actor)) return undefined;
+  if (task.pickup?.paused || !ready || task.state !== 'ready' || (task.assignee && task.assignee !== actor)) return undefined;
   const held: ForumTask = { ...free(task), state: 'claimed', holder: actor };
   if (task.project) return input.bot ? projectClaim(held, input) : undefined;
   return ordinaryClaim(held, input);
@@ -307,7 +308,7 @@ function begin(task:ForumTask,thread:ForumThread,input:Command,{owner,command,ar
 
 export function control(task: ForumTask, thread: ForumThread, input: Command): ForumTask | undefined {
   if (!actionable(task,input)) return undefined;
-  if (task.state === 'done') return stopPlan(task, thread.owner_id, input);
+  if (task.state === 'done') return planControl(task, thread.owner_id, input);
   const {owner,content,replacement} = authorize(task,thread,input);
   if (replacement) return replacement;
   const [command = '', ...args] = firstLine(content).split(/\s+/);

@@ -27,15 +27,31 @@ export function inboxStop(operator: string) {
   return '!stop-plan\n-# Requested by <@' + operator + '> via Forum plan';
 }
 
+export function pauseLine(enabled?:boolean) {
+  return enabled ? '\n-# Operator can pause new claims' : '';
+}
+
+export function pickupCommand(operator:string, pickup:NonNullable<ForumTask['pickup']>) {
+  const action = pickup.paused ? 'resume' : 'pause';
+  return '!plan-pickup '+action+' '+pickup.id+'\n-# Requested by <@'+operator+'> via Forum plan';
+}
+
 type StopCommand = { actor:string; bot?:boolean; content:string; receipt?:string };
 
 function direct(input: StopCommand, publisher: string, operator: string) {
   return input.content.trim() === '!stop-plan' && input.actor === (input.bot ? publisher : operator);
 }
 
-export function stopPlan(task: ForumTask, publisher: string, input: StopCommand) {
+function pickupChange(task:ForumTask, operator:string, {actor,bot,content,receipt}:StopCommand) {
+  const { pickup } = task;
+  if (!pickup || !bot || actor!==task.stopVia || content!==pickupCommand(operator,pickup)) return undefined;
+  return receipt ? { ...task, pickup:{ id:receipt, paused:!pickup.paused, by:operator, via:actor } } : task;
+}
+
+export function planControl(task: ForumTask, publisher: string, input: StopCommand) {
   if (!task.operator || task.stopped) return undefined;
   const { actor, bot, content, receipt } = input;
+  if (content.startsWith('!plan-pickup ')) return pickupChange(task,task.operator,input);
   const delegated = bot && actor === task.stopVia && content === inboxStop(task.operator);
   if (!delegated && !direct(input, publisher, task.operator)) return undefined;
   const author = delegated ? { by:task.operator, via:actor } : { by:actor };

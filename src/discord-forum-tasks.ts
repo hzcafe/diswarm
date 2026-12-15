@@ -17,6 +17,7 @@ const states = { ready: 'Ready', claimed: 'Claimed', review: 'In review', done: 
 export function taskStatus({ task, waitingFor }: RecordView) {
   if (task.hold) return 'Paused';
   if (task.state === 'ready' && waitingFor.length) return 'Waiting';
+  if (task.state === 'ready' && task.pickup?.paused) return 'Pickup paused';
   return states[task.state];
 }
 

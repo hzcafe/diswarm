@@ -12,16 +12,20 @@ import { ClaimTaken } from './forum-claims.js';
 
 type Pickup = Wait & { reviewer?:string; from: string[]; lease: number; request?: string; text?: boolean; commit?: string; project?: string };
 
+function unavailable(view:RecordView) {
+  return view.thread.thread_metadata?.archived || view.waitingFor.length || view.task.pickup?.paused;
+}
+
 function candidates(views: RecordView[], actor: string) {
   const assigned = [], available = [];
   let deadline = Infinity;
   for (const view of views) {
-    if (view.thread.thread_metadata?.archived || view.waitingFor.length) continue;
+    if (unavailable(view)) continue;
     const { task } = view;
     if (task.lease) deadline = Math.min(deadline, task.lease.expiresAt);
     if (task.state !== 'ready') continue;
-    if (task.assignee === actor) assigned.push(view);
     if (!task.assignee) available.push(view);
+    else if (task.assignee === actor) assigned.push(view);
   }
   return { queue: [...assigned, ...available], deadline };
 }
@@ -34,6 +38,7 @@ async function acquire(agent: ForumAgent, visible: RecordView[], options: Pickup
       const result = await agent.change(view.thread.id, content, { owner: view.thread.owner_id, expected: view.task.revision,
         check: fresh => {
           options.signal?.throwIfAborted();
+          if (fresh.task.pickup?.paused) throw new ClaimTaken('Pickup paused.');
           if (!canWork(fresh.task.team,agent.me,options.reviewer)) throw Error('The plan team changed.');
           if (!canPick(fresh, options) || fresh.task.commit !== view.task.commit) throw Error('The task commit changed before pickup.');
         } });

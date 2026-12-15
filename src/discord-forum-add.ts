@@ -30,7 +30,7 @@ export type AddControl = NonNullable<ReturnType<typeof addControl>>;
 function canAdd(plan:Plan) {
   const meta = plan.gate.thread.thread_metadata;
   return !plan.report && !plan.stopped && !plan.extra?.pending && !meta?.archived && !meta?.locked &&
-    plan.views.length<taskLimit && !planProgress(plan.views).terminal;
+    plan.views.length<taskLimit && !planProgress(plan).terminal;
 }
 
 function save(reader:Reader, draft:AddDraft) {

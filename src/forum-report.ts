@@ -68,7 +68,7 @@ export function reportReceipt(agent: ForumAgent, request: ReturnType<typeof plan
     const reply = request.report();
     if (!reply) return undefined;
     const checked = details(reply.content);
-    const progress = planProgress(plan.views,plan.pending);
+    const progress = planProgress(plan);
     if (!progress.terminal || !consistent(checked, progress, plan.views)) return { invalid:true };
     const content = body(agent, { ...request, result, confirmation }, { plan, progress }, checked);
     if (reply.content !== content) return { invalid:true };
@@ -81,7 +81,7 @@ export function reportReceipt(agent: ForumAgent, request: ReturnType<typeof plan
 async function inspect(agent: ForumAgent, request: Released) {
   const { plan, release } = request.result;
   const snapshot = await readPlan(agent, plan, new Set([agent.me]), { release, expected:request.plan });
-  return { plan:snapshot, progress:planProgress(snapshot.views,snapshot.pending) };
+  return { plan:snapshot, progress:planProgress(snapshot) };
 }
 
 async function checkPatches({ plan, progress }: Inspection, source?: Source): Promise<Checked> {

@@ -72,7 +72,8 @@ function admitted(added:Added, task:ForumTask, before?:string) {
 }
 
 function delegated(task:ForumTask, gate?:ForumTask) {
-  const scoped = gate?.team ? { ...task,team:gate.team } : task;
+  const roster = gate?.team ? { ...task,team:gate.team } : task;
+  const scoped = gate?.pickup ? { ...roster,pickup:gate.pickup } : roster;
   if (!gate?.controlRelease || task.inboxBot!==gate.stopVia || task.inboxFor!==gate.operator) return scoped;
   return { ...scoped,controlRelease:gate.controlRelease, ...gate.reviewChanges && {reviewChanges:true as const} };
 }
@@ -131,7 +132,7 @@ function settle(frame: Frame, log: History, command?: string) {
 }
 
 function releasedTask(task:ForumTask,released:NonNullable<ReturnType<typeof governedRelease>>):ForumTask {
-  return { ...task, ...released.team && { team:released.team }, ...released.manage && { controlRelease:task.revision },
+  return { ...task, ...released.pausable && { pickup:{id:task.revision,paused:false} }, ...released.team && { team:released.team }, ...released.manage && { controlRelease:task.revision },
     ...released.reviewChanges && { reviewChanges:true as const }, operator:released.operator, ...released.stopVia && { stopVia:released.stopVia },
     ...released.expandable && { additions:true as const }, ...released.usage && { usage:true as const }, ...released.guidance && { guidance:true as const }, ...released.deadline && { deadline:released.deadline } };
 }
@@ -202,6 +203,12 @@ function dependencies(id: string, needs: string[], parents: (RecordView | undefi
     prerequisiteBase: prerequisiteBase(parents) };
 }
 
+function visibleTask(task:ForumTask) {
+  if (!task.plan || task.state==='ready' || !task.pickup) return task;
+  const {pickup:_,...visible} = task;
+  return visible;
+}
+
 export function graph(load: Load, now: () => number) {
   const history = journals(load);
   const at = timeline(history);
@@ -219,7 +226,7 @@ export function graph(load: Load, now: () => number) {
     const parents = await Promise.all(task.needs.map(need =>
       unavailablePlan && need === task.plan ? Promise.resolve(undefined) : read(need).catch(absent)));
     const guidance = task.plan && !unavailablePlan ? readGuidance(log,task,parents.find(p => p?.thread.id === task.plan)) : undefined;
-    return { thread: log.thread, messages: log.messages, task: taskAt(task, now()), accepted: log.accepted, ...guidance && { guidance },
+    return { thread: log.thread, messages: log.messages, task: visibleTask(taskAt(task, now())), accepted: log.accepted, ...guidance && { guidance },
       ...dependencies(id, task.needs, parents) };
   }
   return read;
