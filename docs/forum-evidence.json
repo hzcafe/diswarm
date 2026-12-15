@@ -2155,6 +2155,216 @@
       }
     }
   },
+  "idleServices": {
+    "date": "2026-12-15",
+    "feature": "An idle publisher, author or reviewer watching newer proposals can wait through a quiet poll with a single Discord directory request. Reassignment, review, stop and completion still use freshly verified Discord history.",
+    "scope": "Applies automatically to diswarm agent serve publish, work and review with --after POST. Configure one bot per role and use the commands in forum-agents.md. The existing --post and --join selectors stay scoped to their target and do not enumerate the guild. A restart or --once starts with a fresh read.",
+    "decision": "Vercel Board can hold a claim request until dependencies resolve. msgboard can return several events after an activity cursor. The scaling study reports missed notifications when the model was asked to poll, then moves the check into the controller. The original design calls for event-driven coordination and lease timers. The Discord-only worker already lists active threads. It uses that response to detect likely changes without adding a gateway connection, shared queue, tool or system prompt. A Discord last_message_id can point to an invalid message. It serves as a hint only.",
+    "sources": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L159-L167",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L191",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L38-L47",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/tasks.test.ts#L1218-L1231",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/05-reading.md#L209-L216",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_load_shedding.py#L37-L49",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt lines 209–211, SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f",
+      "https://docs.discord.com/developers/resources/guild#list-active-guild-threads",
+      "https://docs.discord.com/developers/resources/channel#channel-object-channel-structure"
+    ],
+    "behavior": [
+      "After an idle scan with verified history, retain IDs, hashes of thread metadata, archived markers and the earliest refresh time in memory per service. No cached task bodies, review decisions or permissions are used to write or prompt a model.",
+      "Compare the proposal, release post and each member of that plan on each directory pass. A changed head, different tags, archive, unarchive or missing active thread triggers a fresh read. If a live thread lacks a head or the head disagrees with its history, skip the optimization. Other quiet plans keep their own hints.",
+      "A lease expiry or plan deadline brings the next read forward, including when no new message arrives. Renewal updates the timer. A fallback read at the first poll after 60 seconds covers edits, deleted controls, changes inside archives and stale directory data. A busy host or Discord backoff can delay the next poll.",
+      "The hints are installed only after a successful, uneventful check. Failures still count toward suspension. A service restart retries from Discord. Completed reports, exhausted claim limits and suspended proposals keep their existing separate rules."
+    ],
+    "authority": {
+      "prior": "186ada708a0bfbde02f760542d4dfd4502fc96a1",
+      "reproduction": "On the prior code the two revoked-publication regression tests failed. Editing the publication during task inspection could leave a new claim. Editing it after inference could allow a result. Reproduced in disposable fixtures with the same task actions and actors.",
+      "trace": "Publish one ready task, then edit the publication either as the worker reads the task or after the model returns but before the final task read. Both runs use serviceScan on a fresh fixture. The result trace has a legitimate earlier claim. Neither withdrawal permits a new result.",
+      "before": [
+        {
+          "point": "claim",
+          "models": 0,
+          "claims": 1,
+          "results": 0,
+          "unavailable": 1
+        },
+        {
+          "point": "result",
+          "models": 1,
+          "claims": 1,
+          "results": 1,
+          "unavailable": 0
+        }
+      ],
+      "after": [
+        {
+          "point": "claim",
+          "models": 0,
+          "claims": 0,
+          "results": 0,
+          "unavailable": 1
+        },
+        {
+          "point": "result",
+          "models": 1,
+          "claims": 1,
+          "results": 0,
+          "unavailable": 1
+        }
+      ],
+      "change": "Discovery and pinned workers now use the same pre-write proposal guard as joined workers. The publication, operator confirmation, plan and release are rechecked before a service claim, renewal, result or verdict. A release remains possible to relinquish work. A change after the final Discord read can still race the write."
+    },
+    "measurement": {
+      "command": "bun --no-env-file scripts/bench-service.ts",
+      "baseline": "186ada708a0bfbde02f760542d4dfd4502fc96a1",
+      "procedure": "Use a scripted phone confirmation and the publisher CLI to release 32 tasks assigned to another bot. For each role, exclude connection and one initial scan, then advance a fixture clock by five seconds twelve times. Assert no events and a single history refresh. A separate run of the same workload against the baseline produced the repeated totals. No network latency is simulated.",
+      "prior": [
+        {
+          "role": "work",
+          "tasks": 32,
+          "cold": {
+            "directory": 1,
+            "posts": 69
+          },
+          "directory": 12,
+          "posts": 828,
+          "ms": 135
+        },
+        {
+          "role": "publish",
+          "tasks": 32,
+          "cold": {
+            "directory": 1,
+            "posts": 73
+          },
+          "directory": 12,
+          "posts": 876,
+          "ms": 115
+        }
+      ],
+      "current": [
+        {
+          "role": "work",
+          "tasks": 32,
+          "seconds": 60,
+          "cold": {
+            "directory": 1,
+            "posts": 69
+          },
+          "directory": 12,
+          "posts": 69,
+          "reads": 81,
+          "repeated": 840,
+          "ms": 12
+        },
+        {
+          "role": "publish",
+          "tasks": 32,
+          "seconds": 60,
+          "cold": {
+            "directory": 1,
+            "posts": 73
+          },
+          "directory": 12,
+          "posts": 73,
+          "reads": 85,
+          "repeated": 888,
+          "ms": 27
+        }
+      ],
+      "interpretation": "The worker used 81 reads instead of 840. The publisher used 85 instead of 888. This is over tenfold fewer Discord GETs in this waiting scenario. Cold scans, active work, model inference and wall time have different costs."
+    },
+    "bun test test/forum-idle.test.ts": "13 passed. Separate proposals and new work, final reporting and restart, renewal and expiry, deadline, archive changes, tags and access, hidden deletion, inconsistent heads, revoked authority before claim and result, independent review, pinned scope, proposal and release updates, suspension and recovery.",
+    "bun run verify forum idle": {
+      "scope": "Real native agents on simulated Discord. Start a continuous service, wait through an idle pass, assign from the private operator panel, confirm the exact new result, stop the service and rerun once. Per-pass read fields exclude the directory request. The fourth listing stops the test.",
+      "cases": [
+        {
+          "harness": "codex",
+          "discord": "simulated",
+          "coldReads": 7,
+          "idleReads": 0,
+          "assignmentReads": 39,
+          "directoryReads": 4,
+          "answered": 1,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "harness": "claude",
+          "discord": "simulated",
+          "coldReads": 7,
+          "idleReads": 0,
+          "assignmentReads": 39,
+          "directoryReads": 4,
+          "answered": 1,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        }
+      ]
+    },
+    "bun run verify forum service": {
+      "discord": "simulated",
+      "phone": "scripted",
+      "continuousRoles": 3,
+      "planner": "codex",
+      "author": "claude",
+      "reviewer": "codex",
+      "publicationConfirmed": true,
+      "planIdsProvidedToWorkers": 0,
+      "operatorShellActionsAfterStart": 0,
+      "combined": "4652f9a1d0e7be05b93fea9e0d39e46bf905e3f4",
+      "patch": "3f9404698a3dd169f79aa23a09d0e78dc917cb80ae6cabea075c36ff38b91145",
+      "cleanSecondCheckout": true,
+      "replayWrites": 0,
+      "unrelatedReads": 0
+    },
+    "liveReadBack": [
+      {
+        "checkedAt": "2026-12-15T09:10:18.147Z",
+        "matches": "managedBoard.receipt",
+        "scope": "Read-only check of the existing swarm-pilot task. The scripted approval, independent Codex reviewer with nine successful commands, 170-byte Discord patch and isolated routing matched every returned field except the check time. The retry succeeded after stale-version and wrong-hash denials."
+      },
+      {
+        "checkedAt": "2026-12-15T09:12:36.114Z",
+        "matches": "planStop.readBack",
+        "phase": "stopped",
+        "terminal": true,
+        "checkoutDenied": true,
+        "remainingFiles": 0,
+        "scope": "Read-only check of the separate archived stopped plan. One finished and one cancelled task. The phone interaction used a fixture."
+      }
+    ],
+    "limits": "The native runs used simulated Discord and the live checks examined existing records. Live multi-bot service discovery, genuine member approval and wider deployment remain unverified. Busy plans can still require a full history scan each poll.",
+    "checks": {
+      "bun run verify forum": "779 passed across 60 files.",
+      "bun run verify flake": "39 passed across three runs of the thirteen new cases.",
+      "bun --no-env-file scripts/live/forum-rollback.ts --idle": {
+        "discord": "simulated",
+        "revision": "186ada708a0bfbde02f760542d4dfd4502fc96a1",
+        "cases": [
+          {
+            "idleWrites": 0,
+            "olderHostPickedUp": 1,
+            "upgradedAndPreviousReplayWrites": 0
+          }
+        ]
+      },
+      "additionalRollbackChecks": {
+        "service": "5715277263c9194c2b7d5841a3d3266ec245b9e1",
+        "join": "3403854bb155d7b8620e4bd9766fc04aa26f24f8",
+        "discussion": "5d4a3110eb1e76989d0c551004359a163e4cbc1d",
+        "management": "708ef268dd600d67c60dbbbb7633f4693e7aba0c",
+        "replacement": "f19d8d01a99127b665f3429cbcda1f89175f108d",
+        "team": "211f829fda0bd7c9117c6317f972ff78021999b9"
+      },
+      "bun run verify full": "1506 passed, type check and build passed. The mixed-version rollback script was added afterward and checked separately.",
+      "bun run verify performance": "Passed, including the idle-read budget. The read counts are deterministic. Elapsed times vary with host load.",
+      "bun run verify package linux-x64": "Standalone binary and tar archive passed the smoke test.",
+      "finalChecks": "Bun type check and 55 checks covering rules, docs and idle behavior passed with the rollback script."
+    },
+    "rollback": "Stop the service and restart the same role on the previous build with the original flags and identity. There is no persisted cache or Discord format change. The prior version rereads waiting plans each poll and lacks the extra pre-write proposal check on discovery and --post. Prefer --join when rolling back a worker on a confirmed plan."
+  },
   "roleService": {
     "date": "2026-12-15",
     "feature": "Keep the publisher, text worker, patch author and independent reviewer running on their respective machines. Start each role once. A member can then request a draft, confirm publication, answer questions and stop a plan from Discord. Jobs, approvals and outcomes use existing forum messages. The service needs no coordinator, shared disk or new model instructions.",

@@ -93,7 +93,7 @@ End line one with `workers @Builder @Peer reviewers @Check` (distinct bots or ID
 
 Check IDs in **Join plan**. Run `diswarm agent join` elsewhere. `--join` pins the release.
 
-After completion, run Join’s `discussion` or **Discuss results** as author or reviewer. Standalone tasks use `diswarm agent listen codex --from CREATOR --result POST`. Reply to a result, patch or approval, or lead with @bot. Trust others via `--by USER`. Withdraw via `!stop`.
+When done, run Join’s `discussion` or **Discuss results** as author or reviewer. Standalone tasks use `diswarm agent listen codex --from CREATOR --result POST`. Reply to a result, patch or approval, or lead with @bot. Trust others via `--by USER`. Withdraw via `!stop`.
 
 **Roles** · One per bot, same commit.
 
@@ -107,9 +107,9 @@ diswarm agent serve review codex $route $job $code --by AUTHOR
 diswarm agent serve work codex $route $job --text
 ```
 
-`--after POST` follows newer plans. `--post PROPOSAL` pins one. `--once` scans once. Omit `--planner` for JSON. Per-bot claim and decision limits persist per plan. No spend cap. Check `unavailable`. Fix `suspended` posts (three failures) and restart.
+`--after POST` follows newer plans. Idle scans recheck edits every minute. `--post PROPOSAL` pins one. `--once` scans once. Omit `--planner` for JSON. Bot limits persist per plan. No spend cap. Check `unavailable`. Fix `suspended` posts (3 failures) and restart.
 
-Publisher verifies downloads. `--base` reports a combined commit or conflict. Rebuild and test.
+Publisher checks downloads. `--base` reports a combined commit or conflict. Rebuild and test.
 
 ```sh
 diswarm agent checkout --plan ID --after RELEASE --from PUBLISHER --base COMMIT --version COMBINED --output /tmp
@@ -180,12 +180,12 @@ diswarm agent review claude --ready --from CREATOR --by AUTHOR --base "$base" --
 
 `--limit 3` (1–100, default 1). Restart unchanged. Work counts claims per plan and KEY. Review counts per process unless bounded with `--limit` and `--post POST --after CONTROL` or `--plan ID --after RELEASE`. One reviewer per bot.
 
-Work renews. Ctrl+C releases. Resume via `POST --claim ID` in place of `--ready --request KEY`.
+Work renews. Ctrl+C releases. Resume by replacing `--ready --request KEY` with `POST --claim ID`.
 
 `--retry-format` retries prefaces, partial JSON or bare verdicts once. Decisions must match. See `formatRetried`.
 
 ## Checks
 
-`bun run verify forum` runs offline. Add `discussion` for native agents with mock Discord. [All modes](../scripts/verify.ts). Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
+`bun run verify forum` runs offline. Add `idle` or `discussion` for agents with mock Discord. [All modes](../scripts/verify.ts). Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
 
 [Checks and rollback](forum-evidence.json) · [Coverage](board-acceptance.json) · `bun run verify performance`

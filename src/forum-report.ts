@@ -120,6 +120,7 @@ async function prepare(agent: ForumAgent, route: PublishOptions, request: Releas
   const { source, result } = request;
   const original = await inspect(agent, request);
   const { progress } = original;
+  if (!progress.terminal) route.observe?.(original.plan);
   const prior = request.report();
   const status = { source, plan:result.plan, release:result.release, ...progress };
   if (!progress.terminal) {

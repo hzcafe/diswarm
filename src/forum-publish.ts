@@ -1,3 +1,4 @@
+import { observedHead, type ObservePlan } from './forum-idle.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ForumAgent, type Discussion } from './forum-agent.js';
 import type { Source } from './forum-assembly.js';
@@ -9,7 +10,7 @@ import { planStarter } from './session-post.js';
 import { releasePlan } from './forum-plan.js';
 import { changed, planRequest, proposal, released, type Route } from './forum-proposal.js';
 
-export type PublishOptions = Route & { expand?:boolean; report?: boolean; source?: Source; post?: string; seconds: number; planner?: Planner; signal?: AbortSignal };
+export type PublishOptions = Route & { observe?:ObservePlan; expand?:boolean; report?: boolean; source?: Source; post?: string; seconds: number; planner?: Planner; signal?: AbortSignal };
 export { planRequest };
 export type Confirmed = ReturnType<typeof planRequest> & { confirmation: string };
 
@@ -40,7 +41,7 @@ function confirmed(view: Discussion, route: Route, bot: string) {
     const request = proposal(view, route);
     if (request.publisher !== bot || !request.confirmation) return undefined;
     if (!('plan' in request) && (request.cancelled || request.declined)) return undefined;
-    return { ...request, confirmation:request.confirmation };
+    return { ...request, confirmation:request.confirmation, sourceHead:observedHead(view) };
   } catch {
     // Older proposals may still be drafts when a later one is confirmed.
   }
@@ -70,11 +71,12 @@ function discoverable(thread: ForumThread, options: Discovery) {
   return !!options.post || (planTitle(thread.name) && thread.last_message_id !== thread.id);
 }
 
-export type Discovery = Route & { publisher?: string; post?: string; after?: string; signal?: AbortSignal; skip?: (thread: ForumThread) => boolean; unavailable?: (id:string) => void };
+export type Discovery = Route & { publisher?: string; post?: string; after?: string; signal?: AbortSignal; reconcile?:(threads:ForumThread[])=>void; skip?: (thread: ForumThread) => boolean; unavailable?: (id:string) => void };
 export type Request = NonNullable<ReturnType<typeof confirmed>>;
 
 export async function* requests(agent: ForumAgent, rest: Transport, options: Discovery) {
   const threads = await agent.threads(false, options.post);
+  options.reconcile?.(threads);
   for (const thread of threads) {
     options.signal?.throwIfAborted();
     if (!discoverable(thread,options)) continue;

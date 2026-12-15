@@ -1,3 +1,4 @@
+import { idlePlans, type ObservePlan } from './forum-idle.js';
 import { canWork, type Team } from './forum-team.js';
 import type { ForumAgent } from './forum-agent.js';
 import { localSource, type Source } from './forum-assembly.js';
@@ -15,7 +16,7 @@ import { validatePaths, work } from './forum-work.js';
 
 type Input = { agent:ForumAgent; id:string; arg:string; values:Options; respond?:Respond; signal?:AbortSignal };
 type Result = { action:string; count?:number; used?:number; plan?:string; release?:string; message?:string };
-type Role = (request:Request) => Promise<Result | undefined>;
+type Role = (request:Request, observe?:ObservePlan) => Promise<Result | undefined>;
 type Released = Extract<Request,{plan:unknown}>;
 
 function route({ agent, id, values }: Input) {
@@ -51,7 +52,7 @@ function publisherRole({ agent, values, arg, signal, respond }:Input): Role {
   if (arg || (harness !== undefined && harness !== 'codex' && harness !== 'claude')) throw Error(agentUsage);
   const local = ['base','project','repo'].some(k => k in values) ? localSource(values) : undefined;
   const planner = harness ? { harness, respond } as const : undefined;
-  return async request => {
+  return async (request,observe) => {
     const { from, via, source:post } = request;
     const source = request.project || request.base ? local : undefined;
     if (source && !matches(request,source)) return undefined;
@@ -60,7 +61,7 @@ function publisherRole({ agent, values, arg, signal, respond }:Input): Role {
       const draft = await draftPlan(agent,request,planner,signal);
       return { action:draft.drafted ? 'drafted' : 'declined', message:draft.reply };
     }
-    const outcome = await agent.publish({ from, via, post, seconds:0, signal, report:!!request.result, expand:!!request.result && request.additions, source });
+    const outcome = await agent.publish({ from, via, post, seconds:0, signal, observe, report:!!request.result, expand:!!request.result && request.additions, source });
     return publicationEvent(outcome);
   };
 }
@@ -128,13 +129,13 @@ function workerRole(input:Input, publisher:string):Role {
   const job = assignment(input);
   const limit = pageSize(values), lease = duration(values) ?? 900;
   const runner = { harness:arg, signal, images:values.images, retryFormat:values['retry-format'], repo:values.repo } as const;
-  return async request => {
+  return async (request,observe) => {
     if (!('plan' in request) || !request.result) return undefined;
     if (!allowedRole(input,request.team)) return undefined;
     if (job.source && !matches(request,job.source)) return undefined;
     const { plan, release } = request.result;
-    const actor = values.join ? agent.withChangeGuard(()=>checkProposal(agent,request,signal)) : agent;
-    const queue = { plan, release, expected:request.plan, seconds:0, limit };
+    const actor = agent.withChangeGuard(()=>checkProposal(agent,request,signal));
+    const queue = { plan, release, observe, expected:request.plan, seconds:0, limit };
     const model = { ...runner, respond:guarded(agent,request,respond) };
     const from = [publisher];
     const output = job.authors
@@ -148,12 +149,13 @@ function workerRole(input:Input, publisher:string):Role {
 
 function watcher(agent:ForumAgent, scope:Discovery, run:Role) {
   const failed = new Map<string,number>(), completed = new Map<string,string>(), exhausted = new Set<string>();
+  const idle = scope.after ? idlePlans(agent.now) : undefined;
   const skip:Discovery['skip'] = ({ id, last_message_id:head }) =>
-    (failed.get(id) ?? 0) >= 3 || exhausted.has(id) || (!!head && completed.get(id) === head);
+    (failed.get(id) ?? 0) >= 3 || exhausted.has(id) || (!!head && completed.get(id) === head) || !!idle?.skip(id);
   async function process(request:Request) {
     const report = 'plan' in request && request.report();
     if (report) { completed.set(request.source,report.id); return undefined; }
-    const result = await run(request);
+    const result = idle ? await idle.scan(request,observe=>run(request,observe)) : await run(request);
     if (result?.action === 'reported' && result.message) completed.set(request.source,result.message);
     if (result?.action === 'limit') exhausted.add(request.source);
     return result;
@@ -165,7 +167,7 @@ function watcher(agent:ForumAgent, scope:Discovery, run:Role) {
       unavailable.push(post);
       failed.set(post,(failed.get(post) ?? 0)+1);
     };
-    for await (const request of agent.requests({ ...scope, skip, unavailable:fail })) {
+    for await (const request of agent.requests({ ...scope, skip, reconcile:idle?.reconcile, unavailable:fail })) {
       const post = request.source;
       scope.signal?.throwIfAborted();
       try {

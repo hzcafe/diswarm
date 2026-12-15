@@ -41,6 +41,7 @@ export const tiers = {
   performance: () => [
     { name: 'Board CLI startup', command: ['bun', 'scripts/bench-cli.ts', '--preload-board'] },
     { name: 'forum scan', command: ['bun', 'scripts/bench-forum.ts'] },
+    { name: 'idle worker and publisher scans', command: ['bun','scripts/bench-service.ts'] },
     { name: 'queue and single-post pickup', command: ['bun', 'scripts/bench-pickup.ts'] },
     { name: 'personal Inbox', command: ['bun', 'scripts/bench-inbox.ts'] },
     { name: 'task prerequisites', command: ['bun', 'scripts/bench-prerequisites.ts'] },
@@ -94,6 +95,8 @@ export const tiers = {
     ? [{ name: 'rebuild the combined plan commit on a second clone', command: ['bun','scripts/live/forum-planning.ts','--scoped','--mobile','--decisions','--assembly'] }]
     : mode === 'publishing'
     ? [{ name: 'publish a plan from Discord and recover the release', command: ['bun', 'scripts/live/forum-planning.ts', '--scoped', '--mobile'] }]
+    : mode === 'idle'
+    ? [{ name: 'wake waiting workers by Discord assignment', command: ['bun','scripts/live/forum-idle.ts'] }]
     : mode === 'discussion'
     ? [{ name: 'author and reviewer replies from Discord evidence', command: ['bun','scripts/live/forum-results-chat.ts'] }]
     : mode === 'replacement'
@@ -147,7 +150,7 @@ export const tiers = {
     ? [{ name: 'linked forum conversations with real harnesses', command: ['bun', 'scripts/live/forum-bridge.ts'] }]
     : mode
     ? [{ name: 'live forum conversation', command: ['bun', 'scripts/live/forum.ts', mode] }]
-    : [{ name: 'forum conversations', command: ['bun', 'test', 'test/forum-agent.test.ts', 'test/forum-create.test.ts', 'test/forum-plan.test.ts', 'test/forum-plan-scope.test.ts', 'test/forum-plan-decisions.test.ts', 'test/forum-plan-stop.test.ts', 'test/forum-plan-control.test.ts', 'test/forum-plan-phone.test.ts', 'test/forum-publish.test.ts', 'test/forum-draft.test.ts', 'test/forum-service.test.ts', 'test/forum-guidance.test.ts', 'test/forum-deadline.test.ts', 'test/forum-workers.test.ts', 'test/forum-join.test.ts', 'test/forum-additions.test.ts', 'test/forum-management.test.ts', 'test/forum-team.test.ts', 'test/forum-replacement.test.ts', 'test/forum-results-chat.test.ts', 'test/forum-report.test.ts', 'test/forum-assembly.test.ts', 'test/forum-mixed.test.ts', 'test/forum-approvals.test.ts', 'test/session-permissions.test.ts', 'test/forum-routing.test.ts', 'test/forum-directed.test.ts', 'test/forum-long.test.ts', 'test/forum-brief.test.ts', 'test/forum-project.test.ts', 'test/forum-claims.test.ts', 'test/forum-listen.test.ts', 'test/forum-activity.test.ts', 'test/forum-review.test.ts', 'test/forum-verdict.test.ts', 'test/forum-work.test.ts', 'test/forum-writing.test.ts', 'test/forum-format.test.ts', 'test/forum-lease.test.ts', 'test/forum-interrupt.test.ts', 'test/forum-conversation.test.ts',
+    : [{ name: 'forum conversations', command: ['bun', 'test', 'test/forum-agent.test.ts', 'test/forum-create.test.ts', 'test/forum-plan.test.ts', 'test/forum-plan-scope.test.ts', 'test/forum-plan-decisions.test.ts', 'test/forum-plan-stop.test.ts', 'test/forum-plan-control.test.ts', 'test/forum-plan-phone.test.ts', 'test/forum-publish.test.ts', 'test/forum-draft.test.ts', 'test/forum-service.test.ts','test/forum-idle.test.ts', 'test/forum-guidance.test.ts', 'test/forum-deadline.test.ts', 'test/forum-workers.test.ts', 'test/forum-join.test.ts', 'test/forum-additions.test.ts', 'test/forum-management.test.ts', 'test/forum-team.test.ts', 'test/forum-replacement.test.ts', 'test/forum-results-chat.test.ts', 'test/forum-report.test.ts', 'test/forum-assembly.test.ts', 'test/forum-mixed.test.ts', 'test/forum-approvals.test.ts', 'test/session-permissions.test.ts', 'test/forum-routing.test.ts', 'test/forum-directed.test.ts', 'test/forum-long.test.ts', 'test/forum-brief.test.ts', 'test/forum-project.test.ts', 'test/forum-claims.test.ts', 'test/forum-listen.test.ts', 'test/forum-activity.test.ts', 'test/forum-review.test.ts', 'test/forum-verdict.test.ts', 'test/forum-work.test.ts', 'test/forum-writing.test.ts', 'test/forum-format.test.ts', 'test/forum-lease.test.ts', 'test/forum-interrupt.test.ts', 'test/forum-conversation.test.ts',
         'test/forum-rounds.test.ts', 'test/forum-handoff.test.ts', 'test/forum-questions.test.ts', 'test/forum-notes.test.ts', 'test/forum-delegation.test.ts', 'test/forum-tasks.test.ts', 'test/forum-answers.test.ts', 'test/forum-choices.test.ts', 'test/forum-review-decision.test.ts', 'test/forum-images.test.ts', 'test/forum-evidence.test.ts', 'test/forum-results.test.ts', 'test/forum-needs.test.ts', 'test/forum-adopt.test.ts', 'test/forum-holds.test.ts', 'test/forum-download.test.ts', 'test/forum-upload.test.ts', 'test/inbound-discord.test.ts', timeout] }],
   live: (name?: string) => [{ name: 'live checks', command: ['bun', 'scripts/live/run.ts', ...(name ? [name] : [])] }],
 } satisfies Record<string, (argument?: string) => Step[]>;

@@ -1,3 +1,4 @@
+import type { ObservePlan } from './forum-idle.js';
 import { canWork } from './forum-team.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { nextDeadline } from './forum-deadline.js';
@@ -44,14 +45,15 @@ async function acquire(agent: ForumAgent, visible: RecordView[], options: Pickup
   return { result: undefined, deadline };
 }
 
-export type PlanScope = { plan?: string; release?: string; expected?: Plan };
+export type PlanScope = { observe?:ObservePlan; plan?: string; release?: string; expected?: Plan };
 type Wait = PlanScope & { seconds: number; archived?: boolean; signal?: AbortSignal; only?: string };
 type Attempt<T> = (views: (RecordView | null | undefined)[]) => Promise<{ result?: T; deadline?: number }>;
 
 async function poll(agent: ForumAgent, options: Wait, trusted: Set<string>, previous?: string) {
   if (options.plan) {
-    const { views } = await readPlan(agent, options.plan, trusted, { release:options.release, expected:options.expected });
-    return { views };
+    const plan = await readPlan(agent, options.plan, trusted, { release:options.release, expected:options.expected });
+    options.observe?.(plan);
+    return { views:plan.views };
   }
   const threads = await agent.threads(!!options.archived, options.only);
   const version = sha256Json(threads.map(t => [t.id, t.last_message_id, t.owner_id, t.thread_metadata?.archived]));
