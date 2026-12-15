@@ -24,6 +24,45 @@
     "limits": "Local state does not follow a worker to a second computer. Missing or revoked posts retain their previous positions without returning cached bodies. A recheck finds observed edits and deleted replies within a readable post, not every transient edit, deleted root or reaction. The first poll reads histories. An idle wait checks thread heads at intervals of up to five seconds and rereads histories after a head change, after 30 seconds of quiet or at timeout. Discord latency and rate limits can extend a wait. No model is launched automatically by activity."
   },
   "verification": {
+    "forumModes": {
+      "decision": "The previous work dispatch hid a second work branch, and the pause name was shared by an offline rehearsal and the task-holds pilot. Each named check now has one TypeScript key. The list, dispatcher and live driver share those definitions. Tests guard both meanings and the acceptance index.",
+      "commands": "bun run verify forum list separates simulated Discord from swarm-pilot. Use bun run verify forum pause for plan pickup, holds-pilot for live task holds, work for native implementation and scoped for plan pickup by ID. Running bun run verify forum alone discovers the offline forum tests and includes the two session regression suites.",
+      "parity": "Compared all 78 named checks against 675510e. All 82 underlying commands, arguments and descriptions matched. The same 83 offline test files are included. The forum files are now sorted by name.",
+      "negative": "An unknown mode stopped before a script was launched. With no pilot configuration, holds-pilot, codex, cutover-codex and handoff-claude stopped at the pilot forum check. With the forum set and the separate responder unset, cutover-codex and handoff-claude stopped at the responder check. These are preflight checks only.",
+      "offline": {
+        "bun run verify full": {
+          "pass": 1736,
+          "files": 171,
+          "fail": 0
+        },
+        "bun run verify forum": {
+          "pass": 1008,
+          "files": 83,
+          "fail": 0
+        },
+        "bun run verify flake": {
+          "pass": 33,
+          "files": 2,
+          "fail": 0
+        }
+      },
+      "native": {
+        "bun run verify forum direct-replacement": [
+          "standalone reviewer replacement (16s)",
+          "standalone reviewer replacement with reversed harnesses (17s)"
+        ],
+        "bun run verify forum work": [
+          "native implementation and independent review (23s)"
+        ],
+        "bun run verify forum pause": [
+          "pause new claims during independent review (68s)"
+        ],
+        "bun run verify forum scoped": [
+          "pick up and review by plan post (20s)"
+        ]
+      },
+      "index": "The offline check verifies distinct command sequences, existing scripts, named evidence keys, cited tests and assignment of all 55 Board and 69 msgboard feature rows. We also compared the row ranges against the historical sources in the full checkout. These are coverage references. Direct calls to other providers are excluded from the Discord-only worker."
+    },
     "forumMerge": "Bun 1.4.4, claude-parity 62e1b61 plus claude/forum-posts a7be641. On staged tree 5247c77c490b4a45dc7989bbfe3fd3c0f539a80c, bun run verify full passed types, 939 tests across 108 files and the build. VERIFY_BASE=HEAD bun run verify flake against an isolated snapshot of the first parent passed 642 executions across 16 changed test files. A separate forum run passed 233 tests. The real Codex and Claude Code bridge and both review pairings used simulated Discord. Read-only Discord checks on 2026-12-14 at 20:14:25 UTC for forumChoices.archive and 20:14:34 UTC for managedBoard.receipt matched all stored fields except the check times. Both posts had zero matching records in the production routing checks. Only the evidence records changed after the full run.",
     "fileTransfers": "Bun 1.4.4 on isolated copies of the combined workspace. After correcting one lint error, bun run verify full passed type checking, 925 tests in 106 files and the build. The 40 rule checks, 219 forum tests and 72 executions of the two new test files over three runs passed. The work, rounds and handoff checks each passed with real Codex and Claude Code in both roles on simulated Discord. See uploadRecovery for the live one-bot retry and archive, attachmentDelivery for download coverage and managedBoard.receipt for the original scripted approval and independent review.",
     "handoffAndBoardHelp": "Bun 1.4.4. Compared with a private Git snapshot of the pre-change workspace, VERIFY_BASE=HEAD bun run verify passed type checking, 40 rules, 668 affected tests in 77 files and 147 executions across three runs of the changed test files. On the combined workspace with the standalone Board benchmark, type checking, 40 rules, the build, 195 forum tests and all 12 performance comparisons passed. The handoff, restart and rounds rehearsals used both real harnesses with simulated Discord before the Board help split. Live checks for a second bot stopped at credential checks. See forumCutover.handoff and workerRounds.reviewRecovery for scope and rollback.",

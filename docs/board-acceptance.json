@@ -9,7 +9,7 @@
     "plans": ["docs/board-design.md", "docs/msgboard-design.md", "docs/swarm-design-context.md", "docs/swarm-research.md"],
     "historicalEvidence": ["docs/swarm-delivery.md", "docs/swarm-pilot-results.md"]
   },
-  "checks": "Run bun run verify full. Test names below are relative to test/ with the .test.ts suffix omitted. The live and scripted results are in forum-evidence.json.",
+  "checks": "Run bun run verify full. Test names below are relative to test/ with the .test.ts suffix omitted. Use bun run verify forum list to distinguish simulated checks from live pilots. Results are in forum-evidence.json. An excluded area has no credited tests.",
   "areas": [
     {
       "area": "Session routing, tools, model, usage and goals",
@@ -97,9 +97,10 @@
     },
     {
       "area": "Slack, GitHub, Linear and Factory",
+      "excluded": "Direct provider calls fall outside the Discord-only worker design.",
       "board": [90,91,92,104], "msgboard": [],
       "tests": [],
-      "limit": "Open against the historical plan. Commit 9394c7e removed GitHub Factory, PR revisions and Linear. Slack mirroring is unverified. The later Discord-only direction excludes provider calls from the forum worker."
+      "limit": "Open against the historical plan. Commit 9394c7e removed GitHub Factory, PR revisions and Linear. Slack mirroring is unverified."
     },
     {
       "area": "Client interoperability, history transfer, operations and rollback",

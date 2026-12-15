@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
+import acceptance from '../docs/board-acceptance.json';
+import { forumGroups, forumList, pilotCommands } from '../scripts/forum-checks.js';
 import { tiers } from '../scripts/verify.js';
 
 test('the documented task hold pilot stays separate from the plan pause rehearsal',async()=>{
@@ -41,4 +44,62 @@ test('forum rehearsal names select their own local scripts',()=>{
   ]);
   expect(tiers.forum('machines')[0]?.command).toEqual(['bun','scripts/live/forum-machines.ts']);
   expect(tiers.forum('pin')[0]?.command).toEqual(['bun','scripts/live/forum-pin.ts']);
+});
+
+test('each forum mode lists the right destination and a runnable, distinct command sequence', () => {
+  const { simulated, pilot } = forumGroups();
+  const names = [...simulated, ...pilot];
+  const list = forumList().split('\n');
+  expect(list[1]?.split(', ')).toEqual(simulated);
+  expect(list[3]?.split(', ')).toEqual(pilot);
+  expect(pilot).toContain('holds-pilot');
+  expect(simulated).toContain('pause');
+  const routes = names.map(name => {
+    const commands = tiers.forum(name).map(step => step.command);
+    expect(commands.length).toBeGreaterThan(0);
+    for (const [runner, script, argument] of commands) {
+      expect(runner).toBe('bun');
+      expect(script && existsSync(new URL('../' + script, import.meta.url))).toBe(true);
+      expect(script === 'scripts/live/forum.ts').toBe(pilot.includes(name));
+      if (pilot.includes(name)) expect(argument && pilotCommands.has(argument)).toBe(true);
+    }
+    return JSON.stringify(commands);
+  });
+  expect(new Set(routes).size).toBe(names.length);
+  for (const name of ['unknown-mode', 'constructor', '__proto__']) expect(() => tiers.forum(name)).toThrow('verify forum list');
+});
+
+test('the recorded forum checks and the acceptance index point to available commands and test files', async () => {
+  const modes = new Set<string>();
+  const evidence = await Bun.file(new URL('../docs/forum-evidence.json', import.meta.url)).text();
+  JSON.parse(evidence, (key, value: unknown) => {
+    const prefix = 'bun run verify forum ';
+    if (key.startsWith(prefix)) modes.add(key.slice(prefix.length));
+    return value;
+  });
+  expect(modes.has('pause')).toBe(true);
+  for (const mode of modes) expect(tiers.forum(mode).length).toBeGreaterThan(0);
+  const offline = new Set(tiers.forum()[0]?.command);
+  for (const area of acceptance.areas) {
+    expect([area.area, area.tests.length === 0]).toEqual([area.area, !!area.excluded]);
+    expect(new Set(area.tests).size).toBe(area.tests.length);
+    for (const name of area.tests) {
+      const path = 'test/' + name + '.test.ts';
+      expect([name, existsSync(new URL('../' + path, import.meta.url))]).toEqual([name, true]);
+      if (name.startsWith('forum-')) expect(offline.has(path)).toBe(true);
+    }
+  }
+});
+
+function rows(...ranges: [number, number][]) {
+  return ranges.flatMap(([from, to]) => Array.from({ length: to - from + 1 }, (_, offset) => from + offset));
+}
+
+test('the acceptance index assigns every pinned feature row to one area', () => {
+  // Shallow CI checkouts lack the historical Markdown tables.
+  expect(acceptance.source.commit).toBe('20537f9c8fcde027b407ad129aaa1074292910c6');
+  expect(acceptance.areas.flatMap(area => area.board).toSorted((a, b) => a-b)).toEqual(
+    rows([25,34],[44,49],[57,65],[73,78],[86,94],[102,104],[114,120],[126,130]));
+  expect(acceptance.areas.flatMap(area => area.msgboard).toSorted((a, b) => a-b)).toEqual(
+    rows([11,16],[30,35],[43,49],[57,66],[74,78],[86,90],[98,104],[114,118],[131,141],[147,153]));
 });

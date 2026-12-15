@@ -210,6 +210,6 @@ Work renews. Ctrl+C releases. Resume via `POST --claim ID` instead of `--ready -
 
 ## Checks
 
-`bun run verify forum` offline. `machines` runs real agents on mock Discord. Live · `DISWARM_PILOT_FORUM_ID`.
+`bun run verify forum` offline. `bun run verify forum list` separates simulations from live pilots (`DISWARM_PILOT_FORUM_ID`).
 
-[Modes](../scripts/verify.ts) · [Rollback](forum-evidence.json) · [Coverage](board-acceptance.json) · `bun run verify performance`
+[Modes](../scripts/forum-checks.ts) · [Rollback](forum-evidence.json) · [Coverage](board-acceptance.json) · `bun run verify performance`
