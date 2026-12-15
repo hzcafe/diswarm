@@ -8,6 +8,7 @@ import { forumCommand } from '../../src/forum-cli.js';
 
 export const guild = '100000000000000001', forum = '100000000000000002', other = '100000000000000003';
 export const owner = '100000000000000004', alice = '100000000000000005', bob = '100000000000000006';
+export const carol = '100000000000000008';
 export const publisher = '100000000000000023';
 export const inboxBot = '100000000000000007';
 export const intent = ApplicationFlags.GatewayMessageContentLimited;
@@ -43,7 +44,7 @@ export function discord(step = 1n) {
   const send = (id:string, by:string, content:string, extra: Partial<ForumMessage> = {}) => {
     const {thread,messages} = posts.get(id)!;
     const m: ForumMessage = { mentions:[], embeds:[], components:[], channel_id:id, id:messages.length ? next() : id, content, attachments:[],
-      author:{ id:by, username:'user-'+by, bot:by===alice || by===bob || by===inboxBot || by===publisher }, ...extra };
+      author:{ id:by, username:'user-'+by, bot:by===alice || by===bob || by===carol || by===inboxBot || by===publisher }, ...extra };
     messages.push(m);
     thread.last_message_id = m.id;
     return m;

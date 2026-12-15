@@ -3,13 +3,14 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import type { assemble } from '../../src/forum-assembly.js';
 import { forumCommand } from '../../src/forum-cli.js';
-import type { Harness } from '../../src/forum-native.js';
-import { alice, bob, inboxBot, other, owner, publisher } from '../../test/fixtures/forum.js';
+import { nativeReply, type Harness, type Respond } from '../../src/forum-native.js';
+import { alice, bob, carol, inboxBot, other, owner, publisher } from '../../test/fixtures/forum.js';
 import { phone } from '../../test/fixtures/forum-phone.js';
 import { git, reviewFixture } from '../../test/fixtures/forum-review.js';
 import { joinProcess, receiptGoal } from './forum-process.js';
 
 type Fixture = ReturnType<typeof reviewFixture>;
+const manage = process.argv.includes('--management');
 const expand = process.argv.includes('--follow-ups');
 const settings = { bot:inboxBot, allowAnswers:true, forumQuestionOwners:{ [publisher]:owner }, forumPlanPublishers:[publisher] };
 
@@ -19,7 +20,7 @@ function commandArgs(command:string) {
 }
 
 async function start(d:Fixture, word:string) {
-  const post = d.create('Plan test','!plan <@'+publisher+'> at '+d.base+(expand ? ' with usage and follow-ups' : ' with usage')+'\n'+JSON.stringify([{text:receiptGoal(word)}]));
+  const post = d.create('Plan test','!plan <@'+publisher+'> at '+d.base+(manage ? ' with usage and controls' : expand ? ' with usage and follow-ups' : ' with usage')+'\n'+JSON.stringify([{text:receiptGoal(word)}]));
   const scope = ['--from',owner,'--via',inboxBot,'--post',post];
   await using ui = phone(d,{ ...settings,channelId:post });
   await ui.interact((await ui.interact('plan')).press('Confirm publication'));
@@ -64,6 +65,55 @@ async function add(d:Fixture, context:Launch) {
   return { id:added.task,word };
 }
 
+async function reassign(ui:ReturnType<typeof phone>) {
+  const menu = await ui.interact((await ui.interact('plan')).press('Manage 1'));
+  assert(menu.content.includes('<@'+carol+'>'));
+  const form = await ui.interact(menu.press('Assign'));
+  assert(form.modal);
+  const preview = await ui.interact(form.modal,owner,true,alice);
+  assert(preview.content.includes('Ends the current claim'));
+  const token = preview.press('Confirm change');
+  const result = await ui.interact(token);
+  assert(result.content.includes('View receipt'));
+  assert.equal((await ui.interact(token)).content,result.content);
+}
+
+async function handoff(d:Fixture, context:Launch, harness:Harness) {
+  const {plan,post,task} = context;
+  await using ui = phone(d,{...settings,channelId:post});
+  const args = ['work',harness,'--ready','--from',publisher,'--plan',plan,'--base',d.base,'--path','receipt.txt',
+    '--reviewer',bob,'--request','initial','--limit','1',...d.repo];
+  let click:Promise<void> | undefined;
+  let ended:string | undefined;
+  const run:Respond = async (model,text,signal,images)=>{
+    assert(signal && !click);
+    const turn = nativeReply(model,text,signal,images);
+    click = reassign(ui);
+    try {
+      const result = await turn;
+      ended = 'returned';
+      return result;
+    } catch (error) {
+      if (signal.aborted) ended = 'aborted';
+      throw error;
+    }
+  };
+  await assert.rejects(forumCommand(await d.open(carol),args,run));
+  await click;
+  assert(ended);
+  const view = await d.run(alice,'show',task);
+  assert.equal(view.state,'ready');
+  assert.equal(view.assignee,alice);
+  const posts = d.posts.get(task)!.messages;
+  assert.equal(posts.filter(m=>m.author.id===carol).length,1);
+  assert.equal(posts.filter(m=>m.content.startsWith('!plan-control ')).length,1);
+  const before = JSON.stringify(posts);
+  const replay = await forumCommand(await d.open(carol),args,async()=>{ throw Error('Unexpected pickup'); }) as {used:number};
+  assert.equal(replay.used,1);
+  assert.equal(JSON.stringify(posts),before);
+  return {replaced:harness,ended,priorRequests:replay.used,lateWrites:0,receipts:1};
+}
+
 function twice(args:string[]) {
   const index = args.indexOf('--limit');
   assert(index>=0 && args[index+1]==='1');
@@ -75,6 +125,7 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   const word = randomBytes(6).toString('hex');
   const context = await start(d,word);
   const { plan, release, post, task, scope, inspect } = context;
+  const interrupted = manage ? await handoff(d,context,reviewer) : undefined;
   const related = [post,plan];
   const run = (actor:string, args:string[], writes=0) => joinProcess(d,task,related,{ actor,args,writes });
   const first = await run(alice,inspect);
@@ -119,7 +170,7 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   assert.equal(git(result.cwd,'status','--porcelain').length,0);
   assert.equal(JSON.stringify([...d.posts]),saved);
   assert(!d.reads.has(neighbor));
-  return { author,reviewer,processes:added ? 11 : 7,...added && {hashes,retainedLimits:true,waitedForReview:true},readOnlyInspections:3,patch:approved.hash,combined,tokens:workers.totals.tokens,
+  return { author,reviewer,interrupted,processes:added ? 11 : 7,...added && {hashes,retainedLimits:true,waitedForReview:true},readOnlyInspections:3,patch:approved.hash,combined,tokens:workers.totals.tokens,
     clean:true, matched:true, replayWrites:0, unrelatedReads:0 };
 }
 

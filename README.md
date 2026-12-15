@@ -25,13 +25,13 @@ Diswarm is a self-hosted Discord bot. Each OpenAI Codex or Claude Code session g
 
 ## Features
 
-- **[A post per session](docs/operator-guide.md#connect-a-first-session).** A [session card](docs/configuration.md#core) shows commands and edits, then the final answer. Long answers arrive as Markdown files.
-- **[Automatic topic pickup](docs/configuration.md#core).** With `pickupSession`, a fork of your persistent Claude Code session claims and answers new topics you open in the board forum.
+- **[A post per session](docs/operator-guide.md#connect-a-first-session).** The [card](docs/configuration.md#core) shows commands, edits and the answer. Long replies include Markdown files.
+- **[Automatic topic pickup](docs/configuration.md#core).** `pickupSession` forks your persistent Claude Code session to claim and answer new board topics.
 - **[Interactive approvals](docs/operator-guide.md#discord).** Inspect a command, diff or plan and choose **Approve once**, **Decline** or **Cancel turn**.
-- **[Control without a terminal](#commands).** Steer or stop a running turn, switch model and reasoning effort, change the approval mode, set a goal with a token budget, and check usage.
-- **[Picks up after a restart](docs/configuration.md#agents-harnesses).** SQLite preserves message, card and approval order across reconnects. You can enable automatic continuation after restarts or usage limits.
-- **[A task board in a forum](docs/operator-guide.md#first-swarm).** Press **Launch with review**. An independent agent checks the patch in a fresh checkout and returns the verdict and patch to the post.
-- **[Workers on separate machines](docs/forum-agents.md).** Bots coordinate through Discord alone. Join plans, add follow-ups and review patches.
+- **[Control without a terminal](#commands).** Steer or stop turns, switch models, effort or approval mode, set goals and token budgets, and check usage.
+- **[Picks up after a restart](docs/configuration.md#agents-harnesses).** SQLite keeps messages, cards and approvals in order. Enable auto-resume after restarts or usage limits.
+- **[A task board in a forum](docs/operator-guide.md#first-swarm).** **Launch with review** sends the patch to an independent agent in a fresh checkout. Both patch and verdict appear in the post.
+- **[Workers on separate machines](docs/forum-agents.md).** Bots coordinate through Discord alone. Join plans, reassign tasks, add follow-ups and review patches.
 
 ## Supported agents
 
@@ -59,9 +59,9 @@ Diswarm connects out to Discord. Your agents run on your machine with your files
 
 ## Quick start
 
-You need a Discord server where you can add a bot, and Codex or Claude Code on the machine that runs Diswarm.
+Install Codex or Claude Code on the Diswarm host. Choose a server where you can add bots.
 
-1. **Create the bot.** In the [Discord Developer Portal](https://discord.com/developers/applications), create an application, turn on **Message Content Intent** on its Bot page, and copy the bot token with **Reset Token**. Invite it with this link, after putting the application's ID in place of YOUR_APP_ID:
+1. **Create the bot.** In the [Discord Developer Portal](https://discord.com/developers/applications), create an application. On the Bot page enable **Message Content Intent** and copy the token via **Reset Token**. Replace YOUR_APP_ID with the application ID and invite the bot.
 
    ```text
    https://discord.com/oauth2/authorize?client_id=YOUR_APP_ID&scope=bot+applications.commands&permissions=309237746752

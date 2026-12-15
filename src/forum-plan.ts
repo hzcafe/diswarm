@@ -53,21 +53,22 @@ function planKinds(steps: ReturnType<typeof parse>['steps'], { base, project }: 
   return { kinds, mixed, kindsLine };
 }
 
-type Preparation = PlanOptions & { stopVia?:string; additions?:boolean; guidance?:boolean; usage?:boolean; minutes?:number };
+type Preparation = PlanOptions & { stopVia?:string; manage?:boolean; additions?:boolean; guidance?:boolean; usage?:boolean; minutes?:number };
 
+const managementLine = (manage?:boolean) => manage ? '\n-# Task controls · operator' : '';
 const usageLine = (usage?:boolean) => usage ? '\n-# Usage · public worker tokens' : '';
 
 const followLine = (allowed?:boolean) => allowed ? '\n-# Follow-ups · operator' : '';
 
-function relayLine(publisher: string, operator: string | undefined, { inbox, via, stopVia, guidance, usage, minutes, additions }: Preparation) {
+function relayLine(publisher: string, operator: string | undefined, { inbox, via, stopVia, guidance, usage, minutes, additions, manage }: Preparation) {
   if (stopVia && (inbox !== operator || via !== stopVia)) throw Error('Use the same operator and bridge for questions.');
-  if ([additions,guidance,usage,minutes].some(Boolean) && !stopVia) throw Error('Choose a confirmed operator and bridge.');
+  if ([manage,additions,guidance,usage,minutes].some(Boolean) && !stopVia) throw Error('Choose a confirmed operator and bridge.');
   const relay = stopRelay(publisher, operator, stopVia && discordId(stopVia));
-  return relay + (guidance ? '\n-# Guidance · next pickup' : '') + deadlineLine(minutes) + usageLine(usage) + followLine(additions);
+  return relay + (guidance ? '\n-# Guidance · next pickup' : '') + deadlineLine(minutes) + usageLine(usage) + followLine(additions) + managementLine(manage);
 }
 
-function grant(operator:string,{stopVia,guidance,minutes,usage,additions}:Preparation) {
-  return {operator,stopVia,...guidance && { guidance:true },...minutes && { minutes },...usage && { usage:true },...additions && { additions:true }};
+function grant(operator:string,{stopVia,guidance,minutes,usage,additions,manage}:Preparation) {
+  return {operator,stopVia,...guidance && { guidance:true },...minutes && { minutes },...usage && { usage:true },...additions && { additions:true },...manage && { manage:true }};
 }
 
 export function prepare(agent: Pick<ForumAgent, 'me' | 'forum'>, document: unknown, options: Preparation) {

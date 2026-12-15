@@ -211,6 +211,245 @@
     },
     "rollback": "Stop the affected listeners and reviewers before downgrading. Check each active review and keep stopped conversations out of an older listener's scope. Older versions can answer stopped messages and treat !stop as chat. No schema or credential changes."
   },
+  "planManagement": {
+    "date": "2026-12-15",
+    "feature": "Manage an individual task from the original Discord proposal, including tasks added after release. Other tasks can keep running.",
+    "setup": [
+      "Upgrade the bridge, publisher and workers together. Configure forumPlanPublishers and forumQuestionOwners. Use distinct Discord IDs for the member, bridge and publisher. Give each worker its own bot account.",
+      "Start a Plan post with !plan @Publisher with controls and a goal or JSON list on line two. A combined example is !plan @Publisher in sample for 30m with guidance and usage and follow-ups and controls. Omit unwanted options, keeping this order. Publish through the usual Forum plan confirmation.",
+      "In the original proposal open Forum plan → Manage 1. Inspect the holder, assignment, lease, prerequisites and review status. Hold unclaimed work with a reason, resume a hold, release a claim, enter a worker ID, return work to the pool, reopen a failed task or cancel permanently. Edit prerequisites with up to 20 distinct task numbers or none. The release stays required. To unblock a dependent of a cancelled task, explicitly remove the edge.",
+      "Check the private preview, then Confirm change. The bridge credits the member in the task post. Reopen Forum plan to see progress. Use Forum questions to answer a question and the regular approval card to authorize a tool. Only the independent reviewer can accept the candidate."
+    ],
+    "decision": "Vercel Board separates owner controls from claims. msgboard checks the acting owner, version and retry payload. The scaling article describes visible stalled reviews and operator messages, and failures when infrastructure leaves enforcement to agents. Diswarm delegates a limited set of owner controls to the confirmed bridge because the publisher bot owns the posts. Workers check Discord history before accepting a transition. No extra model prompt, shared worker database or publisher polling cycle is involved in a task change.",
+    "references": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L53-L72",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-feature-map.md#L74-L77",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L37-L40",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L10-L21",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-research.md#L3-L14",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L253-L310",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/server/backend-vercel.ts#L3799-L3830",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/backend-vercel-tasks.test.ts#L160-L178",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L420-L467",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt (L74, L123–127, L253–257, SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f)"
+    ],
+    "authority": "Discord authenticates the bridge bot. The digest binds the task, publisher, release, operator, bridge, revision, assignment, work state and exact command. The bot must reply to the current revision. Webhooks, edits, wrong senders and mismatches are ignored. The bridge checks publication, membership version, task history, permissions and session exclusions. A receipt for the same action survives a lost response and bridge restart. Concurrent writes can leave a visible losing reply. Only accepted replies count.",
+    "recovery": "test/forum-management.test.ts covers 26 cases. Two confirmations produce one receipt. An expired or replaced lease cannot revoke a new claim. A deadline crossed during the write prevents acceptance. Opposing cross-post edits cannot introduce a cycle. Invalid external prerequisites do not fetch other posts. The existing candidate, reviewer and unanswered question survive reassignment. The new assignee gets rework after rejection.",
+    "bun run verify forum management": {
+      "discord": "simulated",
+      "phone": "scripted",
+      "runs": 2,
+      "trials": [
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "interrupted": {
+            "replaced": "claude",
+            "ended": "returned",
+            "priorRequests": 1,
+            "lateWrites": 0,
+            "receipts": 1
+          },
+          "processes": 7,
+          "readOnlyInspections": 3,
+          "patch": "3cd162cdc883082fa8ee18cfdc554b1d256b090bc84e996172eae4dbbe1ebda4",
+          "combined": "56648030393a5990309205b95e8fcce2b0b870e5",
+          "tokens": 12557,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "interrupted": {
+            "replaced": "codex",
+            "ended": "returned",
+            "priorRequests": 1,
+            "lateWrites": 0,
+            "receipts": 1
+          },
+          "processes": 7,
+          "readOnlyInspections": 3,
+          "patch": "1022dd014a67eb307354fea5861dbfeffbb2c527fb1d0d3215e756f97977239f",
+          "combined": "b9200a50cb0a32dc5666d22160a31b5752c8b4f7",
+          "tokens": 12404,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "interrupted": {
+            "replaced": "claude",
+            "ended": "returned",
+            "priorRequests": 1,
+            "lateWrites": 0,
+            "receipts": 1
+          },
+          "processes": 7,
+          "readOnlyInspections": 3,
+          "patch": "74e9f8e13aedf3aacd8c0358ef30826c1da72b60be1f6f50c9d2d7fa6e346802",
+          "combined": "a154b308ec80f34c98651f19d96f8ec532f542e3",
+          "tokens": 12569,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "interrupted": {
+            "replaced": "codex",
+            "ended": "returned",
+            "priorRequests": 1,
+            "lateWrites": 0,
+            "receipts": 1
+          },
+          "processes": 7,
+          "readOnlyInspections": 3,
+          "patch": "4a32bae18411ee1cba278eaa39678f6cc90b84bdfc3d8e2f4d522083b03a9c9c",
+          "combined": "a23a2b148f4d10ac7fca57ccdaaa8e05275bf57e",
+          "tokens": 12423,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        }
+      ],
+      "method": "Start an author under a timed claim. Reassign it from the phone while the native turn is pending. Replay the confirmation and the original request. In these four trials the old harness returned before the next lease poll and its answer was suppressed. Separate CLI processes joined the release, produced and independently reviewed a replacement patch, checked the final report and reconstructed the combined commit in a clean clone. The interrupted worker and reviewer used distinct bot accounts.",
+      "earlierAttempt": "An initial rehearsal stopped at Review decision changed on the reviewer format retry. The verdict check stayed in place. Fresh fixtures passed in both directions twice on the final code."
+    },
+    "activeRelease": {
+      "discord": "simulated",
+      "pairs": [
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "aborted": [
+            "codex"
+          ],
+          "returned": [
+            "claude"
+          ],
+          "approved": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+          "commands": [
+            "!claim",
+            "!plan-control"
+          ],
+          "used": 1,
+          "lateWrites": 0,
+          "restartWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "aborted": [
+            "claude"
+          ],
+          "returned": [
+            "codex"
+          ],
+          "approved": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+          "commands": [
+            "!claim",
+            "!plan-control"
+          ],
+          "used": 1,
+          "lateWrites": 0,
+          "restartWrites": 0,
+          "unrelatedReads": 0
+        }
+      ],
+      "method": "Supplementary variant of scripts/live/forum-stopping.ts on a proposal with controls. Give the active author a long text-file task, open Manage 2 → Release claim when both harnesses are running and repeat the confirmation. Each lease monitor interrupted its own author. The other task retained its submission and completed independent review. The original request consumed its one turn on restart."
+    },
+    "isolation": {
+      "discord": "simulated",
+      "model": "scripted",
+      "workers": 2,
+      "heldOriginal": true,
+      "followUps": 8,
+      "managed": 32,
+      "managementPresses": 96,
+      "addPresses": 24,
+      "turns": 9,
+      "unrelated": 1000,
+      "comments": 128,
+      "unrelatedReads": 0,
+      "scopedPosts": 11,
+      "tokens": 100,
+      "done": 9,
+      "replayWrites": 0,
+      "method": "Supplementary scripted run on simulated Discord. Keep one text worker active. Add eight tasks across three pages. Hold each, set its predecessor, assign the second worker and resume. Confirm each operation three times concurrently. Check exactly 32 controls, all nine answers in order, usage, final report and restart. Only the proposal, release and nine tasks were read."
+    },
+    "liveReadBack": {
+      "scope": "Read-only verification of earlier archived swarm-pilot posts. The scripted approval, separate reviewer, downloaded patch, isolation checks and stopped plan still matched. New management controls were tested with simulated Discord only.",
+      "records": [
+        {
+          "matches": "planStop.readBack",
+          "checkedAt": "2026-12-15T07:49:25.989Z",
+          "phase": "stopped",
+          "terminal": true,
+          "checkoutDenied": true,
+          "remainingFiles": 0
+        },
+        {
+          "matches": "phonePublication.managedReadBack",
+          "checkedAt": "2026-12-15T07:49:19.825Z"
+        }
+      ]
+    },
+    "limits": "New proposals only. Keep Discord history intact and protect bridge credentials. A worker ID is entered manually. The sending bridge trusts the operator to select the intended bot. Release allows the same worker to claim again. Work can continue locally until the next lease check, but the old claim cannot publish a late result. Two independent live bot accounts, member sign-off and wider deployment remain separate.",
+    "rollback": "Omit controls from new proposals. Finish or stop opted-in plans and keep their reports and receipts before downgrading. Older bots skip the new format. Keep an upgraded reader for old history.",
+    "bun --no-env-file scripts/live/forum-rollback.ts --management": {
+      "discord": "simulated",
+      "revision": "708ef268dd600d67c60dbbbb7633f4693e7aba0c",
+      "cases": [
+        {
+          "previousPublisherSkipped": true,
+          "previousDirectAndPlanClaimsDenied": true,
+          "previousUnscopedClaims": 0,
+          "guidedWritesByLegacy": 0,
+          "guidance": false,
+          "hold": true,
+          "stoppedByNewPublisher": true,
+          "ordinaryPlansInteroperable": true
+        },
+        {
+          "previousPublisherSkipped": true,
+          "previousDirectAndPlanClaimsDenied": true,
+          "previousUnscopedClaims": 0,
+          "guidedWritesByLegacy": 0,
+          "guidance": true,
+          "hold": true,
+          "stoppedByNewPublisher": true,
+          "ordinaryPlansInteroperable": true
+        }
+      ]
+    },
+    "regressions": "Replayed the earlier rollback modes for follow-ups, join, usage, deadline, guidance, service, drafting, panel-stop, stopping, publishing, reporting, assembly, mixed. The native follow-ups, service, usage, guidance, stop-panel and deadline modes of bun run verify forum passed with simulated Discord. The contention test verified 25 patches in each 1,000-actor run. Restart recovered 63 of 100 tasks with zero duplicate claims and zero replay writes.",
+    "bun run verify package linux-x64": "Verified both the standalone and archived executable.",
+    "checks": {
+      "bun run verify forum": {
+        "passed": 724,
+        "files": 56
+      },
+      "bun run verify flake": {
+        "passed": 78,
+        "files": 1
+      },
+      "bun run verify full": {
+        "passed": 1451,
+        "files": 144
+      }
+    },
+    "coverage": "All 55 original Board rows and 69 msgboard rows remain indexed once. The final full suite ran all 124 linked test files. The index separately records limitations and historical provider integrations excluded by the Discord-only scope."
+  },
   "planAdditions": {
     "date": "2026-12-15",
     "feature": "Add a task to an active Discord plan from its original proposal. The approval and publisher reply extend the same release. The new task shares its queue, operator, deadline, stop action, reviewer checks, worker limits and final report.",

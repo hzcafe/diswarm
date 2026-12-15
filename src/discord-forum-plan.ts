@@ -1,3 +1,4 @@
+import { manageButtons, manageControl, managePanel, type ManageControl } from './discord-forum-manage.js';
 import { addButton, addControl, addPanel, type AddControl } from './discord-forum-add.js';
 import { finished } from './forum-rounds.js';
 import { joinPanel, workerPanel } from './discord-forum-workers.js';
@@ -16,7 +17,7 @@ import { discordId } from './forum-task.js';
 import { planStarter } from './session-post.js';
 import { pageOf } from './pagination.js';
 
-type Request = { kind: 'plan'; publish?: string; guide?: GuideControl; add?:AddControl; stop?: Stop; workers?:boolean; join?:boolean; focus: boolean; page: number };
+type Request = { kind: 'plan'; publish?: string; guide?: GuideControl; add?:AddControl; manage?:ManageControl; stop?: Stop; workers?:boolean; join?:boolean; focus: boolean; page: number };
 
 function privateButton(input: PanelInput) {
   return input.isButton() && input.message.flags.has(MessageFlags.Ephemeral);
@@ -30,6 +31,12 @@ export function planPage(input: PanelInput, prefix: string): Request | null | un
   }
   if (!input.customId.startsWith(prefix)) return undefined;
   const key = input.customId.slice(prefix.length);
+  return planAction(input,key);
+}
+
+function planAction(input:PanelInput,key:string):Request | null | undefined {
+  const manage = manageControl(input,key);
+  if (manage!==undefined) return manage && { kind:'plan',focus:false,page:0,manage };
   const add = addControl(input,key);
   if (add!==undefined) return add && { kind:'plan',focus:false,page:0,add };
   const guide = guideControl(input,key);
@@ -162,7 +169,7 @@ function panel(ctx:Parameters<typeof stopButton>[0], result: Plan, request: Requ
   if (receipt.line) lines.splice(1,0,receipt.line);
   if (receipt.message) actions.push(jump(reader, 'View report', reader.channel, receipt.message));
   if (result.stopped) actions.push(jump(reader, 'Stop receipt', result.post, result.stopped.id));
-  return { content:lines.join('\n'), components:buttonRows(links,guideButtons(ctx,result,page.items),buttons,actions), embeds:[],
+  return { content:lines.join('\n'), components:buttonRows(links,manageButtons(ctx,result,page.items),guideButtons(ctx,result,page.items),buttons,actions), embeds:[],
     flags:MessageFlags.SuppressEmbeds, allowedMentions:{ parse:[] } };
 }
 
@@ -215,6 +222,7 @@ export async function planPanel(input: PanelInput, reader: Reader, request: Requ
   };
   if (request.join) return joinPanel(reader,initial);
   if (request.workers) return workerPanel(reader,initial,request.page);
+  if (request.manage) return managePanel(ctx,initial,{ input,control:request.manage,reload });
   if (request.add) return addPanel(ctx,initial,{ input, control:request.add, reload });
   if (request.guide) return guidancePanel(ctx,initial,{ input, control:request.guide, reload });
   const result = request.stop ? await stopPanel(ctx, initial, request.stop, reload) : initial;

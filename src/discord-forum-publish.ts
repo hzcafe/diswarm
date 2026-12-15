@@ -64,6 +64,7 @@ function preview(reader: Reader, request: Request, token: string, bridge: string
   lines.push('', 'Confirm publicly as <@' + reader.owner + '>. <@' + publisher + '> will create ' + (plan.steps.length + 1) +
     ' forum posts. Workers can start and spend tokens. You can answer questions and stop unfinished work through <@' + bridge + '>.');
   if (request.usage) lines.push(disclosure);
+  if (request.manage) lines.push('You can hold, release, reassign, reopen, cancel and edit prerequisites through this bridge. Upgrade all bots first.');
   if (request.additions) lines.push('You can add public tasks during this plan. Upgrade all bots first.');
   if (request.guidance) lines.push('You can post guidance through this bridge for the next pickup. Upgrade all workers first.');
   const body = lines.join('\n');

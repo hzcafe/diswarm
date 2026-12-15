@@ -71,29 +71,52 @@ function admitted(added:Added, task:ForumTask, before?:string) {
   return task.adoption.version===added.version && task.adoption.message===added.opening;
 }
 
+function delegated(task:ForumTask, gate?:ForumTask) {
+  if (!gate?.controlRelease || task.inboxBot!==gate.stopVia || task.inboxFor!==gate.operator) return task;
+  return { ...task,controlRelease:gate.controlRelease };
+}
+
 function governed(task:ForumTask, gate?:ForumTask):ForumTask {
   const timed = gate?.deadline ? { ...task, deadline:gate.deadline } : task;
-  const current:ForumTask = gate?.usage ? { ...timed, usage:true } : timed;
+  const current = delegated(gate?.usage ? { ...timed, usage:true } : timed,gate);
   if (!gate?.stopped || task.state === 'done' || task.state === 'cancelled') return current;
   return { ...free(current), state:'cancelled', stopped:gate.stopped, result:'Plan stopped.' };
 }
 
-async function enabled(task: ForumTask, thread: ForumThread, read: Read, id:string) {
-  if (!task.plan) return true;
+async function permitted(task: ForumTask, thread: ForumThread, read: Read, id:string) {
+  if (!task.plan) return { task };
   const gate = await read(task.plan);
-  return !!gate && member(gate, thread, task, id) && !gate.task.stopped && !elapsed(gate.task,postedAt(id));
+  if (!gate || !member(gate,thread,task,id) || gate.task.stopped || elapsed(gate.task,postedAt(id))) return undefined;
+  return { task:delegated(task,gate.task),gate };
+}
+
+async function managedNeeds(task:ForumTask, gate:Frame | undefined, id:string, read:Read) {
+  if (!gate || !task.plan) return false;
+  const local = task.needs.filter(need=>need!==task.plan);
+  if (!local.every(need=>gate.members?.has(need) || gate.added?.has(need))) return false;
+  const parents = await Promise.all(local.map(read));
+  if (!parents.every(parent=>parent?.task.plan===task.plan && !parent?.unavailablePlan)) return false;
+  return validNeeds(id,task.needs,read);
+}
+
+type Update = { log:History; message:ForumMessage; task:ForumTask; read:Read };
+async function changedNeeds({log,message,task,read}:Update,command:string) {
+  const updated = command==='!task' ? adoption(log,message,task) : task;
+  if (!updated || !await validNeeds(log.thread.id,task.needs,read,command==='!task')) return undefined;
+  return { task:updated };
 }
 
 async function advance(prior: Frame, log: History, message: ForumMessage, read: Read): Promise<Frame | undefined> {
   const { thread } = log;
-  const task = transition(prior.task, thread, message, thread.id);
-  if (!task || !await enabled(prior.task, thread, read, message.id)) return undefined;
+  const allowed = await permitted(prior.task,thread,read,message.id);
+  if (!allowed) return undefined;
+  const task = transition(allowed.task, thread, message, thread.id);
+  if (!task) return undefined;
   const [command] = message.content.trimStart().split(/\s+/, 1);
-  if (message.id !== thread.id && (command === '!needs' || command === '!task')) {
-    const updated = command === '!task' ? adoption(log, message, task) : task;
-    if (!updated || !await validNeeds(thread.id, task.needs, read, command === '!task')) return undefined;
-    return { task: updated };
-  }
+  if (command==='!plan-control' && task.needs!==prior.task.needs)
+    return await managedNeeds(task,allowed.gate,thread.id,read) ? { task } : undefined;
+  if (message.id !== thread.id && (command === '!needs' || command === '!task'))
+    return changedNeeds({log,message,task,read},command);
   if (command === '!claim') return claimFrame(task, read);
   return settle({ ...prior, task }, log, command);
 }
@@ -103,8 +126,12 @@ function settle(frame: Frame, log: History, command?: string) {
   const released = governedRelease(log, frame.task);
   if (!released) return frame;
   released.extra?.requests.forEach(({id})=>log.accepted.add(id));
-  return { ...frame, task:{ ...frame.task, operator:released.operator, ...released.stopVia && { stopVia:released.stopVia },
-    ...released.expandable && { additions:true as const }, ...released.usage && { usage:true as const }, ...released.guidance && { guidance:true as const }, ...released.deadline && { deadline:released.deadline } }, members:released.members, added:released.extra?.members };
+  return { ...frame, task:releasedTask(frame.task,released), members:released.members, added:released.extra?.members };
+}
+
+function releasedTask(task:ForumTask,released:NonNullable<ReturnType<typeof governedRelease>>):ForumTask {
+  return { ...task, ...released.manage && { controlRelease:task.revision }, operator:released.operator, ...released.stopVia && { stopVia:released.stopVia },
+    ...released.expandable && { additions:true as const }, ...released.usage && { usage:true as const }, ...released.guidance && { guidance:true as const }, ...released.deadline && { deadline:released.deadline } };
 }
 
 async function claimFrame(task: ForumTask, read: Read): Promise<Frame | undefined> {

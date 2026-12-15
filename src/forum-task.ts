@@ -1,6 +1,7 @@
 import { actionable, elapsed, postedAt } from './forum-deadline.js';
-import { references } from './forum-reference.js';
-export { addressed, directReason, references, replyTo } from './forum-reference.js';
+import { managedCommand } from './forum-management.js';
+import { current, firstLine } from './forum-reference.js';
+export { commandTarget, addressed, directReason, references, replyTo } from './forum-reference.js';
 import { inboxTarget, mention, stopPlan } from './forum-delegation.js';
 import type { ForumMessage, ForumThread } from './forum-api.js';
 
@@ -11,10 +12,9 @@ export function discordId(value: string | undefined) {
 
 export const compareIds = (a: string, b: string) => a.length - b.length || a.localeCompare(b);
 const channel = /^<#([1-9]\d{16,19})>$/;
-const firstLine = (text: string) => (text.split('\n', 1)[0] ?? '').trim();
 export function controlText(text: string) {
   const [word = ''] = firstLine(text).split(/\s+/);
-  return word === '!task' || word === '!plan' || word === '!stop-plan' || word === '!plan-add' || word === '!plan-guide' || controls.has(word);
+  return ['!task','!plan','!stop-plan','!plan-add','!plan-guide','!plan-control'].includes(word) || controls.has(word);
 }
 
 export const projectName = /^[a-z][a-z0-9_-]{0,47}$/;
@@ -33,6 +33,7 @@ export type ForumTask = {
   stopVia?: string;
   guidance?: true;
   additions?: true;
+  controlRelease?: string;
   usage?: true;
   deadline?: number;
   timedOut?: true;
@@ -89,28 +90,12 @@ function referencesBefore(args: string[], before?: string) {
   return [...new Set(needs)];
 }
 
-export function commandTarget(task: ForumTask, content: string) {
-  if (firstLine(content) === '!resume' && task.hold) return task.hold.id;
-  if (/^!clarify(?:\s|$)/.test(content.trimStart()) && task.questionId) return task.questionId;
-  return task.revision;
-}
-
-function resumeReply(task: ForumTask, thread: ForumThread, message: ForumMessage) {
-  if (task.hold) return references(message, thread, task.hold.id);
-  if (!message.message_reference) return !message.author.bot;
-  return references(message, thread, task.revision) || (!!task.questionId && references(message, thread, task.questionId));
-}
-
-// Bot commands reply to the transition they observed. Two competing claims can share a parent.
-function current(task: ForumTask, thread: ForumThread, message: ForumMessage) {
-  if (firstLine(message.content) === '!resume') return resumeReply(task, thread, message);
-  const directed = /^!(ask|clarify|stop-plan)(?:\s|$)/.test(message.content.trimStart());
-  if (message.id === thread.id || (!directed && !message.author.bot && (!task.lease || task.holder !== message.author.id))) return true;
-  return references(message, thread, commandTarget(task, message.content));
+function plainControl(content:string) {
+  return content.startsWith('!plan-control ') || (firstLine(content)==='!stop-plan' && content.includes('\n-#'));
 }
 
 function invalidSubmission(m: ForumMessage) {
-  if (firstLine(m.content) === '!stop-plan' && m.content.includes('\n-#')) return !!(m.attachments.length || m.components.length);
+  if (plainControl(m.content)) return !!(m.attachments.length || m.components.length);
   if (!/^!submit(?:\s|$)/.test(m.content.trimStart())) return false;
   const [file] = m.attachments;
   return m.attachments.length !== 1 || file?.filename !== patchName || file.size < 1 || file.size > fileLimit;
@@ -310,11 +295,15 @@ function allowed(state: Status, command: string) {
   return state !== 'failed' || command === '!reopen' || command === '!cancel';
 }
 
+function authorize(task:ForumTask,thread:ForumThread,input:Command) {
+  const delegated = managedCommand(task,thread,input);
+  return { owner:!!delegated || input.actor===thread.owner_id, content:delegated ?? input.content.trimStart() };
+}
+
 export function control(task: ForumTask, thread: ForumThread, input: Command): ForumTask | undefined {
   if (!actionable(task,input)) return undefined;
   if (task.state === 'done') return stopPlan(task, thread.owner_id, input);
-  const owner = input.actor === thread.owner_id;
-  const content = input.content.trimStart();
+  const {owner,content} = authorize(task,thread,input);
   const [command = '', ...args] = firstLine(content).split(/\s+/);
   if (!allowed(task.state, command)) return undefined;
   if (task.state === 'discussion') {

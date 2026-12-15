@@ -80,7 +80,7 @@ function planOpening(view: Gate) {
   const { task, thread, messages } = view;
   const [root] = messages;
   const brief = root && draftBrief(root);
-  const start = brief && /^Preparing ([1-9]\d*) tasks\. Publication releases them together\.\n-# Plan SHA-256 ([a-f0-9]{64})(?:\n-# Stop access · <@([1-9]\d{16,19})>)?(?:\n-# Task kinds SHA-256 ([a-f0-9]{64}))?(?:\n-# Stop via <@([1-9]\d{16,19})>(\n-# Guidance · next pickup)?(?:\n-# Time limit · ([1-9]\d{0,2}) minutes from release)?(\n-# Usage · public worker tokens)?(\n-# Follow-ups · operator)?)?$/.exec(brief);
+  const start = brief && /^Preparing ([1-9]\d*) tasks\. Publication releases them together\.\n-# Plan SHA-256 ([a-f0-9]{64})(?:\n-# Stop access · <@([1-9]\d{16,19})>)?(?:\n-# Task kinds SHA-256 ([a-f0-9]{64}))?(?:\n-# Stop via <@([1-9]\d{16,19})>(\n-# Guidance · next pickup)?(?:\n-# Time limit · ([1-9]\d{0,2}) minutes from release)?(\n-# Usage · public worker tokens)?(\n-# Follow-ups · operator)?(\n-# Task controls · operator)?)?$/.exec(brief);
   const adoption = task.adoption;
   const opened = messages.find(m => m.id === adoption?.message);
   if (!start || !adoption || task.state !== 'done' || task.holder !== thread.owner_id ||
@@ -90,7 +90,7 @@ function planOpening(view: Gate) {
   stopRelay(thread.owner_id, operator, stopVia);
   const minutes = planMinutes(start[7]);
   const deadline = minutes && postedAt(task.revision) + minutes * 60000;
-  return { count:start[1], digest:start[2], operator, kinds:start[4], stopVia, guidance:!!start[6], usage:!!start[8], expandable:!!start[9], deadline };
+  return { count:start[1], digest:start[2], operator, kinds:start[4], stopVia, guidance:!!start[6], usage:!!start[8], expandable:!!start[9], manage:!!start[10], deadline };
 }
 
 export function checkKinds(gate: Gate, members: { task:ForumTask }[]) {
@@ -115,11 +115,11 @@ export function governedRelease(log: Discussion, task: ForumTask) {
   if (!task.adoption || !log.messages[0]?.content.includes('-# Stop access · ')) return undefined;
   const view = { ...log, task };
   try {
-    const { operator, stopVia, guidance, usage, deadline, expandable } = planOpening(view);
+    const { operator, stopVia, guidance, usage, deadline, expandable, manage } = planOpening(view);
     if (!operator) return undefined;
     const ids = releasedIds(view);
     const extra = expandable && additions({ ...view,task:{ ...task,operator,stopVia,deadline } },ids);
-    return { operator, stopVia, guidance, usage, deadline, expandable, members:new Set(ids), extra:extra || undefined };
+    return { operator, stopVia, guidance, usage, deadline, expandable, manage, members:new Set(ids), extra:extra || undefined };
   } catch {
     // Discord can briefly return a partial history during publication.
   }

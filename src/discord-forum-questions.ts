@@ -8,6 +8,7 @@ import { answerButton, answerControl, interactAnswer } from './discord-forum-ans
 import type { RecordView } from './forum-agent.js';
 import { readQuestion } from './forum-question.js';
 import { forumVersion, loadItems, questionOwner, type ForumItems, type Reader } from './discord-forum-inbox.js';
+import { composeControl } from './discord-forum-manage.js';
 import { composeTask } from './discord-forum-add.js';
 import { composeGuide } from './discord-forum-guidance.js';
 import { planPage, planPanel } from './discord-forum-plan.js';
@@ -136,10 +137,19 @@ export async function interactInbox(input: PanelInput, board: BoardService | und
 
 type Page = Exclude<NonNullable<ReturnType<typeof request>>,{ kind:'resume'|'answer' }>;
 
+function composePlan(input:PanelInput, plans:Reader, page:Extract<Page,{kind:'plan'}>) {
+  if (page.manage?.action==='write') return composeControl(input,plans,page.manage.token);
+  if (page.add?.action==='write') return composeTask(input,plans,page.add.token);
+  if (page.guide?.action === 'write') return composeGuide(input,plans,page.guide.token);
+  return undefined;
+}
+
 async function showInbox(input:PanelInput, reader:Reader, page:Page, config:Pick<Config,'forumPlanPublishers'|'forumQuestionOwners'|'boardNotes'>) {
   const plans = { ...reader, publishers:config.forumPlanPublishers, questionOwners:config.forumQuestionOwners };
-  if (page.kind==='plan' && page.add?.action==='write') return composeTask(input,plans,page.add.token);
-  if (page.kind === 'plan' && page.guide?.action === 'write') return composeGuide(input,plans,page.guide.token);
+  if (page.kind==='plan') {
+    const dialog = composePlan(input,plans,page);
+    if (dialog) return dialog;
+  }
   await deferPanel(input);
   let response: InteractionEditReplyOptions;
   try {

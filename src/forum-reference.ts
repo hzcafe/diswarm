@@ -1,3 +1,4 @@
+import type { ForumTask } from './forum-task.js';
 import type { ForumMessage, ForumThread } from './forum-api.js';
 
 type Destination = Pick<ForumThread, 'id' | 'guild_id'>;
@@ -22,4 +23,26 @@ export function directReason(message: ForumMessage, thread: Destination, me: str
   if (addressed(message, me)) return 'mention';
   const parent = replyTo(message, thread);
   return parent && own.has(parent) ? 'reply' : undefined;
+}
+
+export const firstLine = (text: string) => (text.split('\n', 1)[0] ?? '').trim();
+
+export function commandTarget(task: ForumTask, content: string) {
+  if (firstLine(content) === '!resume' && task.hold) return task.hold.id;
+  if (/^!clarify(?:\s|$)/.test(content.trimStart()) && task.questionId) return task.questionId;
+  return task.revision;
+}
+
+function resumeReply(task: ForumTask, thread: ForumThread, message: ForumMessage) {
+  if (task.hold) return references(message, thread, task.hold.id);
+  if (!message.message_reference) return !message.author.bot;
+  return references(message, thread, task.revision) || (!!task.questionId && references(message, thread, task.questionId));
+}
+
+// Bot commands reply to the transition they observed. Two competing claims can share a parent.
+export function current(task: ForumTask, thread: ForumThread, message: ForumMessage) {
+  if (firstLine(message.content) === '!resume') return resumeReply(task, thread, message);
+  const directed = /^!(ask|clarify|stop-plan)(?:\s|$)/.test(message.content.trimStart());
+  if (message.id === thread.id || (!directed && !message.author.bot && (!task.lease || task.holder !== message.author.id))) return true;
+  return references(message, thread, commandTarget(task, message.content));
 }
