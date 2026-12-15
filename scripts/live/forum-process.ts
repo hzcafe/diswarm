@@ -129,6 +129,13 @@ export async function pair(d: Fixture, post: string, author: string[], reviewer:
   return { work: work.value, ...review.value };
 }
 
+export async function joinProcess(d:Fixture, post:string, related:string[], input:{ actor:string; args:string[]; writes:number }) {
+  prepare(d,post,{ scope:'post', related:relatedPosts(d,related) });
+  const result = await run(d,input.args,0,input.actor);
+  restore(d,post,input.writes);
+  return result;
+}
+
 export async function forumProcess(d: Fixture, post: string, command: 'review' | 'work', input: string[] | { actor: string; args: string[]; related?: string[] }) {
   const { actor, args, related } = Array.isArray(input) ? { actor: undefined, args: input } : input;
   prepare(d, post, args.includes('--post') || args.includes('--plan') ? { scope: 'post', related: relatedPosts(d, related ?? []) } : {});

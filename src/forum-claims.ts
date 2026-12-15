@@ -1,8 +1,9 @@
 import { checkEvidence, type CheckoutEvidence } from './forum-evidence.js';
 import type { RecordView } from './forum-agent.js';
-import { attachmentVersion } from './forum-api.js';
+import { sha256Hex } from './digest.js';
+import { attachmentVersion, messageBody } from './forum-api.js';
 import type { FullReply } from './forum-reply.js';
-import { commandTarget, transition, type ForumTask } from './forum-task.js';
+import { commandTarget, patchName, transition, type ForumTask } from './forum-task.js';
 
 export class ClaimTaken extends Error {}
 
@@ -11,6 +12,15 @@ export type ChangeProof = {
   expected?: string; owner?: string; claim?: string; patch?: Buffer; full?: FullReply; evidence?: CheckoutEvidence;
   exclude?: (id: string) => boolean; check?: (view: RecordView) => void | Promise<void>;
 };
+
+export function changePayload(id:string, task:ForumTask, content:string, proof:ChangeProof) {
+  const file = proof.patch ? { name:patchName, data:proof.patch } : proof.full;
+  const files = file ? [{ name:file.name, data:file.data }] : undefined;
+  const message_reference = { message_id: commandTarget(task, content), channel_id: id, fail_if_not_exists: true };
+  const nonce = sha256Hex(JSON.stringify([id, task.revision, content])).slice(0,24);
+  const body = { ...messageBody(content), ...task.usage && proof.usage && { embeds:[{ description:proof.usage }] }, message_reference, enforce_nonce:true, nonce };
+  return { body,files };
+}
 
 export function needsAttention({ task, thread }: RecordView, me: string) {
   if (['blocked', 'failed'].includes(task.state) && thread.owner_id === me) return true;

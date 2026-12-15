@@ -11,7 +11,6 @@ export function validateSource({ project, commit }: Source) {
 
 // The first worker publishes a base that survives expiry, handoff and rejection.
 export async function verifyLocalBase(scope: Source & { repo?: string }) {
-  if (!scope.project) return;
   const args = ['--no-replace-objects', 'rev-parse', '--verify', scope.commit + '^{commit}'];
   const found = await gitBytes(scope.repo ?? process.cwd(), args).catch(() => undefined);
   if (found?.toString().trim() !== scope.commit) throw Error('The project base is not a full commit in the selected local repository.');

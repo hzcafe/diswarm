@@ -91,6 +91,7 @@ const makeRequest: typeof DefaultRestOptions.makeRequest = async (url, init) => 
     return message ? json(message) : json({ message: 'Unknown message', code: 10008 }, 404);
   }
   if (init.method === 'GET') for (const related of state.related ?? []) {
+    if (path === Routes.channelMessage(related.thread.id,related.thread.id)) return json(related.messages[0]);
     if (path === Routes.channel(related.thread.id)) return json(related.thread);
     if (path === Routes.channelMessages(related.thread.id)) return json(related.messages.toReversed());
   }

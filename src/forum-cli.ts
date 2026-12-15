@@ -165,7 +165,9 @@ const commands = new Map<string, Spec>([
     return agent.answer(id, arg, note, values.version);
   } }],
   ['create', { min: 2, options: ['inbox', 'via', 'for', 'needs', 'tag', 'base', 'project', 'request'], run: ({ agent, id, arg, values }) => agent.create(id, arg, values) }],
-  ['serve', { min:1, max:2, options: ['once','from','via','post','after','base','project','repo','planner','publisher','limit','images',
+  ['join', { min:1, options:['from','via','publisher'], run:async ({agent,id,values}) =>
+    (await import('./forum-join.js')).inspectJoin(agent,id,values) }],
+  ['serve', { min:1, max:2, options: ['join','once','from','via','post','after','base','project','repo','planner','publisher','limit','images',
     'text','path','reviewer','lease-seconds','retry-format','by'], run: async input => (await import('./forum-service.js')).serve(input) }],
   ['publish', publication(false)],
   ['report', publication(true)],

@@ -130,7 +130,7 @@ export async function work(agent: ForumAgent, scope: Work, target: Target) {
     if (scope.reviewer === agent.me) throw Error('Choose an independent reviewer.');
     validateSource(scope);
     validatePaths(scope.paths);
-    if ('request' in target) await verifyLocalBase(scope);
+    if ('request' in target && scope.project) await verifyLocalBase(scope);
   }
   if ('request' in target && target.limit) return runQueue(agent, scope, target, target.limit);
   return implement(agent, scope, await select(agent, scope, target));

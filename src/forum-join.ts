@@ -1,0 +1,84 @@
+import type { ForumAgent, RecordView } from './forum-agent.js';
+import type { Options } from './forum-options.js';
+import { planProgress, readPlan } from './forum-plan-scope.js';
+import type { planRequest } from './forum-proposal.js';
+import { taskKind } from './forum-publication.js';
+import { finished } from './forum-rounds.js';
+import { reportReceipt } from './forum-report.js';
+import { discordId } from './forum-task.js';
+
+type Scope = { from:string; via:string; publisher:string; post:string; receipt:string };
+type Site = Pick<ForumAgent,'guild'|'forum'>;
+const invalid = 'Check the publisher’s original Plan published message link, member, bridge, publisher and forum.';
+const pattern = /^https:\/\/discord\.com\/channels\/(\d+)\/(\d+)\/(\d+)$/;
+
+function link(site:Site, scope:Scope) {
+  return 'https://discord.com/channels/'+discordId(site.guild)+'/'+discordId(scope.post)+'/'+discordId(scope.receipt);
+}
+
+function trusted(scope:Scope) {
+  return ' --from '+discordId(scope.from)+' --via '+discordId(scope.via)+' --publisher '+discordId(scope.publisher);
+}
+
+export function invitation(site:Site, request:ReturnType<typeof planRequest>) {
+  if (!request.result) throw Error(invalid);
+  const scope = { from:request.from, via:request.via, publisher:request.publisher, post:request.source, receipt:request.result.receipt };
+  return 'diswarm agent join '+link(site,scope)+trusted(scope);
+}
+
+export function joinScope(agent:ForumAgent, url:string, values:Options):Scope {
+  const parsed = pattern.exec(url);
+  if (values.from?.length!==1 || values.after!==undefined || values.post!==undefined ||
+      !parsed || parsed[1]!==agent.guild) throw Error(invalid);
+  const from = discordId(values.from[0]), via = discordId(values.via), publisher = discordId(values.publisher);
+  if (new Set([from,via,publisher,agent.me]).size!==4) throw Error('Join with a separate worker bot.');
+  return { from,via,publisher,post:discordId(parsed[2]),receipt:discordId(parsed[3]) };
+}
+
+export async function joinedProposal(agent:ForumAgent, scope:Scope) {
+  for await (const request of agent.requests(scope)) {
+    if ('plan' in request && request.result?.receipt===scope.receipt)
+      return { ...request, result:request.result };
+  }
+  throw Error(invalid);
+}
+
+type Proposal = Awaited<ReturnType<typeof joinedProposal>>;
+
+function commands(site:Site, scope:Scope, request:Proposal, kinds:Set<string>) {
+  const common = ' HARNESS --join '+link(site,scope)+trusted(scope)+' --once --limit 1';
+  const worker = 'diswarm agent serve work'+common;
+  const result = [];
+  if (kinds.has('text')) result.push(worker+' --text');
+  if (kinds.has('code')) {
+    const code = request.project ? ' --project '+request.project+' --base COMMIT' : ' --base '+request.base;
+    result.push(worker+code+' --path FILE --reviewer REVIEWER_ID',
+      'diswarm agent serve review'+common+code+' --by AUTHOR_ID');
+  }
+  return result;
+}
+
+function member(view:RecordView) {
+  const { task,thread,waitingFor } = view;
+  return { post:thread.id, url:'https://discord.com/channels/'+thread.guild_id+'/'+thread.id, kind:taskKind(task), state:task.state, waitingFor, assigned:task.assignee,
+    holder:task.holder, reviewer:task.review?.reviewer, base:task.commit, archived:!!thread.thread_metadata?.archived };
+}
+
+export async function inspectJoin(agent:ForumAgent, url:string, values:Options) {
+  const scope = joinScope(agent,url,values);
+  const request = await joinedProposal(agent,scope);
+  const { plan,release } = request.result;
+  const result = await readPlan(agent,plan,new Set([scope.publisher]),{release,expected:request.plan});
+  const fresh = await joinedProposal(agent,scope);
+  if (fresh.digest!==request.digest || fresh.confirmation!==request.confirmation ||
+      fresh.result.plan!==plan || fresh.result.release!==release) throw Error(invalid);
+  const report = reportReceipt(agent,fresh,result);
+  if (report && 'invalid' in report) throw Error(invalid);
+  const progress = planProgress(result.views);
+  const tasks = result.views.map(member);
+  const kinds = new Set(result.views.filter(view=>!finished(view)).map(view=>taskKind(view.task)));
+  return { readOnly:true, bot:agent.me, guild:agent.guild, forum:agent.forum, ...scope, plan, release, progress,
+    project:request.project, base:request.base, guidance:request.guidance, publicUsage:request.usage, tasks,
+    instructions:'Review the posts and trusted identities. Choose codex or claude for HARNESS. Supply local files and a trusted full commit for projects. Use different bots for author and reviewer. Each command scans once and can spend tokens and post publicly.',
+    commands:commands(agent,scope,request,kinds) };
+}

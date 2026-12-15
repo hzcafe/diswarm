@@ -93,6 +93,11 @@ export async function previousMessages(rest: Transport, post: string, before?: s
   return page.toSorted((a, b) => compareIds(b.id, a.id));
 }
 
+export function messageBody(content: string) {
+  if (!content.trim() || content.length > 2000) throw Error('Use 1–2000 characters per Discord message.');
+  return { content, allowed_mentions: { parse: [], replied_user: false } };
+}
+
 export async function connectForum(rest: Transport, id: string) {
   const [channel, identity, application] = await Promise.all([
     rest.get(Routes.channel(discordId(id))), rest.get(Routes.user('@me')), rest.get(Routes.currentApplication())

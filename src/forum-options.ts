@@ -5,13 +5,23 @@ import { agentUsage } from './forum-usage.js';
 const text = { type: 'string' } as const;
 const many = { ...text, multiple: true } as const;
 export function parse(args: string[]) {
-  return parseArgs({ args, allowPositionals: true, options: {
+  const parsed = parseArgs({ args, tokens:true, allowPositionals: true, options: {
     text: { type: 'boolean' }, history: { type: 'boolean' }, archived: { type: 'boolean' }, ready: { type: 'boolean' }, for: text, needs: many, none: { type: 'boolean' }, tag: many,
-    once: { type: 'boolean' }, publisher: text, planner: text, preview: { type: 'boolean' }, operator: text, inbox: text, via: text, option: many, source: many, multiple: { type: 'boolean' },
+    once: { type: 'boolean' }, publisher: text, join:text, planner: text, preview: { type: 'boolean' }, operator: text, inbox: text, via: text, option: many, source: many, multiple: { type: 'boolean' },
     file: text, output: text, base: text, project: text, repo: text, reviewer: text, path: many, 'wait-seconds': text,
     state: text, all: { type: 'boolean' }, limit: text, version: text, sha256: text, images: { type: 'boolean' }, 'retry-format': { type: 'boolean' }, mentioned: { type: 'boolean' },
     from: many, by: many, 'from-bot': text, post: text, plan: text, after: text, 'lease-seconds': text, claim: text, request: text
   } });
+  const { positionals, values } = parsed;
+  if (positionals[0]==='join' || values.join!==undefined) {
+    const once = new Set<string>();
+    for (const token of parsed.tokens) {
+      if (token.kind!=='option' || token.name==='by' || token.name==='path') continue;
+      if (once.has(token.name)) throw Error('Supply --'+token.name+' only once when joining.');
+      once.add(token.name);
+    }
+  }
+  return { positionals, values };
 }
 export type Options = ReturnType<typeof parse>['values'];
 export function duration(values: Options) {

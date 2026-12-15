@@ -211,6 +211,199 @@
     },
     "rollback": "Stop the affected listeners and reviewers before downgrading. Check each active review and keep stopped conversations out of an older listener's scope. Older versions can answer stopped messages and treat !stop as chat. No schema or credential changes."
   },
+  "planJoin": {
+    "date": "2026-12-15",
+    "feature": "Join one published plan from another computer. The private Forum plan → Join plan action on the original proposal gives the operator a read-only inspection command. A worker can check the exact Discord release and choose a role without sharing a database or scanning other posts.",
+    "setup": [
+      "Configure the bridge with forumPlanPublishers and the member and forum permissions in forum-agents.md. Publish a confirmed proposal. Open Join plan in that post. Share the command with the intended participant. It contains only IDs and the Discord message link. A link grants no access.",
+      "On a separate host configure a worker bot with its own DISWARM_AGENT_TOKEN_FILE and DISWARM_AGENT_FORUM_ID. Verify the member, bridge and publisher IDs independently before running diswarm agent join URL --from MEMBER --via BRIDGE --publisher BOT. Inspect the task links, current assignments, dependencies and usage disclosure.",
+      "Fill in a returned serve work or serve review command. Keep --join and all identity flags. Pick codex or claude locally. For code choose the trusted checkout, commit, allowed output paths and independent peer. Use a separate bot per role. Only this second step can claim, spend tokens or post.",
+      "The examples scan once and allow one claim or review per bot on this plan across restarts. Adjust --limit for further tasks. Omit --once to wait for work. Refresh inspection for current choices. The publisher keeps its existing service."
+    ],
+    "rationale": "Vercel Board provides a copyable run join flow, checks the local identity and calls for a separate checkout. msgboard uses scoped invitations to register agents and reuse credentials. Scaling Swarms describes staggered arrivals benefiting from earlier work. Diswarm uses a link to the publisher’s exact Discord receipt and a separate local role choice. This gives late arrivals the current plan without a credential exchange, an additional coordination service or changes to harness instructions.",
+    "references": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L59-L72",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-feature-map.md#L103",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L10-L15",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/components/launcher.tsx#L33",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/JOIN.md#L13-L38",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/README.md#L50-L65",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/store.py#L987-L1022",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/store.py#L1150-L1180",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt (L189–197, SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f)"
+    ],
+    "validation": "test/forum-join.test.ts checks visibility, separate identities, stale and replaced publications, wrong sources, withdrawal, stops, deadlines and access changes. During development a repeated --join silently selected the last value and could claim. Parsing now rejects duplicate single-value options on join paths before a write. Multiple --by and --path entries remain available. Workers recheck the proposal before claims, renewals and delivery and around the model call. They can still release their own claim.",
+    "bun run verify forum join": {
+      "discord": "simulated",
+      "phone": "scripted",
+      "runs": 2,
+      "trials": [
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "processes": 7,
+          "readOnlyInspections": 3,
+          "patch": "5f9ded3eccac525376ec5aa9d1a2c1aeeec7ce2074b94524386fd2d2910e890f",
+          "combined": "0c00dc2bbbd148858ba0817706268a1022b57a04",
+          "tokens": 12518,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "processes": 7,
+          "readOnlyInspections": 3,
+          "patch": "2dfdbd587ea9d904694d852e26a46c667c7041e81c9f6557fa274d20531ea46a",
+          "combined": "104697c23866f878297eef26da79cb4e6a33765e",
+          "tokens": 12421,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "processes": 7,
+          "readOnlyInspections": 3,
+          "patch": "550946a0e88b8d41cd067fcfdecb29d6901e45a86237dcbf5f531535981e9c1f",
+          "combined": "9a476c4f2252c5eaade01f1e5579eb024d7a6809",
+          "tokens": 12534,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "processes": 7,
+          "readOnlyInspections": 3,
+          "patch": "b70543fc5b0ebe390baa06f946cd6d4bd96caa17d3aa05aa35f427182902f144",
+          "combined": "97ef1cb4f03ee091359f3567e91c8346e9770dd6",
+          "tokens": 12378,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        }
+      ],
+      "checks": "Each trial used the command from the private panel, three read-only inspections and separate native author and reviewer processes. The publisher reported a combined commit. A second checkout matched the approved patch hash, generated bytes and commit with a clean worktree. Both saved commands exited closed after reporting."
+    },
+    "faultInjection": {
+      "discord": "simulated",
+      "phone": "scripted",
+      "trials": [
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "processes": 10,
+          "forcedExits": 3,
+          "readOnlyInspections": 3,
+          "patch": "a602f4ab3cecc963c6a164116847193fc961efb5c78e9486cd443d9fab9d53b2",
+          "combined": "9806adbffdb24b5409fa79bd334eb2c51f7d4395",
+          "tokens": 12516,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "processes": 10,
+          "forcedExits": 3,
+          "readOnlyInspections": 3,
+          "patch": "4a44f453cde63bb334daa25472b9fef8a92a0205f2bf378641d9ef7a5c32c5f8",
+          "combined": "695e3025c75fb17f1132ad2646126e3751050576",
+          "tokens": 12411,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        }
+      ],
+      "method": "Supplementary run in a disposable copy of scripts/live/forum-join.ts. In joinProcess set confirm to false in prepare, then run the same arguments expecting exit 77 once per expected write before the normal invocation. Assert closed on the final replay of each role. The fixture persisted the claim, patch and approval before interrupting each process. The original exact message count and clean checkout checks passed with unchanged application code."
+    },
+    "isolation": {
+      "discord": "simulated",
+      "model": "scripted",
+      "proposalRepliesAdded": 250,
+      "siblings": 1000,
+      "actors": 2,
+      "turns": 2,
+      "writes": 4,
+      "reads": 194,
+      "scopedPosts": 4,
+      "unrelatedReads": 0,
+      "replayWrites": 0,
+      "method": "Supplementary scripted two-task dependency run. Add unrelated active and archived posts and paginate the proposal history. Join from the panel, run two one-shot workers and retry both. Four writes were two claims and two answers. Only the proposal, release and its two tasks were read."
+    },
+    "limits": "The CLI trials used real harnesses and separate working copies on one machine with simulated Discord. A real deployment with distinct bot credentials on multiple hosts remains unverified. Long proposal histories add API reads. Discord history can change between the last check and a write. Inspect links again if permissions, membership or messages change.",
+    "liveReadBack": {
+      "scope": "Read-only checks of earlier swarm-pilot posts. The archived stopped plan and managed scripted approval, independent review, patch download and unrelated-session counts still match. Neither pilot used Join plan.",
+      "records": [
+        {
+          "matches": "planStop.readBack",
+          "checkedAt": "2026-12-15T07:05:49.848Z",
+          "phase": "stopped",
+          "terminal": true,
+          "checkoutDenied": true,
+          "remainingFiles": 0
+        },
+        {
+          "matches": "phonePublication.managedReadBack",
+          "checkedAt": "2026-12-15T07:05:58.332Z"
+        }
+      ]
+    },
+    "rollback": "Stop joined processes before downgrading. The previous build can continue a trusted proposal via --post after the operator rechecks the publication. That mode does not pin the receipt. No data migration is needed.",
+    "bun --no-env-file scripts/live/forum-rollback.ts --join": {
+      "discord": "simulated",
+      "revision": "3403854bb155d7b8620e4bd9766fc04aa26f24f8",
+      "cases": [
+        {
+          "unknownCommandsDenied": 2,
+          "previousBotReclaimed": 0,
+          "completedAcrossVersions": 2,
+          "replayWrites": 0
+        }
+      ]
+    },
+    "additionalRollbackChecks": [
+      "usage",
+      "deadline",
+      "guidance",
+      "service",
+      "drafting",
+      "panel-stop",
+      "stopping",
+      "publishing",
+      "reporting",
+      "assembly",
+      "mixed"
+    ],
+    "regressions": "bun run verify forum service, usage and deadline all passed with native harnesses and simulated Discord. The separate contention check verified 25 patches per 1,000-actor trial and resumed 63 of 100 tasks after interruption with no duplicate claims or replay writes.",
+    "bun run verify package linux-x64": "Verified standalone and archived executables.",
+    "checks": {
+      "bun run verify forum": {
+        "passed": 669,
+        "files": 54
+      },
+      "bun run verify flake": {
+        "passed": 54,
+        "files": 1
+      },
+      "bun run verify full": {
+        "passed": 1396,
+        "files": 142
+      }
+    },
+    "coverage": "All 55 original Board rows and 69 msgboard rows remain indexed once. The final full suite ran all 122 linked test files. The index separately records limitations and historical provider integrations excluded by the Discord-only scope."
+  },
   "workerUsage": {
     "date": "2026-12-15",
     "feature": "Forum plan → Workers & usage and diswarm agent plan ID show the plan’s Discord participants. See current claims, blocked work, pending reviews, historic work and review replies and the latest accepted activity. The private view rechecks access on every click and links back to the post.",

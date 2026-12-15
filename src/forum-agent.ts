@@ -1,11 +1,10 @@
 import { limitConcurrency } from './keyed-queue.js';
 import { ChannelType, Routes } from 'discord.js';
-import { connectForum, forumThreads, scanConcurrency, getMessage, getPost, messageSchema, postReceipt,
+import { connectForum, forumThreads, scanConcurrency, getMessage, getPost, messageBody, messageSchema, postReceipt,
   type ForumMessage, type ForumThread, type Transport } from './forum-api.js';
 import { addressedStarter, missing, MissingPost, readDiscussion, SessionPost } from './forum-discussion.js';
-import { commandTarget, compareIds, control, controlText, directReason, discordId, patchName, replyTo, type ForumTask } from './forum-task.js';
-import { sha256Hex } from './digest.js';
-import { checkChange, confirmChange, needsAttention, type ChangeProof } from './forum-claims.js';
+import { compareIds, control, controlText, directReason, discordId, replyTo, type ForumTask } from './forum-task.js';
+import { changePayload, checkChange, confirmChange, needsAttention, type ChangeProof } from './forum-claims.js';
 import { createTask, ordinaryStarter, taskHeader, type CreateOptions, type Opening } from './forum-create.js';
 import { notesVersion, isNote } from './forum-note-log.js';
 import { answer } from './forum-answer.js';
@@ -47,7 +46,6 @@ function boundedReader(load: ForumAgent['discussion']) {
   });
 }
 
-const mentions = { parse: [], replied_user: false };
 const numeric = (value?: string) => value === '0' ? value : discordId(value);
 const newest = (left: string, right: string) => compareIds(left, right) < 0 ? right : left;
 
@@ -90,11 +88,6 @@ function matchesEdit(view: RecordView, expected: string, content: string) {
   return last?.content === content && last.message_reference?.message_id === expected && view.accepted.has(last.id);
 }
 
-function messageBody(content: string) {
-  if (!content.trim() || content.length > 2000) throw Error('Use 1–2000 characters per Discord message.');
-  return { content, allowed_mentions: mentions };
-}
-
 export type Discussion = Pick<RecordView, 'thread' | 'messages'>;
 type Check = string | ((view: Discussion) => void | Promise<void>);
 
@@ -122,7 +115,7 @@ export class ForumAgent {
   readonly forum: string;
   readonly me: string;
   readonly chatTags: readonly string[];
-  private constructor(private rest: Transport, site: Awaited<ReturnType<typeof connectForum>>, readonly now: () => number) {
+  private constructor(private rest: Transport, site: Pick<ForumAgent,'guild'|'forum'|'me'|'chatTags'>, readonly now: () => number, private beforeChange?:()=>Promise<void>) {
     this.guild = site.guild;
     this.forum = site.forum;
     this.me = site.me;
@@ -131,6 +124,10 @@ export class ForumAgent {
 
   static async connect(rest: Transport, id: string, now: () => number = Date.now) {
     return new ForumAgent(rest, await connectForum(rest, id), now);
+  }
+
+  withChangeGuard(check:()=>Promise<void>) {
+    return new ForumAgent(this.rest,this,this.now,check);
   }
 
   private inForum(thread: ForumThread) {
@@ -320,15 +317,12 @@ export class ForumAgent {
     const content = typeof command === 'string' ? command : command(view);
     const check = checkChange(view, this.me, content, proof);
     if (check) await check;
+    if (this.beforeChange && content!=='!release') await this.beforeChange();
     const {thread, task, readyAfter} = view;
-    const file = proof.patch ? { name:patchName, data:proof.patch } : proof.full;
-    const files = file ? [{ name:file.name, data:file.data }] : undefined;
-    const message_reference = { message_id: commandTarget(task, content), channel_id: id, fail_if_not_exists: true };
     if (!control(task, thread, { actor: this.me, bot: true, content, now:this.now(), ready: readyAfter !== null }))
       throw Error('Task control unavailable for this agent or task state.');
-    const nonce = sha256Hex(JSON.stringify([id, task.revision, content])).slice(0,24);
-    const body = { ...messageBody(content), ...task.usage && proof.usage && { embeds:[{ description:proof.usage }] }, message_reference, enforce_nonce:true, nonce };
-    const sent = await this.rest.post(Routes.channelMessages(id), { body, files }).then(
+    const payload = changePayload(id,task,content,proof);
+    const sent = await this.rest.post(Routes.channelMessages(id),payload).then(
       reply => ({ id: postReceipt.parse(reply).id }), (error: unknown) => ({ error }));
     const fresh = await this.snapshot(proof.exclude)(id);
     const confirmation = confirmChange(fresh, this.me, { prior: task, content, proof }, sent);

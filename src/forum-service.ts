@@ -1,8 +1,10 @@
 import type { ForumAgent } from './forum-agent.js';
 import { localSource, type Source } from './forum-assembly.js';
 import { draftPlan } from './forum-draft.js';
+import { joinedProposal, joinScope } from './forum-join.js';
 import { pause } from './forum-inference.js';
 import { nativeReply, type Respond } from './forum-native.js';
+import { verifyLocalBase } from './forum-project.js';
 import { duration, pageSize, type Options } from './forum-options.js';
 import { planRequest, type Discovery, type Request } from './forum-publish.js';
 import { discordId } from './forum-task.js';
@@ -64,23 +66,24 @@ function sameRelease(a:Released['result'], b:Released['result']) {
   return !!a && !!b && a.receipt === b.receipt && a.plan === b.plan && a.release === b.release;
 }
 
+async function checkProposal(agent:ForumAgent, request:Released, signal?:AbortSignal) {
+  const fresh = planRequest(await agent.discussion(request.source), request);
+  if (fresh.digest !== request.digest || fresh.confirmation !== request.confirmation || fresh.report() ||
+      !sameRelease(fresh.result,request.result)) throw Error('The confirmed proposal changed.');
+  signal?.throwIfAborted();
+}
+
 function guarded(agent:ForumAgent, request:Released, respond:Respond = nativeReply):Respond {
   return async (harness,prompt,signal,options) => {
-    const check = async () => {
-      const fresh = planRequest(await agent.discussion(request.source), request);
-      if (fresh.digest !== request.digest || fresh.confirmation !== request.confirmation || fresh.report() ||
-          !sameRelease(fresh.result,request.result)) throw Error('The confirmed proposal changed.');
-      signal?.throwIfAborted();
-    };
-    await check();
+    await checkProposal(agent,request,signal);
     const answer = await respond(harness,prompt,signal,options);
-    await check();
+    await checkProposal(agent,request,signal);
     return answer;
   };
 }
 
 function assignment({ agent, id, values }:Input) {
-  const common = ['publisher','images','limit'] as const;
+  const common = ['publisher','images','limit','join'] as const;
   const code = ['repo','base','project','retry-format'] as const;
   if (id === 'review') {
     allow(values,...common,...code,'by');
@@ -101,9 +104,10 @@ function assignment({ agent, id, values }:Input) {
   return { source:localSource(values), paths, reviewer };
 }
 
-function queueEvent(role:string, output:{ reason:string; receipts:unknown[]; used?:number }, plan:string, release:string) {
+function queueEvent({ id, values }:Input, output:{ reason:string; receipts:unknown[]; used?:number }, plan:string, release:string) {
   const count = output.receipts.length;
-  const action = output.reason === 'limit' ? 'limit' : role;
+  if (values.join && output.reason === 'closed' && !count) return { action:'closed', plan, release };
+  const action = output.reason === 'limit' ? 'limit' : id;
   return count || action === 'limit' ? { action, plan, release, used:output.used, count } : undefined;
 }
 
@@ -117,15 +121,16 @@ function workerRole(input:Input, publisher:string):Role {
     if (!('plan' in request) || !request.result) return undefined;
     if (job.source && !matches(request,job.source)) return undefined;
     const { plan, release } = request.result;
+    const actor = values.join ? agent.withChangeGuard(()=>checkProposal(agent,request,signal)) : agent;
     const queue = { plan, release, expected:request.plan, seconds:0, limit };
     const model = { ...runner, respond:guarded(agent,request,respond) };
     const from = [publisher];
     const output = job.authors
-      ? await reviewPatch(agent,model,{ ...queue, ...job.source, after:release, creators:from, authors:job.authors })
-      : await work(agent,{ ...model, from, ...job.text ? job : { ...job.source, paths:job.paths, reviewer:job.reviewer } },
+      ? await reviewPatch(actor,model,{ ...queue, ...job.source, after:release, creators:from, authors:job.authors })
+      : await work(actor,{ ...model, from, ...job.text ? job : { ...job.source, paths:job.paths, reviewer:job.reviewer } },
         { ...queue, lease, request:'serve' });
     if (!('receipts' in output)) throw Error('Missing queue receipts.');
-    return queueEvent(input.id,output,plan,release);
+    return queueEvent(input,output,plan,release);
   };
 }
 
@@ -164,10 +169,41 @@ function watcher(agent:ForumAgent, scope:Discovery, run:Role) {
   };
 }
 
+async function checkRole(request:Released, values:Options) {
+  const kind = values.text ? 'text' : 'code';
+  if (!request.plan.kinds.includes(kind)) throw Error('Choose a role in this plan.');
+  if (values.text) return;
+  const source = localSource(values);
+  if (!matches(request,source)) throw Error('Choose the source in this plan.');
+  await verifyLocalBase(source);
+}
+
+function joinedScan(input:Input, url:string) {
+  const { agent, values, signal } = input;
+  const scope = joinScope(agent,url,values);
+  const run = workerRole(input,scope.publisher);
+  const reserved = new Set([scope.from,scope.via,scope.publisher]);
+  const peers = values.reviewer ? [values.reviewer] : values.by ?? [];
+  if (peers.some(id=>reserved.has(id))) throw Error('Choose separate worker and reviewer bots.');
+  return async () => {
+    signal?.throwIfAborted();
+    const request = await joinedProposal(agent,scope);
+    await checkRole(request,values);
+    const result = request.report() ? { action:'closed' } : await run(request);
+    const closed = result?.action === 'closed' || result?.action === 'limit';
+    return { closed, events:result ? [{post:scope.post,...result}] : [], unavailable:[], suspended:[] };
+  };
+}
+
 export function serviceScan(input:Input) {
+  if (input.values.join!==undefined) return joinedScan(input,input.values.join);
   const scope = route(input);
   const run = input.id === 'publish' ? publisherRole(input) : workerRole(input,scope.publisher);
   return watcher(input.agent,{ ...scope, signal:input.signal },run);
+}
+
+function finishedScan(result: { events:unknown[]; closed?:boolean }) {
+  return result.closed;
 }
 
 export async function serve(input:Input) {
@@ -179,7 +215,7 @@ export async function serve(input:Input) {
     signal.throwIfAborted();
     try {
       const result = await scan();
-      if (values.once) return result;
+      if (values.once || finishedScan(result)) return result;
       if (result.events.length + result.unavailable.length) console.log(JSON.stringify({ role:id, ...result }));
       errors = 0;
     } catch (error) {

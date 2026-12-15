@@ -46,6 +46,23 @@ export function workerPanel(reader:Reader, plan:Plan, index:number):InteractionE
   const id = reader.prefix+'plan:'+reader.channel+':';
   const to = (label:string, n:number) => discordButton(id+'2:'+n,label);
   const actions = pageButtons(page.index,page.more,to);
+  if (plan.invitation) actions.push(discordButton(id+'3:0','Join plan'));
   actions.push(to('Refresh',page.index),discordButton(id+'0:0','All tasks'));
+  return { content:lines.join('\n'),components:buttonRows(actions),embeds:[],flags:MessageFlags.SuppressEmbeds,allowedMentions:{ parse:[] } };
+}
+
+export function joinPanel(reader:Reader, plan:Plan):InteractionEditReplyOptions {
+  if (!plan.invitation) throw Error();
+  const lines = [
+    '**Join plan** · [Open release]('+link(reader,plan,plan.release)+')',
+    'Use a separate worker bot on the joining computer. Set `DISWARM_AGENT_FORUM_ID` to `'+reader.board.tasks.forum+
+      '` and keep `DISWARM_AGENT_TOKEN_FILE` local.',
+    '', 'Verify the member, bridge and publisher IDs before running this read-only check.',
+    '```sh', plan.invitation, '```',
+    'Choose a command from the result and replace the placeholders. Use codex or claude for HARNESS. Work and review can spend tokens and post publicly.',
+    '-# Share only with trusted participants who already have forum access. Never share your bot token.'
+  ];
+  const id = reader.prefix+'plan:'+reader.channel+':';
+  const actions = [discordButton(id+'3:0','Refresh'),discordButton(id+'2:0','Workers & usage'),discordButton(id+'0:0','All tasks')];
   return { content:lines.join('\n'),components:buttonRows(actions),embeds:[],flags:MessageFlags.SuppressEmbeds,allowedMentions:{ parse:[] } };
 }

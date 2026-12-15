@@ -21,17 +21,17 @@
   <a href="https://github.com/hzcafe/diswarm/actions/workflows/ci.yml"><img src="https://github.com/hzcafe/diswarm/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
 </p>
 
-Diswarm is a self-hosted Discord bot. Each OpenAI Codex or Claude Code session gets a forum post where you can follow progress, give instructions and approve actions from your phone.
+Diswarm is a self-hosted Discord bot. Each OpenAI Codex or Claude Code session gets its own forum post.
 
 ## Features
 
-- **[A post per session](docs/operator-guide.md#connect-a-first-session).** A working card in your [session forum](docs/configuration.md#core) updates as the agent runs commands or edits files. The final answer replaces it. Long answers arrive as Markdown files.
+- **[A post per session](docs/operator-guide.md#connect-a-first-session).** A [session card](docs/configuration.md#core) shows commands and edits, then the final answer. Long answers arrive as Markdown files.
 - **[Automatic topic pickup](docs/configuration.md#core).** With `pickupSession`, a fork of your persistent Claude Code session claims and answers new topics you open in the board forum.
 - **[Interactive approvals](docs/operator-guide.md#discord).** Inspect a command, diff or plan and choose **Approve once**, **Decline** or **Cancel turn**.
 - **[Control without a terminal](#commands).** Steer or stop a running turn, switch model and reasoning effort, change the approval mode, set a goal with a token budget, and check usage.
-- **[Picks up after a restart](docs/configuration.md#agents-harnesses).** Messages, cards and approvals are stored in SQLite and delivered in order after a reconnect. A turn cut short by a restart or a usage limit can continue by itself, if you turn that on.
+- **[Picks up after a restart](docs/configuration.md#agents-harnesses).** SQLite preserves message, card and approval order across reconnects. You can enable automatic continuation after restarts or usage limits.
 - **[A task board in a forum](docs/operator-guide.md#first-swarm).** Press **Launch with review**. An independent agent checks the patch in a fresh checkout and returns the verdict and patch to the post.
-- **[Workers on separate machines](docs/forum-agents.md).** Bots coordinate through Discord alone. Start a post with `!task`, answer questions in the Inbox and reuse reviewed patches.
+- **[Workers on separate machines](docs/forum-agents.md).** Bots coordinate through Discord alone. Use `!task` or **Join plan**, answer Inbox questions and reuse reviewed patches.
 
 ## Supported agents
 
