@@ -54,9 +54,10 @@ function contested(view: RecordView, actor: string, proof: ChangeProof) {
     m.author.id !== actor && /^!claim(?:\s|$)/.test(m.content) && view.accepted.has(m.id));
 }
 
-function checkTarget(view: RecordView, actor: string, proof: ChangeProof, target: string) {
+function checkTarget(view: RecordView, actor: string, proof: ChangeProof, content:string) {
+  const target = commandTarget(view.task,content);
   if (proof.owner && view.thread.thread_metadata?.archived) throw Error('The task has been archived.');
-  if (contested(view, actor, proof)) throw new ClaimTaken('Another worker took this task.');
+  if (/^!claim(?:\s|$)/.test(content) && contested(view, actor, proof)) throw new ClaimTaken('Another worker took this task.');
   if (proof.expected !== undefined && proof.expected !== target)
     throw Error('The task changed during verification.');
   if (proof.owner !== undefined && proof.owner !== view.thread.owner_id)
@@ -65,7 +66,7 @@ function checkTarget(view: RecordView, actor: string, proof: ChangeProof, target
 
 export function checkChange(view: RecordView, actor: string, content: string, proof: ChangeProof) {
   if (view.task.hold && /^!resume(?:\s|$)/.test(content.trimStart()) && !proof.expected) throw Error('Supply the current hold.id to resume.');
-  checkTarget(view, actor, proof, commandTarget(view.task, content));
+  checkTarget(view, actor, proof, content);
   if (proof.evidence) checkEvidence(view, proof.evidence);
   if (/^!(claim|renew|submit|done|accept|ask|block)(?:\s|$)/.test(content)) requireEvidence(view);
   if (proof.claim || /^!(renew|submit|release|fail|block|handoff|done)(?:\s|$)/.test(content))
@@ -78,8 +79,8 @@ type Sent = { id: string } | { error: unknown };
 
 function unconfirmed(fresh: RecordView, actor: string, {content,proof}:Change, sent: Sent): never {
   if ('error' in sent) throw sent.error;
-  if (!fresh.accepted.has(sent.id) && fresh.messages.some(m=>m.id===sent.id)) {
-    if (fresh.task.pickup?.paused && /^!claim(?:\s|$)/.test(content)) throw new ClaimTaken('Pickup paused.');
+  if (/^!claim(?:\s|$)/.test(content) && !fresh.accepted.has(sent.id) && fresh.messages.some(m=>m.id===sent.id)) {
+    if (fresh.task.pickup?.paused) throw new ClaimTaken('Pickup paused.');
     if (contested(fresh,actor,proof)) throw new ClaimTaken('Another worker took this task.');
   }
   throw Error('The post changed or the command was unconfirmed. Read the current task before acting.');

@@ -17,7 +17,7 @@ function header(thread:ForumThread, message:ForumMessage, lead:Lead) {
   const start = transition({state:'discussion',revision:thread.id,needs:[]},thread,message,thread.id);
   if (!start || start.plan || start.inboxFor!==lead.member || start.inboxBot!==lead.bridge) return undefined;
   const expected = taskHeader({for:start.assignee,needs:start.needs,base:start.commit,project:start.project,
-    inbox:lead.member,via:lead.bridge},lead.bot);
+    inbox:lead.member,via:lead.bridge,operator:start.operatorGrant && lead.member},lead.bot);
   return firstLine(message.content)===expected ? expected : undefined;
 }
 

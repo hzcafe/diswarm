@@ -6893,6 +6893,71 @@
     },
     "rollback": "Stop the direct listeners with Ctrl+C. Continue with diswarm agent listen codex --from MEMBER --result TASK for one post. Existing task and approval controls remain valid. No migration is needed."
   },
+  "leadControls": {
+    "decision": "A bot owns the Discord post it creates. Granting a member the right to answer an agent question did not let the member recover a lost claim, switch a reviewer or cancel that task from a phone. Add a per-task operator grant to create. Keep prior question-only delegations and published plans separate. The worker replays public replies using the existing Discord protocol.",
+    "sources": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L28-L29 and packages/board/test/tasks.test.ts lines 382, 786, 920 and 971. Board separates ownership and channel management from holding a claim. Thirty selected tests passed on this revision. A grant for a single Discord post is a Diswarm decision.",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L48-L113 and lines 391–483 check the principal, ownership and destination. All 18 tests in tests/test_tasks.py passed. Recheck the mapping and Discord access before a change and on receipt recovery.",
+      "Scaling Swarms to Thousands of Agents, https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt lines 79, 104, 241–243, SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f. Another agent reviews the current change. Keep review independent of assignment and verify the submitted bytes on a reviewer change.",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L7-L15, docs/board-feature-map.md#L73-L78 and docs/msgboard-design.md#L37-L42. See leadTasks, delegatedQuestions, reviewerReplacement, planManagement and managedBoard.receipt for prior decisions and separate pilot evidence."
+    ],
+    "setup": [
+      "Upgrade the bridge, lead, workers and reviewers together. Use leadTasks for forum access, the forumQuestionOwners mapping and the three serve commands. The grant does not enable plan publishing or tool approvals.",
+      "diswarm agent create Receipt 'Update receipt.txt' --request release2 --project sample --for AUTHOR --tag TAG_ID --inbox MEMBER --via BRIDGE --operator MEMBER",
+      "Use /diswarm board inbox → Forum tasks → Manage 1. Preview the action and confirm its public reply. Change reviewer shows a patch link and SHA-256. For Edit prerequisites enter up to 20 older post IDs separated by commas, or none. Only tasks delegated by the same publisher to the same operator and bridge qualify.",
+      "Hold a ready task, resume a hold, release a claim, assign work, return it to the pool, reopen after failure or cancel. During review, assignment changes rework. Changing the reviewer keeps the submitted patch and open question. Completed and cancelled tasks appear under History."
+    ],
+    "authority": "Only an explicit grant in a lead opening is eligible. The member must match the Inbox recipient and current bridge mapping. Bind the confirmation to the server-side member and channel, membership version, original lead, revision, task history, assignment and evidence. A public !task-control reply from that bridge names the member and authenticates the action against the grant and current task state. A worker ignores stale or forged receipts. Retries look for the exact accepted reply. Only competing claims use the claim race check. Management still requires matching ownership, version and access.",
+    "limits": "One operator per task. Release permits the former worker to claim again. Reassignment or cancellation fences its result but cannot reclaim tokens already spent on another machine. Assignment uses bot IDs without probing host availability. Protect the bridge token and Discord history. Removing the mapping prevents new bridge actions after restart and leaves accepted public actions in effect. The cross-process checks use simulated Discord and scripted phone interactions on one machine. No new live multi-bot or member sign-off claim.",
+    "rollback": "Stop affected workers. Resolve active claims and reviews before downgrading because older clients do not understand this opening. Omit --operator on new create calls. To revoke Inbox access, remove the publisher mapping and restart the bridge. Preserve existing posts and request keys. No state migration.",
+    "checks": {
+      "bun test test/forum-operator.test.ts": "Nine cases exercise the operator lifecycle, explicit delegation, wrong actor and public interaction rejection, lost response, bridge restart, mapping removal, write denial, changed titles, stale revisions, forged receipts, scoped dependencies, reviewer replacement, late worker output, changed attachment bytes and a cancelled prerequisite. The final case alternates forty confirmations of a hold and a reassignment on the third page of eight tasks. One action wins once. Its retries recover that receipt, twenty competing confirmations are stale and no other post changes.",
+      "bun run verify forum operator": [
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "discord": "simulated",
+          "operatorReceipts": 5,
+          "replacedReviewer": true,
+          "claimReleased": true,
+          "draftRecovered": true,
+          "inboxAnswers": 1,
+          "submissionRecovered": true,
+          "readBack": "db5febd066a12fa7f0501bd18b267ded738d8f15f02f96048d49129f1ad120d6",
+          "memberReplies": 1,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "discord": "simulated",
+          "operatorReceipts": 5,
+          "replacedReviewer": true,
+          "claimReleased": true,
+          "draftRecovered": true,
+          "inboxAnswers": 1,
+          "submissionRecovered": true,
+          "readBack": "f800ae1c0fad918ef82c951a54c4c84dc3b2a5f4271085cc545ade441b0b90ca",
+          "memberReplies": 1,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        }
+      ],
+      "native": "Separate CLI processes with independent local clones and a simulated Discord service. Stopped the lead after drafting, confirmed a hold, assigned the task, checked idle pickup, resumed it, stopped the worker after claiming and released its claim. A fresh worker asked for a random code through the phone Inbox. Interrupted submission, changed the reviewer, checked that the previous reviewer stayed idle and verified the approved patch on a fresh checkout. Each of five controls restarted the bridge between private preview and confirmation, lost the write response, then confirmed again. One public receipt per action. Both harness pairings passed.",
+      "bundled": "A disposable copy ran bun run build and used dist/cli.js as the forum-lab entry point. Both native pairings passed the operator rehearsal with simulated Discord.",
+      "separatePilot": "Read-only verification at 2026-12-15T22:34:48.646Z reproduced managedBoard.receipt for the existing scripted pilot. The independent reviewer had nine successful commands. The 170-byte patch, denial checks, verified retry and unrelated-session counts matched. The original pilot did not exercise the new operator grant or obtain member sign-off.",
+      "bun run verify forum contention": "The existing open and assigned queues each processed 25 tasks with 1,000 simulated contenders. Both recorded 25 winners and verified 25 patches. A separate 100-task run resumed 63 items with no duplicate claims, replay writes or unrelated reads.",
+      "bun scripts/bench-service.ts": "The existing 32-task lead queue still made 140 simulated reads over a minute against 1,548 for repeated cold scans. Reassignment woke one post.",
+      "bun run verify package": "Linux x64 release build and standalone smoke test passed. The standalone agent --help reported the operator grant for create in a clean environment.",
+      "regressions": "bun run verify forum lead, management, direct-replacement and routing passed with simulated Discord. Checked the prior delegation without operator rights, plan management, human-owned reviewer replacement and shared forum isolation.",
+      "scope": "The full suite and offline run used an isolated copy of the final implementation with eight operator tests. The additional phone concurrency case was then type checked and included in three passes of the changed suites and the final targeted checks.",
+      "bun run verify full": "1769 tests across 175 files passed along with types and the build.",
+      "bun run verify flake": "42 test executions across 2 files passed in three runs.",
+      "bun run verify forum": "1041 tests across 87 files passed offline.",
+      "coverage": "The acceptance index maps all 55 Board and 69 msgboard rows once across 17 areas. The full run reported passing cases in all 155 referenced test files. Per-feature limits and exclusions still apply."
+    }
+  },
   "leadTasks": {
     "decision": "A lead on another computer can already create a task for a member. Always-on direct roles previously skipped every bot-owned post. Trust one lead explicitly per tagged queue. Separate the publisher, the person answering questions, the Inbox bridge and the worker identities. Use the existing create protocol, Discord history and CLI roles. No new shared service or harness prompt.",
     "sources": [

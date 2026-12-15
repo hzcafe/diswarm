@@ -4,6 +4,7 @@ import type { PanelInput } from './discord-board-interaction.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import { attachmentVersion } from './forum-api.js';
 import { checkoutEvidence } from './forum-evidence.js';
+import { leadOpening } from './forum-lead.js';
 import { compareIds } from './forum-task.js';
 import { KeyedQueue } from './keyed-queue.js';
 
@@ -46,6 +47,14 @@ export function questionOwner(reader: Reader, { task, thread, messages }: Record
   if (!task.inboxFor) return thread.owner_id === reader.owner;
   return !!messages[0]?.author.bot && task.inboxBot === bot && task.inboxFor === reader.owner &&
     reader.questionOwners?.[thread.owner_id] === reader.owner;
+}
+
+export function operated(reader:Reader,view:RecordView,bot:string) {
+  const {task,thread,messages} = view;
+  const grant = task.operatorGrant;
+  if (!grant || task.plan || !questionOwner(reader,view,bot)) return false;
+  const lead = {bot:thread.owner_id,member:reader.owner,bridge:bot};
+  return leadOpening(thread,messages,lead)===grant.message;
 }
 
 type Posts = 'active' | 'archived' | 'all';
@@ -99,7 +108,7 @@ export function link(reader: Reader, draft: { post: string }, message: string) {
   return 'https://discord.com/channels/' + reader.guild + '/' + draft.post + '/' + message;
 }
 
-type Reply = { draft: ForumTarget; expected: string; content: string; validate: (fresh: RecordView) => void; prepare?: () => Promise<unknown> };
+type Reply = { draft: Pick<ForumTarget,'post'|'memberVersion'>; expected: string; content: string; validate: (fresh: RecordView) => void; prepare?: () => Promise<unknown> };
 
 export async function replyOnce(agent: ForumAgent, reader: Reader, view: RecordView, reply: Reply) {
   const { draft, expected, content, validate } = reply;

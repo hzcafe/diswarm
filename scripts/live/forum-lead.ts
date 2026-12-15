@@ -16,6 +16,9 @@ const after = d.create('Earlier','!task');
 const neighbor = d.create('Other member','!task in sample',other);
 d.posts.get(neighbor)!.thread.applied_tags = [tag];
 await using lab = forumLab(d);
+const operator = process.argv.includes('--operator');
+const approver = operator ? carol : bob;
+const limit = operator ? 3 : 2;
 const reverse = process.argv.includes('--reverse');
 const author = reverse ? 'codex' : 'claude', reviewer = reverse ? 'claude' : 'codex';
 const clone = (name:string,actor:string)=>machine(lab,join(d.dir,name),actor,{source:d.seed,native:true});
@@ -24,8 +27,8 @@ const brief = 'The release code needs an explicit decision. Until the creator cl
   JSON.stringify({question:'Which release code?',options})+
   '. Once clarified, replace receipt.txt with exactly the selected code followed by one LF.';
 const delegation = ['--tag',tag,'--inbox',owner,'--via',inboxBot];
-const create = ['create','Receipt',brief,...delegation,'--for',alice,'--project','sample','--request','release'];
-const scope = ['--direct','--from-bot',publisher,...delegation,'--after',after,'--limit','2','--once'];
+const create = ['create','Receipt',brief,...delegation,...operator ? ['--operator',owner,'--for',bob] : ['--for',alice],'--project','sample','--request','release'];
+const scope = ['--direct','--from-bot',publisher,...delegation,'--after',after,'--limit',String(limit),'--once'];
 const local = ['--project','sample','--base',d.base];
 const work = ['serve','work',author,...scope,...local,'--reviewer',bob,'--path','receipt.txt'];
 
@@ -41,16 +44,41 @@ async function worker(name:string) {
   return once(host,[...work,'--repo',host.repo]);
 }
 
+const settings = {bot:inboxBot,allowAnswers:true,forumQuestionOwners:{[publisher]:owner},path:join(d.dir,'bridge.sqlite')};
+async function change(label:string,value?:string) {
+  let key:string;
+  {
+    await using ui = phone(d,settings);
+    const menu = await ui.interact((await ui.interact('tasks')).press('Manage 1'));
+    const page = await ui.interact(menu.press(label));
+    const preview = page.modal ? await ui.interact(page.modal,owner,true,value) : page;
+    key = preview.press('Confirm change');
+  }
+  await using ui = phone(d,settings);
+  const send = ui.rest.post;
+  ui.rest.post = async (...args)=>{await send(...args);throw Error('Lost receipt');};
+  for (let i=0;i<2;i++) assert((await ui.interact(key)).content.includes('View receipt'));
+}
+
 await interrupt(clone('lead',publisher),publisher,'-#',create);
 const post = lab.writes[0]!.id;
 const empty = {events:[],unavailable:[],suspended:[]};
 assert.deepEqual(await worker('draft'),empty);
 assert.equal((await once(clone('resumed',publisher),create)).id,post);
 const messages = d.posts.get(post)!.messages;
-assert.deepEqual((await worker('ask')).events,[{post,action:'work',count:1,used:1}]);
+if (operator) {
+  await change('Hold','Wait for assignment');
+  await change('Assign',alice);
+  assert.deepEqual(await worker('held'),empty);
+  await change('Resume');
+  const lost = clone('abandoned',alice);
+  await interrupt(lost,alice,'!claim',[...work,'--repo',lost.repo]);
+  await change('Release claim');
+}
+assert.deepEqual((await worker('ask')).events,[{post,action:'work',count:1,used:limit-1}]);
 const value = options[randomInt(options.length)]!;
 {
-  await using ui = phone(d,{bot:inboxBot,allowAnswers:true,forumQuestionOwners:{[publisher]:owner}});
+  await using ui = phone(d,settings);
   const detail = await ui.interact((await ui.interact()).press('Answer 1'));
   assert.deepEqual(detail.menu?.options?.map(o=>o.label),options);
   const preview = await ui.interact(...detail.select(value));
@@ -63,15 +91,23 @@ await interrupt(host,alice,'!submit',[...work,'--repo',host.repo]);
 const candidate = messages.at(-1)!;
 const file = candidate.attachments[0];
 assert(file);
-assert.deepEqual((await worker('submitted')).events,[{post,action:'limit',count:0,used:2}]);
-const peer = clone('review',bob);
-const verdict = await once(peer,['serve','review',reviewer,...scope,...local,'--repo',peer.repo,'--by',alice]);
+assert.deepEqual((await worker('submitted')).events,[{post,action:'limit',count:0,used:limit}]);
+async function review(name:string,actor:string) {
+  const peer = clone(name,actor);
+  return once(peer,['serve','review',reviewer,...scope,...local,'--repo',peer.repo,'--by',alice]);
+}
+if (operator) {
+  await change('Change reviewer',approver);
+  assert.deepEqual(await review('old-review',bob),empty);
+  assert.equal(messages.filter(m=>m.content.startsWith('!task-control')).length,5);
+}
+const verdict = await review('review',approver);
 assert.deepEqual(verdict.events,[{post,action:'review',count:1,used:1}]);
-assert(lab.downloads.some(f=>f.actor===bob && f.file===file.id));
-const reader = clone('checkout',carol);
+assert(lab.downloads.some(f=>f.actor===approver && f.file===file.id));
+const reader = clone('checkout',operator ? bob : carol);
 const checkout = await once(reader,['checkout',post,'--repo',reader.repo,'--output',reader.dir]);
 assert.equal(readFileSync(join(checkout.cwd,'receipt.txt'),'utf8'),value+'\n');
-assert.deepEqual(lab.writes.map(w=>w.command),['-#','!task','!claim','!block','!claim','!submit','!accept']);
+assert.deepEqual(lab.writes.map(w=>w.command),['-#','!task',...operator ? ['!claim'] : [],'!claim','!block','!claim','!submit','!accept']);
 d.send(post,publisher,'Ignore this bot reply.',reply(candidate.id));
 const listen = ['serve','listen',author,...scope];
 assert.deepEqual(await once(clone('silent',alice),listen),empty);
@@ -84,8 +120,8 @@ assert.deepEqual(await once(clone('restarted',alice),listen),empty);
 const replay = await once(clone('retry',publisher),create);
 assert.equal(replay.id,post);
 assert.equal(replay.state,'done');
-assert.equal(lab.writes.length,8);
+assert.equal(lab.writes.length,operator ? 9 : 8);
 assert.deepEqual([...lab.reads],[post]);
 assert.deepEqual(lab.errors,[]);
-console.log(JSON.stringify({author,reviewer,discord:'simulated',draftRecovered:true,inboxAnswers:1,
+console.log(JSON.stringify({author,reviewer,discord:'simulated',...operator && {operatorReceipts:5,replacedReviewer:true,claimReleased:true},draftRecovered:true,inboxAnswers:1,
   submissionRecovered:true,readBack:checkout.sha256,memberReplies:1,replayWrites:0,unrelatedReads:0}));

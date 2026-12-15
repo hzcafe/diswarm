@@ -14,7 +14,7 @@ function canSwitch({review,team,reviewChanges}:ForumTask) {
 }
 
 export function directReview(task:ForumTask) {
-  return task.reviewChanges && !task.plan && !task.controlRelease ? task.review : undefined;
+  return task.reviewChanges && !task.plan && !task.controlRelease && !task.operatorGrant ? task.review : undefined;
 }
 
 function taskReceipt(task:ForumTask, thread:ForumThread, command:string) {
@@ -26,7 +26,7 @@ function taskReceipt(task:ForumTask, thread:ForumThread, command:string) {
 }
 
 function manageable(task:ForumTask) {
-  return task.controlRelease && task.plan && !['discussion','cancelled','done'].includes(task.state);
+  return (task.operatorGrant || (task.controlRelease && task.plan)) && !['discussion','cancelled','done'].includes(task.state);
 }
 
 export function actions(task:ForumTask):Action[] {
@@ -65,12 +65,18 @@ function parse(task:ForumTask, thread:ForumThread, command:string):Action | unde
 }
 
 export function managementReceipt(task:ForumTask, thread:ForumThread, command:string) {
-  if (!task.plan) return taskReceipt(task,thread,command);
+  if (!task.plan && !task.operatorGrant) return taskReceipt(task,thread,command);
   const action = parse(task,thread,command);
   if (!action || !actions(task).includes(action) || !task.inboxFor || !task.inboxBot) return undefined;
-  const digest = sha256Json([thread.id,thread.owner_id,task.plan,task.controlRelease,task.inboxFor,task.inboxBot,
+  return receipt(task,thread,command,action);
+}
+
+function receipt(task:ForumTask,thread:ForumThread,command:string,action:Action) {
+  const release = task.operatorGrant?.message ?? task.controlRelease;
+  const digest = sha256Json([thread.id,thread.owner_id,task.plan,release,task.inboxFor,task.inboxBot,
     task.revision,task.state,task.holder,task.assignee,task.lease?.id,task.review?.message,task.questionId,task.hold?.id,task.needs,command,
     ...action==='reviewer' ? [task.review] : []]);
+  if (task.operatorGrant) return '!task-control <@'+task.inboxFor+'> · '+command+'\n-# Task '+release+' · SHA-256 '+digest;
   return '!plan-control <@'+task.inboxFor+'> · '+command+'\n-# Release '+task.controlRelease+' · SHA-256 '+digest;
 }
 

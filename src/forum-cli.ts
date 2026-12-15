@@ -176,7 +176,7 @@ const commands = new Map<string, Spec>([
     if (values.version !== undefined && !/^[a-f0-9]{64}$/.test(values.version)) throw Error(agentUsage);
     return agent.answer(id, arg, note, values.version);
   } }],
-  ['create', { min: 2, options: ['inbox', 'via', 'for', 'needs', 'tag', 'base', 'project', 'request'], run: ({ agent, id, arg, values }) => agent.create(id, arg, values) }],
+  ['create', { min: 2, options: ['operator', 'inbox', 'via', 'for', 'needs', 'tag', 'base', 'project', 'request'], run: ({ agent, id, arg, values }) => agent.create(id, arg, values) }],
   ['join', { min:1, options:['from','via','publisher'], run:async ({agent,id,values}) =>
     (await import('./forum-join.js')).inspectJoin(agent,id,values) }],
   ['check-plan', { min:0, options:['join','from','via','publisher','base','project','repo','version','on-report','check','sha256'],

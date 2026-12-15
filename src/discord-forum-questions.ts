@@ -15,6 +15,7 @@ import { composeGuide } from './discord-forum-guidance.js';
 import { isSelection, plansPanel, selectedPlan } from './discord-forum-plans.js';
 import { planPage, planPanel } from './discord-forum-plan.js';
 import { notesPage, notesPanel } from './discord-forum-notes.js';
+import { interactOperator } from './discord-forum-operator.js';
 import { interactTask, taskControl, tasksPanel } from './discord-forum-tasks.js';
 import { discordId } from './forum-task.js';
 import { pageOf } from './pagination.js';
@@ -90,6 +91,9 @@ function inboxPage(input: PanelInput, prefix: string) {
 }
 
 function request(input: PanelInput, prefix: string) {
+  const operator = prefix+'op:';
+  if (!input.isChatInputCommand() && input.customId.startsWith(operator))
+    return {kind:'operator' as const,key:input.customId.slice(operator.length)};
   const plan = planPage(input, prefix);
   if (plan !== undefined) return plan;
   const notes = notesPage(input, prefix);
@@ -115,7 +119,7 @@ function location(input: PanelInput, board: BoardService | undefined, forum: str
 async function inboxList(input: PanelInput, reader: Reader, page: { view?: string; page: number }, questionOwners?: Reader['questionOwners']) {
   const questions = { ...reader, questionOwners };
   if (page.view === 'fAnswered' || page.view === 'fArchived') return questionHistory(input, questions, { tab: page.view, page: page.page });
-  if (page.view !== 'forum') return tasksPanel(input, reader, page.page, page.view === 'history');
+  if (page.view !== 'forum') return tasksPanel(input, questions, page.page, page.view === 'history');
   const data = await loadItems(input, questions, (view, bot) => question(view, bot, questions));
   return panel(data, questions, page.page);
 }
@@ -130,15 +134,20 @@ export async function interactInbox(input: PanelInput, board: BoardService | und
     return openSelected(input,site && { ...site, owner, prefix, publishers:config.forumPlanPublishers, questionOwners:config.forumQuestionOwners },config);
   }
   const page = request(input, prefix);
-  if (page === undefined) return interactDecisions(input, board?.decisions, forum);
   const site = location(input, board, forum, store);
+  if (page === undefined) return interactDecisions(input, board?.decisions, forum);
   if (!site || page === null) {
     await input.reply({ content: unavailable, flags: MessageFlags.Ephemeral });
     return;
   }
   const reader = { ...site, owner, prefix };
+  return respond(input,reader,page,config);
+}
+
+function respond(input:PanelInput,reader:Reader,page:NonNullable<ReturnType<typeof request>>,config:Parameters<typeof showInbox>[3]) {
   if (page.kind === 'find') return findDialog(input, reader);
   if (page.kind === 'answer') return interactAnswer(input, { ...reader, questionOwners: config.forumQuestionOwners }, page.answer);
+  if (page.kind==='operator') return interactOperator(input,{...reader,questionOwners:config.forumQuestionOwners},page.key);
   if (page.kind === 'task') return interactTask(input, reader, page.task);
   return showInbox(input,reader,page,config);
 }
@@ -155,7 +164,7 @@ async function openSelected(input: PanelInput, reader: Reader|undefined, config:
   }
 }
 
-type Page = Exclude<NonNullable<ReturnType<typeof request>>,{ kind:'task'|'answer'|'find' }>;
+type Page = Exclude<NonNullable<ReturnType<typeof request>>,{ kind:'task'|'answer'|'find'|'operator' }>;
 
 function composePlan(input:PanelInput, plans:Reader, page:Extract<Page,{kind:'plan'}>) {
   if (page.manage?.action==='write') return composeControl(input,plans,page.manage.token);

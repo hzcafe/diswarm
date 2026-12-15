@@ -19,13 +19,26 @@ export function inboxTarget(args: string[], author: { actor: string; bot?: boole
 
 type Assignment = Pick<ForumTask, 'assignee' | 'project' | 'commit' | 'inboxBot' | 'inboxFor'>;
 
+function operatorGrant(target:Assignment, args:string[], id:string, author:{actor:string; bot?:boolean; receipt?:string}) {
+  const {inboxFor,inboxBot,assignee} = target;
+  if (!author.bot || !inboxFor || !inboxBot || args[2]==='under') return undefined;
+  if (assignee && [inboxFor,inboxBot,author.actor].includes(assignee)) return undefined;
+  args.splice(0,2);
+  return { ...target,operatorGrant:{ publisher:author.actor,message:author.receipt ?? id },reviewChanges:true as const };
+}
+
 export function reviewTarget(target: Assignment | undefined, args: string[], id: string,
   author: { actor: string; bot?: boolean; receipt?: string; reply?:string }) {
   if (!target || args[0] !== 'with') return target;
-  if (args.splice(0,3).join(' ') !== 'with review changes' || author.bot || ![author.receipt,author.reply].includes(id)) return undefined;
+  if (args[1]==='controls') return operatorGrant(target,args,id,author);
   if (!target.project && !target.commit) return undefined;
   if (!target.inboxBot || [author.actor,target.assignee].includes(target.inboxBot)) return undefined;
+  if (!memberGrant(args,id,author)) return undefined;
   return { ...target, reviewChanges:true as const };
+}
+
+function memberGrant(args:string[],id:string,author:{bot?:boolean; receipt?:string; reply?:string}) {
+  return args.splice(0,3).join(' ') === 'with review changes' && !author.bot && [author.receipt,author.reply].includes(id);
 }
 
 export function stopRelay(publisher: string, operator?: string, stopVia?: string) {

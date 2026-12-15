@@ -12,10 +12,14 @@ import { actions, labels, managementReceipt, type Action } from './forum-managem
 
 type Context = { reader:Reader; agent:ForumAgent; memberVersion:number; recheck:()=>Promise<void> };
 type Target = { view:RecordView; number:number };
-export type ManageDraft = {
-  kind:'forumManage'; post:string; number:number; version:string; revision:string; memberVersion:number; bot:string;
-  plan:string; release:string; publisher:string; receipt:string; action?:Action; content?:string; value?:string; page?:number;
+type ControlDraft = {
+  post:string; number:number; version:string; revision:string; memberVersion:number; bot:string;
+  publisher:string; action?:Action; content?:string; value?:string; page?:number;
 };
+export type ManageDraft = ControlDraft & {kind:'forumManage';plan:string;release:string;receipt:string};
+export type OperatorDraft = ControlDraft & {kind:'forumOperator';tasksPage:number};
+type Draft = ManageDraft | OperatorDraft;
+const route = (draft:Draft) => draft.kind==='forumOperator' ? 'op:' : 'manage:';
 const unavailable = 'Refresh the proposal and check the task.';
 const fields:Partial<Record<Action,readonly [string,number]>> = {
   hold:['Public reason for the hold',400], cancel:['Public reason for cancellation',400],
@@ -23,7 +27,11 @@ const fields:Partial<Record<Action,readonly [string,number]>> = {
 } as const;
 
 export function manageControl(input:PanelInput, key:string) {
-  const match = /^manage:(open|write|preview|check|send):([a-f0-9-]{36})$/.exec(key);
+  return key.startsWith('manage:') ? parseControl(input,key.slice(7)) : undefined;
+}
+
+export function parseControl(input:PanelInput,key:string) {
+  const match = /^(open|write|preview|check|send):([a-f0-9-]{36})$/.exec(key);
   if (!match?.[1] || !match[2]) return undefined;
   const valid = match[1]==='check' ? input.isModalSubmit() && input.isFromMessage() : input.isButton();
   if (!valid || input.isChatInputCommand() || !input.message?.flags.has(MessageFlags.Ephemeral)) return null;
@@ -42,9 +50,9 @@ function writable(view:RecordView, plan:Plan) {
     view.task.controlRelease===plan.release && actions(view.task).length>0;
 }
 
-function button(reader:Reader, draft:ManageDraft, stage:string, label:string) {
+function button(reader:Reader, draft:Draft, stage:string, label:string) {
   const token = reader.board.browser.save(reader.owner,reader.channel,draft);
-  return discordButton(reader.prefix+'manage:'+stage+':'+token,label);
+  return discordButton(reader.prefix+route(draft)+stage+':'+token,label);
 }
 
 export function manageButtons(ctx:Context, plan:Plan, targets:Target[]) {
@@ -70,29 +78,34 @@ function field(action?:Action) {
 }
 
 export async function composeControl(input:PanelInput, reader:Reader, token:string) {
-  if (!input.isButton()) throw Error();
   try {
     const draft = load(reader,token);
-    const entry = field(draft.action);
-    if (!entry || !draft.action || draft.content || draft.value || draft.page!==undefined) throw Error();
-    await access(reader,draft,draft.revision);
-    const title = labels[draft.action]+' · Task '+draft.number;
-    await input.showModal(textModal(reader.prefix+'manage:check:'+token,title,textInput('value',entry[0],entry[1])));
+    await controlModal(input,reader,token,draft);
   } catch {
     await input.reply({content:unavailable,flags:MessageFlags.Ephemeral});
   }
 }
 
-function card(reader:Reader, lines:string[], buttons:ButtonBuilder[]=[]):InteractionEditReplyOptions {
-  const back = discordButton(reader.prefix+'plan:'+reader.channel+':0:0','Back to plan');
+export async function controlModal(input:PanelInput,reader:Reader,token:string,draft:Draft) {
+  if (!input.isButton()) throw Error();
+  const entry = draft.kind==='forumOperator' && draft.action==='needs' ? ['Post IDs, comma separated, or none',420] as const : field(draft.action);
+  if (!entry || !draft.action || draft.content || draft.value || draft.page!==undefined) throw Error();
+  await access(reader,draft,draft.revision);
+  const title = labels[draft.action]+' · Task '+draft.number;
+  await input.showModal(textModal(reader.prefix+route(draft)+'check:'+token,title,textInput('value',entry[0],entry[1])));
+}
+
+export function card(reader:Reader,draft:Draft, lines:string[], buttons:ButtonBuilder[]=[]):InteractionEditReplyOptions {
+  const back = draft.kind==='forumOperator' ? discordButton(reader.prefix+'tasks:'+draft.tasksPage,'Forum tasks')
+    : discordButton(reader.prefix+'plan:'+reader.channel+':0:0','Back to plan');
   return {content:lines.join('\n'),components:buttonRows(buttons.slice(0,3),[...buttons.slice(3),back]),
     embeds:[],flags:MessageFlags.SuppressEmbeds,allowedMentions:{parse:[]} };
 }
 
-function description(draft:ManageDraft,view:RecordView,plan:Plan) {
+function description(draft:Draft,view:RecordView,plan?:Plan) {
   const { task,thread } = view;
-  const steps = new Map(plan.views.map((v,i)=>[v.thread.id,i+1]));
-  const needs = task.needs.filter(id=>id!==plan.post).map(id=>steps.get(id));
+  const steps = plan && new Map(plan.views.map((v,i)=>[v.thread.id,i+1]));
+  const needs = task.needs.filter(id=>id!==plan?.post).map(id=>steps ? steps.get(id) : '<#'+id+'>');
   const details = taskPeople(view,steps);
   if (needs.length) details.push('Prerequisites '+needs.join(', '));
   if (task.question) details.push('Answer in Forum questions');
@@ -103,7 +116,7 @@ function description(draft:ManageDraft,view:RecordView,plan:Plan) {
   return lines;
 }
 
-function menu(reader:Reader,draft:ManageDraft,view:RecordView,plan:Plan) {
+export function menu(reader:Reader,draft:Draft,view:RecordView,plan?:Plan) {
   const buttons = actions(view.task).map(action=>{
     if (action==='reviewer' && view.task.team)
       return button(reader,{...draft,action,page:0},'preview',labels[action]);
@@ -112,10 +125,11 @@ function menu(reader:Reader,draft:ManageDraft,view:RecordView,plan:Plan) {
   const lines = description(draft,view,plan);
   const eligibleWorkers = workerHint(view.task.team);
   if (eligibleWorkers) lines.push(eligibleWorkers);
-  return card(reader,lines,buttons);
+  return card(reader,draft,lines,buttons);
 }
 
-function reviewers(reader:Reader,draft:ManageDraft,view:RecordView,plan:Plan) {
+function reviewers(reader:Reader,draft:Draft,view:RecordView,plan?:Plan) {
+  if (!plan || draft.kind!=='forumManage') throw Error();
   const {team,review} = view.task;
   if (!team || !review || draft.page===undefined) throw Error();
   const page = pageOf(team.reviewers.filter(id=>id!==review.reviewer),4,draft.page);
@@ -127,10 +141,10 @@ function reviewers(reader:Reader,draft:ManageDraft,view:RecordView,plan:Plan) {
     return button(reader,{...draft,value},'preview','Reviewer '+n);
   });
   const navigate = pageButtons(page.index,page.more,(label,index)=>button(reader,{...draft,page:index},'preview',label));
-  return card(reader,lines,[...choices,...navigate]);
+  return card(reader,draft,lines,[...choices,...navigate]);
 }
 
-async function dependencies(value:string, draft:ManageDraft, plan:Plan) {
+async function dependencies(value:string, draft:Draft, plan:Plan) {
   const numbers = value==='none' ? [] : value.split(',').map(n=>n.trim());
   if (numbers.length>20 || new Set(numbers).size!==numbers.length) throw Error();
   const ids = numbers.map(n=>{
@@ -143,8 +157,14 @@ async function dependencies(value:string, draft:ManageDraft, plan:Plan) {
   return '!needs '+(ids.map(id=>'<#'+id+'>').join(' ') || 'none');
 }
 
-function command(action:Action, value:string, draft:ManageDraft, plan:Plan) {
-  if (action==='needs') return dependencies(value,draft,plan);
+export function command(action:Action, value:string, draft:Draft, plan?:Plan) {
+  if (action==='needs') {
+    if (plan) return dependencies(value,draft,plan);
+    if (value==='none') return '!needs none';
+    const ids = value.split(',').map(v=>v.trim());
+    if (ids.length>20 || new Set(ids).size!==ids.length) throw Error();
+    return '!needs '+ids.map(id=>'<#'+id+'>').join(' ');
+  }
   if (action==='assign' || action==='reviewer') return '!'+action+' <@'+value+'>';
   if (action==='pool') return '!assign';
   return '!'+action+(value?' '+value:'');
@@ -153,14 +173,14 @@ function command(action:Action, value:string, draft:ManageDraft, plan:Plan) {
 function effect(action:Action,view:RecordView) {
   if (action==='cancel') return 'Cancels this task permanently. Dependent tasks will wait until you edit their prerequisites.';
   if (action==='release') return 'Ends the claim. The same worker may claim again.';
-  if (action==='needs') return 'Replaces the prerequisite list. The plan release stays required.';
+  if (action==='needs') return view.task.plan ? 'Replaces the prerequisite list. The plan release stays required.' : 'Replaces all prerequisites.';
   if (action==='reviewer') return 'The new reviewer gets the same patch. Any open question stays open. Late decisions from the previous reviewer are ignored.';
   if (view.task.review) return 'Only changes who gets rework. The patch and independent reviewer stay in place.';
   if (view.task.holder) return 'Ends the current claim. A late result from that claim will be ignored.';
   return 'This change takes effect immediately.';
 }
 
-async function preview(reader:Reader,draft:ManageDraft,view:RecordView,{plan,input}:{plan:Plan;input:PanelInput}) {
+export async function preview(reader:Reader,draft:Draft,view:RecordView,{plan,input}:{plan?:Plan;input:PanelInput}) {
   const {action} = draft;
   if (!action || draft.content) throw Error();
   const listed = draft.page!==undefined;
@@ -170,7 +190,7 @@ async function preview(reader:Reader,draft:ManageDraft,view:RecordView,{plan,inp
   return confirmation(reader,{...draft,action,value},view,plan);
 }
 
-async function confirmation(reader:Reader,draft:ManageDraft & {action:Action;value:string},view:RecordView,plan:Plan) {
+async function confirmation(reader:Reader,draft:Draft & {action:Action;value:string},view:RecordView,plan?:Plan) {
   const {action,value} = draft;
   try {
     const text = await command(action,value,draft,plan);
@@ -181,12 +201,12 @@ async function confirmation(reader:Reader,draft:ManageDraft & {action:Action;val
     if (action==='reviewer' && review) lines.push('[Submitted patch]('+link(reader,draft,review.message)+') · SHA-256 `'+review.hash+'`');
     lines.push('','**'+labels[action]+'** · Public reply as <@'+reader.owner+'> in <#'+draft.post+'>',text,effect(action,view));
     const style = action==='cancel' ? ButtonStyle.Danger : ButtonStyle.Primary;
-    return card(reader,lines,[button(reader,{...draft,content},'send','Confirm change').setStyle(style)]);
+    return card(reader,draft,lines,[button(reader,{...draft,content},'send','Confirm change').setStyle(style)]);
   } catch {
     if (draft.page!==undefined) throw Error();
     const retry = button(reader,{...draft,value:undefined},'write','Edit');
     const message = action==='reviewer' ? 'Choose a different independent reviewer bot.' : action==='assign' ? workerHint(view.task.team) : '';
-    return card(reader,[message || 'Check the reason, worker ID or task numbers. Skip cancelled tasks, duplicates and cycles.'],[retry]);
+    return card(reader,draft,[message || 'Check the reason, worker ID or task numbers. Skip cancelled tasks, duplicates and cycles.'],[retry]);
   }
 }
 
@@ -224,7 +244,7 @@ async function send(ctx:Context,draft:ManageDraft,reload:()=>Promise<Plan>) {
   }
   await ctx.recheck();
   await access(reader,draft,id);
-  return card(reader,['**Task '+draft.number+' · '+labels[action]+'** · [View receipt]('+link(reader,draft,id)+')']);
+  return card(reader,draft,['**Task '+draft.number+' · '+labels[action]+'** · [View receipt]('+link(reader,draft,id)+')']);
 }
 
 type Request = { input:PanelInput; control:ManageControl; reload:()=>Promise<Plan> };

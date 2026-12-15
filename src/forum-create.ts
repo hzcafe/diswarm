@@ -15,7 +15,7 @@ function origin(commit?: string, project?: string) {
   return commit ? ' at ' + commit : '';
 }
 
-export type Opening = { governed?: boolean; inbox?: string; via?: string; for?: string; needs?: string[]; base?: string; project?: string };
+export type Opening = { governed?: boolean; operator?:string; inbox?: string; via?: string; for?: string; needs?: string[]; base?: string; project?: string };
 
 function delegate({ inbox, via }: Opening, publisher: string) {
   if (inbox === undefined && via === undefined) return '';
@@ -24,12 +24,20 @@ function delegate({ inbox, via }: Opening, publisher: string) {
   return ' via <@' + discordId(via) + '> ask <@' + discordId(inbox) + '>';
 }
 
+function controls(options:Opening,publisher:string) {
+  const {operator,inbox,via} = options;
+  if (operator===undefined) return '';
+  if (!via || operator!==inbox || options.governed || [operator,via,publisher].includes(options.for ?? ''))
+    throw Error('Choose the Inbox member as operator and a separate worker.');
+  return ' with controls';
+}
+
 export function taskHeader(options: Opening, publisher: string) {
   const { for: assignee, needs = [], base, project } = options;
   const target = assignee === undefined ? '' : ' <@' + discordId(assignee) + '>';
   const relation = options.governed ? ' under ' : ' after ';
   const prerequisites = needs.length ? relation + needs.map(id => '<#' + id + '>').join(' ') : '';
-  return '!task' + target + origin(base, project) + delegate(options, publisher) + prerequisites;
+  return '!task' + target + origin(base, project) + delegate(options, publisher) + controls(options,publisher) + prerequisites;
 }
 
 export type CreateOptions = Opening & { tag?: string[]; request?: string };

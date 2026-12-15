@@ -90,12 +90,23 @@ async function permitted(task: ForumTask, thread: ForumThread, read: Read, id:st
 }
 
 async function managedNeeds(task:ForumTask, gate:Frame | undefined, id:string, read:Read) {
+  if (task.operatorGrant) return operatorNeeds(task,id,read);
   if (!gate || !task.plan) return false;
   const local = task.needs.filter(need=>need!==task.plan);
   if (!local.every(need=>gate.members?.has(need) || gate.added?.has(need))) return false;
   const parents = await Promise.all(local.map(read));
   if (!parents.every(parent=>parent?.task.plan===task.plan && !parent?.unavailablePlan)) return false;
   return validNeeds(id,task.needs,read);
+}
+
+export function operatorParent(task:ForumTask, parent:ForumTask) {
+  return task.operatorGrant && parent.operatorGrant?.publisher===task.operatorGrant.publisher &&
+    parent.inboxFor===task.inboxFor && parent.inboxBot===task.inboxBot;
+}
+
+async function operatorNeeds(task:ForumTask,id:string,read:Read) {
+  const parents = await Promise.all(task.needs.map(read));
+  return parents.every(p=>p && operatorParent(task,p.task)) && validNeeds(id,task.needs,read);
 }
 
 type Update = { log:History; message:ForumMessage; task:ForumTask; read:Read };
@@ -112,8 +123,8 @@ async function advance(prior: Frame, log: History, message: ForumMessage, read: 
   const task = transition(allowed.task, thread, message, thread.id);
   if (!task) return undefined;
   const [command] = message.content.trimStart().split(/\s+/, 1);
-  if (command==='!plan-control' && task.needs!==prior.task.needs)
-    return await managedNeeds(task,allowed.gate,thread.id,read) ? { task } : undefined;
+  if (task.needs!==prior.task.needs && /^!(?:plan|task)-control /.test(message.content))
+    return await managedNeeds(task,allowed.gate,thread.id,read) ? {task} : undefined;
   if (message.id !== thread.id && (command === '!needs' || command === '!task'))
     return changedNeeds({log,message,task,read},command);
   if (command === '!claim') return claimFrame(task, read);

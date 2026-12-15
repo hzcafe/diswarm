@@ -13,7 +13,8 @@ export const agentUsage = `diswarm agent · Discord forum
   listen codex|claude --from OWNER (--result TASK | --join PUBLISHED_MESSAGE_URL --via BRIDGE --publisher BOT) [--by MEMBER ...] [--images] [--limit 1-100] [--wait-seconds N]
     Answer mentions and replies to your completed work or approved review. Add trusted people with --by.
     Add --plan-chat to --join to answer questions in the proposal. Start with @Bot, then reply to the bot. Use !stop to withdraw.
-  create TITLE BRIEF [--request KEY] [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
+  create TITLE BRIEF [--operator MEMBER] [--request KEY] [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
+    With --inbox MEMBER --via BOT, --operator MEMBER also grants task controls and reviewer changes in the member’s Forum tasks.
   plan POST | plan --file PLAN.json --request KEY [--preview] [--operator MEMBER] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
     In a code plan, add "kind":"text" to a task for a written result. Code still requires an approved patch.
   join PUBLISHED_MESSAGE_URL --from MEMBER --via BRIDGE_BOT --publisher BOT

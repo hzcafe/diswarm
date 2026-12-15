@@ -4,6 +4,12 @@ import { agentUsage } from './forum-usage.js';
 
 const text = { type: 'string' } as const;
 const many = { ...text, multiple: true } as const;
+function repeatable(command:string|undefined,scoped:boolean,operator?:string) {
+  if (command==='create' && operator!==undefined) return ['needs','tag'];
+  if (command==='decisions') return ['by','from'];
+  return scoped || command==='join' ? ['by','path'] : undefined;
+}
+
 export function parse(args: string[]) {
   const parsed = parseArgs({ args, tokens:true, allowPositionals: true, options: {
     direct:{type:'boolean'}, pool:{type:'boolean'}, text: { type: 'boolean' }, history: { type: 'boolean' }, archived: { type: 'boolean' }, ready: { type: 'boolean' }, for: text, needs: many, none: { type: 'boolean' }, tag: many,
@@ -13,10 +19,9 @@ export function parse(args: string[]) {
     from: many, by: many, 'from-bot': text, post: text, result:text, plan: text, after: text, 'lease-seconds': text, claim: text, request: text
   } });
   const { positionals, values } = parsed;
-  const decisions = positionals[0] === 'decisions';
   const scoped = [values.join,values.result,values.direct].some(value=>value!==undefined);
-  if (decisions || scoped || positionals[0] === 'join') {
-    const repeat = decisions ? ['by', 'from'] : ['by', 'path'];
+  const repeat = repeatable(positionals[0],scoped,values.operator);
+  if (repeat) {
     const once = new Set<string>();
     for (const token of parsed.tokens) {
       if (token.kind !== 'option' || repeat.includes(token.name)) continue;

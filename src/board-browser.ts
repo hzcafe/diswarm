@@ -28,6 +28,7 @@ type Control = import('./discord-files.js').FilePanel | import('./discord-profil
   | import('./discord-forum-guidance.js').GuideDraft
   | import('./discord-forum-add.js').AddDraft
   | import('./discord-forum-manage.js').ManageDraft
+  | import('./discord-forum-manage.js').OperatorDraft
   | import('./discord-forum-tasks.js').ForumResume
   | import('./discord-forum-reviewer.js').ForumReviewer
   | {kind:'search';query:SearchQuery;position:SearchPosition} | {kind:'directory';text:string;after:string};

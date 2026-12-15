@@ -37,6 +37,7 @@ export type ForumTask = {
   guidance?: true;
   additions?: true;
   controlRelease?: string;
+  operatorGrant?: { publisher:string; message:string };
   reviewChanges?: true;
   usage?: true;
   deadline?: number;

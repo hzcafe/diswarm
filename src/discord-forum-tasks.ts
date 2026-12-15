@@ -2,7 +2,7 @@ import { ButtonBuilder, ButtonStyle, MessageFlags, type InteractionEditReplyOpti
 import { buttonRows, discordButton, displayText, pageButtons } from './components.js';
 import { deferPanel, type PanelInput } from './discord-board-interaction.js';
 import {
-  access, connect, current, deliveries, forumVersion, link, loadItems, replyOnce, type ForumItems, type ForumTarget, type Reader
+  access, connect, current, deliveries, forumVersion, link, loadItems, operated, replyOnce, type ForumItems, type ForumTarget, type Reader
 } from './discord-forum-inbox.js';
 import type { RecordView } from './forum-agent.js';
 import { interactReviewer, reviewerVersion } from './discord-forum-reviewer.js';
@@ -82,18 +82,33 @@ function delegated(view: RecordView, bot: string) {
   return { hold: task.hold.id, version: forumVersion(view), reason: task.hold.reason };
 }
 
-function taskItem(view: RecordView, bot: string, history: boolean) {
-  const { thread, task, messages } = view;
-  if (task.state === 'discussion' || messages[0]?.webhook_id) return [];
-  const archived = !!thread.thread_metadata?.archived;
-  if (history !== (archived || ['done', 'cancelled'].includes(task.state))) return [];
+function listed(view:RecordView,history:boolean,reader:Reader,operator:boolean) {
+  const {thread,task,messages} = view;
+  if (task.state==='discussion' || messages[0]?.webhook_id) return false;
+  if (thread.owner_id!==reader.owner && !operator) return false;
+  return history===(!!thread.thread_metadata?.archived || ['done','cancelled'].includes(task.state));
+}
+
+function controls(view:RecordView,bot:string,history:boolean,operator:boolean) {
+  const {thread} = view;
+  const manage = operator && !history && !thread.thread_metadata?.locked
+    ? {publisher:thread.owner_id,version:forumVersion(view)} : undefined;
+  const resume = history || operator ? undefined : delegated(view, bot);
+  return {manage,resume,reviewer:reviewerVersion(view,bot)};
+}
+
+function taskItem(view:RecordView,bot:string,history:boolean,reader:Reader) {
+  const {thread,task} = view;
+  const operator = operated(reader,view,bot);
+  if (!listed(view,history,reader,operator)) return [];
+  const buttons = controls(view,bot,history,operator);
   const labels = taskPeople(view);
-  const resume = history ? undefined : delegated(view, bot);
-  const hint = archived ? 'Archived' : hintFor(task, !!resume);
-  if (hint) labels.push(hint);
+  if (operator) labels.push('Lead <@'+thread.owner_id+'>');
+  const hint = thread.thread_metadata?.archived ? 'Archived' : hintFor(task,!!buttons.resume);
+  if (hint && (!operator || task.question || thread.thread_metadata?.archived)) labels.push(hint);
   return [{
-    id: task.revision, post: thread.id, name: thread.name, status: taskStatus(view), text: detail(view), labels,
-    message: taskDestination(task), resume, reviewer:reviewerVersion(view,bot)
+    id:task.revision, post:thread.id, name:thread.name, status:taskStatus(view), text:detail(view), labels,
+    message:taskDestination(task), ...buttons
   }];
 }
 
@@ -109,6 +124,13 @@ function taskRows(reader: Reader, data: ForumItems<Item>, requested: number, his
     lines.push('', '**' + number + ' · ' + item.status + '** · ' + displayText(item.name, 68));
     if (item.text) lines.push(displayText(item.text, 180));
     if (item.labels.length) lines.push('-# ' + item.labels.join(' · '));
+    if (item.manage) {
+      const token = reader.board.browser.save(reader.owner,reader.channel,{
+        kind:'forumOperator',post:item.post,...item.manage,bot:data.bot,revision:item.id,
+        memberVersion:data.memberVersion,number,tasksPage:page.index
+      });
+      actions.push(discordButton(reader.prefix+'op:open:'+token,'Manage '+number,ButtonStyle.Primary));
+    }
     if (item.reviewer) {
       const token = reader.board.browser.save(reader.owner,reader.channel,{
         kind:'forumReviewer',post:item.post,version:item.reviewer,bot:data.bot,revision:item.id,
@@ -130,7 +152,7 @@ function taskRows(reader: Reader, data: ForumItems<Item>, requested: number, his
 }
 
 export async function tasksPanel(input: PanelInput, reader: Reader, requested: number, history: boolean): Promise<InteractionEditReplyOptions> {
-  const data = await loadItems(input, reader, (view, bot) => taskItem(view, bot, history), history ? 'all' : 'active');
+  const data = await loadItems(input, reader, (view, bot) => taskItem(view, bot, history,reader), history ? 'all' : 'active');
   const { lines, links, actions, page } = taskRows(reader, data, requested, history);
   const { prefix } = reader;
   const navigate = (title: string, n: number) => discordButton(prefix + (history ? 'history:' : 'tasks:') + n, title);
