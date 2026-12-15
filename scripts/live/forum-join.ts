@@ -187,6 +187,21 @@ async function changePickup(d:Fixture, post:string, action:'Pause'|'Resume') {
   assert.equal(JSON.stringify([...d.posts]),snapshot);
 }
 
+async function checkQueue(d:Fixture,{plan,post}:Launch,joined:unknown,states:string[]) {
+  const prior = JSON.stringify([...d.posts]);
+  const {queue} = await d.run(publisher,'plan',plan);
+  assert.deepEqual(joined,JSON.parse(JSON.stringify(queue)));
+  assert.deepEqual(queue.items.map(i=>i.state).toSorted(),states.toSorted());
+  await using ui = phone(d,{...settings,channelId:post});
+  const card = await ui.interact((await ui.interact('plan')).press('Work queue'));
+  assert(card.press('All '+queue.counts.all));
+  for (const item of queue.items) {
+    assert(card.buttons.some(b=>b.label==='Open '+item.number && b.url?.includes('/'+item.post+'/')));
+    assert(item.since && card.content.includes('<t:'+Math.floor(item.since/1000)+':R>'));
+  }
+  assert.equal(JSON.stringify([...d.posts]),prior);
+}
+
 async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   const neighbor = d.create('Plan private','Secret',other);
   const word = randomBytes(6).toString('hex');
@@ -198,12 +213,14 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   const run = (actor:string, args:string[], writes=0) => joinProcess(d,task,related,{ actor,args,writes });
   const first = await run(alice,inspect);
   assert(first.readOnly && first.bot === alice && first.release === release);
+  if (pause) await checkQueue(d,context,first.queue,['ready']);
   const edit = [...commandArgs(roleCommand(first,'work').replace('HARNESS',author).replace('FILE','receipt.txt').replace('REVIEWER_ID',bob)),...d.repo,'--retry-format'];
   assert.equal((await run(alice,edit,2)).events[0].count,1);
   const added = expand ? await add(d,context) : undefined;
   if (added) related.push(added.id);
   if (pause) await changePickup(d,post,'Pause');
   const second = await run(bob,inspect);
+  if (pause) await checkQueue(d,context,second.queue,['review','prerequisite']);
   if (added) assert.deepEqual(second.tasks[1].waitingFor,[task]);
   assert(second.readOnly && second.bot===bob && second.tasks[0].reviewer===bob);
   const review = [...commandArgs(roleCommand(second,'review').replace('HARNESS',reviewer).replace('AUTHOR_ID',alice)),'--repo',d.second,'--retry-format'];
@@ -228,6 +245,7 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
       const snapshot = JSON.stringify([...d.posts]);
       const held = await more(alice,inspect);
       assert.equal(held.progress.phase,'paused');
+      await checkQueue(d,context,held.queue,['paused']);
       assert.deepEqual(held.commands,[]);
       assert.deepEqual((await more(alice,twice(edit))).events,[]);
       assert.equal(JSON.stringify([...d.posts]),snapshot);
@@ -250,7 +268,9 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   const combined = /Combined commit `([a-f0-9]+)`/.exec(report)?.[1];
   assert(combined);
   const saved = JSON.stringify([...d.posts]);
-  assert.deepEqual((await run(alice,inspect)).commands,[]);
+  const finished = await run(alice,inspect);
+  assert.deepEqual(finished.commands,[]);
+  if (pause) await checkQueue(d,context,finished.queue,[]);
   for (const [id,cmd] of [[alice,edit],[selected,review]] as const) assert((await run(id,cmd)).closed);
   const result = await forumCommand(await d.open(bob),['checkout','--plan',plan,'--after',release,'--from',publisher,
     '--base',d.base,'--repo',d.second,'--version',combined,'--output',d.output]) as Awaited<ReturnType<typeof assemble>>;
@@ -262,7 +282,7 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   assert(!d.reads.has(neighbor));
   return { author,reviewer,membership,interrupted,processes:pause ? 13 : replace ? 14 : added ? 11 : 7,
     ...replace && {transfers:2,lostResponses:2,priorReviewerWrites:0,matchingSubmissions:true},
-    ...added && {hashes,retainedLimits:true,waitedForReview:true},...pause && {reviewWhilePaused:true,pausedWorkerWrites:0,resumed:true},readOnlyInspections:replace || pause ? 4 : 3,patch:approved.hash,combined,tokens:workers.totals.tokens,
+    ...added && {hashes,retainedLimits:true,waitedForReview:true},...pause && {queueSnapshots:4,queueWrites:0,reviewWhilePaused:true,pausedWorkerWrites:0,resumed:true},readOnlyInspections:replace || pause ? 4 : 3,patch:approved.hash,combined,tokens:workers.totals.tokens,
     clean:true, matched:true, replayWrites:0, unrelatedReads:0 };
 }
 

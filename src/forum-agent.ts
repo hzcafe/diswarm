@@ -18,6 +18,7 @@ import { saveAttachment, verifyDelivery, type FileTarget, type PrerequisiteResul
 export { missing } from './forum-discussion.js';
 
 export type RecordView = {
+  reviewSince?: string;
   thread: ForumThread;
   messages: ForumMessage[];
   task: ForumTask;

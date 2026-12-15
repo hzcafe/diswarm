@@ -10,7 +10,7 @@ import { governedRelease, starterLine } from './forum-publication.js';
 export { starterLine } from './forum-publication.js';
 import { compareIds, controlText, initialTask, references, free, taskAt, transition, type ForumTask } from './forum-task.js';
 
-type Frame = { task: ForumTask; members?: Set<string>; added?: Map<string,Added>; unavailablePlan?: boolean; prerequisiteBase?: string | null };
+type Frame = { task: ForumTask; reviewSince?:string; members?: Set<string>; added?: Map<string,Added>; unavailablePlan?: boolean; prerequisiteBase?: string | null };
 type Read = (id: string) => Promise<Frame | undefined>;
 
 function prerequisiteBase(parents: (Frame | undefined)[]) {
@@ -120,7 +120,13 @@ async function advance(prior: Frame, log: History, message: ForumMessage, read: 
   if (message.id !== thread.id && (command === '!needs' || command === '!task'))
     return changedNeeds({log,message,task,read},command);
   if (command === '!claim') return claimFrame(task, read);
-  return settle({ ...prior, task }, log, command);
+  return settle({ ...prior, task, reviewSince:reviewStart(prior,task) }, log, command);
+}
+
+function reviewStart(prior:Frame, task:ForumTask) {
+  if (task.state!=='review') return undefined;
+  if (prior.task.state==='review' && prior.task.review?.reviewer===task.review?.reviewer) return prior.reviewSince;
+  return task.revision;
 }
 
 function settle(frame: Frame, log: History, command?: string) {
@@ -222,11 +228,11 @@ export function graph(load: Load, now: () => number) {
   };
   async function resolve(id: string, known?: ForumThread): Promise<RecordView> {
     const log = await history(id, known);
-    const { task, unavailablePlan } = await at(log);
+    const { task, unavailablePlan, reviewSince } = await at(log);
     const parents = await Promise.all(task.needs.map(need =>
       unavailablePlan && need === task.plan ? Promise.resolve(undefined) : read(need).catch(absent)));
     const guidance = task.plan && !unavailablePlan ? readGuidance(log,task,parents.find(p => p?.thread.id === task.plan)) : undefined;
-    return { thread: log.thread, messages: log.messages, task: visibleTask(taskAt(task, now())), accepted: log.accepted, ...guidance && { guidance },
+    return { thread: log.thread, messages: log.messages, reviewSince, task: visibleTask(taskAt(task, now())), accepted: log.accepted, ...guidance && { guidance },
       ...dependencies(id, task.needs, parents) };
   }
   return read;

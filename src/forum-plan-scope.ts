@@ -1,6 +1,7 @@
 import { additions, type Pending } from './forum-additions.js';
 import { elapsed } from './forum-deadline.js';
 import { compareIds } from './forum-task.js';
+import { planQueue } from './forum-queue.js';
 import { workers } from './forum-workers.js';
 import { summary, type ForumAgent, type RecordView } from './forum-agent.js';
 import { verifyAddition, verifyOpening, verifyPublished, type Plan } from './forum-plan.js';
@@ -97,14 +98,15 @@ export function planProgress({gate,views,pending}:ProgressInput) {
 }
 
 export async function planStatus(agent: ForumAgent, plan: string) {
-  const { gate, publisher, release, views, operator, stopped, mixed, pending } = await readPlan(agent, plan);
+  const snapshot = await readPlan(agent, plan);
+  const { gate, publisher, release, views, operator, stopped, mixed } = snapshot;
   const counts: Record<string, number> = {};
   const tasks = views.map(view => {
     const { id, title, state, url, assignee, holder, review, waitingFor, archived, revision } = summary(view);
     counts[state] = (counts[state] ?? 0) + 1;
     return { id, title, ...mixed && { kind:taskKind(view.task) }, state, url, assignee, holder, reviewer: review?.reviewer, waitingFor, archived, revision };
   });
-  return { plan, publisher, release, ...gate.task.team && {team:gate.task.team}, ...planProgress({gate,views,pending}), ...operator && { operator }, ...stopped && { stopped }, counts, tasks, workers:workers(views) };
+  return { plan, publisher, release, ...gate.task.team && {team:gate.task.team}, ...planProgress(snapshot), ...operator && { operator }, ...stopped && { stopped }, counts, tasks, workers:workers(views), queue:planQueue(snapshot) };
 }
 
 export async function stopPlan(agent: ForumAgent, plan: string, release: string) {

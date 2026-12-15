@@ -1,3 +1,5 @@
+import { queueButton, queueSummary } from './discord-forum-queue.js';
+import { planQueue } from './forum-queue.js';
 import { teamLine } from './forum-team.js';
 import { MessageFlags, type InteractionEditReplyOptions } from 'discord.js';
 import { buttonRows, discordButton, pageButtons } from './components.js';
@@ -39,6 +41,7 @@ export function workerPanel(reader:Reader, plan:Plan, index:number):InteractionE
   const { participants, totals, reporting } = workers(plan.views);
   const page = pageOf(participants,4,index);
   const lines = ['**Workers & usage** · '+participants.length+' participants'];
+  lines.push(queueSummary(planQueue(plan)));
   if (reporting) lines.push(usage(totals),'-# Bot reports on work and review replies only. Drafts and interrupted turns excluded.');
   else lines.push('-# Token reporting is off for this plan.');
   if (!page.items.length) lines.push('No claims yet.');
@@ -50,7 +53,7 @@ export function workerPanel(reader:Reader, plan:Plan, index:number):InteractionE
   if (plan.invitation) actions.push(discordButton(id+'3:0','Join plan'));
   else if (plan.discussion) actions.push(discordButton(id+'4:0','Discuss results'));
   actions.push(to('Refresh',page.index),discordButton(id+'0:0','All tasks'));
-  return { content:lines.join('\n'),components:buttonRows(actions),embeds:[],flags:MessageFlags.SuppressEmbeds,allowedMentions:{ parse:[] } };
+  return { content:lines.join('\n'),components:buttonRows([queueButton(reader)],actions),embeds:[],flags:MessageFlags.SuppressEmbeds,allowedMentions:{ parse:[] } };
 }
 
 export function joinPanel(reader:Reader, plan:Plan):InteractionEditReplyOptions {

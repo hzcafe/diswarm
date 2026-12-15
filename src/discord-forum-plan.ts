@@ -1,3 +1,5 @@
+import { queueButton, queueControl, queuePanel } from './discord-forum-queue.js';
+import type { QueueFilter } from './forum-queue.js';
 import { manageButtons, manageControl, managePanel, type ManageControl } from './discord-forum-manage.js';
 import { addButton, addControl, addPanel, type AddControl } from './discord-forum-add.js';
 import { finished } from './forum-rounds.js';
@@ -17,7 +19,7 @@ import { discordId } from './forum-task.js';
 import { planStarter } from './session-post.js';
 import { pageOf } from './pagination.js';
 
-type Request = { kind: 'plan'; publish?: string; guide?: GuideControl; add?:AddControl; manage?:ManageControl; run?: RunControl; workers?:boolean; entry?:'join'|'discussion'; focus: boolean; page: number };
+type Request = { kind: 'plan'; publish?: string; guide?: GuideControl; add?:AddControl; manage?:ManageControl; run?: RunControl; workers?:boolean; queue?:QueueFilter; entry?:'join'|'discussion'; focus: boolean; page: number };
 
 function privateButton(input: PanelInput) {
   return input.isButton() && input.message.flags.has(MessageFlags.Ephemeral);
@@ -35,6 +37,10 @@ export function planPage(input: PanelInput, prefix: string): Request | null | un
 }
 
 function planAction(input:PanelInput,key:string):Request | null | undefined {
+  if (key.startsWith('plan-queue:')) {
+    const queue = privateButton(input) && queueControl(key,input.channelId);
+    return queue ? {kind:'plan',focus:false,...queue} : null;
+  }
   const manage = manageControl(input,key);
   if (manage!==undefined) return manage && { kind:'plan',focus:false,page:0,manage };
   const add = addControl(input,key);
@@ -183,7 +189,9 @@ function panel(ctx:Parameters<typeof stopButton>[0], result: Plan, request: Requ
   if (receipt.line) lines.splice(1,0,receipt.line);
   if (receipt.message) actions.push(jump(reader, 'View report', reader.channel, receipt.message));
   if (result.stopped) actions.push(jump(reader, 'Stop receipt', result.post, result.stopped.id));
-  return { content:lines.join('\n'), components:buttonRows(links,manageButtons(ctx,result,page.items),guideButtons(ctx,result,page.items),buttons,actions), embeds:[],
+  const manage = manageButtons(ctx,result,page.items);
+  manage.push(queueButton(reader));
+  return { content:lines.join('\n'), components:buttonRows(links,manage,guideButtons(ctx,result,page.items),buttons,actions), embeds:[],
     flags:MessageFlags.SuppressEmbeds, allowedMentions:{ parse:[] } };
 }
 
@@ -230,6 +238,13 @@ async function loadPlan(agent: ForumAgent, reader: Reader, request: Request, acc
   return { ...result, post:plan };
 }
 
+function inspect(ctx:Parameters<typeof stopButton>[0],initial:Plan,request:Request) {
+  if (request.entry) return ({join:joinPanel, discussion:discussionPanel})[request.entry](ctx.reader,initial);
+  if (request.queue) return queuePanel(ctx,initial,request.queue,request.page);
+  if (request.workers) return workerPanel(ctx.reader,initial,request.page);
+  return undefined;
+}
+
 export async function planPanel(input: PanelInput, reader: Reader, request: Request) {
   const post = discordId(reader.channel);
   if (post === reader.board.tasks.forum) throw Error();
@@ -243,8 +258,8 @@ export async function planPanel(input: PanelInput, reader: Reader, request: Requ
     if (!('gate' in next) || next.post !== initial.post || next.release !== initial.release) throw Error();
     return next;
   };
-  if (request.entry) return ({join:joinPanel, discussion:discussionPanel})[request.entry](reader,initial);
-  if (request.workers) return workerPanel(reader,initial,request.page);
+  const inspection = inspect(ctx,initial,request);
+  if (inspection) return inspection;
   if (request.manage) return managePanel(ctx,initial,{ input,control:request.manage,reload });
   if (request.add) return addPanel(ctx,initial,{ input, control:request.add, reload });
   if (request.guide) return guidancePanel(ctx,initial,{ input, control:request.guide, reload });
