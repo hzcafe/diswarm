@@ -2,8 +2,8 @@ import { ButtonStyle, MessageFlags, TextInputStyle, codeBlock, escapeMarkdown, t
 import { buttonRows, discordButton, displayText, selectRow, textInput, textModal, type ControlRows } from './components.js';
 import { citedPatch, type CitedPatch } from './discord-forum-evidence.js';
 import { deferPanel, type PanelInput } from './discord-board-interaction.js';
-import type { RecordView } from './forum-agent.js';
-import { pickAnswer, readQuestion, type Question } from './forum-question.js';
+import type { ForumAgent, RecordView } from './forum-agent.js';
+import { decisions, pickAnswer, readQuestion, type Question } from './forum-question.js';
 import { inboxReply } from './forum-task.js';
 import { access, connect, current, deliveries, forumVersion, link, questionOwner, replyOnce, type ForumTarget, type Reader } from './discord-forum-inbox.js';
 
@@ -82,27 +82,44 @@ function preview(reader: Reader, draft: ForumAnswer, input: PanelInput, detail: 
   };
 }
 
+function result(reader: Reader, draft: ForumAnswer, receipt: string, existing?: string) {
+  const title = existing ? 'Already answered' : 'Answer posted';
+  return {
+    content: '[' + title + '](' + receipt + ') in <#' + draft.post + '>.' +
+      (existing ? '\n' + displayText(existing, 1200) + '\n-# Your draft was not posted.' : ''),
+    components: buttonRows([discordButton(reader.prefix + 'forum:' + draft.page, 'Forum questions'),
+      discordButton(reader.prefix + 'fAnswered:0', 'Answered')])
+  };
+}
+
 async function respond(input: PanelInput, reader: Reader, draft: ForumAnswer, action: string) {
-  await access(reader, draft, draft.question);
+  await access(reader, draft, draft.question, action === 'fPost' ? 'read' : 'write');
   const agent = await connect(input, reader, draft.bot);
   const read = () => agent.snapshot(reader.exclude)(draft.post);
   const view = await read();
   if (view.thread.owner_id !== (draft.publisher ?? reader.owner) || !questionOwner(reader, view, agent.me)) throw Error(unavailable);
-  if (action !== 'fPost') {
-    const patch = await citedPatch(view, validate(view, reader, draft));
-    const fresh = patch ? await read() : view;
-    await access(reader, draft, draft.question);
-    return preview(reader, draft, input, { view: fresh, info: validate(fresh, reader, draft), patch });
+  if (action === 'fPost') return postAnswer(agent, reader, draft, view);
+  const patch = await citedPatch(view, validate(view, reader, draft));
+  const fresh = patch ? await read() : view;
+  await access(reader, draft, draft.question);
+  return preview(reader, draft, input, { view: fresh, info: validate(fresh, reader, draft), patch });
+}
+
+async function postAnswer(agent: ForumAgent, reader: Reader, draft: ForumAnswer, view: RecordView) {
+  if (!draft.text || view.task.inboxBot !== draft.bot) throw Error(unavailable);
+  if (view.task.questionId !== draft.question) {
+    const answer = decisions(view).decisions?.find(item => item.id === draft.question)?.answer;
+    if (!answer) throw Error(unavailable);
+    await access(reader, draft, answer.id, 'read');
+    const same = answer.author === agent.me && answer.text === draft.text;
+    return result(reader, draft, link(reader, draft, answer.id), same ? undefined : answer.text);
   }
-  if (!draft.text) throw Error(unavailable);
+  await access(reader, draft, draft.question);
   const receipt = await replyOnce(agent, reader, view, {
     draft, expected: draft.question, content: inboxReply(reader.owner, draft.text),
     prepare: () => citedPatch(view, validate(view, reader, draft)), validate: fresh => validate(fresh, reader, draft)
   });
-  return {
-    content: '[Answer posted](' + receipt + ') in <#' + draft.post + '>.',
-    components: buttonRows([discordButton(reader.prefix + 'forum:' + draft.page, 'Forum questions')])
-  };
+  return result(reader, draft, receipt);
 }
 
 export function answerControl(input: PanelInput, prefix: string) {
@@ -148,5 +165,5 @@ export async function interactAnswer(input: PanelInput, reader: Reader, match: R
   } catch {
     response = { content: unavailable, components: buttonRows([discordButton(reader.prefix + 'forum:' + draft.page, 'Forum questions')]) };
   }
-  await input.editReply({ embeds: [], ...response, flags: [], allowedMentions: { parse: [] } });
+  await input.editReply({ embeds: [], ...response, flags: action === 'fPost' ? MessageFlags.SuppressEmbeds : [], allowedMentions: { parse: [] } });
 }

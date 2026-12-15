@@ -62,7 +62,11 @@ test('the creator previews, edits and publishes one visibly credited answer to t
   expect(history.at(-1)).toEqual({ id: answer.id, author: inboxBot, text: credit + 'First frame',
     creatorClarification: { creator: owner, authorizedInboxBot: inboxBot, question: question.id } });
   expect((await f.interact(sent.press('Forum questions'))).content).toContain('1 waiting');
-  expect((await f.interact(preview.press('Post answer'))).content).toContain('unavailable');
+  const conflict = await f.interact(preview.press('Post answer'));
+  expect(conflict.content).toContain('Already answered');
+  expect(conflict.content).toContain('First frame');
+  expect(conflict.content).not.toContain('Full GIF');
+  expect(conflict.content).toContain('/' + post + '/' + answer.id);
   expect(record.messages).toHaveLength(4);
   expect(legacy.record.messages).toHaveLength(3);
 });
@@ -93,7 +97,9 @@ test('an opted-in task trusts only its named bot and only an intact, attributed 
   expect((await wrong.interact()).buttons.map(b => b.label)).not.toContain('Answer 1');
   const { confirm } = await compose(f);
   d.send(post, owner, '!clarify Choose second', reply);
-  expect((await f.interact(confirm)).content).toContain('unavailable');
+  const conflict = await f.interact(confirm);
+  expect(conflict.content).toContain('Already answered');
+  expect(conflict.content).toContain('Choose second');
   expect((await d.run(alice, 'show', post)).messages.at(-1)?.author).toBe(owner);
 });
 
@@ -148,7 +154,9 @@ test('lost acknowledgement, immediate follow-up, competing tabs and a restarted 
     const [first, second, duplicate] = await Promise.all([id, competing, id].map(control => f.interact(control)));
     expect(first!.content).toContain('Answer posted');
     expect(first!.content).toContain('/' + post + '/' + receipt);
-    expect(second!.content).toContain('unavailable');
+    expect(second!.content).toContain('Already answered');
+    expect(second!.content).toContain('/' + post + '/' + receipt);
+    expect(second!.content).not.toContain('Which file size?');
     expect(duplicate!.content).toBe(first!.content);
   }
   await using restarted = phone(d, config);

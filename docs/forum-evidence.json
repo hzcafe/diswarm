@@ -1552,6 +1552,381 @@
     },
     "coverage": "All 55 original Board rows and 69 msgboard rows remain indexed once. The final full suite ran all 122 linked test files. The index separately records limitations and historical provider integrations excluded by the Discord-only scope."
   },
+  "questionHistory": {
+    "decision": "Keep Forum questions focused on active work. Offer Answered for accepted replies and Archived questions for unresolved requests in archived posts. A question can have an answer while its task still needs work. A later question in that same task can still be pending.",
+    "evidence": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L30",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L37-L42",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L28-L34",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L18-L21",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L177-L186",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L80-L107",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt#L197-L211"
+    ],
+    "rationale": "Vercel Board keeps the work log on the task thread. In msgboard an answer closes the personal request and a retry can recover that receipt even after channel archival. The swarm study attributes part of the benefit of later workers to reading the work of earlier ones. The pilot preserved both question and reply IDs. Diswarm can expose those IDs on the phone by using the same accepted Discord history as agent show. This leaves the shared task state and the existing private Board decisions independent.",
+    "configuration": "Open /diswarm board inbox and choose Forum questions. Own posts use the forum permissions already configured. For publisher tasks use forumQuestionOwners and the original --inbox MEMBER --via BRIDGE grant. The buttons appear after a bridge update. No new secrets, schema, command registration, bot permission or worker upgrade.",
+    "behavior": [
+      "Answered includes accepted replies in active and archived posts, newest reply first. It credits the asker, the answering member and any relaying bot. The two links open the exact question and reply. A changed citation gets a warning. A cancelled or resumed question without an accepted clarification has no answer.",
+      "Archived questions lists outstanding requests from archived posts. It does not reopen them. Restore the post in Discord and refresh Forum questions before sending a new answer. Restoring the post leaves task holds in place.",
+      "Posting another draft for an answered question returns the accepted text excerpt and its link. Retrying the same accepted reply returns the original receipt. Both paths check read access, membership and audience again. New replies require write access and the existing version check. There is no fallback to a different channel.",
+      "The default list avoids archived histories. Explicit history requests scan visible posts again. Multiple replies on one post share a permission check. Missing posts can produce a partial result. Counts and links reflect current Discord history. Edits and deletions can change which reply is accepted on replay."
+    ],
+    "reproduction": {
+      "method": "Supplementary scripted phone and worker trial against one history pattern. Compose two drafts, post one, try the other, ask a second question, archive, repeat the winning button and open a fresh Inbox. Compare with a second worker reading show.",
+      "previous": {
+        "workerSeesBoth": true,
+        "conflictShowsWinner": false,
+        "archiveReplay": false,
+        "history": false,
+        "waiting": false,
+        "replies": 1
+      },
+      "current": {
+        "workerSeesBoth": true,
+        "conflictShowsWinner": true,
+        "archiveReplay": true,
+        "history": true,
+        "waiting": true,
+        "replies": 1
+      }
+    },
+    "checks": {
+      "bun test test/forum-history.test.ts test/forum-answers.test.ts test/forum-choices.test.ts --timeout=20000": "Verify paging, long history, stale citations, direct and delegated answers, a changed accepted reply, concurrent drafts, read-only receipt recovery, ownership, transfer to a different forum and unrelated sessions. The long case reads seven decisions in one post with 120 later messages. Each refresh checks that post once in the access batch.",
+      "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun scripts/live/forum-holds.ts 1582184013014114365 --inbox": {
+        "scope": "Read the archived single-bot pilot without writing. Compare the original accepted messages and routing. In a disposable phone fixture, map the creator actions to a scripted member and keep the worker as the original bot. The post, question and answer IDs and text are unchanged. The links use the fixture guild.",
+        "checkedAt": "2026-12-15T11:28:15.907Z",
+        "forum": "1575691560027422740",
+        "archived": true,
+        "post": "1582184013014114365",
+        "hold": "1582184018823221278",
+        "resume": "1582184029124300954",
+        "question": "1582184059340197961",
+        "reassigned": "1582184067032416257",
+        "answer": "1582184076109156504",
+        "selected": "First frame",
+        "completed": "1582184108363358230",
+        "messages": 9,
+        "production": {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        "inbox": {
+          "phone": "simulated",
+          "creator": "scripted member",
+          "targetsMatched": true,
+          "selected": "First frame"
+        }
+      },
+      "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun scripts/live/forum-choices.ts 1582125534123401217": {
+        "matches": "forumChoices.archive",
+        "checkedAt": "2026-12-15T11:28:18.045Z",
+        "post": "1582125534123401217",
+        "question": "1582125551244542065",
+        "answer": "1582125562544005291",
+        "selected": "First frame",
+        "messages": 6,
+        "production": {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        }
+      },
+      "bun run verify forum decision": {
+        "scope": "Real author and independent reviewer on one machine. Scripted phone selection, dropped write response, verified dependent checkout and a simulated archive. A restarted Inbox recovers the receipt and a fresh Inbox checks both links.",
+        "trials": [
+          {
+            "discord": "simulated",
+            "author": "codex",
+            "reviewer": "claude",
+            "messages": 6,
+            "scriptedChoice": "aqua",
+            "answered": {
+              "archived": true,
+              "freshInbox": true,
+              "exactTargets": true,
+              "replayWrites": 0
+            },
+            "historyMatched": true,
+            "inboxRestarts": 1,
+            "lostResponses": 1,
+            "answerWrites": 1,
+            "sha256": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+            "dependentMatched": true,
+            "unrelatedReads": 0
+          },
+          {
+            "discord": "simulated",
+            "author": "claude",
+            "reviewer": "codex",
+            "messages": 6,
+            "scriptedChoice": "aqua",
+            "answered": {
+              "archived": true,
+              "freshInbox": true,
+              "exactTargets": true,
+              "replayWrites": 0
+            },
+            "historyMatched": true,
+            "inboxRestarts": 1,
+            "lostResponses": 1,
+            "answerWrites": 1,
+            "sha256": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+            "dependentMatched": true,
+            "unrelatedReads": 0
+          }
+        ]
+      },
+      "bun run verify forum delegation": {
+        "scope": "Real author and independent reviewer on one machine. Scripted phone selection, dropped write response, verified dependent checkout and a simulated archive. A restarted Inbox recovers the receipt and a fresh Inbox checks both links.",
+        "trials": [
+          {
+            "discord": "simulated",
+            "author": "codex",
+            "reviewer": "claude",
+            "messages": 10,
+            "publisher": "100000000000000023",
+            "answerer": "100000000000000004",
+            "operatorDenied": true,
+            "removedMappingDenied": true,
+            "answerCredited": true,
+            "fromPlan": true,
+            "scriptedChoice": "teal",
+            "answered": {
+              "archived": true,
+              "freshInbox": true,
+              "exactTargets": true,
+              "replayWrites": 0
+            },
+            "inboxRestarts": 2,
+            "lostResponses": 1,
+            "answerWrites": 1,
+            "rejected": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+            "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+            "dependentMatched": true,
+            "unrelatedReads": 0
+          },
+          {
+            "discord": "simulated",
+            "author": "claude",
+            "reviewer": "codex",
+            "messages": 10,
+            "publisher": "100000000000000023",
+            "answerer": "100000000000000004",
+            "operatorDenied": true,
+            "removedMappingDenied": true,
+            "answerCredited": true,
+            "fromPlan": true,
+            "scriptedChoice": "teal",
+            "answered": {
+              "archived": true,
+              "freshInbox": true,
+              "exactTargets": true,
+              "replayWrites": 0
+            },
+            "inboxRestarts": 2,
+            "lostResponses": 1,
+            "answerWrites": 1,
+            "rejected": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+            "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+            "dependentMatched": true,
+            "unrelatedReads": 0
+          }
+        ]
+      },
+      "bun run verify forum holds": {
+        "scope": "Real author and independent reviewer on one machine. Scripted phone selection, dropped write response, verified dependent checkout and a simulated archive. A restarted Inbox recovers the receipt and a fresh Inbox checks both links.",
+        "trials": [
+          {
+            "discord": "simulated",
+            "author": "codex",
+            "reviewer": "claude",
+            "messages": 12,
+            "heldBeforePickup": true,
+            "resumeWrites": 1,
+            "replacementWriter": "100000000000000008",
+            "preventedPickups": 3,
+            "scriptedChoice": "teal",
+            "answered": {
+              "archived": true,
+              "freshInbox": true,
+              "exactTargets": true,
+              "replayWrites": 0
+            },
+            "historyMatched": true,
+            "inboxRestarts": 2,
+            "lostResponses": 1,
+            "answerWrites": 1,
+            "rejected": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+            "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+            "dependentMatched": true,
+            "unrelatedReads": 0
+          },
+          {
+            "discord": "simulated",
+            "author": "claude",
+            "reviewer": "codex",
+            "messages": 12,
+            "heldBeforePickup": true,
+            "resumeWrites": 1,
+            "replacementWriter": "100000000000000008",
+            "preventedPickups": 3,
+            "scriptedChoice": "teal",
+            "answered": {
+              "archived": true,
+              "freshInbox": true,
+              "exactTargets": true,
+              "replayWrites": 0
+            },
+            "historyMatched": true,
+            "inboxRestarts": 2,
+            "lostResponses": 1,
+            "answerWrites": 1,
+            "rejected": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+            "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+            "dependentMatched": true,
+            "unrelatedReads": 0
+          }
+        ]
+      },
+      "bun test test/board-health.test.ts --timeout=20000 --rerun-each=30 -t \"an execution deadline cancels\"": "The initial suite counted two slow reports under load. The test now controls performance.now for the slow counter. The live execution timer still fires and the next report must wait for cleanup. All 30 repetitions passed.",
+      "scale": {
+        "scope": "Supplementary simulation with the forum and phone fixtures. Create 180 member tasks, each with five accepted answers and one pending question, and 180 unrelated posts. Archive every other post in each set. Open the active list, the first Answered page, Archived questions and the last Answered page by requesting index 299. Verify the newest and oldest answers, no unrelated histories and an unchanged post snapshot. The fixture returns one archived post per page. These counts do not estimate live latency.",
+        "transport": "simulated",
+        "posts": 360,
+        "answers": 900,
+        "unrelatedReads": 0,
+        "writes": 0,
+        "calls": {
+          "active": {
+            "posts": 90,
+            "historyRequests": 90,
+            "accessChecks": 90,
+            "archivePages": 0,
+            "chars": 342
+          },
+          "answered": {
+            "posts": 180,
+            "historyRequests": 180,
+            "accessChecks": 180,
+            "archivePages": 180,
+            "chars": 336
+          },
+          "pending": {
+            "posts": 90,
+            "historyRequests": 90,
+            "accessChecks": 90,
+            "archivePages": 180,
+            "chars": 277
+          },
+          "oldest": {
+            "posts": 180,
+            "historyRequests": 180,
+            "accessChecks": 180,
+            "archivePages": 180,
+            "chars": 353
+          }
+        }
+      },
+      "bun run verify flake": "99 passed across 4 files.",
+      "bun run verify forum": "821 passed across 66 files.",
+      "bun run verify full": "1548 passed across 154 files. Types and build passed.",
+      "bun run verify package linux-x64": "Release smoke test passed.",
+      "coverageIndex": {
+        "method": "Compare table rows in both pinned maps with the union in board-acceptance.json. Match named test files with Bun suite output. Index coverage alone cannot prove full behavior.",
+        "rows": {
+          "board": 55,
+          "msgboard": 69
+        },
+        "areas": 17,
+        "testFiles": 134,
+        "ran": 134,
+        "areasWithoutTests": [
+          "Slack, GitHub, Linear and Factory"
+        ]
+      }
+    },
+    "resilience": "The first delegated rehearsal stopped before the question on an ambiguous native review. The harness fixture now enables the existing --retry-format option. It permits one retry for a bare verdict or a recognized preface and rejects a change of verdict. An ambiguous response can still stop a trial.",
+    "rollback": {
+      "revision": "cdd672223cc3873b34443dd315e2eb5581941fdc",
+      "procedure": "Restore the previous bridge and reopen the Inbox. The older UI lacks the history tabs and returns a generic error on competing drafts. Existing replies and task states stay in Discord. The worker can read decisions with show.",
+      "comparison": "A supplementary simulation reused one temporary Inbox database and one Discord fixture across both versions. Each bridge posted a draft prepared by the other. Older controls could recover an active answer. The old bridge ignored both new navigation buttons. After archival both saved confirmations recovered the original answers on upgrade.",
+      "discord": "simulated",
+      "oldControlsIgnored": 2,
+      "sameStore": true,
+      "draftsAcrossVersions": 2,
+      "accepted": 2,
+      "replayWrites": 0,
+      "unrelatedReads": 0
+    },
+    "priorPilot": {
+      "matches": "managedBoard.receipt",
+      "checkedAt": "2026-12-15T11:27:53.414Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "bytes": 170,
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      }
+    },
+    "archives": [
+      {
+        "matches": "phonePlan.archives[0]",
+        "checkedAt": "2026-12-15T11:27:59.369Z",
+        "posts": [
+          "1582202013918167071",
+          "1582202033052844192",
+          "1582202036995358784"
+        ],
+        "phase": "completed",
+        "openQueue": 0,
+        "checkoutDenied": true,
+        "remainingFiles": 0
+      },
+      {
+        "matches": "phonePlan.archives[1]",
+        "checkedAt": "2026-12-15T11:28:06.330Z",
+        "posts": [
+          "1582214681261637703",
+          "1582214704095436853",
+          "1582214705005727764"
+        ],
+        "phase": "completed",
+        "openQueue": 0,
+        "checkoutDenied": true,
+        "remainingFiles": 0
+      },
+      {
+        "matches": "planStop.readBack",
+        "checkedAt": "2026-12-15T11:28:11.755Z",
+        "posts": [
+          "1582232312492331119",
+          "1582232330809122896",
+          "1582232332172136458"
+        ],
+        "phase": "stopped",
+        "openQueue": 0,
+        "checkoutDenied": true,
+        "remainingFiles": 0
+      }
+    ],
+    "limits": "The public records are limited to visible, accepted questions and replies. Private notes, unread filters and manual reordering belong to the separate managed Inbox. Large archives cost more Discord reads. The fresh phone and native harness checks used scripted Discord. Live independent bots on different machines remain unverified. Genuine member sign-off and wider rollout are separate."
+  },
   "projectPin": {
     "decision": "A member can ask the publisher to pin the starting Git commit for a named project. Carry the full commit in the release and its receipt. Derive every code task from that release, including later requests. Leave existing plans readable.",
     "evidence": [

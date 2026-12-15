@@ -55,6 +55,29 @@ async function choose(d: Fixture, post: string, sent: string, question: string) 
   assert.equal((await ui.interact(confirm)).content, sentOnce.content);
   assert.equal(writes, 1);
   assert((await ui.interact()).content.includes('0 waiting'));
+  return { confirm, receipt:sentOnce.content };
+}
+
+async function recoveredAnswer(d: Fixture, post: string, outcome: Awaited<ReturnType<typeof choose>>) {
+  const settings = { channelId: delegated ? post : undefined, forumQuestionOwners: delegated ? { [publisher]: owner } : {}, bot: inboxBot };
+  const record = d.posts.get(post)!;
+  const snapshot = JSON.stringify(record.messages);
+  record.thread.thread_metadata.archived = true;
+  const reply = record.messages.find(m => m.content.startsWith('!clarify '));
+  const question = reply?.message_reference?.message_id;
+  assert(reply && question);
+  await using restarted = phone(d, { ...settings, path: join(d.dir, 'phone.sqlite') });
+  const recovered = await restarted.interact(outcome.confirm);
+  assert.equal(recovered.content, outcome.receipt);
+  await using fresh = phone(d, settings);
+  const page = await fresh.interact(recovered.press('Answered'));
+  assert(page.content.includes('Archived') && page.content.toLowerCase().includes(color));
+  assert(page.content.includes('<@' + owner + '>') && page.content.includes('<@' + bob + '>'));
+  const target = (name: string) => page.buttons.find(b => b.label === name)?.url;
+  assert(target('Question 1')?.endsWith('/' + post + '/' + question));
+  assert(target('Reply 1')?.endsWith('/' + post + '/' + reply.id));
+  assert.equal(JSON.stringify(record.messages), snapshot);
+  return { archived:true, freshInbox:true, exactTargets:true, replayWrites:0 };
 }
 
 async function idle(d: Fixture, actor: string, args: string[]) {
@@ -142,7 +165,7 @@ async function exercise(author: Harness, reviewer: Harness) {
   const scope = ['--ready', '--from', delegated ? publisher : owner, '--post', post, '--base', d.base];
   if (!delegated) scope.push('--project', 'sample');
   const args = [author, ...scope, '--reviewer', bob, '--path', 'receipt.txt'];
-  const review = [reviewer, ...scope, '--by', alice, '--repo', d.second];
+  const review = [reviewer, ...scope, '--by', alice, '--repo', d.second, '--retry-format'];
   if (reassign) {
     await release(d, post, args);
     review.push('--by', replacement);
@@ -156,7 +179,7 @@ async function exercise(author: Harness, reviewer: Harness) {
     d.send(post, owner, '!assign <@' + replacement + '>');
     await idle(d, replacement, args);
   }
-  await choose(d, post, message, pending.revision);
+  const choice = await choose(d, post, message, pending.revision);
   const answer = await d.run(alice, 'show', post);
   assert(answer.state === 'review' && answer.review?.hash === hash && !answer.approved);
   assert.equal(answer.messages.at(-1)?.replyTo, pending.revision);
@@ -182,11 +205,12 @@ async function exercise(author: Harness, reviewer: Harness) {
   assert.deepEqual(result.prerequisites, [{ task: post, message: approved.message, sha256: approved.hash }]);
   assert.equal(readFileSync(join(result.cwd, 'receipt.txt'), 'utf8'), color + '\n');
   await verifyHistory(d, approved.message, approved.hash);
+  const answered = await recoveredAnswer(d, post, choice);
   assert(!d.reads.has(neighbor) && d.posts.get(neighbor)?.messages.length === 1);
   console.log(JSON.stringify({ discord: 'simulated', author, reviewer, messages: done.messages.length,
     ...reassign && { heldBeforePickup: true, resumeWrites: 1, replacementWriter: final.holder, preventedPickups: 3 },
     ...delegated && { publisher, answerer: owner, operatorDenied: true, removedMappingDenied: true, answerCredited: true, fromPlan: true },
-    scriptedChoice: color, historyMatched: !delegated || undefined, inboxRestarts: reassign || delegated ? 2 : 1, lostResponses: 1, answerWrites: 1,
+    scriptedChoice: color, answered, historyMatched: !delegated || undefined, inboxRestarts: reassign || delegated ? 2 : 1, lostResponses: 1, answerWrites: 1,
     rejected: correction ? hash : undefined, sha256: approved.hash, dependentMatched: true, unrelatedReads: 0 }));
 }
 

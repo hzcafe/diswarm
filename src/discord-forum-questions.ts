@@ -1,13 +1,14 @@
 import { ButtonBuilder, ButtonStyle, MessageFlags, escapeMarkdown, type InteractionEditReplyOptions } from 'discord.js';
 import type { Config } from './config.js';
 import type { BoardService } from './board-service.js';
-import { buttonRows, discordButton, pageButtons } from './components.js';
+import { buttonRows } from './components.js';
 import { deferPanel, type PanelInput } from './discord-board-interaction.js';
 import { interactDecisions } from './discord-decisions.js';
 import { answerButton, answerControl, interactAnswer } from './discord-forum-answers.js';
 import type { RecordView } from './forum-agent.js';
 import { readQuestion } from './forum-question.js';
 import { forumVersion, loadItems, questionOwner, type ForumItems, type Reader } from './discord-forum-inbox.js';
+import { questionHistory, questionNavigation } from './discord-forum-history.js';
 import { composeControl } from './discord-forum-manage.js';
 import { composeTask } from './discord-forum-add.js';
 import { composeGuide } from './discord-forum-guidance.js';
@@ -51,7 +52,7 @@ function label(value: string, size: number) {
 }
 
 function panel(data: ForumItems<Question>, reader: Reader, requested: number): InteractionEditReplyOptions {
-  const { prefix, guild } = reader;
+  const { guild } = reader;
   const page = pageOf(data.items, 3, requested);
   const lines = ['**Forum questions** · ' + data.items.length + ' waiting'];
   if (page.pages > 1) lines.push('-# Page ' + (page.index + 1) + ' of ' + page.pages);
@@ -70,10 +71,8 @@ function panel(data: ForumItems<Question>, reader: Reader, requested: number): I
     kind: 'forumAnswer', publisher: item.publisher, post: item.post, question: item.id, version: item.version, bot: data.bot,
     memberVersion: data.memberVersion, number: i + 1, page: page.index
   }, item.detailed)] : []);
-  const navigate = (title: string, n: number) => discordButton(prefix + 'forum:' + n, title);
-  const buttons = pageButtons(page.index, page.more, navigate);
-  buttons.push(navigate('Refresh', page.index), discordButton(prefix + 'tasks:0', 'Forum tasks'), discordButton(prefix + 'resume', 'Private Inbox'));
-  return { content: lines.join('\n'), embeds: [], components: buttonRows(links, answers, buttons), allowedMentions: { parse: [] }, flags: MessageFlags.SuppressEmbeds };
+  return { content: lines.join('\n'), embeds: [], components: [...buttonRows(links, answers), ...questionNavigation(reader, 'forum', page)],
+    allowedMentions: { parse: [] }, flags: MessageFlags.SuppressEmbeds };
 }
 
 function inboxPage(input: PanelInput, prefix: string) {
@@ -83,7 +82,7 @@ function inboxPage(input: PanelInput, prefix: string) {
     return view === 'forum' || view === 'tasks' ? { view, page: 0 } : undefined;
   }
   if (!input.customId.startsWith(prefix)) return undefined;
-  const match = /^(forum|tasks|history):(\d{1,9})$/.exec(input.customId.slice(prefix.length));
+  const match = /^(forum|fAnswered|fArchived|tasks|history):(\d{1,9})$/.exec(input.customId.slice(prefix.length));
   if (!match) return undefined;
   if (!input.isButton() || !input.message.flags.has(MessageFlags.Ephemeral)) return null;
   return { view: match[1], page: Number(match[2]) };
@@ -111,8 +110,9 @@ function location(input: PanelInput, board: BoardService | undefined, forum: str
 }
 
 async function inboxList(input: PanelInput, reader: Reader, page: { view?: string; page: number }, questionOwners?: Reader['questionOwners']) {
-  if (page.view !== 'forum') return tasksPanel(input, reader, page.page, page.view === 'history');
   const questions = { ...reader, questionOwners };
+  if (page.view === 'fAnswered' || page.view === 'fArchived') return questionHistory(input, questions, page.view, page.page);
+  if (page.view !== 'forum') return tasksPanel(input, reader, page.page, page.view === 'history');
   const data = await loadItems(input, questions, (view, bot) => question(view, bot, questions));
   return panel(data, questions, page.page);
 }

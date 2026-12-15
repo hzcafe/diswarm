@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { discord, forum as fixtureForum, guild, inboxBot, owner } from '../../test/fixtures/forum.js';
+import { phone } from '../../test/fixtures/forum-phone.js';
 import { ForumAgent } from '../../src/forum-agent.js';
 import type { Transport } from '../../src/forum-api.js';
 import { forumCommand } from '../../src/forum-cli.js';
@@ -65,9 +67,33 @@ export async function pauseTrial(rest: Transport, forum: string, actor: string, 
   return { ...result, lostResponses: trial.lost.size, preventedPickups: 2, conflictingAnswerDenied: true, unrelatedReads: 0, writes: trial.writes };
 }
 
+async function replayInbox({ thread, messages }: Awaited<ReturnType<typeof archivedTrial>>, trial: ReturnType<typeof checkPause>) {
+  assert(thread.thread_metadata?.archived && messages.length === trial.messages);
+  const d = discord();
+  const member = new Set([trial.post, trial.hold, trial.resume, trial.reassigned, trial.answer]);
+  d.posts.set(trial.post, {
+    thread: { ...thread, thread_metadata:thread.thread_metadata, owner_id:owner, parent_id:fixtureForum, guild_id:guild },
+    messages: messages.map(m => ({
+      ...m, author:member.has(m.id) ? { ...m.author, id:owner, bot:false } : m.author,
+      message_reference:m.message_reference && { ...m.message_reference, guild_id:guild }
+    }))
+  });
+  await using ui = phone(d, { bot:inboxBot });
+  const list = await ui.interact();
+  assert(list.content.includes('0 waiting') && d.reads.size === 0);
+  const history = await ui.interact(list.press('Answered'));
+  const targets = history.buttons.flatMap(b => b.url ? [b.url] : []);
+  assert.deepEqual(targets, [trial.question, trial.answer].map(id => 'https://discord.com/channels/' + guild + '/' + trial.post + '/' + id));
+  assert(history.content.includes(trial.selected) && history.content.includes('Archived'));
+  assert.deepEqual(d.reads, new Set([trial.post]));
+  return { phone:'simulated', creator:'scripted member', targetsMatched:true, selected:trial.selected };
+}
+
 if (import.meta.main) {
   const post = discordId(process.argv[2]);
-  const { agent, forum, production } = await archivedTrial(post, title);
+  const archive = await archivedTrial(post, title);
+  const { agent, forum, production } = archive;
   const result = checkPause(await agent.inspect(post), agent.me);
-  console.log(JSON.stringify({ checkedAt: new Date(), forum, archived: true, ...result, production }));
+  const inbox = process.argv.includes('--inbox') ? await replayInbox(archive, result) : undefined;
+  console.log(JSON.stringify({ checkedAt: new Date(), forum, archived: true, ...result, production, inbox }));
 }

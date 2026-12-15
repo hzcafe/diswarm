@@ -112,7 +112,7 @@ function taskRows(reader: Reader, data: ForumItems<Item>, requested: number, his
 }
 
 export async function tasksPanel(input: PanelInput, reader: Reader, requested: number, history: boolean): Promise<InteractionEditReplyOptions> {
-  const data = await loadItems(input, reader, (view, bot) => taskItem(view, bot, history), history);
+  const data = await loadItems(input, reader, (view, bot) => taskItem(view, bot, history), history ? 'all' : 'active');
   const { lines, links, resumes, page } = taskRows(reader, data, requested, history);
   const { prefix } = reader;
   const navigate = (title: string, n: number) => discordButton(prefix + (history ? 'history:' : 'tasks:') + n, title);

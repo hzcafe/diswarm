@@ -120,6 +120,7 @@ test('report queue removes expired and disconnected requests, counts a slow read
 });
 
 test('an execution deadline cancels active work and the next report runs once cleanup finishes', async () => {
+  using clock = spyOn(performance, 'now').mockReturnValue(0);
   const queue = new BoardReportQueue(2, 1000, 5, 20),
     release = Promise.withResolvers<void>();
   const active = queue
@@ -134,6 +135,7 @@ test('an execution deadline cancels active work and the next report runs once cl
   expect(rejection).toBeInstanceOf(BoardBusy);
   expect(rejection.timedOut).toBe(true);
   expect(queue.status()).toMatchObject({ active: 1, queued: 1, timedOut: 1, shed: 0 });
+  clock.mockReturnValue(20);
   release.resolve();
   expect(await next).toBe(42);
   expect(queue.status()).toMatchObject({ active: 0, queued: 0, completed: 2, slow: 1 });

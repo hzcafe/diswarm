@@ -87,7 +87,7 @@ export async function archivedTrial(post: string, title: string) {
   assert(thread.thread_metadata?.archived && thread.name === title && thread.owner_id === agent.me);
   assert(messages.every(m => m.author.id === agent.me && m.author.bot && !m.webhook_id && !m.edited_timestamp));
   const production = routing(config.stateDir, post, messages.map(m => m.id));
-  return { agent, forum, messages, production };
+  return { agent, forum, thread, messages, production };
 }
 
 async function readBack(post: string) {

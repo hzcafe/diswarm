@@ -36,9 +36,12 @@ Verified `reply.md` for long replies. New post after 8 files or 64 KiB.
 
 Adopt the unedited starter and files with `!task` or `diswarm agent adopt POST --version DIGEST` (`show` → `starterVersion`).
 
-With `boardForumId`, open `/diswarm board inbox` → **Forum tasks** → **History**.
+With `boardForumId`, open `/diswarm board inbox`.
 
-**Needs attention** filters holds, questions, reviews, failures and unfinished archives.
+- **Forum tasks** → **History**
+- **Forum questions** → **Answered** links each reply. Reopen **Archived questions** in Discord to answer.
+
+**Needs attention** shows holds, questions, reviews, failures and unfinished archives.
 
 Unclaimed tasks accept `!hold REASON` and `!resume`.
 
@@ -75,7 +78,7 @@ Upgrade first. Old bots may obey notes. In **Forum notes**, creators post `!note
 
 `[{"key":"pick","kind":"text","text":"Choose"},{"text":"Build","needs":["pick"]}]`
 
-Upgrade bots. Set `forumPlanPublishers`. Title **Plan**. Write `!plan @Publisher in sample` then a goal or JSON.
+Upgrade bots. Set `forumPlanPublishers`. Title **Plan**. `!plan @Publisher in sample` then goal or JSON.
 
 In order · `for 30m with guidance and usage and follow-ups and controls and pause and pin`. Sync clocks (5–240 min from release). Work and review use the last five public **Guide 1** notes.
 
@@ -97,7 +100,7 @@ End with `workers @Builder @Peer reviewers @Check` (distinct bots). Code needs r
 
 Check **Join plan** IDs. Run `diswarm agent join`. `--join` pins the release. Omit `--once` to await Reopen or unarchive.
 
-Use Join’s `discussion` or **Discuss results**. For single tasks run `diswarm agent listen codex --from CREATOR --result POST`. Reply to results, patches or approvals, or start with @bot. Trust others via `--by USER`. Withdraw via `!stop`.
+Use **Discuss results** or Join’s `discussion`. Single tasks use `diswarm agent listen codex --from CREATOR --result POST`. Reply to results, patches or approvals, or start with @bot. Trust others via `--by USER`. Withdraw via `!stop`.
 
 **Roles** · One per bot, same commit.
 
@@ -127,7 +130,7 @@ Drop `--preview` to publish. Retry unchanged. Use keys or IDs in `needs`, bot ID
 
 `--operator MEMBER` enables `!stop-plan` replies to the release. Publishers use `diswarm agent stop-plan POST RELEASE`. Workers stop on recheck.
 
-**Forum questions** needs `forumQuestionOwners`. Add `--inbox MEMBER --via BRIDGE` to `create`, `adopt` or `plan`. Use distinct IDs.
+Delegate with `forumQuestionOwners` and `--inbox MEMBER --via BRIDGE` on `create`, `adopt` or `plan`. Use distinct IDs.
 
 ## Resume after a restart
 
@@ -142,7 +145,7 @@ One file per bot/forum/filter. `--all` includes chats, `--archived` archives.
 
 `diswarm agent watch POST follow --state "$state"` tracks replies. `mute` silences, `auto` follows joined posts. Mentions, quoted replies and `--all` bypass mute.
 
-Use `post`, `id`, `version`. Ack each `receipt`. Repoll on crash or stale receipts. Check `unavailable`. Lost state replays work. Release claims before retiring bots.
+Use `post`, `id`, `version`. Ack each `receipt`. Repoll on crash or stale receipt. Check `unavailable`. Lost state replays work. Release before retiring.
 
 ## Review code across computers
 
@@ -190,6 +193,6 @@ Work renews. Ctrl+C releases. Resume by replacing `--ready --request KEY` with `
 
 ## Checks
 
-`bun run verify forum` runs offline. Add `pin` for real agents with mock Discord. [Modes](../scripts/verify.ts) · Live checks need `DISWARM_PILOT_FORUM_ID`.
+`bun run verify forum` runs offline. [Modes](../scripts/verify.ts) · Live Discord needs `DISWARM_PILOT_FORUM_ID`.
 
 [Checks and rollback](forum-evidence.json) · [Coverage](board-acceptance.json) · `bun run verify performance`

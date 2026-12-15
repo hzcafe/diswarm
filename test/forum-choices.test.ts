@@ -112,7 +112,10 @@ test('multiple selections keep the proposed order and support an edited answer o
   const custom = await f.interact(detail.press('Write answer'));
   const rival = await f.interact(custom.modal, owner, true, 'Something else');
   expect((await f.interact(update.press('Post answer'))).content).toContain('Answer posted');
-  expect((await f.interact(rival.press('Post answer'))).content).toContain('unavailable');
+  const conflict = await f.interact(rival.press('Post answer'));
+  expect(conflict.content).toContain('Already answered');
+  expect(conflict.content).toContain('Keep both small');
+  expect(conflict.content).not.toContain('Something else');
   expect(d.record.messages.at(-1)?.content).toBe(credit + editor.value + '\nKeep both small.');
 });
 

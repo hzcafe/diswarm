@@ -18,7 +18,7 @@ const unavailable = 'Forum post unavailable.';
 export const deliveries = new KeyedQueue();
 
 export async function readable<T extends { post: string }>({ board, owner }: Reader, items: T[]) {
-  const ids = items.map(item => item.post);
+  const ids = [...new Set(items.map(item => item.post))];
   if (board.postAccess.readPosts && ids.length) {
     const allowed = await board.postAccess.readPosts(owner, ids);
     if (!allowed) throw Error(unavailable);
@@ -47,9 +47,12 @@ export function questionOwner(reader: Reader, { task, thread, messages }: Record
     reader.questionOwners?.[thread.owner_id] === reader.owner;
 }
 
-async function candidates(agent: ForumAgent, reader: Reader, archived: boolean) {
+type Posts = 'active' | 'archived' | 'all';
+
+async function candidates(agent: ForumAgent, reader: Reader, scope: Posts) {
   const { owner, questionOwners, exclude } = reader;
-  const posts = (await agent.threads(archived)).filter(t => archived || !t.thread_metadata?.archived);
+  const posts = (await agent.threads(scope !== 'active')).filter(t =>
+    scope === 'all' || !!t.thread_metadata?.archived === (scope === 'archived'));
   const own = posts.filter(t => t.owner_id === owner);
   if (!questionOwners) return own;
   const delegated = posts.filter(t => t.owner_id !== agent.me && questionOwners[t.owner_id] === owner && !exclude(t.id));
@@ -59,12 +62,12 @@ async function candidates(agent: ForumAgent, reader: Reader, archived: boolean) 
 }
 
 export async function loadItems<T extends { post: string; id: string }>(input: PanelInput, reader: Reader,
-  select: (view: RecordView, bot: string) => T[], archived = false): Promise<ForumItems<T>> {
+  select: (view: RecordView, bot: string) => T[], scope: Posts = 'active'): Promise<ForumItems<T>> {
   const { board, owner, exclude } = reader;
   const before = board.memberAccess.status(owner);
   if (before.suspended || board.transferred() || !await board.postAccess(owner, board.tasks.forum, 'read')) throw Error(unavailable);
   const agent = await connect(input, reader);
-  const own = await candidates(agent, reader, archived);
+  const own = await candidates(agent, reader, scope);
   const { views } = await agent.collect(own, undefined, exclude);
   const pending = views.flatMap(view => view ? select(view, agent.me) : []);
   const visible = await readable(reader, pending);
@@ -85,9 +88,9 @@ export function current({ board, owner, exclude }: Reader, draft: Pick<ForumTarg
     throw Error(unavailable);
 }
 
-export async function access(reader: Reader, draft: Pick<ForumTarget, 'post' | 'memberVersion'>, message: string) {
+export async function access(reader: Reader, draft: Pick<ForumTarget, 'post' | 'memberVersion'>, message: string, mode: 'read' | 'write' = 'write') {
   current(reader, draft);
-  if (!await reader.board.postAccess(reader.owner, draft.post, 'write', message)) throw Error(unavailable);
+  if (!await reader.board.postAccess(reader.owner, draft.post, mode, message)) throw Error(unavailable);
   current(reader, draft);
 }
 
