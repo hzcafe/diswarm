@@ -10,6 +10,7 @@ import { git, reviewFixture } from '../../test/fixtures/forum-review.js';
 import { joinProcess, receiptGoal } from './forum-process.js';
 
 type Fixture = ReturnType<typeof reviewFixture>;
+const expand = process.argv.includes('--follow-ups');
 const settings = { bot:inboxBot, allowAnswers:true, forumQuestionOwners:{ [publisher]:owner }, forumPlanPublishers:[publisher] };
 
 function commandArgs(command:string) {
@@ -18,7 +19,7 @@ function commandArgs(command:string) {
 }
 
 async function start(d:Fixture, word:string) {
-  const post = d.create('Plan test','!plan <@'+publisher+'> at '+d.base+' with usage\n'+JSON.stringify([{text:receiptGoal(word)}]));
+  const post = d.create('Plan test','!plan <@'+publisher+'> at '+d.base+(expand ? ' with usage and follow-ups' : ' with usage')+'\n'+JSON.stringify([{text:receiptGoal(word)}]));
   const scope = ['--from',owner,'--via',inboxBot,'--post',post];
   await using ui = phone(d,{ ...settings,channelId:post });
   await ui.interact((await ui.interact('plan')).press('Confirm publication'));
@@ -32,21 +33,74 @@ async function start(d:Fixture, word:string) {
   return { plan, release, post, task, scope, inspect:commandArgs(command) };
 }
 
+type Launch = Awaited<ReturnType<typeof start>>;
+
+async function add(d:Fixture, context:Launch) {
+  const { post,plan,task,scope,release } = context;
+  await using ui = phone(d,{ ...settings,channelId:post });
+  const card = await ui.interact('plan');
+  assert(card.content.includes('Awaiting review'));
+  const modal = await ui.interact(card.press('Add task'));
+  assert(modal.modal);
+  const word = randomBytes(6).toString('hex');
+  const fields = { brief:receiptGoal(word), kind:'code',assignee:alice,needs:'1' };
+  const preview = await ui.interact(modal.modal,owner,true,{fields});
+  assert(preview.content.includes(word) && preview.content.includes(task));
+  const token = preview.press('Confirm task');
+  assert((await ui.interact(token)).content.includes('Task requested'));
+  const publish = ['serve','publish',...scope,'--base',d.base,...d.repo,'--once'];
+  const scan = async () => await forumCommand(await d.open(publisher),publish) as {events:{action:string;task:string}[];unavailable:string[]};
+  const status = await scan();
+  const added = status.events[0];
+  assert(added?.task && added.action==='added' && !status.unavailable.length);
+  const saved = JSON.stringify([...d.posts]);
+  await ui.interact(token);
+  assert.deepEqual((await scan()).events,[]);
+  assert.equal(JSON.stringify([...d.posts]),saved);
+  const check = await d.run(alice,'plan',plan);
+  assert.equal(check.release,release);
+  assert.deepEqual(check.tasks[1]?.waitingFor,[task]);
+  assert.equal(check.tasks[1].assignee,alice);
+  return { id:added.task,word };
+}
+
+function twice(args:string[]) {
+  const index = args.indexOf('--limit');
+  assert(index>=0 && args[index+1]==='1');
+  return args.with(index+1,'2');
+}
+
 async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   const neighbor = d.create('Plan private','Secret',other);
   const word = randomBytes(6).toString('hex');
-  const { plan, release, post, task, scope, inspect } = await start(d,word);
-  const run = (actor:string, args:string[], writes=0) => joinProcess(d,task,[post,plan],{ actor,args,writes });
+  const context = await start(d,word);
+  const { plan, release, post, task, scope, inspect } = context;
+  const related = [post,plan];
+  const run = (actor:string, args:string[], writes=0) => joinProcess(d,task,related,{ actor,args,writes });
   const first = await run(alice,inspect);
   assert(first.readOnly && first.bot === alice && first.release === release && first.commands.length === 2);
   const edit = [...commandArgs(first.commands[0].replace('HARNESS',author).replace('FILE','receipt.txt').replace('REVIEWER_ID',bob)),...d.repo,'--retry-format'];
   assert.equal((await run(alice,edit,2)).events[0].count,1);
+  const added = expand ? await add(d,context) : undefined;
+  if (added) related.push(added.id);
   const second = await run(bob,inspect);
+  if (added) assert.deepEqual(second.tasks[1].waitingFor,[task]);
   assert(second.readOnly && second.bot===bob && second.tasks[0].reviewer===bob);
   const review = [...commandArgs(second.commands[1].replace('HARNESS',reviewer).replace('AUTHOR_ID',alice)),'--repo',d.second,'--retry-format'];
   assert.equal((await run(bob,review,1)).events[0].count,1);
   const { approved } = await d.run(publisher,'show',task);
   assert(approved?.reviewer===bob);
+  const hashes = [approved.hash];
+  if (added) {
+    const more = (actor:string,args:string[],writes=0)=>joinProcess(d,added.id,[post,plan,task],{actor,args,writes});
+    for (const [actor,args] of [[alice,edit],[bob,review]] as const)
+      assert.equal((await more(actor,args)).events[0].action,'limit');
+    assert.equal((await more(alice,twice(edit),2)).events[0].count,1);
+    assert.equal((await more(bob,twice(review),1)).events[0].count,1);
+    const later = await d.run(publisher,'show',added.id);
+    assert(later.approved?.reviewer===bob && later.approved.hash!==approved.hash);
+    hashes.push(later.approved.hash);
+  }
   const { workers } = await d.run(publisher,'plan',plan);
   assert.equal(workers.totals.missing,0);
   assert(workers.totals.tokens && workers.totals.tokens>0);
@@ -59,13 +113,13 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   for (const [id,cmd] of [[alice,edit],[bob,review]] as const) assert((await run(id,cmd)).closed);
   const result = await forumCommand(await d.open(bob),['checkout','--plan',plan,'--after',release,'--from',publisher,
     '--base',d.base,'--repo',d.second,'--version',combined,'--output',d.output]) as Awaited<ReturnType<typeof assemble>>;
-  assert.equal(result.patches[0]?.sha256,approved.hash);
-  assert.equal(await Bun.file(join(result.cwd,'receipt.txt')).text(),word+'\n');
+  assert.deepEqual(result.patches.map(p=>p.sha256),hashes);
+  assert.equal(await Bun.file(join(result.cwd,'receipt.txt')).text(),(added?.word ?? word)+'\n');
   assert.equal(git(result.cwd,'rev-parse','HEAD').toString().trim(),combined);
   assert.equal(git(result.cwd,'status','--porcelain').length,0);
   assert.equal(JSON.stringify([...d.posts]),saved);
   assert(!d.reads.has(neighbor));
-  return { author,reviewer,processes:7,readOnlyInspections:3,patch:approved.hash,combined,tokens:workers.totals.tokens,
+  return { author,reviewer,processes:added ? 11 : 7,...added && {hashes,retainedLimits:true,waitedForReview:true},readOnlyInspections:3,patch:approved.hash,combined,tokens:workers.totals.tokens,
     clean:true, matched:true, replayWrites:0, unrelatedReads:0 };
 }
 

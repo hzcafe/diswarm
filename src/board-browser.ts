@@ -24,6 +24,7 @@ export type RunSteerTarget = {kind:'runSteer';run:string;worker:string;thread:st
 type Control = import('./discord-files.js').FilePanel | import('./discord-profiles.js').ProfilePanel | {kind:'guestRoster';name:string;target:string;after:number} | import('./board-guests.js').GuestPanel | {kind:'inboxDelegate';grant:string;enabled:boolean;version:number;accessVersion:number} | import('./board-member-access.js').MemberChange | {kind:'memberAccessList';after:string} | import('./board-enrollment-invites.js').EnrollmentInviteControl | import('./board-agent-access.js').AccessList | import('./board-agent-access.js').AgentAccessPanel | import('./board-direct-messages.js').DMPanel | import('./board-channel-reads.js').ReadCapture | import('./board-mention-picker.js').MentionPageCursor | RunSteerTarget | RunGuidanceDraft | CorrectionDraft | ReplyDraft | Page | Editor | ActivityPanel | ChatPanel | SpacePanel | {kind:'noteHistory';boundary:string;before:string}
   | import('./discord-forum-answers.js').ForumAnswer
   | import('./discord-forum-guidance.js').GuideDraft
+  | import('./discord-forum-add.js').AddDraft
   | import('./discord-forum-tasks.js').ForumResume
   | {kind:'search';query:SearchQuery;position:SearchPosition} | {kind:'directory';text:string;after:string};
 

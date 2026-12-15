@@ -42,9 +42,10 @@ export function phone(d: ReturnType<typeof discord>, { bot = alice, path = ':mem
   const adapter = new DiscordAdapter({ ...config, forumPlanPublishers, forumQuestionOwners, boardNotes }, store, board);
   const rest = d.api(bot);
   if (!allowAnswers) rest.post = async () => { throw Error('Unexpected public write'); };
-  const interact = async (control = 'forum', member = owner, ephemeral = true, data?: string | string[] | { channelId: string }) => {
-    const value = typeof data === 'string' ? data : undefined;
-    const channelId = typeof data === 'object' && !Array.isArray(data) ? data.channelId : origin;
+  const interact = async (control = 'forum', member = owner, ephemeral = true, data?: string | string[] | { channelId: string } | { fields: Record<string,string> }) => {
+    const fields = typeof data === "object" && "fields" in data ? data.fields : undefined;
+    const value = fields ? "" : typeof data === 'string' ? data : undefined;
+    const channelId = typeof data === "object" && "channelId" in data ? data.channelId : origin;
     const values = Array.isArray(data) ? data : undefined;
     let reply: Response | undefined, deferred = 0, updates = 0;
     const slash = !control.startsWith('dx:');
@@ -54,7 +55,7 @@ export function phone(d: ReturnType<typeof discord>, { bot = alice, path = ':mem
       message: { flags: { has: (flag: MessageFlags) => ephemeral && flag === MessageFlags.Ephemeral } },
       isChatInputCommand: () => slash, isButton: () => !slash && value === undefined && !values,
       isStringSelectMenu: () => !!values, values,
-      isModalSubmit: () => value !== undefined, isFromMessage: () => true, fields: { getTextInputValue: () => value },
+      isModalSubmit: () => value !== undefined, isFromMessage: () => true, fields: { getTextInputValue: (name:string) => fields ? fields[name] ?? "" : value },
       showModal: async (modal: { toJSON: () => { custom_id: string; title: string; components: { components: { value?: string }[] }[] } }) => {
         const form = modal.toJSON();
         await respond({ content: form.title, modal: form.custom_id, value: form.components[0]?.components[0]?.value });

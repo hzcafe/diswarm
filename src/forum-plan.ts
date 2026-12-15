@@ -7,7 +7,8 @@ import { deadlineLine } from './forum-deadline.js';
 import { stopRelay } from './forum-delegation.js';
 import type { Transport } from './forum-api.js';
 import { checkDraft, drafts, planEntry, publishDraft, requestFor, requestKey } from './forum-create.js';
-import { checkPages, mixedDigest, publication, stagePages, starterLine } from './forum-publication.js';
+import type { Added, Pending } from './forum-additions.js';
+import { taskKind, checkPages, mixedDigest, publication, stagePages, starterLine } from './forum-publication.js';
 import { discordId } from './forum-task.js';
 import { dependencyOrder } from './task-dependencies.js';
 
@@ -52,19 +53,21 @@ function planKinds(steps: ReturnType<typeof parse>['steps'], { base, project }: 
   return { kinds, mixed, kindsLine };
 }
 
-type Preparation = PlanOptions & { stopVia?:string; guidance?:boolean; usage?:boolean; minutes?:number };
+type Preparation = PlanOptions & { stopVia?:string; additions?:boolean; guidance?:boolean; usage?:boolean; minutes?:number };
 
 const usageLine = (usage?:boolean) => usage ? '\n-# Usage · public worker tokens' : '';
 
-function relayLine(publisher: string, operator: string | undefined, { inbox, via, stopVia, guidance, usage, minutes }: Preparation) {
+const followLine = (allowed?:boolean) => allowed ? '\n-# Follow-ups · operator' : '';
+
+function relayLine(publisher: string, operator: string | undefined, { inbox, via, stopVia, guidance, usage, minutes, additions }: Preparation) {
   if (stopVia && (inbox !== operator || via !== stopVia)) throw Error('Use the same operator and bridge for questions.');
-  if ((guidance || usage || minutes !== undefined) && !stopVia) throw Error('Choose a confirmed operator and bridge.');
+  if ([additions,guidance,usage,minutes].some(Boolean) && !stopVia) throw Error('Choose a confirmed operator and bridge.');
   const relay = stopRelay(publisher, operator, stopVia && discordId(stopVia));
-  return relay + (guidance ? '\n-# Guidance · next pickup' : '') + deadlineLine(minutes) + usageLine(usage);
+  return relay + (guidance ? '\n-# Guidance · next pickup' : '') + deadlineLine(minutes) + usageLine(usage) + followLine(additions);
 }
 
-function grant(operator:string,{stopVia,guidance,minutes,usage}:Preparation) {
-  return {operator,stopVia,...guidance && { guidance:true },...minutes && { minutes },...usage && { usage:true }};
+function grant(operator:string,{stopVia,guidance,minutes,usage,additions}:Preparation) {
+  return {operator,stopVia,...guidance && { guidance:true },...minutes && { minutes },...usage && { usage:true },...additions && { additions:true }};
 }
 
 export function prepare(agent: Pick<ForumAgent, 'me' | 'forum'>, document: unknown, options: Preparation) {
@@ -95,6 +98,27 @@ export function prepare(agent: Pick<ForumAgent, 'me' | 'forum'>, document: unkno
     markers.set(request(i, []).marker, row.title);
   }
   return { steps, kinds, mixed, order, local, external, digest, gate, markers, request, operator };
+}
+
+type Scope = { gate:RecordView; views:RecordView[] };
+
+export function followUp({ gate,views }:Scope, addition:Pending) {
+  const { text,assignee,needs,id,kind } = addition;
+  const task = views.find(view=>taskKind(view.task)===kind)?.task;
+  if (!task) throw Error(conflict);
+  const source = task.project ? { project:task.project } : { base:task.commit };
+  const title = text.split('\n')[0]?.trim().slice(0,80).toWellFormed() || 'Follow-up task';
+  const options = { ...source, request:'follow-up.'+gate.task.revision+'.'+id, governed:true,
+    inbox:gate.task.operator, via:gate.task.stopVia, for:assignee, needs:[gate.thread.id,...needs] };
+  return { title, brief:text, options, draftAfter:id };
+}
+
+export function verifyAddition(scope:Scope, view:RecordView, added:Added) {
+  const { thread } = scope.gate;
+  const draft = followUp(scope,added.request);
+  const site = { me:thread.owner_id,forum:discordId(thread.parent_id ?? undefined) };
+  verifyOpening(view,requestFor(site,draft,[],draft.options.request));
+  if (view.task.adoption?.message!==added.opening || view.task.adoption.version!==added.version) throw Error(conflict);
 }
 
 async function checkExternal(agent: ForumAgent, plan: Plan) {

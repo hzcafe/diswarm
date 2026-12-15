@@ -74,9 +74,10 @@ export async function inspectJoin(agent:ForumAgent, url:string, values:Options) 
       fresh.result.plan!==plan || fresh.result.release!==release) throw Error(invalid);
   const report = reportReceipt(agent,fresh,result);
   if (report && 'invalid' in report) throw Error(invalid);
-  const progress = planProgress(result.views);
+  const progress = planProgress(result.views,result.pending);
   const tasks = result.views.map(member);
   const kinds = new Set(result.views.filter(view=>!finished(view)).map(view=>taskKind(view.task)));
+  if (result.pending) kinds.add(result.pending.kind);
   return { readOnly:true, bot:agent.me, guild:agent.guild, forum:agent.forum, ...scope, plan, release, progress,
     project:request.project, base:request.base, guidance:request.guidance, publicUsage:request.usage, tasks,
     instructions:'Review the posts and trusted identities. Choose codex or claude for HARNESS. Supply local files and a trusted full commit for projects. Use different bots for author and reviewer. Each command scans once and can spend tokens and post publicly.',

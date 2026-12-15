@@ -7,7 +7,7 @@ import { inboxStop } from './forum-delegation.js';
 import { planProgress, type readPlan } from './forum-plan-scope.js';
 import type { ReportReceipt } from './forum-report.js';
 
-export type Plan = Awaited<ReturnType<typeof readPlan>> & { post: string; report?: ReportReceipt; invitation?:string };
+export type Plan = Awaited<ReturnType<typeof readPlan>> & { post: string; report?: ReportReceipt; invitation?:string; proposalReceipt?:string };
 export type Stop = { confirm: boolean; token: string };
 type Context = { reader: Reader; agent: ForumAgent; memberVersion: number; recheck: () => Promise<void> };
 
@@ -17,17 +17,17 @@ function eligible({ reader, agent }: Context, plan: Plan) {
 
 function token({ reader, agent, memberVersion }: Context, plan: Plan, confirm: boolean) {
   const origin = [reader.guild, reader.channel, reader.owner, memberVersion, agent.me, plan.publisher, plan.post, plan.release];
-  return sha256Json([origin, forumVersion(plan.gate), confirm && plan.views.map(forumVersion)]).slice(0, 32);
+  return sha256Json([origin, forumVersion(plan.gate), plan.pending?.digest, confirm && plan.views.map(forumVersion)]).slice(0, 32);
 }
 
 export function stopButton(ctx: Context, plan: Plan) {
-  if (!eligible(ctx, plan) || plan.stopped || planProgress(plan.views).terminal) return undefined;
+  if (!eligible(ctx, plan) || plan.stopped || planProgress(plan.views,plan.pending).terminal) return undefined;
   return discordButton(ctx.reader.prefix + 'plan-stop:ask:' + token(ctx, plan, false), 'Stop plan', ButtonStyle.Danger);
 }
 
 function preview(ctx: Context, plan: Plan): InteractionEditReplyOptions {
   const { reader } = ctx;
-  const { done, total, cancelled } = planProgress(plan.views);
+  const { done, total, cancelled } = planProgress(plan.views,plan.pending);
   const active = plan.views.filter(v => v.task.state === 'claimed').length;
   const review = plan.views.filter(v => v.task.state === 'review').length;
   const lines = [
@@ -36,6 +36,7 @@ function preview(ctx: Context, plan: Plan): InteractionEditReplyOptions {
     'Keep ' + done + ' completed ' + (done === 1 ? 'result' : 'results') + '. Workers stop at their next check.',
     'The bridge will post your request publicly in <#' + plan.post + '> and credit <@' + reader.owner + '>. This cannot be undone.'
   ];
+  if (plan.pending) lines.push('Discard the pending task request.');
   const stop = discordButton(reader.prefix + 'plan-stop:yes:' + token(ctx, plan, true), 'Confirm stop', ButtonStyle.Danger);
   const back = discordButton(reader.prefix + 'plan:' + reader.channel + ':0:0', 'Keep working');
   return { content:lines.join('\n'), components:buttonRows([back, stop]), embeds:[],
@@ -51,7 +52,7 @@ function changed(reader: Reader): InteractionEditReplyOptions {
 async function validate(ctx: Context, plan: Plan, stop: Stop) {
   if (!eligible(ctx, plan)) throw Error();
   if (plan.stopped) return plan;
-  if (planProgress(plan.views).terminal || stop.token !== token(ctx, plan, stop.confirm)) return changed(ctx.reader);
+  if (planProgress(plan.views,plan.pending).terminal || stop.token !== token(ctx, plan, stop.confirm)) return changed(ctx.reader);
   await access(ctx.reader, { post:plan.post, memberVersion:ctx.memberVersion }, plan.release);
   return undefined;
 }

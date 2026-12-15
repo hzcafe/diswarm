@@ -9,7 +9,7 @@ import { planStarter } from './session-post.js';
 import { releasePlan } from './forum-plan.js';
 import { changed, planRequest, proposal, released, type Route } from './forum-proposal.js';
 
-export type PublishOptions = Route & { report?: boolean; source?: Source; post?: string; seconds: number; planner?: Planner; signal?: AbortSignal };
+export type PublishOptions = Route & { expand?:boolean; report?: boolean; source?: Source; post?: string; seconds: number; planner?: Planner; signal?: AbortSignal };
 export { planRequest };
 export type Confirmed = ReturnType<typeof planRequest> & { confirmation: string };
 
@@ -100,6 +100,13 @@ async function pending(agent: ForumAgent, rest: Transport, options: PublishOptio
 export async function publishRequest(agent: ForumAgent, rest: Transport, options: PublishOptions) {
   const { from, via } = options;
   if (new Set([agent.me, from, via]).size !== 3) throw Error('Use distinct publisher, member and bridge IDs.');
+  if (options.expand && options.post) {
+    const request = confirmed(await agent.discussion(options.post),options,agent.me);
+    if (!request || !('plan' in request) || !request.result || !request.additions) throw Error(changed);
+    const { addRequested } = await import('./forum-follow-up.js');
+    const result = await addRequested(agent, rest, { ...request,result:request.result },options.signal);
+    if (result) return result;
+  }
   if (options.report) {
     const { reportOutcome } = await import('./forum-report.js');
     return reportOutcome(agent, rest, options);

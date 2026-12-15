@@ -31,12 +31,22 @@ function fingerprint({ gate, views }: Release) {
   return sha256Json([outcomeEvidence(gate), views.map(outcomeEvidence)]);
 }
 
-export async function assemble(cwd: string, release: Release, source: Source) {
-  const { gate, views } = release;
+function unfinished(view:RecordView) {
+  return view.task.state!=='done' || view.waitingFor.length>0;
+}
+
+function checkRelease(release:Release, source:Source) {
+  const { views } = release;
   const code = views.filter(v => taskKind(v.task) === 'code');
-  if (!code.length || views.some(v => v.task.state !== 'done' || v.waitingFor.length) || code.some(v => !v.task.approved))
+  if (release.pending) throw Error('Wait for the requested task before assembling this plan.');
+  if (!code.length || views.some(unfinished) || code.some(v => !v.task.approved))
     throw Error('Choose a completed plan with approved patches for every code task.');
   if (code.some(v => !matchesSource(v.task, source))) throw Error('Check the plan’s project and base commit.');
+}
+
+export async function assemble(cwd: string, release: Release, source: Source) {
+  checkRelease(release,source);
+  const { gate, views } = release;
   const textResults = [];
   for (const view of views) {
     if (taskKind(view.task) === 'code') continue;

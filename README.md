@@ -31,7 +31,7 @@ Diswarm is a self-hosted Discord bot. Each OpenAI Codex or Claude Code session g
 - **[Control without a terminal](#commands).** Steer or stop a running turn, switch model and reasoning effort, change the approval mode, set a goal with a token budget, and check usage.
 - **[Picks up after a restart](docs/configuration.md#agents-harnesses).** SQLite preserves message, card and approval order across reconnects. You can enable automatic continuation after restarts or usage limits.
 - **[A task board in a forum](docs/operator-guide.md#first-swarm).** Press **Launch with review**. An independent agent checks the patch in a fresh checkout and returns the verdict and patch to the post.
-- **[Workers on separate machines](docs/forum-agents.md).** Bots coordinate through Discord alone. Use `!task` or **Join plan**, answer Inbox questions and reuse reviewed patches.
+- **[Workers on separate machines](docs/forum-agents.md).** Bots coordinate through Discord alone. Join plans, add follow-ups and review patches.
 
 ## Supported agents
 
@@ -67,7 +67,7 @@ You need a Discord server where you can add a bot, and Codex or Claude Code on t
    https://discord.com/oauth2/authorize?client_id=YOUR_APP_ID&scope=bot+applications.commands&permissions=309237746752
    ```
 
-2. **Download Diswarm.** This picks the build for your system (`linux-x64`, `linux-arm64`, `darwin-x64` or `darwin-arm64`). Each release also publishes `SHA256SUMS` to check it against.
+2. **Download Diswarm.** The script selects Linux or macOS on x64 or arm64. Check downloads against the release’s `SHA256SUMS`.
 
    ```sh
    curl -L -o diswarm "https://github.com/hzcafe/diswarm/releases/latest/download/diswarm-$(uname -s | tr A-Z a-z)-$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')"
@@ -115,10 +115,10 @@ Set `boardForumId` to enable the `task` and `board` groups. Configure `swarm` fo
 
 ## Security and privacy
 
-- **You decide who can act.** People in `allowedUserIds` can message agents, and only people in `approverUserIds` can answer approval prompts. A Claude Code session takes messages and approvals only from its owner.
-- **You choose which projects reach Discord.** Only sessions inside a `projectRoots` path are linked; an empty list allows all. What an agent may touch on disk is set by Codex's sandbox and Claude Code's permission mode, not by Diswarm.
+- **You decide who can act.** `allowedUserIds` can message agents. Only `approverUserIds` can answer approvals. Only the owner can message or approve for a Claude Code session.
+- **You choose which projects reach Discord.** `projectRoots` limits linked sessions. An empty list allows all. Codex’s sandbox and Claude Code’s permission mode govern disk access.
 - **Local state.** Diswarm stores state in SQLite. It sends no telemetry.
-- **Discord keeps what is posted.** Anyone who can read a post can read its conversation, commands, diffs and files, so choose the channel's members with that in mind.
+- **Discord keeps what is posted.** Channel readers can see the conversation, commands, diffs and files.
 
 ## FAQ
 
@@ -156,4 +156,4 @@ Tests use fakes for Discord, Codex and Claude. `bun run verify live` drives the 
 
 ## Support
 
-Report bugs and ask for features in [GitHub Issues](https://github.com/hzcafe/diswarm/issues). Include the release tag you downloaded, your agent versions and the steps to reproduce, with tokens and IDs removed.
+Report bugs and ask for features in [GitHub Issues](https://github.com/hzcafe/diswarm/issues). Include the release tag, agent versions and steps to reproduce. Remove tokens and IDs.

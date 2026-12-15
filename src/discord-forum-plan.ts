@@ -1,3 +1,5 @@
+import { addButton, addControl, addPanel, type AddControl } from './discord-forum-add.js';
+import { finished } from './forum-rounds.js';
 import { joinPanel, workerPanel } from './discord-forum-workers.js';
 import { ButtonBuilder, ButtonStyle, MessageFlags, type InteractionEditReplyOptions } from 'discord.js';
 import { buttonRows, discordButton, displayText, pageButtons } from './components.js';
@@ -14,7 +16,7 @@ import { discordId } from './forum-task.js';
 import { planStarter } from './session-post.js';
 import { pageOf } from './pagination.js';
 
-type Request = { kind: 'plan'; publish?: string; guide?: GuideControl; stop?: Stop; workers?:boolean; join?:boolean; focus: boolean; page: number };
+type Request = { kind: 'plan'; publish?: string; guide?: GuideControl; add?:AddControl; stop?: Stop; workers?:boolean; join?:boolean; focus: boolean; page: number };
 
 function privateButton(input: PanelInput) {
   return input.isButton() && input.message.flags.has(MessageFlags.Ephemeral);
@@ -28,6 +30,8 @@ export function planPage(input: PanelInput, prefix: string): Request | null | un
   }
   if (!input.customId.startsWith(prefix)) return undefined;
   const key = input.customId.slice(prefix.length);
+  const add = addControl(input,key);
+  if (add!==undefined) return add && { kind:'plan',focus:false,page:0,add };
   const guide = guideControl(input,key);
   if (guide !== undefined) return guide && { kind:'plan', focus:false, page:0, guide };
   return planControl(input,key);
@@ -86,10 +90,10 @@ const phaseLabel = {
   review:'Awaiting review', blocked:'Blocked', failed:'Failed', waiting:'Waiting on prerequisites'
 };
 
-function rows({ views, mixed }: Plan, reader: Reader, request: Request, conflict?: string) {
+function rows({ views, mixed, pending:requested }: Plan, reader: Reader, request: Request, conflict?: string) {
   const items = views.map((view, i) => ({ view, number:i + 1 }));
   const steps = new Map(items.map(item => [item.view.thread.id, item.number]));
-  const { done, cancelled, phase, deadline, terminal } = planProgress(views);
+  const { done, cancelled, phase, deadline, terminal } = planProgress(views,requested);
   const cancelledIds = new Set(views.filter(v => v.task.state === 'cancelled').map(v => v.thread.id));
   const stranded = (view: RecordView) => view.task.state === 'ready' && view.waitingFor.some(id => cancelledIds.has(id));
   const pending = items.filter(({ view }) => view.thread.id === conflict || attention(view) || stranded(view) || (phase === 'waiting' && view.task.state === 'ready'));
@@ -133,6 +137,11 @@ function stopDetails(reader: Reader, result: Plan, lines: string[], stop?: Butto
       'To cancel all unfinished tasks, open the plan and reply `!stop-plan` to the release.');
 }
 
+function followUpStatus(result:Plan, lines:string[]) {
+  if (result.pending) lines.splice(1,0,'Waiting for the publisher to add a '+result.pending.kind+' task.');
+  else if (result.extra?.rejection) lines.splice(1,0,'Last task declined because a prerequisite was cancelled.');
+}
+
 function panel(ctx:Parameters<typeof stopButton>[0], result: Plan, request: Request): InteractionEditReplyOptions {
   const { reader } = ctx;
   const stop = stopButton(ctx,result);
@@ -146,12 +155,19 @@ function panel(ctx:Parameters<typeof stopButton>[0], result: Plan, request: Requ
   stopDetails(reader, result, lines, stop);
   const actions = [jump(reader, 'Open plan', result.post, result.release), discordButton(reader.prefix + 'forum:0', 'Forum questions')];
   if (result.invitation) actions.push(discordButton(id+'3:0','Join plan'));
+  const add = addButton(ctx,result);
+  if (add) actions.push(add);
+  followUpStatus(result,lines);
   if (stop) actions.push(stop);
   if (receipt.line) lines.splice(1,0,receipt.line);
   if (receipt.message) actions.push(jump(reader, 'View report', reader.channel, receipt.message));
   if (result.stopped) actions.push(jump(reader, 'Stop receipt', result.post, result.stopped.id));
   return { content:lines.join('\n'), components:buttonRows(links,guideButtons(ctx,result,page.items),buttons,actions), embeds:[],
     flags:MessageFlags.SuppressEmbeds, allowedMentions:{ parse:[] } };
+}
+
+function joinable(plan:Pick<Plan,'pending'|'views'>) {
+  return !!plan.pending || !plan.views.every(finished);
 }
 
 async function loadPlan(agent: ForumAgent, reader: Reader, request: Request, access: ReturnType<typeof audience>) {
@@ -173,9 +189,8 @@ async function loadPlan(agent: ForumAgent, reader: Reader, request: Request, acc
     const report = reportReceipt(agent, fresh, result);
     await access.recheck();
     const { invitation } = await import('./forum-join.js');
-    const { finished } = await import('./forum-rounds.js');
-    const invite = !report && !result.views.every(finished) ? invitation(agent,fresh) : undefined;
-    return { ...result, post:plan, report, invitation:invite };
+    const invite = !report && joinable(result) ? invitation(agent,fresh) : undefined;
+    return { ...result, post:plan, report, invitation:invite,proposalReceipt:draft.published.receipt };
   }
   if (request.publish) throw Error();
   const plan = originalPlan(source) ?? post;
@@ -200,6 +215,7 @@ export async function planPanel(input: PanelInput, reader: Reader, request: Requ
   };
   if (request.join) return joinPanel(reader,initial);
   if (request.workers) return workerPanel(reader,initial,request.page);
+  if (request.add) return addPanel(ctx,initial,{ input, control:request.add, reload });
   if (request.guide) return guidancePanel(ctx,initial,{ input, control:request.guide, reload });
   const result = request.stop ? await stopPanel(ctx, initial, request.stop, reload) : initial;
   if (!('gate' in result)) return result;

@@ -77,13 +77,15 @@ Upgrade first. Old bots may obey notes. In **Forum notes**, creators reply with 
 
 Upgrade bots. Set `forumPlanPublishers`. Title **Plan**. Use `!plan @Publisher in sample` then a goal or JSON on line two.
 
-Optional on line one, in order — `for 30m` (5–240 min from release, sync clocks), then `with guidance`, `with usage` or `with guidance and usage`. **Guide 1** previews public notes. Next claim and review use the latest five.
+Optional on line one, in order — `for 30m` (5–240 min from release, sync clocks), then `with guidance and usage and follow-ups`. Omit unwanted options. **Guide 1** previews public notes. Next claim and review use the latest five.
+
+`with follow-ups` enables **Forum plan → Add task** on the running proposal. Pick an existing type, optional worker ID and prerequisite numbers. Preview and confirm publicly. Keep one `serve publish` running. Wait for its reply before adding another.
 
 **Workers & usage** lists claims and reviews. Public token counts need Embed Links and exclude drafts, interruptions and missing data.
 
 **Forum plan** → **Request draft** uses tokens for a public draft. Withdraw via `!stop`. Refresh, review and confirm. Keep history. **Stop plan** cancels unfinished tasks.
 
-In the proposal, open **Forum plan → Join plan**. Check the IDs. Run the read-only `diswarm agent join` on another computer. Fill in a returned command and keep `--join` to pin the release.
+In **Forum plan → Join plan**, check IDs. Run the read-only `diswarm agent join` elsewhere. Fill in a returned command. Keep `--join` to pin the release.
 
 **Continuous roles** · One per bot. Pin the same Git commit.
 
@@ -176,6 +178,6 @@ Work renews. Ctrl+C releases. Resume via `POST --claim ID` in place of `--ready 
 
 ## Checks
 
-`bun run verify forum` runs offline. Add `join`, `usage`, `service`, `deadline` or `guidance` for native agents on simulated Discord. Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
+`bun run verify forum` runs offline. Add `follow-ups`, `join`, `usage`, `service`, `deadline` or `guidance` for native agents on simulated Discord. Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
 
 [Checks and rollback](forum-evidence.json) · [Coverage](board-acceptance.json) · `bun run verify performance`

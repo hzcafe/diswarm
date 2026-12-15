@@ -8,6 +8,7 @@ import { answerButton, answerControl, interactAnswer } from './discord-forum-ans
 import type { RecordView } from './forum-agent.js';
 import { readQuestion } from './forum-question.js';
 import { forumVersion, loadItems, questionOwner, type ForumItems, type Reader } from './discord-forum-inbox.js';
+import { composeTask } from './discord-forum-add.js';
 import { composeGuide } from './discord-forum-guidance.js';
 import { planPage, planPanel } from './discord-forum-plan.js';
 import { notesPage, notesPanel } from './discord-forum-notes.js';
@@ -137,6 +138,7 @@ type Page = Exclude<NonNullable<ReturnType<typeof request>>,{ kind:'resume'|'ans
 
 async function showInbox(input:PanelInput, reader:Reader, page:Page, config:Pick<Config,'forumPlanPublishers'|'forumQuestionOwners'|'boardNotes'>) {
   const plans = { ...reader, publishers:config.forumPlanPublishers, questionOwners:config.forumQuestionOwners };
+  if (page.kind==='plan' && page.add?.action==='write') return composeTask(input,plans,page.add.token);
   if (page.kind === 'plan' && page.guide?.action === 'write') return composeGuide(input,plans,page.guide.token);
   await deferPanel(input);
   let response: InteractionEditReplyOptions;

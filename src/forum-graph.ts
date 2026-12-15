@@ -1,3 +1,4 @@
+import type { Added } from './forum-additions.js';
 import { elapsed, postedAt } from './forum-deadline.js';
 import { readGuidance } from './forum-guidance.js';
 import { planStarter } from './session-post.js';
@@ -9,7 +10,7 @@ import { governedRelease, starterLine } from './forum-publication.js';
 export { starterLine } from './forum-publication.js';
 import { compareIds, controlText, initialTask, references, free, taskAt, transition, type ForumTask } from './forum-task.js';
 
-type Frame = { task: ForumTask; members?: Set<string>; unavailablePlan?: boolean; prerequisiteBase?: string | null };
+type Frame = { task: ForumTask; members?: Set<string>; added?: Map<string,Added>; unavailablePlan?: boolean; prerequisiteBase?: string | null };
 type Read = (id: string) => Promise<Frame | undefined>;
 
 function prerequisiteBase(parents: (Frame | undefined)[]) {
@@ -58,8 +59,16 @@ function adoption(log: Discussion, message: ForumMessage, task: ForumTask) {
   return { ...task, adoption: { message: message.id, version } };
 }
 
-function member(gate: Frame | undefined, thread: ForumThread) {
-  return gate?.task.holder === thread.owner_id && gate.members?.has(thread.id);
+function member(gate: Frame | undefined, thread: ForumThread, task:ForumTask, before?:string) {
+  if (gate?.task.holder !== thread.owner_id) return false;
+  if (gate.members?.has(thread.id)) return true;
+  const added = gate.added?.get(thread.id);
+  return added ? admitted(added,task,before) : false;
+}
+
+function admitted(added:Added, task:ForumTask, before?:string) {
+  if (!task.adoption || before && compareIds(added.receipt,before)>=0) return false;
+  return task.adoption.version===added.version && task.adoption.message===added.opening;
 }
 
 function governed(task:ForumTask, gate?:ForumTask):ForumTask {
@@ -72,10 +81,10 @@ function governed(task:ForumTask, gate?:ForumTask):ForumTask {
 async function enabled(task: ForumTask, thread: ForumThread, read: Read, id:string) {
   if (!task.plan) return true;
   const gate = await read(task.plan);
-  return !!gate && member(gate, thread) && !gate.task.stopped && !elapsed(gate.task,postedAt(id));
+  return !!gate && member(gate, thread, task, id) && !gate.task.stopped && !elapsed(gate.task,postedAt(id));
 }
 
-async function advance(prior: Frame, log: Discussion, message: ForumMessage, read: Read): Promise<Frame | undefined> {
+async function advance(prior: Frame, log: History, message: ForumMessage, read: Read): Promise<Frame | undefined> {
   const { thread } = log;
   const task = transition(prior.task, thread, message, thread.id);
   if (!task || !await enabled(prior.task, thread, read, message.id)) return undefined;
@@ -89,12 +98,13 @@ async function advance(prior: Frame, log: Discussion, message: ForumMessage, rea
   return settle({ ...prior, task }, log, command);
 }
 
-function settle(frame: Frame, log: Discussion, command?: string) {
+function settle(frame: Frame, log: History, command?: string) {
   if (command !== '!done') return frame;
   const released = governedRelease(log, frame.task);
   if (!released) return frame;
+  released.extra?.requests.forEach(({id})=>log.accepted.add(id));
   return { ...frame, task:{ ...frame.task, operator:released.operator, ...released.stopVia && { stopVia:released.stopVia },
-    ...released.usage && { usage:true as const }, ...released.guidance && { guidance:true as const }, ...released.deadline && { deadline:released.deadline } }, members:released.members };
+    ...released.expandable && { additions:true as const }, ...released.usage && { usage:true as const }, ...released.guidance && { guidance:true as const }, ...released.deadline && { deadline:released.deadline } }, members:released.members, added:released.extra?.members };
 }
 
 async function claimFrame(task: ForumTask, read: Read): Promise<Frame | undefined> {
@@ -145,7 +155,7 @@ function timeline(history: ReturnType<typeof journals>) {
     const frame = await state;
     if (!frame.task.plan) return frame;
     const gate = await history(frame.task.plan).then(parent => at(parent, before)).catch(absent);
-    if (!member(gate, log.thread)) return { ...frame, unavailablePlan:true };
+    if (!member(gate, log.thread,frame.task,before)) return { ...frame, unavailablePlan:true };
     return { ...frame, task:governed(frame.task, gate?.task) };
   }
   return at;

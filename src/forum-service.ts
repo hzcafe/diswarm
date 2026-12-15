@@ -37,6 +37,8 @@ function matches(request: Request, source:Source) {
 }
 
 function publicationEvent(outcome:Awaited<ReturnType<ForumAgent['publish']>>) {
+  if ('declined' in outcome) return { action:'declined', plan:outcome.plan, release:outcome.release, message:outcome.message };
+  if ('added' in outcome) return { action:'added', plan:outcome.plan, release:outcome.release, message:outcome.message, task:outcome.added };
   if ('receipt' in outcome) return { action:'published', plan:outcome.plan, release:outcome.release, message:outcome.receipt };
   if ('report' in outcome && typeof outcome.report === 'string') return { action:'reported', message:outcome.report };
   return undefined;
@@ -57,7 +59,7 @@ function publisherRole({ agent, values, arg, signal, respond }:Input): Role {
       const draft = await draftPlan(agent,request,planner,signal);
       return { action:draft.drafted ? 'drafted' : 'declined', message:draft.reply };
     }
-    const outcome = await agent.publish({ from, via, post, seconds:0, signal, report:!!request.result, source });
+    const outcome = await agent.publish({ from, via, post, seconds:0, signal, report:!!request.result, expand:!!request.result && request.additions, source });
     return publicationEvent(outcome);
   };
 }
@@ -178,6 +180,14 @@ async function checkRole(request:Released, values:Options) {
   await verifyLocalBase(source);
 }
 
+async function adding(agent:ForumAgent, request:Extract<Request,{plan:unknown}>) {
+  if (!request.result || !request.additions || request.report()) return false;
+  const { readPlan } = await import('./forum-plan-scope.js');
+  const { plan,release } = request.result;
+  const status = await readPlan(agent,plan,new Set([request.publisher]),{release,expected:request.plan});
+  return !!status.pending;
+}
+
 function joinedScan(input:Input, url:string) {
   const { agent, values, signal } = input;
   const scope = joinScope(agent,url,values);
@@ -190,6 +200,8 @@ function joinedScan(input:Input, url:string) {
     const request = await joinedProposal(agent,scope);
     await checkRole(request,values);
     const result = request.report() ? { action:'closed' } : await run(request);
+    if (result?.action==='closed' && await adding(agent,request))
+      return { closed:false,events:[],unavailable:[],suspended:[] };
     const closed = result?.action === 'closed' || result?.action === 'limit';
     return { closed, events:result ? [{post:scope.post,...result}] : [], unavailable:[], suspended:[] };
   };

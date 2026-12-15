@@ -4,7 +4,7 @@ import type { ForumAgent, RecordView } from './forum-agent.js';
 import { attachmentVersion, getMessage, postReceipt, scanConcurrency, type ForumMessage, type ForumThread, type Transport } from './forum-api.js';
 import { draftBrief, starterLine } from './forum-publication.js';
 export { draftBrief } from './forum-publication.js';
-import { discordId, gitCommit, projectName } from './forum-task.js';
+import { compareIds, discordId, gitCommit, projectName } from './forum-task.js';
 
 function origin(commit?: string, project?: string) {
   if (project !== undefined) {
@@ -33,7 +33,7 @@ export function taskHeader(options: Opening, publisher: string) {
 }
 
 export type CreateOptions = Opening & { tag?: string[]; request?: string };
-type Creation = { title: string; brief: string; options: CreateOptions };
+type Creation = { title: string; brief: string; draftAfter?:string; options: CreateOptions };
 
 const conflict = 'Conflicting task request. Check the original post before creating work.';
 const prefix = '-# Task request · ';
@@ -76,10 +76,10 @@ function verify(request: Request, thread: ForumThread, root: ForumMessage) {
 
 type Draft = { thread: ForumThread; root: ForumMessage };
 
-export async function drafts(agent: ForumAgent, rest: Transport, markers: Map<string, string>) {
+export async function drafts(agent: ForumAgent, rest: Transport, markers: Map<string, string>, after?:string) {
   const titles = new Set(markers.values());
   const receipts = new Map<string, Draft>();
-  const owned = (await agent.threads(true)).filter(t => t.owner_id === agent.me);
+  const owned = (await agent.threads(true)).filter(t => t.owner_id === agent.me && (!after || compareIds(t.id,after)>0));
   const inspect = async (thread: ForumThread) => {
     const root = await getMessage(rest, thread.id, thread.id);
     if (root.edited_timestamp && titles.has(thread.name)) throw Error(conflict);
@@ -93,8 +93,8 @@ export async function drafts(agent: ForumAgent, rest: Transport, markers: Map<st
   return receipts;
 }
 
-async function find(agent: ForumAgent, rest: Transport, request: Request) {
-  const entries = await drafts(agent, rest, new Map([[request.marker, request.title]]));
+async function find(agent: ForumAgent, rest: Transport, request: Request, after?:string) {
+  const entries = await drafts(agent, rest, new Map([[request.marker, request.title]]),after);
   const entry = entries.get(request.marker);
   return entry && verify(request, entry.thread, entry.root);
 }
@@ -114,11 +114,11 @@ export function publishDraft(agent: ForumAgent, rest: Transport, body: { title: 
 
 // Forum creation lacks message nonce enforcement. Publish an inert starter before the reply that admits work.
 async function stage(agent: ForumAgent, rest: Transport, request: Request, creation: Creation) {
-  const existing = await find(agent, rest, request);
+  const existing = await find(agent, rest, request, creation.draftAfter);
   if (existing) return existing;
   await parents(agent, creation);
   const sent = await publishDraft(agent, rest, request).then(id => ({ id }), (error: unknown) => ({ error }));
-  const receipt = await find(agent, rest, request);
+  const receipt = await find(agent, rest, request, creation.draftAfter);
   if (!receipt && 'error' in sent) throw sent.error;
   if (!receipt || ('id' in sent && receipt.post !== sent.id)) throw Error('Unconfirmed task draft. Retry with the same request key.');
   return receipt;

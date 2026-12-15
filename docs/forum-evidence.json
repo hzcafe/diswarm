@@ -211,6 +211,321 @@
     },
     "rollback": "Stop the affected listeners and reviewers before downgrading. Check each active review and keep stopped conversations out of an older listener's scope. Older versions can answer stopped messages and treat !stop as chat. No schema or credential changes."
   },
+  "planAdditions": {
+    "date": "2026-12-15",
+    "feature": "Add a task to an active Discord plan from its original proposal. The approval and publisher reply extend the same release. The new task shares its queue, operator, deadline, stop action, reviewer checks, worker limits and final report.",
+    "setup": [
+      "Upgrade the bridge, publisher and workers together. Configure forumPlanPublishers and forumQuestionOwners and keep one serve publish process running for the member and bridge. No new token, database, model instruction or network service.",
+      "Start a Plan post with !plan @Publisher with follow-ups and a goal or task list on the next line. For a timed project with all options, use !plan @Publisher in sample for 30m with guidance and usage and follow-ups. Confirm publication and wait for the publisher’s link.",
+      "In that proposal open Forum plan → Add task. Enter a brief of up to 1,050 characters. Pick a task type already in the plan. Optionally specify a worker bot ID and up to 20 comma-separated task numbers. Review the public destination, worker and prerequisites. Confirm task posts the request publicly in the release and credits the operator. Wait for the publisher before requesting another.",
+      "The publisher creates a task post, then replies to the request with its link. Return to the plan to check progress or use diswarm agent plan ID. Stop plan also stops pending publication. A cancelled prerequisite produces a public decline. Pick another dependency and confirm a new request. The existing --limit still counts earlier work and review decisions on this release."
+    ],
+    "decision": "The original proposal and task list stay immutable. Each follow-up references the preceding publisher reply or original release. A digest binds the release, existing ordered task IDs, operator, worker, task type, prerequisites and brief. Admission needs the trusted publisher’s reply to the exact request, the new post, its adoption message and its unedited starter version. The graph checks the receipt predates each claim. The original task and its in-flight evidence stay unchanged.",
+    "rationale": "Vercel Board lets operators add tasks to running scenarios with keyed creation, a 500-task cap and dependent review. msgboard scopes item keys to owner and agent and checks identical retries and revisions. The scaling experiment found that late arrivals could target gaps using earlier work. Diswarm keeps those decisions in Discord and uses its existing independent patch review. A phone preview can request a public addition without editing the initial confirmation or bypassing a Codex tool approval.",
+    "references": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L59-L72",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-feature-map.md#L102-L103",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L10-L21",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-research.md#L3-L14",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/lib/run.ts#L300-L322",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/lib/runs.ts#L230-L238",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/lib/scenarios.ts#L104-L121",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L345-L388",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt (L185–195, SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f)"
+    ],
+    "recovery": "test/forum-additions.test.ts covers 29 cases including denied previews, competing confirmations, lost acknowledgements, interrupted staging, edits and missing history. A pending addition delays reporting even if the original tasks finish first. Deleting a publisher receipt originally made a completed follow-up ready again. The regression test reproduces that failure. Recovery now refuses to reactivate a staged post with visible prior claims. Inspect unavailable or suspended posts and restore trusted evidence before resuming. Keep release messages intact.",
+    "bun run verify forum follow-ups": {
+      "discord": "simulated",
+      "phone": "scripted",
+      "runs": 2,
+      "trials": [
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "processes": 11,
+          "hashes": [
+            "229380b9519ab40838b8147d6813150fa2e1ad1d75f10503c2fa81f04112e043",
+            "02e013c52bc44a8e3472b73d561aaf2912c45fd0785d7feb64add5443341f3f4"
+          ],
+          "retainedLimits": true,
+          "waitedForReview": true,
+          "readOnlyInspections": 3,
+          "patch": "229380b9519ab40838b8147d6813150fa2e1ad1d75f10503c2fa81f04112e043",
+          "combined": "3d473c92b41ebebafec6bc779bfac6746ca31434",
+          "tokens": 25468,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "processes": 11,
+          "hashes": [
+            "2295ed06adfcec101fde663f75215f35390c29f037769458fd44cdf04534f561",
+            "6a6cca50b519f452098910b53693c2c718f93f6733b7632f2f4fa800d7fc0f0a"
+          ],
+          "retainedLimits": true,
+          "waitedForReview": true,
+          "readOnlyInspections": 3,
+          "patch": "2295ed06adfcec101fde663f75215f35390c29f037769458fd44cdf04534f561",
+          "combined": "95e92bcefebe561ea31d1cf3fd346a3ec27f5624",
+          "tokens": 25106,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "processes": 11,
+          "hashes": [
+            "87357d431049f11e93cbee0e4eca848c647b6c44ad2afa444dc66da3a58a3fce",
+            "cb82548357004f360fb4ab7e51d147bdc9aefbcee982a62f5ebc902962fae3bf"
+          ],
+          "retainedLimits": true,
+          "waitedForReview": true,
+          "readOnlyInspections": 3,
+          "patch": "87357d431049f11e93cbee0e4eca848c647b6c44ad2afa444dc66da3a58a3fce",
+          "combined": "1f63d570e6375fbe0a3edbdc6ce68eb8c552f3cd",
+          "tokens": 25452,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "processes": 11,
+          "hashes": [
+            "6eff2da306b59e1b7be0907ef7c38e9e51a38fd88f5280ae85cab078bc9d6285",
+            "a47c47c5d02aac9aacea335bd5d0ceb8c415e1ebf55eaa4f3aacb6ccba76166f"
+          ],
+          "retainedLimits": true,
+          "waitedForReview": true,
+          "readOnlyInspections": 3,
+          "patch": "6eff2da306b59e1b7be0907ef7c38e9e51a38fd88f5280ae85cab078bc9d6285",
+          "combined": "ab384dd745d39d4ada282317497bef3d34d4bdca",
+          "tokens": 25151,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        }
+      ],
+      "checks": "Each trial started with a single released code task. While the first patch awaited review the operator added a second code task assigned to the author and dependent on task 1. A fresh publisher recovered without another write. The original join commands saw the new dependency, waited for approval and retained each one-action limit. Raising the limits to two let the same bots process the second task. Both approved hashes, final file bytes, Git commit and clean second checkout matched. Replaying the commands after the report made no writes."
+    },
+    "namedProject": {
+      "discord": "simulated",
+      "phone": "scripted",
+      "project": "sample",
+      "mismatchesDenied": 4,
+      "trials": [
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "processes": 11,
+          "hashes": [
+            "13524b9b2cc0a1b235943c63acecf41a91cce5ef78c11ddcd18784c082b886c7",
+            "24f41dcfb7ff2ae347b347cbe5ffd8f8eef55dc8f10e9d04cabd36a632710a7d"
+          ],
+          "retainedLimits": true,
+          "waitedForReview": true,
+          "readOnlyInspections": 3,
+          "patch": "13524b9b2cc0a1b235943c63acecf41a91cce5ef78c11ddcd18784c082b886c7",
+          "combined": "6237886e3e788639f348acc33b921e37dcce032d",
+          "tokens": 25323,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "processes": 11,
+          "hashes": [
+            "8565dd4e2a93627c5370d737599e2272394e48a60d0107ffc348d20a2df289c7",
+            "fd26774238651e49506e963c6328353a3de36970c151d5f83e3bcf4669fe6157"
+          ],
+          "retainedLimits": true,
+          "waitedForReview": true,
+          "readOnlyInspections": 3,
+          "patch": "8565dd4e2a93627c5370d737599e2272394e48a60d0107ffc348d20a2df289c7",
+          "combined": "1d268ab33e6ff147a2f211ce1a4586aa809c8442",
+          "tokens": 25072,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        }
+      ],
+      "method": "Supplementary variant of the native follow-ups driver. Use in sample on the proposal and --project sample with the trusted full local commit in each role and during checkout. After the initial approval, try a different project and a missing commit. Both failed before a write in both pairings. The correct local commit produced both patches and the verified combined checkout."
+    },
+    "isolation": {
+      "discord": "simulated",
+      "model": "scripted",
+      "workers": 2,
+      "heldOriginal": true,
+      "followUps": 8,
+      "presses": 24,
+      "turns": 9,
+      "unrelated": 1000,
+      "comments": 128,
+      "unrelatedReads": 0,
+      "scopedPosts": 11,
+      "tokens": 100,
+      "done": 9,
+      "replayWrites": 0,
+      "method": "Supplementary scripted run. Hold the first worker inside its turn. Chain eight tasks, assign them to a second bot and submit each confirmation three times. Interleave 128 unrelated replies on the release. The two workers finished the nine tasks in order. Both workers and the publisher replayed without writes. The set of posts with message reads was exactly the proposal, release and nine tasks."
+    },
+    "interruptions": {
+      "discord": "simulated",
+      "phone": "scripted",
+      "stop": [
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "via": "phone",
+          "publicStops": 1,
+          "aborted": [
+            "codex"
+          ],
+          "returnedBeforePoll": [
+            "claude"
+          ],
+          "lateWrites": 0,
+          "restartWrites": 0,
+          "unrelatedReads": 0,
+          "phoneCancelled": 2
+        },
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "via": "phone",
+          "publicStops": 1,
+          "aborted": [
+            "claude"
+          ],
+          "returnedBeforePoll": [
+            "codex"
+          ],
+          "lateWrites": 0,
+          "restartWrites": 0,
+          "unrelatedReads": 0,
+          "phoneCancelled": 2
+        }
+      ],
+      "deadline": [
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "aborted": [
+            "codex",
+            "claude"
+          ],
+          "publicStops": 0,
+          "phoneCancelled": 2,
+          "lateWrites": 0,
+          "restartWrites": 0,
+          "unrelatedReads": 0,
+          "reports": 1
+        },
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "aborted": [
+            "codex",
+            "claude"
+          ],
+          "publicStops": 0,
+          "phoneCancelled": 2,
+          "lateWrites": 0,
+          "restartWrites": 0,
+          "unrelatedReads": 0,
+          "reports": 1
+        }
+      ],
+      "method": "Supplementary variant of scripts/live/forum-stopping.ts. Publish only Candidate, then create Active with Add task on the same release and run the existing stop and expiry checks. In the phone tests one native result returned before the stop poll and was discarded. For expiry set the fixture clock to leave 500 ms in the five-minute plan. An initial clock offset left over 55 seconds and the models finished before expiry. With the intended interval both native calls aborted, each role pairing produced one timeout report and the restarted services made no late writes."
+    },
+    "liveReadBack": {
+      "scope": "Read-only checks of earlier swarm-pilot posts. The archived stopped plan and managed scripted approval, independent review, downloaded 170-byte patch and unrelated-session counts still match. These earlier pilots predate Add task.",
+      "records": [
+        {
+          "matches": "planStop.readBack",
+          "checkedAt": "2026-12-15T07:29:02.848Z",
+          "phase": "stopped",
+          "terminal": true,
+          "checkoutDenied": true,
+          "remainingFiles": 0
+        },
+        {
+          "matches": "phonePublication.managedReadBack",
+          "checkedAt": "2026-12-15T07:28:55.779Z"
+        }
+      ]
+    },
+    "limits": "Follow-ups are opt-in on new proposals. Keep one publisher writer. The cap is 500 total tasks. Recovery lists the forum directory and checks newer publisher-owned starters for the request key. Longer histories add Discord reads. A disconnected publisher can leave an inert draft. Discord has no atomic multi-post transaction. A race after the last check, deletion of multiple receipts or a hidden history can require operator reconciliation. The new flow used simulated Discord and native harnesses in separate processes on one host. Distinct live bot credentials on multiple hosts remain unverified.",
+    "rollback": "Omit follow-ups for new plans. Finish or stop existing expandable plans, wait for the final report and save needed evidence before restoring older clients. The older publisher skips these plans. Its workers cannot claim original or added tasks. Ordinary plans remain interoperable. No schema migration.",
+    "bun --no-env-file scripts/live/forum-rollback.ts --follow-ups": {
+      "discord": "simulated",
+      "revision": "8625a67512385a3b1dd2cefc8d45c7d48892f28f",
+      "cases": [
+        {
+          "previousPublisherSkipped": true,
+          "previousDirectAndPlanClaimsDenied": true,
+          "previousUnscopedClaims": 0,
+          "guidedWritesByLegacy": 0,
+          "previousFollowUpDenied": true,
+          "stoppedByNewPublisher": true,
+          "ordinaryPlansInteroperable": true
+        },
+        {
+          "previousPublisherSkipped": true,
+          "previousDirectAndPlanClaimsDenied": true,
+          "previousUnscopedClaims": 0,
+          "guidedWritesByLegacy": 0,
+          "previousFollowUpDenied": true,
+          "stoppedByNewPublisher": true,
+          "ordinaryPlansInteroperable": true
+        }
+      ]
+    },
+    "additionalRollbackChecks": [
+      "join",
+      "usage",
+      "deadline",
+      "guidance",
+      "service",
+      "drafting",
+      "panel-stop",
+      "stopping",
+      "publishing",
+      "reporting",
+      "assembly",
+      "mixed"
+    ],
+    "regressions": "bun run verify forum join, service, usage and deadline passed with native agents on simulated Discord. bun run verify forum contention verified 25 patches in each 1,000-actor trial and resumed 63 of 100 tasks after interruption with zero duplicate claims or replay writes.",
+    "bun run verify package linux-x64": "Verified standalone and archived executables.",
+    "checks": {
+      "bun run verify forum": {
+        "passed": 698,
+        "files": 55
+      },
+      "bun run verify flake": {
+        "passed": 87,
+        "files": 1
+      },
+      "bun run verify full": {
+        "passed": 1425,
+        "files": 143
+      }
+    },
+    "coverage": "All 55 original Board rows and 69 msgboard rows remain indexed once. The final full suite ran all 123 linked test files. The index separately records limitations and historical provider integrations excluded by the Discord-only scope."
+  },
   "planJoin": {
     "date": "2026-12-15",
     "feature": "Join one published plan from another computer. The private Forum plan → Join plan action on the original proposal gives the operator a read-only inspection command. A worker can check the exact Discord release and choose a role without sharing a database or scanning other posts.",
