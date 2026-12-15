@@ -19,7 +19,7 @@ const config = {
   stateDir: '/unused', projectRoots: [], socketPath: '/unused', autoDiscover: false
 };
 
-export function phone(d: ReturnType<typeof discord>, { bot = alice, path = ':memory:', allowAnswers = false } = {}) {
+export function phone(d: ReturnType<typeof discord>, { bot = alice, path = ':memory:', allowAnswers = false, forumQuestionOwners = {} } = {}) {
   const store = new Store(path);
   const access = { member: true, bot: true, locked: false, muted: '' };
   const group = {
@@ -39,7 +39,7 @@ export function phone(d: ReturnType<typeof discord>, { bot = alice, path = ':mem
     } }
   };
   const board = new BoardService(store, forum, () => {}, config, discordBoardAccess(client as unknown as Client, config));
-  const adapter = new DiscordAdapter(config, store, board);
+  const adapter = new DiscordAdapter({ ...config, forumQuestionOwners }, store, board);
   const rest = d.api(bot);
   if (!allowAnswers) rest.post = async () => { throw Error('Unexpected public write'); };
   const interact = async (control = 'forum', member = owner, ephemeral = true, data?: string | string[] | { channelId: string }) => {

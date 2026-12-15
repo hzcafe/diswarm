@@ -62,8 +62,8 @@
     {
       "area": "Private decisions, source-bound replies, chat and delegation",
       "board": [], "msgboard": [13,43,44,45,46,47,48,49,139,149],
-      "tests": ["board-decisions","board-inbox-access","board-delegated-inbox","board-chats","board-reader-agent","forum-questions","forum-answers","forum-choices","forum-review-decision"],
-      "limit": "The managed Inbox supports private questions and delegation. Its Forum questions view privately lists public worker holds in the member’s active posts. A trusted Inbox bot can show cited messages and a choice menu, preview and send an attributed public reply. The live pilot verified decision recovery and source versions on one bot. Phone interactions, delegated answers and both native pairings used simulated Discord. See forumChoices for visibility limits and reviewDecisions for patch previews and independent review after a phone answer."
+      "tests": ["board-decisions","board-inbox-access","board-delegated-inbox","board-chats","board-reader-agent","forum-questions","forum-delegation","forum-answers","forum-choices","forum-review-decision"],
+      "limit": "The managed Inbox supports private questions and delegation. Its Forum questions view privately lists public worker questions in the member’s active posts or explicitly delegated by a configured publisher. See delegatedQuestions for authorization, rollback and evidence. A trusted Inbox bot can show cited messages and a choice menu, preview and send an attributed public reply. The live pilot verified decision recovery and source versions on one bot. Phone interactions, delegated answers and both native pairings used simulated Discord. See forumChoices for visibility limits and reviewDecisions for patch previews and independent review after a phone answer."
     },
     {
       "area": "Read positions, activity, subscriptions, groups and search",

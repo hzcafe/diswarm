@@ -1,3 +1,4 @@
+import { inboxTarget, mention } from './forum-delegation.js';
 import type { ForumMessage, ForumThread } from './forum-api.js';
 
 export function discordId(value: string | undefined) {
@@ -7,7 +8,6 @@ export function discordId(value: string | undefined) {
 
 export const compareIds = (a: string, b: string) => a.length - b.length || a.localeCompare(b);
 const postedAt = (id: string) => 1420070400000 + Number(BigInt(id) >> 22n);
-const mention = /^<@!?([1-9]\d{16,19})>$/;
 const channel = /^<#([1-9]\d{16,19})>$/;
 const firstLine = (text: string) => (text.split('\n', 1)[0] ?? '').trim();
 export function controlText(text: string) {
@@ -27,6 +27,7 @@ export type ForumTask = {
   state: Status;
   assignee?: string;
   inboxBot?: string;
+  inboxFor?: string;
   adoption?: { message: string; version: string };
   holder?: string;
   lease?: Lease;
@@ -52,19 +53,16 @@ function source(args: string[]) {
   return value && projectName.test(value) ? { project: value } : undefined;
 }
 
-function assignment(args: string[]) {
+function assignment(args: string[], author: Command) {
   const assignee = assigneeId(args);
   if (assignee) args.shift();
   const origin = source(args);
-  if (!origin) return undefined;
-  if (args[0] !== 'via') return { assignee, ...origin };
-  args.shift();
-  const inboxBot = args.shift()?.match(mention)?.[1];
-  return inboxBot ? { assignee, ...origin, inboxBot } : undefined;
+  const inbox = inboxTarget(args, author);
+  return origin && inbox && { assignee, ...origin, ...inbox };
 }
 
-function opening(args: string[], id: string) {
-  const target = assignment(args);
+function opening(args: string[], id: string, author: Command) {
+  const target = assignment(args, author);
   if (!target) return undefined;
   if (args.length && (args.shift() !== 'after' || !args.length)) return undefined;
   const needs = referencesBefore(args, id);
@@ -151,8 +149,8 @@ function canResume({ task, owner, holder, creator, actor, bot, content }: Contex
 }
 
 function canClarify({ task, owner, creator, actor, bot, content }: Context) {
-  if (owner) return !!content.slice(8).trim();
-  const prefix = inboxReply(creator, '');
+  if (owner) return !task.inboxFor && !!content.slice(8).trim();
+  const prefix = inboxReply(task.inboxFor ?? creator, '');
   return bot && actor === task.inboxBot && content.startsWith(prefix) && !!content.slice(prefix.length).trim();
 }
 const validBase = (value?: string): value is string => !!value && gitCommit.test(value);
@@ -322,7 +320,7 @@ export function control(task: ForumTask, thread: ForumThread, input: Command): F
   if (task.state === 'failed' && !['!reopen', '!cancel'].includes(command)) return undefined;
   if (task.state === 'discussion') {
     if (!owner || command !== '!task') return undefined;
-    const start = opening(args, thread.id);
+    const start = opening(args, thread.id, input);
     return start && { ...task, ...start, state: 'ready' };
   }
   return controls.get(command)?.({ ...input, task, content, creator: thread.owner_id, owner, args,

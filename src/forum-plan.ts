@@ -9,7 +9,7 @@ import { starterLine } from './forum-graph.js';
 import { discordId } from './forum-task.js';
 import { dependencyOrder } from './task-dependencies.js';
 
-export type PlanOptions = { request: string; tag?: string[]; project?: string; base?: string; preview?: boolean };
+export type PlanOptions = { inbox?: string; via?: string; request: string; tag?: string[]; project?: string; base?: string; preview?: boolean };
 const rows = z.array(z.strictObject({
   key: z.string().regex(/^[a-zA-Z_][\w.-]{0,99}$/).optional(),
   title: z.string().trim().min(1).max(100).optional(),
@@ -42,10 +42,10 @@ function parse(document: unknown) {
 
 function prepare(agent: ForumAgent, document: unknown, options: PlanOptions) {
   const { steps, order, local, external } = parse(document);
-  const { base, project } = options;
+  const { base, project, inbox, via } = options;
   const tags = [...new Set((options.tag ?? []).map(discordId))].toSorted();
   if (tags.length > 5) throw Error('Choose up to five tags.');
-  const digest = sha256Json([steps, base, project, tags]);
+  const digest = sha256Json([steps, base, project, tags, ...inbox ? [inbox, via] : []]);
   const name = 'plan/' + requestKey(options.request) + '/';
   const gate = requestFor(agent, {
     title: 'Publish plan · ' + digest.slice(0, 12),
@@ -56,7 +56,7 @@ function prepare(agent: ForumAgent, document: unknown, options: PlanOptions) {
   const request = (i: number, needs: string[]) => {
     const row = steps[i];
     if (!row) throw Error(conflict);
-    return requestFor(agent, { title: row.title, brief: row.text, options: { for: row.for, base, project, needs } }, tags, name + i);
+    return requestFor(agent, { title: row.title, brief: row.text, options: { for: row.for, base, project, needs, inbox, via } }, tags, name + i);
   };
   for (const [i, row] of steps.entries()) {
     markers.set(request(i, []).marker, row.title);

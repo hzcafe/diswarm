@@ -5,9 +5,9 @@ import { deferPanel, type PanelInput } from './discord-board-interaction.js';
 import type { RecordView } from './forum-agent.js';
 import { pickAnswer, readQuestion, type Question } from './forum-question.js';
 import { inboxReply } from './forum-task.js';
-import { access, connect, current, deliveries, forumVersion, link, replyOnce, type ForumTarget, type Reader } from './discord-forum-inbox.js';
+import { access, connect, current, deliveries, forumVersion, link, questionOwner, replyOnce, type ForumTarget, type Reader } from './discord-forum-inbox.js';
 
-export type ForumAnswer = ForumTarget & { kind: 'forumAnswer'; question: string; text?: string };
+export type ForumAnswer = ForumTarget & { kind: 'forumAnswer'; publisher?: string; question: string; text?: string };
 const unavailable = 'Answer unavailable. Check the original post and refresh Forum questions.';
 const maxLength = 1400;
 
@@ -18,7 +18,7 @@ export function answerButton(reader: Reader, draft: ForumAnswer, detailed = fals
 
 function validate(view: RecordView, reader: Reader, draft: ForumAnswer) {
   const { thread, task, messages } = view;
-  if (thread.owner_id !== reader.owner || thread.thread_metadata?.archived || messages[0]?.webhook_id ||
+  if (!questionOwner(reader, view, draft.bot) || thread.thread_metadata?.archived || messages[0]?.webhook_id ||
       task.inboxBot !== draft.bot || task.questionId !== draft.question ||
       !task.question || forumVersion(view) !== draft.version) throw Error(unavailable);
   return readQuestion(view);
@@ -41,7 +41,7 @@ function heading(reader: Reader, draft: ForumAnswer, view: RecordView, question:
   const destination = link(reader, draft, draft.question);
   const title = escapeMarkdown(view.thread.name.replaceAll('<', '‹'));
   return '[Question ' + draft.number + '](' + destination + ') in <#' + draft.post + '> · ' + title + '\n' +
-    displayText(question, 1000);
+    displayText(question, 1000) + (draft.publisher ? '\n-# Published by <@' + draft.publisher + '>' : '');
 }
 
 type Detail = { view: RecordView; info: Question; patch: CitedPatch };
@@ -87,6 +87,7 @@ async function respond(input: PanelInput, reader: Reader, draft: ForumAnswer, ac
   const agent = await connect(input, reader, draft.bot);
   const read = () => agent.snapshot(reader.exclude)(draft.post);
   const view = await read();
+  if (view.thread.owner_id !== (draft.publisher ?? reader.owner) || !questionOwner(reader, view, agent.me)) throw Error(unavailable);
   if (action !== 'fPost') {
     const patch = await citedPatch(view, validate(view, reader, draft));
     const fresh = patch ? await read() : view;
@@ -121,6 +122,7 @@ function load(input: PanelInput, reader: Reader, match: RegExpExecArray) {
       !input.message?.flags.has(MessageFlags.Ephemeral)) throw Error(unavailable);
   const draft = reader.board.browser.load(reader.owner, reader.channel, token, unavailable, 'forumAnswer');
   current(reader, draft);
+  if (draft.publisher && reader.questionOwners?.[draft.publisher] !== reader.owner) throw Error(unavailable);
   return { draft, token, action };
 }
 

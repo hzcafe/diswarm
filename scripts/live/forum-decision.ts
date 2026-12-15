@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Harness } from '../../src/forum-native.js';
-import { alice, bob, inboxBot, other, owner } from '../../test/fixtures/forum.js';
+import { alice, bob, inboxBot, other, owner, publisher } from '../../test/fixtures/forum.js';
 import { phone } from '../../test/fixtures/forum-phone.js';
 import { git, reviewFixture } from '../../test/fixtures/forum-review.js';
 import { forumCommand } from '../../src/forum-cli.js';
@@ -11,14 +11,16 @@ import { forumProcess } from './forum-process.js';
 type Fixture = ReturnType<typeof reviewFixture>;
 const reassign = process.argv.includes('--reassign');
 const replacement = '100000000000000008';
-const correction = reassign || process.argv.includes('--correction');
+const delegated = process.argv.includes('--delegate');
+const correction = delegated || reassign || process.argv.includes('--correction');
 const color = correction ? 'teal' : 'aqua';
 
 async function choose(d: Fixture, sent: string, question: string) {
-  const settings = { bot: inboxBot, allowAnswers: true, path: join(d.dir, 'phone.sqlite') };
+  const settings = { forumQuestionOwners: delegated ? { [publisher]: owner } : {}, bot: inboxBot, allowAnswers: true, path: join(d.dir, 'phone.sqlite') };
   let confirm = '';
   {
     await using ui = phone(d, settings);
+    if (delegated) assert((await ui.interact('forum', other)).content.includes('0 waiting'));
     const list = await ui.interact();
     assert(list.content.includes('1 waiting'));
     const detail = await ui.interact(list.press('Answer 1'));
@@ -30,6 +32,10 @@ async function choose(d: Fixture, sent: string, question: string) {
     const preview = await ui.interact(...detail.select(label));
     assert(preview.content.includes('/' + question) && preview.embeds?.[0]?.description?.includes(label));
     confirm = preview.press('Post answer');
+  }
+  if (delegated) {
+    await using revoked = phone(d, { ...settings, forumQuestionOwners: {} });
+    assert((await revoked.interact(confirm)).content.includes('unavailable'));
   }
   await using ui = phone(d, settings);
   const send = ui.rest.post;
@@ -48,11 +54,11 @@ async function idle(d: Fixture, actor: string, args: string[]) {
   assert.deepEqual(result, { reason: 'idle', receipts: [], used: 0 });
 }
 
-async function repair(d: Fixture, post: string, args: string[]) {
+async function repair(d: Fixture, post: string, args: string[], related: string[]) {
   const actor = reassign ? replacement : alice;
   const repo = reassign ? join(d.dir, 'replacement') : d.seed;
   if (reassign) git(d.dir, 'clone', '-q', '--no-local', '--', d.seed, repo);
-  const result = await forumProcess(d, post, 'work', { actor, args: [...args, '--request', 'repair', '--repo', repo] });
+  const result = await forumProcess(d, post, 'work', { actor, related, args: [...args, '--request', 'repair', '--repo', repo] });
   assert.equal(result.holder, actor);
   return result;
 }
@@ -91,31 +97,51 @@ async function verifyHistory(d: Fixture, message: string, hash: string) {
   const active = await ui.interact('tasks');
   assert(active.content.includes('0 active'));
   const page = await ui.interact(active.press('History'));
+  if (delegated) {
+    assert(!page.content.includes(hash.slice(0, 12)) && !page.content.includes('Receipt color'));
+    return;
+  }
   assert(page.content.includes('Done') && page.content.includes(hash.slice(0, 12)));
   assert(page.content.includes('Approved by <@' + bob + '>'));
   assert(page.buttons[0]?.url?.endsWith('/' + message));
 }
 
-async function exercise(author: Harness, reviewer: Harness) {
-  using d = workerFixture();
-  const neighbor = d.create('Unrelated', '!task in sample', other);
-  const post = d.create('Receipt color', [
-    '!task <@' + alice + '> in sample via <@' + inboxBot + '>',
+async function publish(d: Fixture) {
+  const text = [
     'Author, prepare a candidate now with exactly aqua in lowercase and one trailing newline in receipt.txt.',
     'Reviewer, before deciding, ask me to pick the final color from the two options aqua and teal.',
     'Once I have answered, check the patch against my chosen color. Author, use the final chosen color for any correction.'
-  ].join('\n'));
-  const scope = ['--ready', '--from', owner, '--post', post, '--project', 'sample', '--base', d.base];
+  ].join('\n');
+  if (!delegated) {
+    const post = d.create('Receipt color', '!task <@' + alice + '> in sample via <@' + inboxBot + '>\n' + text);
+    return { post, related: [], child: undefined };
+  }
+  const file = join(d.dir, 'plan.json');
+  await Bun.write(file, JSON.stringify([
+    { key: 'paint', title: 'Receipt color', text, for: alice },
+    { key: 'check', title: 'Check', text: 'Verify the chosen color.', needs: ['paint'] }
+  ]));
+  const plan = await (await d.open(publisher)).plan(file, { request: 'colors', base: d.base, inbox: owner, via: inboxBot });
+  assert('plan' in plan);
+  return { post: plan.tasks[0]!.id, related: [plan.plan], child: plan.tasks[1]!.id };
+}
+
+async function exercise(author: Harness, reviewer: Harness) {
+  using d = workerFixture();
+  const neighbor = d.create('Unrelated', '!task in sample', '100000000000000024');
+  const { post, related, child } = await publish(d);
+  const scope = ['--ready', '--from', delegated ? publisher : owner, '--post', post, '--base', d.base];
+  if (!delegated) scope.push('--project', 'sample');
   const args = [author, ...scope, '--reviewer', bob, '--path', 'receipt.txt'];
   const review = [reviewer, ...scope, '--by', alice, '--repo', d.second];
   if (reassign) {
     await release(d, post, args);
     review.push('--by', replacement);
   }
-  const candidate = await forumProcess(d, post, 'work', [...args, '--request', 'draft', ...d.repo]);
+  const candidate = await forumProcess(d, post, 'work', { actor: alice, related, args: [...args, '--request', 'draft', ...d.repo] });
   assert(candidate.review && candidate.state === 'review');
   const { message, hash } = candidate.review;
-  const pending = await forumProcess(d, post, 'review', review);
+  const pending = await forumProcess(d, post, 'review', { actor: bob, related, args: review });
   assert(pending.state === 'blocked' && pending.decisions?.[0]?.sources?.[0]?.id === message);
   if (reassign) {
     d.send(post, owner, '!assign <@' + replacement + '>');
@@ -126,30 +152,32 @@ async function exercise(author: Harness, reviewer: Harness) {
   assert(answer.state === 'review' && answer.review?.hash === hash && !answer.approved);
   assert.equal(answer.messages.at(-1)?.replyTo, pending.revision);
   assert.equal(answer.messages.at(-1)?.author, inboxBot);
+  if (delegated) assert.equal(answer.decisions?.[0]?.answer?.member, owner);
   let final = answer;
   if (correction) {
-    const rejected = await forumProcess(d, post, 'review', review);
+    const rejected = await forumProcess(d, post, 'review', { actor: bob, related, args: review });
     assert.equal(rejected.state, 'ready');
     assert(rejected.messages.at(-1)?.text.startsWith('!reject ' + answer.revision));
     if (reassign) await idle(d, alice, args);
-    final = await repair(d, post, args);
+    final = await repair(d, post, args, related);
     assert(final.review && final.review.hash !== hash);
   }
   const approved = final.review;
   assert(approved);
-  const done = await forumProcess(d, post, 'review', review);
-  assert.equal(done.messages.length, reassign ? 12 : correction ? 9 : 6);
+  const done = await forumProcess(d, post, 'review', { actor: bob, related, args: review });
+  assert.equal(done.messages.length, reassign ? 12 : delegated ? 10 : correction ? 9 : 6);
   assert.equal(done.messages.at(-1)?.replyTo, final.revision);
   assert.equal(done.state, 'done');
   assert.deepEqual(done.approved, { message: approved.message, hash: approved.hash, base: approved.base, reviewer: bob });
-  const result = await d.checkout(alice, await d.code(post));
+  const result = await d.checkout(alice, child ?? await d.code(post));
   assert.deepEqual(result.prerequisites, [{ task: post, message: approved.message, sha256: approved.hash }]);
   assert.equal(readFileSync(join(result.cwd, 'receipt.txt'), 'utf8'), color + '\n');
   await verifyHistory(d, approved.message, approved.hash);
   assert(!d.reads.has(neighbor) && d.posts.get(neighbor)?.messages.length === 1);
   console.log(JSON.stringify({ discord: 'simulated', author, reviewer, messages: done.messages.length,
     ...reassign && { heldBeforePickup: true, resumeWrites: 1, replacementWriter: final.holder, preventedPickups: 3 },
-    scriptedChoice: color, historyMatched: true, inboxRestarts: reassign ? 2 : 1, lostResponses: 1, answerWrites: 1,
+    ...delegated && { publisher, answerer: owner, operatorDenied: true, removedMappingDenied: true, answerCredited: true },
+    scriptedChoice: color, historyMatched: !delegated || undefined, inboxRestarts: reassign || delegated ? 2 : 1, lostResponses: 1, answerWrites: 1,
     rejected: correction ? hash : undefined, sha256: approved.hash, dependentMatched: true, unrelatedReads: 0 }));
 }
 

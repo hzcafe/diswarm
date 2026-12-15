@@ -48,8 +48,12 @@ export function discussion(view: RecordView, reviewer = view.task.review?.review
 export function taskMessage({ task, thread, accepted }: RecordView, message: ForumMessage) {
   const entry = { id: message.id, author: message.author.id, text: draftBrief(message) ?? message.content };
   const creator = thread.owner_id;
+  const member = task.inboxFor;
   if (!accepted.has(message.id) || entry.author !== task.inboxBot || entry.author === creator ||
-      !entry.text.trimStart().startsWith(inboxReply(creator, ''))) return entry;
+      !entry.text.trimStart().startsWith(inboxReply(member ?? creator, ''))) return entry;
+  if (member) return { ...entry, memberClarification: {
+    member, creator, authorizedInboxBot: entry.author, question: message.message_reference?.message_id
+  } };
   return { ...entry, creatorClarification: {
     creator, authorizedInboxBot: entry.author, question: message.message_reference?.message_id
   } };

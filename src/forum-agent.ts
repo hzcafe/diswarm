@@ -223,7 +223,7 @@ export class ForumAgent {
     const view = await read(post);
     if (view.thread.owner_id !== this.me) throw Error('Only the creator can adopt a post.');
     check(view);
-    const content = taskHeader(options) + starterLine(version);
+    const content = taskHeader(options, this.me) + starterLine(version);
     if (matchesAdoption(view, content)) return summary(view);
     if (view.task.state !== 'discussion') throw Error('This post is already a task.');
     if (needs.some(id => compareIds(id, post) >= 0)) throw Error('Choose older task posts as prerequisites.');

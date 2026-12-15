@@ -14,12 +14,20 @@ function origin(commit?: string, project?: string) {
   return commit ? ' at ' + commit : '';
 }
 
-export type Opening = { for?: string; needs?: string[]; base?: string; project?: string };
+export type Opening = { inbox?: string; via?: string; for?: string; needs?: string[]; base?: string; project?: string };
 
-export function taskHeader({ for: assignee, needs = [], base, project }: Opening) {
+function delegate({ inbox, via }: Opening, publisher: string) {
+  if (inbox === undefined && via === undefined) return '';
+  if (!inbox || !via || new Set([publisher, inbox, via]).size !== 3)
+    throw Error('Use --inbox MEMBER and --via BOT with three distinct IDs including the publisher.');
+  return ' via <@' + discordId(via) + '> ask <@' + discordId(inbox) + '>';
+}
+
+export function taskHeader(options: Opening, publisher: string) {
+  const { for: assignee, needs = [], base, project } = options;
   const target = assignee === undefined ? '' : ' <@' + discordId(assignee) + '>';
   const prerequisites = needs.length ? ' after ' + needs.map(id => '<#' + id + '>').join(' ') : '';
-  return '!task' + target + origin(base, project) + prerequisites;
+  return '!task' + target + origin(base, project) + delegate(options, publisher) + prerequisites;
 }
 
 export type CreateOptions = Opening & { tag?: string[]; request?: string };
@@ -47,7 +55,7 @@ function markerFor(agent: ForumAgent, key: string) {
 
 export function requestFor(agent: ForumAgent, creation: Creation, tags: string[], key: string) {
   const { title, brief } = creation;
-  const header = taskHeader(creation.options);
+  const header = taskHeader(creation.options, agent.me);
   const marker = markerFor(agent, key);
   const digest = sha256Json([title, brief, header, tags]);
   const content = marker + ' · ' + digest + '\n' + brief;
@@ -124,7 +132,7 @@ export async function createTask(agent: ForumAgent, rest: Transport, creation: C
   if (!title.trim() || title.length > 100 || !brief.trim()) throw Error('Supply a title and a brief.');
   const tags = (options.tag ?? []).map(discordId);
   if (options.request === undefined) {
-    const header = taskHeader(options);
+    const header = taskHeader(options, agent.me);
     await parents(agent, creation);
     return agent.inspect(await publishDraft(agent, rest, { title, tags, content: header + '\n' + brief }));
   }

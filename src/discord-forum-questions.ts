@@ -1,4 +1,5 @@
 import { ButtonBuilder, ButtonStyle, MessageFlags, escapeMarkdown, type InteractionEditReplyOptions } from 'discord.js';
+import type { Config } from './config.js';
 import type { BoardService } from './board-service.js';
 import { buttonRows, discordButton, pageButtons } from './components.js';
 import { deferPanel, type PanelInput } from './discord-board-interaction.js';
@@ -6,7 +7,7 @@ import { interactDecisions } from './discord-decisions.js';
 import { answerButton, answerControl, interactAnswer } from './discord-forum-answers.js';
 import type { RecordView } from './forum-agent.js';
 import { readQuestion } from './forum-question.js';
-import { forumVersion, loadItems, type ForumItems, type Reader } from './discord-forum-inbox.js';
+import { forumVersion, loadItems, questionOwner, type ForumItems, type Reader } from './discord-forum-inbox.js';
 import { interactResume, resumeControl, tasksPanel } from './discord-forum-tasks.js';
 import { discordId } from './forum-task.js';
 import { pageOf } from './pagination.js';
@@ -14,13 +15,15 @@ import type { Store } from './store.js';
 
 const unavailable = 'Forum Inbox unavailable. Check your access and refresh the Inbox.';
 
-function question(view: RecordView, bot: string) {
+function question(view: RecordView, bot: string, reader: Reader) {
   const { task, thread, messages } = view;
+  if (!questionOwner(reader, view, bot)) return [];
   if (task.state !== 'blocked' || !task.question || messages[0]?.webhook_id) return [];
   const source = messages.find(m => m.id === task.questionId);
   if (!source || !view.accepted.has(source.id)) return [];
   return [{
     post: thread.id, name: thread.name, id: discordId(source.id), author: discordId(source.author.id),
+    publisher: task.inboxFor ? thread.owner_id : undefined,
     kind: task.review ? 'Review' : 'Work', ...details(view, bot)
   }];
 }
@@ -47,17 +50,19 @@ function panel(data: ForumItems<Question>, reader: Reader, requested: number): I
   const page = pageOf(data.items, 3, requested);
   const lines = ['**Forum questions** · ' + data.items.length + ' waiting'];
   if (page.pages > 1) lines.push('-# Page ' + (page.index + 1) + ' of ' + page.pages);
-  if (page.items.length) lines.push('Use Answer where available or reply directly with `!clarify your answer`. Replies are public and resume the task.');
+  if (page.items.some(item => item.publisher)) lines.push('Use Answer for publisher questions. Replies are public and resume the task.');
+  else if (page.items.length) lines.push('Use Answer where available or reply directly with `!clarify your answer`. Replies are public and resume the task.');
   else lines.push('No pending questions found in your active forum posts.');
   const links = page.items.map((item, i) => {
     const n = String(i + 1);
     lines.push('', '**' + n + ' · ' + label(item.name, 48) + '**', label(item.text, 150), '-# ' + item.kind + ' · <@' + item.author + '>');
+    if (item.publisher) lines.push('-# Published by <@' + item.publisher + '>');
     return new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Open ' + n)
       .setURL('https://discord.com/channels/' + guild + '/' + item.post + '/' + item.id);
   });
   if (data.partial) lines.push('', 'Some posts could not be checked. Refresh to retry.');
   const answers = page.items.flatMap((item, i) => item.version ? [answerButton(reader, {
-    kind: 'forumAnswer', post: item.post, question: item.id, version: item.version, bot: data.bot,
+    kind: 'forumAnswer', publisher: item.publisher, post: item.post, question: item.id, version: item.version, bot: data.bot,
     memberVersion: data.memberVersion, number: i + 1, page: page.index
   }, item.detailed)] : []);
   const navigate = (title: string, n: number) => discordButton(prefix + 'forum:' + n, title);
@@ -96,7 +101,9 @@ function location(input: PanelInput, board: BoardService | undefined, forum: str
   return { board, guild, channel, exclude };
 }
 
-export async function interactInbox(input: PanelInput, board: BoardService | undefined, forum: string | undefined, store: Store) {
+export async function interactInbox(input: PanelInput, board: BoardService | undefined,
+  config: Pick<Config, 'boardForumId' | 'forumQuestionOwners'>, store: Store) {
+  const forum = config.boardForumId;
   const owner = input.user.id;
   const prefix = 'dx:inbox:' + forum + ':' + owner + ':';
   const page = request(input, prefix);
@@ -107,13 +114,14 @@ export async function interactInbox(input: PanelInput, board: BoardService | und
     return;
   }
   const reader = { ...site, owner, prefix };
-  if (page.kind === 'answer') return interactAnswer(input, reader, page.answer);
+  const questions = { ...reader, questionOwners: config.forumQuestionOwners };
+  if (page.kind === 'answer') return interactAnswer(input, questions, page.answer);
   if (page.kind === 'resume') return interactResume(input, reader, page.resume);
   await deferPanel(input);
   let response: InteractionEditReplyOptions;
   try {
     response = page.view === 'forum'
-      ? panel(await loadItems(input, reader, question), reader, page.page)
+      ? panel(await loadItems(input, questions, (view, bot) => question(view, bot, questions)), questions, page.page)
       : await tasksPanel(input, reader, page.page, page.view === 'history');
   } catch {
     response = { content: unavailable, embeds: [], components: [], allowedMentions: { parse: [] } };

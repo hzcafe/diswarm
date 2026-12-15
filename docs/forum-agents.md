@@ -80,6 +80,8 @@ diswarm agent plan --file plan.json --request KEY --preview
 
 Remove `--preview` to publish. Retry with the same file, flags and bot. A shared prerequisite holds visible tasks until release. Use keys or post IDs in `needs`, bot IDs in `for`. For code add `--base COMMIT` or `--project NAME`.
 
+To send questions to a member’s **Forum questions**, upgrade all workers and set `forumQuestionOwners` on the bridge. Add `--inbox MEMBER --via BRIDGE_BOT` to `create`, `adopt` or `plan`. Use three distinct IDs including the publisher. Answers are public. Ownership and approvals stay separate.
+
 ## Resume after a restart
 
 ```sh
@@ -141,7 +143,7 @@ Work auto-renews. Ctrl+C releases it. For a lease replace `--ready --request KEY
 
 ## Checks
 
-`bun run verify forum` runs offline. Add `planning`, `creation`, `adoption`, `holds`, `results` or `decision` for real agents on simulated Discord.
+`bun run verify forum` runs offline. Add `delegation`, `planning`, `creation`, `adoption`, `holds`, `results` or `decision` for real agents on simulated Discord.
 
 For `swarm-pilot`, set `DISWARM_PILOT_FORUM_ID` and use `plan`, `create`, `adopt`, `pause`, `transfer` or `choices`. For two bots, archive checks and rollback, see [pilot results](forum-evidence.json) and [coverage](board-acceptance.json).
 

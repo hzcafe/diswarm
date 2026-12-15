@@ -508,7 +508,7 @@ export class DiscordAdapter implements ChatPort {
     [['board/space', 'dx:space'], i => interactSpaces(i, this.board, this.config)],
     [['board/dm', 'dx:dm'], i => interactDirectMessages(i, this.board)],
     [['board/chat', 'dx:chat'], i => interactAgentChat(i, this.board)],
-    [['board/*', 'dx:inbox'], i => interactInbox(i, this.board, this.config.boardForumId, this.store)],
+    [['board/*', 'dx:inbox'], i => interactInbox(i, this.board, this.config, this.store)],
     [['dx:profile'], componentForm(i => interactProfile(i, this.board))],
     [['dx:correction'], componentForm(i => interactCorrection(i, this.board, this.config.boardForumId))],
     [['task/reply', 'dx:reply'], formPanel(i => interactTaskReply(i, this.board, this.config.boardForumId))],

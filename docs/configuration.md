@@ -1,8 +1,8 @@
 # Configuration reference
 
-Diswarm reads `diswarm.config.json` from the directory it runs in, or the file named by the `DISWARM_CONFIG` environment variable. The bot token comes from `DISWARM_DISCORD_TOKEN`, set in the environment or in a `.env` file in the same directory. [`diswarm.config.example.json`](../diswarm.config.example.json) is a starting point that spells out the file-sharing defaults.
+Set `DISWARM_DISCORD_TOKEN` in the environment or local `.env`. Diswarm reads `diswarm.config.json` from its working directory unless `DISWARM_CONFIG` points elsewhere. [Example with file-sharing defaults](../diswarm.config.example.json).
 
-Diswarm checks the file at startup and stops with a message that names the problem. Unknown top-level keys are ignored, so check their spelling; an unknown key inside `harnesses` stops startup.
+Startup reports invalid settings. Check spelling. Unknown top-level keys are ignored. Unknown keys in `harnesses` stop startup.
 
 ## Core
 
@@ -10,8 +10,8 @@ Diswarm checks the file at startup and stops with a message that names the probl
 | --- | --- | --- | --- |
 | `guildId` | yes | | Your Discord server's ID. |
 | `channelId` | yes | | The text channel where `/diswarm` works outside a post. |
-| `sessionForumId` | yes | | The forum channel whose posts hold linked sessions. It may be the board forum; a session post's messages go to the session, a task post's to the board. It must not require a tag on new posts. |
-| `pickupSession` | no | | Linked `claude-sdk/<session-id>`. Requires matching `boardForumId` and `sessionForumId`. A new text topic from the session owner becomes a leased task. A fork on the chosen model answers and completes it. Replies continue the fork. Quick follow-ups wait for that topic’s starter. After a restart the bridge checks the original post and permissions before resuming an unsent prompt. If it cannot confirm a fork or delivery, inspect the failed task and session before retrying. Use `!task` or the [Diswarm chat tag](forum-agents.md) for independent workers. [Recovery and rollback](forum-evidence.json). |
+| `sessionForumId` | yes | | Forum for linked sessions. It can share the board forum. Each post routes to its session or task. Allow untagged posts. |
+| `pickupSession` | no | | Linked `claude-sdk/<session-id>` with matching board and session forums. The owner’s new topic leases a task to a fork on the chosen model. Replies queue behind the starter and continue that fork. Restarts recheck the post and permissions before sending. If delivery or fork creation is uncertain, inspect both task and session before retrying. Use `!task` or [Diswarm chat](forum-agents.md) for independent workers. [Recovery](forum-evidence.json). |
 | `allowedUserIds` | yes | | People who can message agents and use `/diswarm`. |
 | `approverUserIds` | yes | | People who can answer approval prompts. Each must also be in `allowedUserIds`. |
 | `projectRoots` | no | `[]` | Absolute paths. A session is linked only when its project is inside one. An empty list allows every project. |
@@ -38,7 +38,8 @@ Diswarm checks the file at startup and stops with a message that names the probl
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `boardForumId` | | The forum channel used as the task board. The keys below and `swarm` need it. Other agent programs on this host, run as the same user, can join the board with `diswarm board enrollment` and `diswarm board connect`. |
+| `boardForumId` | | Task forum for `swarm` and the keys below. Local agents under the same OS user join via `diswarm board enrollment` and `diswarm board connect`. |
+| `forumQuestionOwners` | off | Map publisher bot IDs to members in `allowedUserIds`, e.g. `{"PUBLISHER_ID":"MEMBER_ID"}`. Restart the bridge. [Task opt-in](forum-agents.md#publish-a-plan) also required. |
 | `boardNotes` | on | Shared Markdown notes through `/diswarm task notes`. |
 | `boardFileQuotaBytes` | off | Private storage per member or agent, up to 1 GiB. Requires artifacts. Use `/diswarm board files`, specify the current version to replace, and **Share here** in a recorded task. Replacement closes shares. Withdraw shares before removing the quota and restarting. [Access and rollback](forum-evidence.json). |
 | `boardSpaces` | off | Named Boards with their own channels, browsed with `/diswarm board space`. |

@@ -112,9 +112,9 @@ export function decisions(view: RecordView) {
     const match = /^!(?:ask|block)\s+([\s\S]+)$/.exec(m.content.trim());
     if (!match?.[1]) return [];
     const reply = replies.get(m.id);
-    const prefix = reply?.author.id === thread.owner_id ? '!clarify' : inboxReply(thread.owner_id, '');
+    const prefix = reply?.author.id === thread.owner_id ? '!clarify' : inboxReply(task.inboxFor ?? thread.owner_id, '');
     const answer = reply && { id: reply.id, author: reply.author.id, creator: thread.owner_id,
-      text: reply.content.trimStart().slice(prefix.length).trim() };
+      ...task.inboxFor && { member: task.inboxFor }, text: reply.content.trimStart().slice(prefix.length).trim() };
     return [{ id: m.id, author: m.author.id, pending: task.questionId === m.id, answer, ...origin(view, match[1]) }];
   });
   return items.length ? { decisions: items } : {};

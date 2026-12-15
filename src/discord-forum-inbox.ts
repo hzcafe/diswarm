@@ -8,6 +8,7 @@ import { compareIds } from './forum-task.js';
 import { KeyedQueue } from './keyed-queue.js';
 
 export type Reader = {
+  questionOwners?: Record<string, string>;
   board: BoardService; owner: string; guild: string; channel: string; prefix: string; exclude: (id: string) => boolean;
 };
 export type ForumTarget = { post: string; version: string; memberVersion: number; bot: string; page: number; number: number };
@@ -35,13 +36,30 @@ export async function connect(input: PanelInput, reader: Reader, bot?: string) {
   return agent;
 }
 
+export function questionOwner(reader: Reader, { task, thread, messages }: RecordView, bot: string) {
+  if (!task.inboxFor) return thread.owner_id === reader.owner;
+  return !!messages[0]?.author.bot && task.inboxBot === bot && task.inboxFor === reader.owner &&
+    reader.questionOwners?.[thread.owner_id] === reader.owner;
+}
+
+async function candidates(agent: ForumAgent, reader: Reader, archived: boolean) {
+  const { owner, questionOwners, exclude } = reader;
+  const posts = (await agent.threads(archived)).filter(t => archived || !t.thread_metadata?.archived);
+  const own = posts.filter(t => t.owner_id === owner);
+  if (!questionOwners) return own;
+  const delegated = posts.filter(t => t.owner_id !== agent.me && questionOwners[t.owner_id] === owner && !exclude(t.id));
+  if (!delegated.length) return own;
+  const visible = await readable(reader, delegated.map(t => ({ post: t.id, thread: t })));
+  return [...own, ...visible.map(v => v.thread)];
+}
+
 export async function loadItems<T extends { post: string; id: string }>(input: PanelInput, reader: Reader,
   select: (view: RecordView, bot: string) => T[], archived = false): Promise<ForumItems<T>> {
   const { board, owner, exclude } = reader;
   const before = board.memberAccess.status(owner);
   if (before.suspended || board.transferred() || !await board.postAccess(owner, board.tasks.forum, 'read')) throw Error(unavailable);
   const agent = await connect(input, reader);
-  const own = (await agent.threads(archived)).filter(t => t.owner_id === owner && (archived || !t.thread_metadata?.archived));
+  const own = await candidates(agent, reader, archived);
   const { views } = await agent.collect(own, undefined, exclude);
   const pending = views.flatMap(view => view ? select(view, agent.me) : []);
   const visible = await readable(reader, pending);
@@ -82,7 +100,7 @@ export async function replyOnce(agent: ForumAgent, reader: Reader, view: RecordV
   if (!receipt) {
     await reply.prepare?.();
     const result = await agent.change(draft.post, content, {
-      owner: reader.owner, expected, exclude: reader.exclude,
+      owner: view.thread.owner_id, expected, exclude: reader.exclude,
       check: async fresh => {
         validate(fresh);
         await access(reader, draft, expected);

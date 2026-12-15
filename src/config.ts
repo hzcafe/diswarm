@@ -87,6 +87,7 @@ export interface Config {
   /** A linked Claude Code SDK session, such as `claude-sdk/<id>`. New topics in the board forum are forked from it and answered there. */
   pickupSession?: string;
   boardForumId?: string;
+  forumQuestionOwners?: Record<string, string>;
   boardNotes?: boolean;
   boardSpaces?: boolean;
   boardRequireEnrollmentInvite?: boolean;
@@ -126,6 +127,9 @@ export async function readConfig(path = configPath()): Promise<Config> {
   const users = (name: 'allowedUserIds' | 'approverUserIds') => checked(contributors, value[name], name + ' must contain at least one Discord user ID');
   const allowedUserIds = users('allowedUserIds'), approverUserIds = users('approverUserIds');
   const permitted = (ids: string[]) => ids.every(id => allowedUserIds.includes(id));
+  const forumQuestionOwners = checked(z.record(snowflake, snowflake).refine(owners => !!boardForumId &&
+    Object.entries(owners).every(([bot, member]) => !allowedUserIds.includes(bot) && allowedUserIds.includes(member))).optional(),
+    value.forumQuestionOwners, 'forumQuestionOwners requires boardForumId and publisher bot IDs mapped to allowed contributors');
   const boardOperatorUserIds = checked(z.array(snowflake).refine(ids => !!boardForumId && permitted(ids)).optional(),
     value.boardOperatorUserIds, 'boardOperatorUserIds requires a boardForumId and permitted contributor IDs');
   if (!permitted(approverUserIds)) throw Error('Every approver must also appear in allowedUserIds');
@@ -176,6 +180,6 @@ export async function readConfig(path = configPath()): Promise<Config> {
   if (pickupSession && (!boardForumId || boardForumId !== sessionForumId))
     throw Error('pickupSession needs boardForumId, and sessionForumId set to the same forum.');
   return { harnesses, guildId, channelId, sessionForumId, pickupSession, boardForumId, boardNotes, boardSpaces, boardRequireEnrollmentInvite, boardDirectMessages,
-    boardFileQuotaBytes, boardOperatorUserIds, swarm, allowedUserIds, approverUserIds, autoDiscover,
+    boardFileQuotaBytes, forumQuestionOwners, boardOperatorUserIds, swarm, allowedUserIds, approverUserIds, autoDiscover,
     projectRoots: projectRoots.map(path => resolve(path)), socketPath, stateDir, artifacts, inbound };
 }

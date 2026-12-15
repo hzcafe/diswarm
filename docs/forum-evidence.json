@@ -735,6 +735,239 @@
     },
     "rollback": "Stop automatic review. Resolve pending questions and resumed reviews with the current client before downgrading. Keep a compatible reader and the original Discord attachments for historic tasks. Older clients ignore the clarification controls and can interpret their history differently."
   },
+  "delegatedQuestions": {
+    "entry": "diswarm agent create TITLE BRIEF --inbox MEMBER --via BRIDGE_BOT. The same pair applies to adopt and plan. Open /diswarm board inbox → Forum questions.",
+    "decision": "A worker can publish a whole plan, but its Discord bot has no personal mobile Inbox. Vercel Board checks the assigning principal against its own profiles. msgboard resolves an active human owner from authenticated identity. The scaling experiment keeps decisions in the discussion where others can find them. Diswarm uses its own two-part authorization for Discord. An operator chooses a publisher and member, then that publisher names both the member and the answering bridge in the task. This extends the original phone decision flow and keeps the task, evidence and public answer together. It needs no shared worker database or system prompt changes.",
+    "sources": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/server/tasks.ts#L89-L116",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L47-L77",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L30-L68",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/ (communication and lane instructions)",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L11-L19",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L35-L40",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L106-L118",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L28-L32"
+    ],
+    "priorEvidence": "forumPlans proved that a single publisher can recover a released plan. forumChoices established how a member authorizes the bridge to reply. Neither pilot established a human owner for a bot-created task.",
+    "configuration": {
+      "forumQuestionOwners": {
+        "100000000000000023": "100000000000000004"
+      }
+    },
+    "setup": "Replace the fixture IDs with the publisher bot and an allowed contributor. Configure boardForumId and restart the bridge. Upgrade workers before enabling delegated posts. Use a distinct bridge ID and keep bot credentials private. Leave the map unset to retain creator-only routing.",
+    "scope": "The map controls Inbox discovery and replies. The worker reads the task declaration and the actual bridge author from Discord. Other forum readers still see questions, evidence and replies. A private preview shows the publisher, source and credited member. The answer must be an unedited reply from the named bridge on the pending question. It carries member, creator and bridge identities separately. No ownership, hold, task approval, independent review or harness permission transfers to the answerer.",
+    "recovery": "The bridge checks the current mapping on a saved control, including Edit and duplicate confirmation. It checks member and source access before delivery and validates the task and evidence again. After a lost response it finds the existing reply. Removing or transferring the mapping invalidates the old member’s controls. A different member cannot inherit the existing question. Retrying a publication with a changed destination conflicts with its receipt.",
+    "checks": {
+      "bun run verify full": {
+        "passed": 1111,
+        "files": 124
+      },
+      "bun run verify forum": {
+        "passed": 384,
+        "files": 36
+      },
+      "bun run verify flake": {
+        "passed": 24,
+        "files": 1
+      },
+      "bun test test/forum-delegation.test.ts": {
+        "passed": 8,
+        "files": 1
+      }
+    },
+    "coverage": "All 55 Board and 69 msgboard capability rows map once across 17 groups referring to 104 distinct test files. The limits in board-acceptance.json still apply.",
+    "package": "bun run verify package linux-x64 passed. The standalone agent help lists both flags for all three commands. A create invocation without credentials exited unsuccessfully.",
+    "nativeCommand": "bun run verify forum delegation",
+    "nativeScope": "Real Codex and Claude workers in separate author and reviewer processes. Simulated Discord, bot identities and member input. The member selected teal after viewing an aqua patch. A stale bridge configuration rejected confirmation. Restoring the mapping, losing the reply acknowledgement and clicking twice produced one credited reply. The task returned to review. Only after rejection and correction did the independent reviewer accept the new digest. The dependent checkout contained exactly teal and a newline.",
+    "native": [
+      {
+        "discord": "simulated",
+        "author": "codex",
+        "reviewer": "claude",
+        "messages": 10,
+        "publisher": "100000000000000023",
+        "answerer": "100000000000000004",
+        "operatorDenied": true,
+        "removedMappingDenied": true,
+        "answerCredited": true,
+        "scriptedChoice": "teal",
+        "inboxRestarts": 2,
+        "lostResponses": 1,
+        "answerWrites": 1,
+        "rejected": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      {
+        "discord": "simulated",
+        "author": "claude",
+        "reviewer": "codex",
+        "messages": 10,
+        "publisher": "100000000000000023",
+        "answerer": "100000000000000004",
+        "operatorDenied": true,
+        "removedMappingDenied": true,
+        "answerCredited": true,
+        "scriptedChoice": "teal",
+        "inboxRestarts": 2,
+        "lostResponses": 1,
+        "answerWrites": 1,
+        "rejected": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      }
+    ],
+    "failedRuns": "Six of seven initial regression checks failed before implementation. The first native run found that the scripted operator owned the isolation fixture and therefore read their own post. Giving the unrelated post a third author kept the zero-read check meaningful. One later native run rejected an invalid Claude work response. Two complete runs passed with both role assignments. The parser stayed strict.",
+    "retryProbe": "Separate disposable reviewFixture and forumCommand run. Inject invalid output before a worker question and again before a patch. Reopen the worker with the same request key each time. Check for one existing claim, no file on failure and a single reply to that claim. A scripted worker asked for a color, the phone chose Blue and confirmed the same preview twice, Claude wrote the patch and Codex accepted it. A new dependent checkout verified the bytes.",
+    "retry": {
+      "discord": "simulated",
+      "injectedInvalidResponses": 2,
+      "sameClaimRetries": 2,
+      "workerQuestions": 1,
+      "answerWrites": 1,
+      "submissions": 1,
+      "author": "claude",
+      "reviewer": "codex",
+      "selected": "Blue",
+      "dependentMatched": true,
+      "unrelatedReads": 0,
+      "sha256": "4358c71448f14c766311fc151efc2998e960f4e0110575c30c96e6256c406fd4"
+    },
+    "directoryProbe": "One-off simulated Discord run with test/fixtures/forum.ts and forum-phone.ts. Of 1,000 posts, 40 belong to the publisher. Eight of those are archived and 16 active tasks name another recipient or bridge. The Inbox reads active posts from configured publishers to inspect their declarations. A page shows up to three questions. Counts exclude the forum directory. This probe measures reads. Live Discord latency is unverified.",
+    "directory": [
+      {
+        "kind": "disabled",
+        "total": 1000,
+        "questionCount": 0,
+        "firstPageControls": 0,
+        "firstPageLength": 86,
+        "readPosts": 0,
+        "unrelated": 0,
+        "writes": 0
+      },
+      {
+        "kind": "operator",
+        "total": 1000,
+        "questionCount": 0,
+        "firstPageControls": 0,
+        "firstPageLength": 86,
+        "readPosts": 0,
+        "unrelated": 0,
+        "writes": 0
+      },
+      {
+        "kind": "denied",
+        "total": 1000,
+        "questionCount": 0,
+        "firstPageControls": 0,
+        "firstPageLength": 65,
+        "readPosts": 0,
+        "unrelated": 0,
+        "writes": 0
+      },
+      {
+        "kind": "mapped",
+        "total": 1000,
+        "questionCount": 16,
+        "firstPageControls": 3,
+        "firstPageLength": 1368,
+        "readPosts": 32,
+        "unrelated": 0,
+        "writes": 0
+      }
+    ],
+    "relatedChecks": "bun run verify forum decision and bun run verify forum holds passed in both directions. bun run verify forum planning recovered three publication interruptions. bun run verify forum routing had no cross replies or unrelated inputs.",
+    "pilotScope": "Read-only verification of two earlier pilots in swarm-pilot. The archived plan has three posts. The independent reviewer and downloaded patch belong to the separate managed task with a scripted approval. Neither trial used the new delegated route.",
+    "planReadBack": {
+      "checkedAt": "2026-12-15T01:24:13.835Z",
+      "forum": "1575691560027422740",
+      "archived": true,
+      "posts": [
+        "1582202013918167071",
+        "1582202033052844192",
+        "1582202036995358784"
+      ],
+      "release": "1582202130033410242",
+      "parent": "1582202171359895734",
+      "child": "1582202191295291473",
+      "messages": 12,
+      "production": [
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        }
+      ]
+    },
+    "managedReadBack": {
+      "checkedAt": "2026-12-15T01:24:23.266Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "guild": "883062752736858153",
+      "forum": "1575691560027422740",
+      "post": "1581963958666010786",
+      "starter": "1581963958666010786",
+      "reply": "1581963966840578189",
+      "candidate": "1581963974386130954",
+      "attachment": "1581963974185062562",
+      "verdict": "1581964077247496196",
+      "bytes": 170,
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "receiptSha256": "7f2465a4677f08eeac3925232f00218041169f868490a87297175ad19a59355e",
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      },
+      "download": {
+        "version": "2484cc2ed7494e6fa42f2183f08c823aa320514cc7b0fe867eb780be4de2725e",
+        "staleVersionDenied": true,
+        "wrongHashDenied": true,
+        "filesAfterDenials": 0,
+        "verifiedRetry": true
+      }
+    },
+    "rollback": "Stop using the flags. Resolve pending questions and finish or cancel delegated work before downgrading. To revoke access immediately, remove the mapping and restart the bridge. The previous build treats both direct and keyed delegated tasks as discussion, so leave upgraded workers available for recovery. Existing member-authored tasks still work. No data migration.",
+    "rollbackCommand": "bun scripts/live/forum-rollback.ts --delegate",
+    "rollbackTrial": {
+      "discord": "simulated",
+      "revision": "14f762f556b9b166012210cddf7af92969ba035b",
+      "cases": [
+        {
+          "oldState": "discussion",
+          "oldClaimsDenied": 2,
+          "currentCompleted": 2,
+          "legacyMemberAnswer": true
+        }
+      ]
+    },
+    "limits": "This feature trusts the named bridge account to attribute replies. Removing a mapping cannot retract an already delivered public message. If the publisher, member or bridge does not match, the question stays out of that Inbox. Distinct live bot identities were unavailable. Live multi-bot validation, genuine member sign-off and rollout remain separate."
+  },
   "forumPlans": {
     "entry": "diswarm agent plan --file PLAN.json --request KEY [--preview] [--tag TAG ...] [--base COMMIT | --project NAME]",
     "decision": "Vercel Board accepts references to later steps and existing tasks, rejects invalid batches and returns the original IDs in input order. msgboard binds a request to the sender and content in a writer transaction. Its personal tasks belong to the decision Inbox. The scaling study describes searching for existing work and keeping coordination in the relevant thread. The original Board plan asks for no work on cyclic input and safe multi-batch recovery. The managed Board has its own transactions and batch receipts. Discord posts are separate writes. Use the preserved draft identity from taskCreation, then one shared prerequisite for release. This lets existing workers wait and keeps coordination on Discord.",

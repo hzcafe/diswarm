@@ -7,15 +7,16 @@ import { context } from '../../src/forum-chat.js';
 import { ForumAgent } from '../../src/forum-agent.js';
 import { discussion } from '../../src/forum-text.js';
 import { temporaryDirectory } from '../../src/temporary-directory.js';
-import { alice, bob, discord, forum, inboxBot, other, owner } from '../../test/fixtures/forum.js';
+import { alice, bob, discord, forum, inboxBot, other, owner, publisher } from '../../test/fixtures/forum.js';
 import { phone } from '../../test/fixtures/forum-phone.js';
 
+const delegate = process.argv.includes('--delegate');
 const plan = process.argv.includes('--plan');
 const create = process.argv.includes('--create');
 const tasks = process.argv.includes('--tasks');
 const holds = process.argv.includes('--holds');
 const adoption = process.argv.includes('--adoption');
-const revision = plan ? 'aa7aee2fba8ca86f7749597b7dbf04bf988a023f' : create ? '41b00a986a2b6767d7522c2fbe1063b9a2a79303' : tasks ? '4302815cfeaf2ca274d4fab40dbe08503888c0c5' : adoption ? 'c5bf69b3cee217fbadb2092a62b8a533d3fc4b5f' : holds ? 'b72c9c43751291dc2522ea159727da7c04979c72' : '52771846895c01ffc205969f216859bee2d80e3c';
+const revision = delegate ? '14f762f556b9b166012210cddf7af92969ba035b' : plan ? 'aa7aee2fba8ca86f7749597b7dbf04bf988a023f' : create ? '41b00a986a2b6767d7522c2fbe1063b9a2a79303' : tasks ? '4302815cfeaf2ca274d4fab40dbe08503888c0c5' : adoption ? 'c5bf69b3cee217fbadb2092a62b8a533d3fc4b5f' : holds ? 'b72c9c43751291dc2522ea159727da7c04979c72' : '52771846895c01ffc205969f216859bee2d80e3c';
 const root = resolve(import.meta.dir, '../..');
 
 async function loadPrevious(dir: string) {
@@ -193,9 +194,34 @@ async function comparePlan(legacy: Awaited<ReturnType<typeof loadPrevious>>) {
   return { beforeRelease: 'waiting', earlyClaimDenied: true, oldWorkersCompleted: 2, recoveredResult: 'Verified', replayWrites: 0 };
 }
 
+async function compareDelegation(legacy: Awaited<ReturnType<typeof loadPrevious>>) {
+  const d = discord();
+  const old = await legacy.connect(d.api(alice), forum, d.now);
+  const flags = ['--for', alice, '--inbox', owner, '--via', inboxBot];
+  const direct = await d.run(publisher, 'create', 'Receipt', 'Pick a color', ...flags);
+  const keyed = await d.run(publisher, 'create', 'Review', 'Verify the choice', '--request', 'review', ...flags);
+  for (const post of [direct.id, keyed.id]) {
+    const count = d.posts.get(post)!.messages.length;
+    assert.equal((await old.inspect(post)).state, 'discussion');
+    await assert.rejects(old.change(post, '!claim'));
+    assert.equal(d.posts.get(post)!.messages.length, count);
+    await d.run(alice, 'claim', post);
+    assert.equal((await d.run(alice, 'done', post, 'Checked')).state, 'done');
+  }
+  const member = d.create('Follow-up', '!task via <@' + inboxBot + '>');
+  await old.change(member, '!claim');
+  await old.change(member, '!block Which color?');
+  await using ui = phone(d, { bot: inboxBot, allowAnswers: true });
+  const modal = await ui.interact((await ui.interact()).press('Answer 1'));
+  const preview = await ui.interact(modal.modal, owner, true, 'Teal');
+  await ui.interact(preview.press('Post answer'));
+  assert.equal((await old.inspect(member)).state, 'claimed');
+  return { oldState: 'discussion', oldClaimsDenied: 2, currentCompleted: 2, legacyMemberAnswer: true };
+}
+
 await using dir = await temporaryDirectory(join(tmpdir(), 'forum-rollback-'));
 const legacy = await loadPrevious(dir.path);
-const cases = plan ? [await comparePlan(legacy)] : create ? [await compareCreation(legacy, dir.path)] : tasks ? [await compareResume(legacy, false), await compareResume(legacy, true)] : adoption ? [await compareAdoption(legacy, dir.path)] : holds
+const cases = delegate ? [await compareDelegation(legacy)] : plan ? [await comparePlan(legacy)] : create ? [await compareCreation(legacy, dir.path)] : tasks ? [await compareResume(legacy, false), await compareResume(legacy, true)] : adoption ? [await compareAdoption(legacy, dir.path)] : holds
   ? [await compareHold(legacy, 'hold'), await compareHold(legacy, 'assign')]
   : [await compare(legacy, owner), await compare(legacy, alice)];
 console.log(JSON.stringify({ discord: 'simulated', revision, cases }));

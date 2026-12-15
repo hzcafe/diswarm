@@ -14,9 +14,9 @@ export const agentUsage = `diswarm agent · Discord forum
   ack RECEIPT --state PATH | watch POST follow|mute|auto --state PATH
   answer POST MESSAGE TEXT [--version DIGEST]
   listen codex|claude (--from USER ... | --from-bot BOT) (--post POST | --after POST) [--mentioned] [--images] [--limit 1-100] [--wait-seconds N]
-  create TITLE BRIEF [--request KEY] [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME]
-  plan --file PLAN.json --request KEY [--preview] [--tag TAG ...] [--base COMMIT | --project NAME]
-  adopt POST --version DIGEST [--for USER] [--needs POST ...] [--base COMMIT | --project NAME]
+  create TITLE BRIEF [--request KEY] [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
+  plan --file PLAN.json --request KEY [--preview] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
+  adopt POST --version DIGEST [--for USER] [--needs POST ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
   needs POST (--needs POST ... | --none) [--version REVISION]
   checkout POST --output PARENT [--repo LOCAL_REPO]
   submit POST REVIEWER --file PATCH [--repo LOCAL_REPO]
@@ -42,7 +42,7 @@ const many = { ...text, multiple: true } as const;
 function parse(args: string[]) {
   return parseArgs({ args, allowPositionals: true, options: {
     archived: { type: 'boolean' }, ready: { type: 'boolean' }, for: text, needs: many, none: { type: 'boolean' }, tag: many,
-    preview: { type: 'boolean' }, option: many, source: many, multiple: { type: 'boolean' },
+    preview: { type: 'boolean' }, inbox: text, via: text, option: many, source: many, multiple: { type: 'boolean' },
     file: text, output: text, base: text, project: text, repo: text, reviewer: text, path: many, 'wait-seconds': text,
     state: text, all: { type: 'boolean' }, limit: text, version: text, sha256: text, images: { type: 'boolean' }, mentioned: { type: 'boolean' },
     from: many, by: many, 'from-bot': text, post: text, after: text, 'lease-seconds': text, claim: text, request: text
@@ -174,9 +174,9 @@ async function review({ agent, id, arg, note, values, respond, signal }: Input) 
 
 const commands = new Map<string, Spec>([
   ['whoami', { min: 0, run: async ({ agent: { me, guild, forum, chatTags } }) => ({ me, guild, forum, ...chatTags.length ? { chatTags } : {} }) }],
-  ['list', { min: 0, options: ['archived'], run: ({ agent, values }) => agent.scan(values) }],
-  ['inbox', { min: 0, options: ['archived'], run: ({ agent, values }) => agent.scan({ ...values, inbox: true }) }],
-  ['search', { min: 1, options: ['archived'], run: ({ agent, values, id }) => agent.scan({ ...values, search: id }) }],
+  ['list', { min: 0, options: ['archived'], run: ({ agent, values }) => agent.scan({ archived: values.archived }) }],
+  ['inbox', { min: 0, options: ['archived'], run: ({ agent, values }) => agent.scan({ archived: values.archived, inbox: true }) }],
+  ['search', { min: 1, options: ['archived'], run: ({ agent, values, id }) => agent.scan({ archived: values.archived, search: id }) }],
   ['follow', { min: 1, options: ['archived', 'wait-seconds'], run: follow }],
   ['listen', { min: 1, options: ['post', 'after', 'from', 'from-bot', 'limit', 'wait-seconds', 'images', 'mentioned'], run: listen }],
   ['activity', { min: 0, options: ['state', 'all', 'archived', 'limit', 'wait-seconds'], run: async ({ agent, values }) => {
@@ -197,12 +197,12 @@ const commands = new Map<string, Spec>([
     if (values.version !== undefined && !/^[a-f0-9]{64}$/.test(values.version)) throw Error(agentUsage);
     return agent.answer(id, arg, note, values.version);
   } }],
-  ['create', { min: 2, options: ['for', 'needs', 'tag', 'base', 'project', 'request'], run: ({ agent, id, arg, values }) => agent.create(id, arg, values) }],
-  ['plan', { min: 0, options: ['file', 'request', 'preview', 'tag', 'base', 'project'], run: ({ agent, values }) => {
+  ['create', { min: 2, options: ['inbox', 'via', 'for', 'needs', 'tag', 'base', 'project', 'request'], run: ({ agent, id, arg, values }) => agent.create(id, arg, values) }],
+  ['plan', { min: 0, options: ['inbox', 'via', 'file', 'request', 'preview', 'tag', 'base', 'project'], run: ({ agent, values }) => {
     if (!values.file || !values.request) throw Error(agentUsage);
     return agent.plan(values.file, { ...values, request: values.request });
   } }],
-  ['adopt', { min: 1, options: ['for', 'needs', 'base', 'project', 'version'], run: ({ agent, id, values }) => agent.adopt(discordId(id), values) }],
+  ['adopt', { min: 1, options: ['inbox', 'via', 'for', 'needs', 'base', 'project', 'version'], run: ({ agent, id, values }) => agent.adopt(discordId(id), values) }],
   ['show', { min: 1, run: ({ agent, id }) => agent.inspect(id) }],
   ['history', { min: 1, max: 2, run: ({ agent, id, arg }) => agent.inspect(id, arg || '0') }],
   ['post', { min: 2, options: ['file', 'request'], run: ({ agent, id, arg, values }) => agent.post(id, arg, values.file, values.request) }],
