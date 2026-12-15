@@ -67,7 +67,7 @@ export async function pauseTrial(rest: Transport, forum: string, actor: string, 
   return { ...result, lostResponses: trial.lost.size, preventedPickups: 2, conflictingAnswerDenied: true, unrelatedReads: 0, writes: trial.writes };
 }
 
-async function replayInbox({ thread, messages }: Awaited<ReturnType<typeof archivedTrial>>, trial: ReturnType<typeof checkPause>) {
+async function replayInbox({ agent, thread, messages }: Awaited<ReturnType<typeof archivedTrial>>, trial: ReturnType<typeof checkPause>) {
   assert(thread.thread_metadata?.archived && messages.length === trial.messages);
   const d = discord();
   const member = new Set([trial.post, trial.hold, trial.resume, trial.reassigned, trial.answer]);
@@ -86,7 +86,19 @@ async function replayInbox({ thread, messages }: Awaited<ReturnType<typeof archi
   assert.deepEqual(targets, [trial.question, trial.answer].map(id => 'https://discord.com/channels/' + guild + '/' + trial.post + '/' + id));
   assert(history.content.includes(trial.selected) && history.content.includes('Archived'));
   assert.deepEqual(d.reads, new Set([trial.post]));
-  return { phone:'simulated', creator:'scripted member', targetsMatched:true, selected:trial.selected };
+  const prompt = await ui.interact(list.press('Find answer'));
+  assert(prompt.modal);
+  const found = await ui.interact(prompt.modal, owner, true, 'Preview');
+  assert.deepEqual(found.buttons.flatMap(b => b.url ? [b.url] : []), targets);
+  const args = ['decisions', answer, '--archived', '--post', trial.post, '--from', agent.me, '--by', agent.me];
+  const result = await forumCommand(agent, args);
+  const base = 'https://discord.com/channels/' + agent.guild + '/' + trial.post + '/';
+  assert.deepEqual(result, { unavailable: [], nextBefore: null, items: [{
+    post: trial.post, title, archived: true, id: trial.answer, question: trial.question, asker: agent.me, text: question,
+    pending: false, answer: { id: trial.answer, author: agent.me, creator: agent.me, text: answer },
+    questionUrl: base + trial.question, answerUrl: base + trial.answer
+  }] });
+  return { phone:'simulated', creator:'scripted member', targetsMatched:true, selected:trial.selected, search:'live post and scripted phone' };
 }
 
 if (import.meta.main) {

@@ -1,0 +1,60 @@
+import type { ForumAgent, RecordView } from './forum-agent.js';
+import { decisions } from './forum-question.js';
+import { compareIds, discordId } from './forum-task.js';
+import { cursorPage } from './pagination.js';
+import { pageSize, type Options } from './forum-options.js';
+
+export function questionRows(view: RecordView) {
+  const { thread } = view;
+  if (view.messages[0]?.webhook_id) return [];
+  return (decisions(view).decisions ?? []).map(item => ({
+    post: thread.id, title: thread.name, archived: !!thread.thread_metadata?.archived,
+    id: item.answer?.id ?? item.id, question: item.id, asker: item.author, text: item.question,
+    pending: item.pending, answer: item.answer, ...item.unavailable && { evidenceUnavailable: true }
+  }));
+}
+
+type Row = ReturnType<typeof questionRows>[number];
+
+export function plainText(text: string) {
+  return text.normalize().replace(/\s+/g, ' ').trim();
+}
+
+export function decisionQuery(text: string) {
+  const query = plainText(text);
+  if (!query || query.length > 120) throw Error('Enter 1–120 characters to find an answer.');
+  return query;
+}
+
+export function matchesDecision(row: Row, query: string) {
+  return !!row.answer && [row.title, row.text, row.answer.text].some(value =>
+    value !== undefined && plainText(value).toLowerCase().includes(query.toLowerCase()));
+}
+
+function answerFilter(values: Options, query: string) {
+  const before = values.before === undefined ? undefined : discordId(values.before);
+  const members = values.by?.map(discordId);
+  return (row: Row) => {
+    if (!row.answer || !matchesDecision(row, query)) return false;
+    if (before && compareIds(row.id, before) >= 0) return false;
+    return !members || members.includes(row.answer.member ?? row.answer.creator);
+  };
+}
+
+export async function findDecisions(agent: ForumAgent, text: string, values: Options) {
+  const limit = pageSize(values);
+  const matches = answerFilter(values, decisionQuery(text));
+  const creators = values.from?.map(discordId);
+  const post = values.post === undefined ? undefined : discordId(values.post);
+  const candidates = await agent.threads(!!values.archived, post);
+  const threads = candidates.filter(t => !creators || creators.includes(t.owner_id));
+  const { views } = await agent.collect(threads);
+  const unavailable = threads.filter((_, i) => views[i] === undefined).map(t => t.id);
+  const rows = views.flatMap(view => view ? questionRows(view).filter(matches) : []);
+  const page = cursorPage(rows.toSorted((a, b) => compareIds(b.id, a.id)), limit, item => item.id);
+  const items = page.items.map(row => {
+    const url = 'https://discord.com/channels/' + agent.guild + '/' + row.post + '/';
+    return { ...row, questionUrl: url + row.question, answerUrl: url + row.id };
+  });
+  return { items, nextBefore: page.next, unavailable };
+}

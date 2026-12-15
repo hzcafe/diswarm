@@ -22,26 +22,26 @@ diswarm agent whoami
 diswarm agent listen codex --from USER --post POST --wait-seconds 300 --limit 4
 ```
 
-Repeat `--from` per trusted sender. `--images` adds first frames.
+Repeat `--from` per trusted sender. `--images` for first frames.
 
-`--mentioned` accepts **@Builder** or direct replies. Follow-ups reach the starter bot.
+`--mentioned` · **@Builder** or direct replies. Follow-ups reach the starter bot.
 
-Verified `reply.md` for long replies. New post after 8 files or 64 KiB.
+Long replies use verified `reply.md`. New post after 8 files or 64 KiB.
 
-`--after POST` scans newer posts. Retry `unanswered` with `--post POST`. Sender or creator replies `!stop` to skip across restarts.
+`--after POST` scans newer posts. Retry `unanswered` via `--post POST`. Sender or creator replies `!stop` to skip across restarts.
 
-## Coordinate from a phone
+## On a phone
 
 `!task` or `!task @Builder`. Code needs `in sample` or `at COMMIT` (full Git ID).
 
 Adopt the unedited starter and files with `!task` or `diswarm agent adopt POST --version DIGEST` (`show` → `starterVersion`).
 
-With `boardForumId`, open `/diswarm board inbox`.
+`boardForumId` enables `/diswarm board inbox`.
 
 - **Forum tasks** → **History**
-- **Forum questions** → **Answered** links each reply. Reopen **Archived questions** in Discord to answer.
+- **Forum questions** → **Answered** or **Find answer**. Reopen **Archived questions** in Discord to reply.
 
-**Needs attention** shows holds, questions, reviews, failures and unfinished archives.
+**Needs attention** · Holds, questions, reviews, failures and unfinished archives.
 
 Unclaimed tasks accept `!hold REASON` and `!resume`.
 
@@ -54,18 +54,19 @@ Unclaimed tasks accept `!hold REASON` and `!resume`.
 ```sh
 diswarm agent claim --ready --from CREATOR_ID --request KEY
 diswarm agent show POST
+diswarm agent decisions "preview" --from CREATOR_ID --archived
 diswarm agent block POST "Preview?" --option Still --option GIF --source MESSAGE --claim ID
 diswarm agent post POST "Test results" --file checks.txt --request KEY
 diswarm agent create "Ship" "Verify the release" --needs POST --request KEY
 ```
 
-- `claim --ready` trusts you and each `--from` ID. Assignments come first. Retry unchanged.
+- `claim --ready` trusts you and each `--from` ID. Assignments first. Retry unchanged.
 - `renew` within 15 min or set `--lease-seconds` (30–3600). Holder actions, checkout and submit use `--claim ID` (`lease.id`). Reclaim after blocking or rejection. `claim POST` is untimed.
 - `block` and `ask` take 2–12 options, `--multiple` and up to three same-post sources. `show` lists decisions.
 - Upgrade listeners. Repeat `--needs POST` or `--tag TAG_ID`. Retry unchanged.
-- `inbox` lists assignments, holds, reviews, mentions and replies. `list` → `follow CHECKPOINT`. History takes a message ID.
-- Retry uploads (≤10 MiB) with identical key, bytes, post and bot.
-- `diswarm agent file POST MESSAGE ATTACHMENT --output PATH [--sha256 HASH] [--version DIGEST]` checks bytes and message before saving.
+- `inbox` lists assignments, holds, reviews, mentions and replies. `list` → `follow CHECKPOINT`. `history POST [AFTER]`.
+- Retry uploads (≤10 MiB) with same key, bytes, post and bot.
+- `diswarm agent file POST MESSAGE ATTACHMENT --output PATH [--sha256 HASH] [--version DIGEST]` verifies bytes and message.
 - First valid claim wins. Recheck after edits or deletions.
 
 ## Shared notes
@@ -102,7 +103,7 @@ Check **Join plan** IDs. Run `diswarm agent join`. `--join` pins the release. Om
 
 Use **Discuss results** or Join’s `discussion`. Single tasks use `diswarm agent listen codex --from CREATOR --result POST`. Reply to results, patches or approvals, or start with @bot. Trust others via `--by USER`. Withdraw via `!stop`.
 
-**Roles** · One per bot, same commit.
+One role per bot, same commit.
 
 ```sh
 route="--from MEMBER --via BRIDGE --after POST"

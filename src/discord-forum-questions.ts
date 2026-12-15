@@ -8,7 +8,7 @@ import { answerButton, answerControl, interactAnswer } from './discord-forum-ans
 import type { RecordView } from './forum-agent.js';
 import { readQuestion } from './forum-question.js';
 import { forumVersion, loadItems, questionOwner, type ForumItems, type Reader } from './discord-forum-inbox.js';
-import { questionHistory, questionNavigation } from './discord-forum-history.js';
+import { findControl, findDialog, questionHistory, questionNavigation } from './discord-forum-history.js';
 import { composeControl } from './discord-forum-manage.js';
 import { composeTask } from './discord-forum-add.js';
 import { composeGuide } from './discord-forum-guidance.js';
@@ -93,6 +93,8 @@ function request(input: PanelInput, prefix: string) {
   if (plan !== undefined) return plan;
   const notes = notesPage(input, prefix);
   if (notes !== undefined) return notes;
+  const find = findControl(input, prefix);
+  if (find !== undefined) return find;
   const page = inboxPage(input, prefix);
   if (page !== undefined) return page && { kind: 'page' as const, ...page };
   const resume = resumeControl(input, prefix);
@@ -111,7 +113,7 @@ function location(input: PanelInput, board: BoardService | undefined, forum: str
 
 async function inboxList(input: PanelInput, reader: Reader, page: { view?: string; page: number }, questionOwners?: Reader['questionOwners']) {
   const questions = { ...reader, questionOwners };
-  if (page.view === 'fAnswered' || page.view === 'fArchived') return questionHistory(input, questions, page.view, page.page);
+  if (page.view === 'fAnswered' || page.view === 'fArchived') return questionHistory(input, questions, { tab: page.view, page: page.page });
   if (page.view !== 'forum') return tasksPanel(input, reader, page.page, page.view === 'history');
   const data = await loadItems(input, questions, (view, bot) => question(view, bot, questions));
   return panel(data, questions, page.page);
@@ -130,12 +132,13 @@ export async function interactInbox(input: PanelInput, board: BoardService | und
     return;
   }
   const reader = { ...site, owner, prefix };
+  if (page.kind === 'find') return findDialog(input, reader);
   if (page.kind === 'answer') return interactAnswer(input, { ...reader, questionOwners: config.forumQuestionOwners }, page.answer);
   if (page.kind === 'resume') return interactResume(input, reader, page.resume);
   return showInbox(input,reader,page,config);
 }
 
-type Page = Exclude<NonNullable<ReturnType<typeof request>>,{ kind:'resume'|'answer' }>;
+type Page = Exclude<NonNullable<ReturnType<typeof request>>,{ kind:'resume'|'answer'|'find' }>;
 
 function composePlan(input:PanelInput, plans:Reader, page:Extract<Page,{kind:'plan'}>) {
   if (page.manage?.action==='write') return composeControl(input,plans,page.manage.token);
@@ -155,6 +158,7 @@ async function showInbox(input:PanelInput, reader:Reader, page:Page, config:Pick
   try {
     if (page.kind === 'plan') response = await planPanel(input,plans,page);
     else if (page.kind === 'notes') response = await notesPanel(input, reader, page.version, config.boardNotes);
+    else if (page.kind === 'results') response = await questionHistory(input, plans, page);
     else response = await inboxList(input, reader, page, config.forumQuestionOwners);
   } catch {
     response = { content: unavailable, embeds: [], components: [], allowedMentions: { parse: [] } };

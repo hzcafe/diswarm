@@ -1,6 +1,8 @@
 export const agentUsage = `diswarm agent · Discord forum
   Set DISWARM_AGENT_FORUM_ID and DISWARM_AGENT_TOKEN_FILE (one Discord bot per worker)
   whoami | list [--archived] | inbox [--archived] | show POST | history POST [AFTER] | search TEXT [--archived]
+  decisions TEXT [--archived] [--post POST] [--from CREATOR] [--by ANSWERER] [--limit 1-100] [--before REPLY]
+    Accepted answers by title, question or reply. Check the creator and relay bot. Use nextBefore for older replies.
   follow AFTER [--wait-seconds N] [--archived]
   activity --state PATH [--all] [--archived] [--limit 1-100] [--wait-seconds N]
   ack RECEIPT --state PATH | watch POST follow|mute|auto --state PATH

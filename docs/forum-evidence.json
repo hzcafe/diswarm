@@ -1552,6 +1552,295 @@
     },
     "coverage": "All 55 original Board rows and 69 msgboard rows remain indexed once. The final full suite ran all 122 linked test files. The index separately records limitations and historical provider integrations excluded by the Discord-only scope."
   },
+  "decisionSearch": {
+    "decision": "Give the requester and a later worker a direct way to find the answer that governs a task. Supply links to both messages. Preserve raw search for callers looking for discussion, inactive controls and rejected alternatives.",
+    "evidence": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L70",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L37-L42",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L224-L225",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-feature-map.md#L65",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/05-reading.md#L82-L92",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/05-reading.md#L110-L121",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/store.py#L2529-L2550",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_search.py#L12-L57",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt#L119-L123",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt#L193-L197"
+    ],
+    "rationale": "Board supports actor and case-insensitive substring filters with narrower coverage on hosted boards. msgboard scopes results to readable channels and tests edits, authors, snippets and pagination. The swarm article describes using search before starting duplicate work and later arrivals reading earlier posts. The original phone handoff calls for an independent worker to find the same answer. The archived pilot retained the exact reply and its parent. Searching the accepted pair together is a Diswarm design choice.",
+    "configuration": [
+      "Update the bridge for /diswarm board inbox → Forum questions → Find answer. Search personal active and archived posts and currently delegated questions. The ephemeral result shows matched text, asker, member, relay and links. Clear search returns to Answered. The existing browser database stores the private query, bot and membership version under a member and channel bound token. The token expires after 24 hours. Cleanup occurs on subsequent saves. Results are reread from Discord.",
+      "Update a worker for diswarm agent decisions \"preview\" --from CREATOR --archived. Use --post POST to target one post. --from filters original creators, --by filters the credited answerer, including the member behind an Inbox relay. Repeating either filter admits any ID in that list. Both filters apply together. Verify the creator and the relay identity before relying on an answer. A filter grants no permissions.",
+      "The worker returns up to 25 hits by default. Use --limit 1 through 100. Repeat the same filters with --before REPLY from nextBefore for older replies. Check unavailable before concluding there are no matches. A scoped dependency can require reading its plan or prerequisites. There is no shared service, schema change, new secret, model prompt or automatic dispatch."
+    ],
+    "behavior": "One literal substring in a post title, question or answer, ignoring case, canonical Unicode composition and whitespace runs. Worker searches include active posts by default. Both clients use the same accepted controls as agent show. Stale citations hide question text. Later edits or deletions can change the accepted answer. Follow the links or run show again before acting.",
+    "reproduction": {
+      "method": "On a simulated forum create seven answered questions in one task. Send a second clarification after the first answer. Archive and search for a phrase present in both replies. Ordinary search finds both. The new command and phone resolve the same first reply. The committed test extends the example with more than a hundred later messages.",
+      "previous": {
+        "rawMatches": 2,
+        "answers": 7,
+        "phoneSearch": false,
+        "workerAndPhoneLinked": false,
+        "changes": 0
+      },
+      "current": {
+        "rawMatches": 2,
+        "answers": 7,
+        "phoneSearch": true,
+        "workerAndPhoneLinked": true,
+        "changes": 0
+      }
+    },
+    "checks": {
+      "bun test test/forum-decisions.test.ts --timeout=20000": "Eight tests cover accepted answers, scoping, reply cursors under concurrent arrivals, denial and partial history, stale citations, delegated attribution, restart, expiry, private results and literal Unicode. The final case creates 180 tasks with five answered questions and one pending question each, plus 180 unrelated posts. Half of each group is archived. One search for the oldest answer reads 180 eligible histories exactly once, skips unrelated histories and leaves all posts unchanged.",
+      "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun scripts/live/forum-holds.ts 1582184013014114365 --inbox": {
+        "scope": "Read only the authorized archived task. Run decisions through the real forum command on that exact post and check both live URLs. Replay the verified transcript in a scripted phone with creator actions mapped to a member, preserving the post and message IDs in a fixture guild. The worker queried First frame and the phone searched Preview.",
+        "checkedAt": "2026-12-15T11:53:32.560Z",
+        "forum": "1575691560027422740",
+        "archived": true,
+        "post": "1582184013014114365",
+        "hold": "1582184018823221278",
+        "resume": "1582184029124300954",
+        "question": "1582184059340197961",
+        "reassigned": "1582184067032416257",
+        "answer": "1582184076109156504",
+        "selected": "First frame",
+        "completed": "1582184108363358230",
+        "messages": 9,
+        "production": {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        "inbox": {
+          "phone": "simulated",
+          "creator": "scripted member",
+          "targetsMatched": true,
+          "selected": "First frame",
+          "search": "live post and scripted phone"
+        }
+      },
+      "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun scripts/live/forum-choices.ts 1582125534123401217": {
+        "matches": "forumChoices.archive",
+        "checkedAt": "2026-12-15T11:53:35.897Z",
+        "post": "1582125534123401217",
+        "question": "1582125551244542065",
+        "answer": "1582125562544005291",
+        "selected": "First frame",
+        "messages": 6,
+        "production": {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        }
+      },
+      "references": {
+        "Board": {
+          "revision": "a8311d07c5e25f8a9967bc685af44e3be054c53c",
+          "directory": "packages/board",
+          "command": "vitest run test/access-routes.test.ts test/reads.test.ts --maxWorkers=1 --testTimeout=30000 --hookTimeout=30000",
+          "result": "7 passed with Node 26 and Vitest 5.0.3. The access test includes a text filter on a hidden thread. The read tests check catch-up, session isolation and abort. Include the root tsconfig.base.json when testing an isolated package. Omitting it prevented the first test collection."
+        },
+        "msgboard": {
+          "revision": "c26dc4a6e733acd44d60b4fd780151f4faa1217c",
+          "command": "PYTHONPATH=src python -m pytest -q tests/test_search.py tests/test_tasks.py",
+          "result": "21 passed with Python 3.12 in a disposable copy. Checks include member visibility, sender filters, edits, private tasks and answer recovery."
+        },
+        "article": "Scaling Swarms to Thousands of Agents, agent instructions on finding an existing thread and analysis of staggered arrivals. These motivate retrieval. They supply no Discord latency estimate."
+      },
+      "bun run verify forum decision": {
+        "scope": "Real author and independent reviewer on one host with simulated Discord. Scripted phone selection, lost response, dependent checkout and archive. A fresh phone and a separate CLI process with a third bot ID independently search for the selected color and compare both message links.",
+        "trials": [
+          {
+            "author": "codex",
+            "reviewer": "claude",
+            "scriptedChoice": "aqua",
+            "answered": {
+              "archived": true,
+              "freshInbox": true,
+              "exactTargets": true,
+              "replayWrites": 0,
+              "search": "phone and independent CLI"
+            },
+            "lostResponses": 1,
+            "answerWrites": 1,
+            "dependentMatched": true,
+            "unrelatedReads": 0,
+            "sha256": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6"
+          },
+          {
+            "author": "claude",
+            "reviewer": "codex",
+            "scriptedChoice": "aqua",
+            "answered": {
+              "archived": true,
+              "freshInbox": true,
+              "exactTargets": true,
+              "replayWrites": 0,
+              "search": "phone and independent CLI"
+            },
+            "lostResponses": 1,
+            "answerWrites": 1,
+            "dependentMatched": true,
+            "unrelatedReads": 0,
+            "sha256": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6"
+          }
+        ]
+      },
+      "bun run verify forum delegation": {
+        "scope": "Real author and independent reviewer on one host with simulated Discord. Scripted phone selection, lost response, dependent checkout and archive. A fresh phone and a separate CLI process with a third bot ID independently search for the selected color and compare both message links.",
+        "trials": [
+          {
+            "author": "codex",
+            "reviewer": "claude",
+            "scriptedChoice": "teal",
+            "answered": {
+              "archived": true,
+              "freshInbox": true,
+              "exactTargets": true,
+              "replayWrites": 0,
+              "search": "phone and independent CLI"
+            },
+            "lostResponses": 1,
+            "answerWrites": 1,
+            "dependentMatched": true,
+            "unrelatedReads": 0,
+            "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+            "answerCredited": true
+          },
+          {
+            "author": "claude",
+            "reviewer": "codex",
+            "scriptedChoice": "teal",
+            "answered": {
+              "archived": true,
+              "freshInbox": true,
+              "exactTargets": true,
+              "replayWrites": 0,
+              "search": "phone and independent CLI"
+            },
+            "lostResponses": 1,
+            "answerWrites": 1,
+            "dependentMatched": true,
+            "unrelatedReads": 0,
+            "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+            "answerCredited": true
+          }
+        ]
+      },
+      "bun run verify forum holds": {
+        "scope": "Real author and independent reviewer on one host with simulated Discord. Scripted phone selection, lost response, dependent checkout and archive. A fresh phone and a separate CLI process with a third bot ID independently search for the selected color and compare both message links.",
+        "trials": [
+          {
+            "author": "codex",
+            "reviewer": "claude",
+            "scriptedChoice": "teal",
+            "answered": {
+              "archived": true,
+              "freshInbox": true,
+              "exactTargets": true,
+              "replayWrites": 0,
+              "search": "phone and independent CLI"
+            },
+            "lostResponses": 1,
+            "answerWrites": 1,
+            "dependentMatched": true,
+            "unrelatedReads": 0,
+            "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+            "heldBeforePickup": true
+          },
+          {
+            "author": "claude",
+            "reviewer": "codex",
+            "scriptedChoice": "teal",
+            "answered": {
+              "archived": true,
+              "freshInbox": true,
+              "exactTargets": true,
+              "replayWrites": 0,
+              "search": "phone and independent CLI"
+            },
+            "lostResponses": 1,
+            "answerWrites": 1,
+            "dependentMatched": true,
+            "unrelatedReads": 0,
+            "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+            "heldBeforePickup": true
+          }
+        ]
+      },
+      "bun run verify flake": "24 passed across 1 file.",
+      "bun run verify forum": "829 passed across 67 files.",
+      "bun run verify full": "1556 passed across 155 files. Types and build passed.",
+      "bun run verify package linux-x64": "The standalone and archived Linux x64 executables passed. The standalone binary listed decisions, the filters and the reply cursor in agent --help.",
+      "coverageIndex": {
+        "method": "Compare table rows in both pinned maps with the union in board-acceptance.json. Match named test files with Bun suite output. Index coverage alone cannot prove full behavior.",
+        "rows": {
+          "board": 55,
+          "msgboard": 69
+        },
+        "areas": 17,
+        "testFiles": 135,
+        "ran": 135,
+        "areasWithoutTests": [
+          "Slack, GitHub, Linear and Factory"
+        ]
+      }
+    },
+    "rollback": {
+      "revision": "b0ee9fb70f4b581e1299ff8f4507673ae51b0a58",
+      "procedure": "Restore the previous bridge or worker independently. Reopen Forum questions and use Answered or agent show POST. Old workers reject decisions. Old search buttons can be discarded. The bridge can still read the decisions and replay their confirmations. No database migration.",
+      "comparison": "A supplementary simulated trial reused one temporary database, posted three answers on the prior version and one on the new version, rolled back, replayed the latest confirmation, then upgraded and reopened both search pages. Two CLI worker IDs read separate copies of the same Discord fixture in separate home directories. One continued from the other’s reply cursor. No shared worker checkpoint.",
+      "transport": "simulated",
+      "olderButtonsIgnored": 3,
+      "olderReceiptRecovery": true,
+      "reopenedSearchPages": 2,
+      "unrelatedReads": 0,
+      "cli": {
+        "newHomes": 4,
+        "workers": 2,
+        "items": 4,
+        "limit": 2,
+        "crossProcessCursor": true,
+        "oldCommandRejected": true,
+        "showMatched": true
+      },
+      "replayWrites": 0
+    },
+    "priorPilot": {
+      "matches": "managedBoard.receipt",
+      "readBack": "bun scripts/live/forum-receipt.ts .cache/swarm-poc/auto-BvxWXt",
+      "checkedAt": "2026-12-15T11:53:46.780Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "bytes": 170,
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      },
+      "download": {
+        "version": "2484cc2ed7494e6fa42f2183f08c823aa320514cc7b0fe867eb780be4de2725e",
+        "staleVersionDenied": true,
+        "wrongHashDenied": true,
+        "filesAfterDenials": 0,
+        "verifiedRetry": true
+      }
+    },
+    "limits": "The search scans matching post histories again on each request. Its limit bounds output only. It has no remote index, ranking, Boolean grammar or search inside evidence or files. A quoted decision has no approval authority. Live automatic chat and review between distinct bots on different machines remain unverified. Scripted approval, genuine member approval and wider deployment remain separate."
+  },
   "questionHistory": {
     "decision": "Keep Forum questions focused on active work. Offer Answered for accepted replies and Archived questions for unresolved requests in archived posts. A question can have an answer while its task still needs work. A later question in that same task can still be pending.",
     "evidence": [

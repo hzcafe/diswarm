@@ -20,6 +20,7 @@ export type Page = Scan & { items: View[] };
 export type Result<C> = C extends 'list' ? Scan & { items: Summary[] } :
   C extends 'whoami' ? Pick<ForumAgent, 'me' | 'guild' | 'forum'> & { chatTags?: readonly string[] } :
   C extends 'search' | 'follow' | 'inbox' ? Page :
+  C extends 'decisions' ? Awaited<ReturnType<typeof import('../../src/forum-decisions.js').findDecisions>> :
   C extends 'plan' ? Awaited<ReturnType<typeof import('../../src/forum-plan-scope.js').planStatus>> :
   C extends 'checkout' ? Awaited<ReturnType<typeof checkout>> :
   C extends 'activity' ? Awaited<ReturnType<typeof activity>> :

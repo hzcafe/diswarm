@@ -6,7 +6,7 @@ import { alice, bob, inboxBot, other, owner, publisher } from '../../test/fixtur
 import { phone } from '../../test/fixtures/forum-phone.js';
 import { git, reviewFixture } from '../../test/fixtures/forum-review.js';
 import { forumCommand } from '../../src/forum-cli.js';
-import { forumProcess } from './forum-process.js';
+import { forumProcess, joinProcess } from './forum-process.js';
 
 type Fixture = ReturnType<typeof reviewFixture>;
 const reassign = process.argv.includes('--reassign');
@@ -58,7 +58,7 @@ async function choose(d: Fixture, post: string, sent: string, question: string) 
   return { confirm, receipt:sentOnce.content };
 }
 
-async function recoveredAnswer(d: Fixture, post: string, outcome: Awaited<ReturnType<typeof choose>>) {
+async function recoveredAnswer(d: Fixture, post: string, outcome: Awaited<ReturnType<typeof choose>>, related: string[]) {
   const settings = { channelId: delegated ? post : undefined, forumQuestionOwners: delegated ? { [publisher]: owner } : {}, bot: inboxBot };
   const record = d.posts.get(post)!;
   const snapshot = JSON.stringify(record.messages);
@@ -76,8 +76,20 @@ async function recoveredAnswer(d: Fixture, post: string, outcome: Awaited<Return
   const target = (name: string) => page.buttons.find(b => b.label === name)?.url;
   assert(target('Question 1')?.endsWith('/' + post + '/' + question));
   assert(target('Reply 1')?.endsWith('/' + post + '/' + reply.id));
-  assert.equal(JSON.stringify(record.messages), snapshot);
-  return { archived:true, freshInbox:true, exactTargets:true, replayWrites:0 };
+  const prompt = await fresh.interact(page.press('Find answer'));
+  assert(prompt.modal);
+  const filtered = await fresh.interact(prompt.modal, owner, true, color);
+  const args = ['decisions', color, '--archived', '--post', post, '--from', delegated ? publisher : owner, '--by', owner];
+  const worker = await joinProcess(d, post, related, { actor: '100000000000000025', args, writes: 0 });
+  assert.equal(worker.items.length, 1);
+  const [item] = worker.items;
+  assert.equal(item.answer.author, inboxBot);
+  assert.equal(item.asker, bob);
+  assert.equal(item.questionUrl, target('Question 1'));
+  assert.equal(item.answerUrl, target('Reply 1'));
+  assert.deepEqual(filtered.buttons.filter(b => b.url).map(b => b.url), [item.questionUrl, item.answerUrl]);
+  assert.equal(JSON.stringify(d.posts.get(post)?.messages), snapshot);
+  return { archived:true, freshInbox:true, exactTargets:true, replayWrites:0, search:'phone and independent CLI' };
 }
 
 async function idle(d: Fixture, actor: string, args: string[]) {
@@ -205,7 +217,7 @@ async function exercise(author: Harness, reviewer: Harness) {
   assert.deepEqual(result.prerequisites, [{ task: post, message: approved.message, sha256: approved.hash }]);
   assert.equal(readFileSync(join(result.cwd, 'receipt.txt'), 'utf8'), color + '\n');
   await verifyHistory(d, approved.message, approved.hash);
-  const answered = await recoveredAnswer(d, post, choice);
+  const answered = await recoveredAnswer(d, post, choice, related);
   assert(!d.reads.has(neighbor) && d.posts.get(neighbor)?.messages.length === 1);
   console.log(JSON.stringify({ discord: 'simulated', author, reviewer, messages: done.messages.length,
     ...reassign && { heldBeforePickup: true, resumeWrites: 1, replacementWriter: final.holder, preventedPickups: 3 },

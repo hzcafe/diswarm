@@ -9,15 +9,17 @@ export function parse(args: string[]) {
     text: { type: 'boolean' }, history: { type: 'boolean' }, archived: { type: 'boolean' }, ready: { type: 'boolean' }, for: text, needs: many, none: { type: 'boolean' }, tag: many,
     once: { type: 'boolean' }, publisher: text, join:text, planner: text, preview: { type: 'boolean' }, operator: text, inbox: text, via: text, option: many, source: many, multiple: { type: 'boolean' },
     file: text, output: text, base: text, project: text, repo: text, reviewer: text, path: many, 'wait-seconds': text,
-    state: text, all: { type: 'boolean' }, limit: text, version: text, sha256: text, images: { type: 'boolean' }, 'retry-format': { type: 'boolean' }, mentioned: { type: 'boolean' },
+    state: text, all: { type: 'boolean' }, limit: text, before: text, version: text, sha256: text, images: { type: 'boolean' }, 'retry-format': { type: 'boolean' }, mentioned: { type: 'boolean' },
     from: many, by: many, 'from-bot': text, post: text, result:text, plan: text, after: text, 'lease-seconds': text, claim: text, request: text
   } });
   const { positionals, values } = parsed;
-  if (positionals[0]==='join' || values.join!==undefined || values.result!==undefined) {
+  const decisions = positionals[0] === 'decisions';
+  if (decisions || positionals[0] === 'join' || values.join !== undefined || values.result !== undefined) {
+    const repeat = decisions ? ['by', 'from'] : ['by', 'path'];
     const once = new Set<string>();
     for (const token of parsed.tokens) {
-      if (token.kind!=='option' || token.name==='by' || token.name==='path') continue;
-      if (once.has(token.name)) throw Error('Supply --'+token.name+' only once when joining.');
+      if (token.kind !== 'option' || repeat.includes(token.name)) continue;
+      if (once.has(token.name)) throw Error('Supply --' + token.name + ' only once.');
       once.add(token.name);
     }
   }
