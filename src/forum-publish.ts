@@ -7,15 +7,27 @@ import { draftPlan, type Planner } from './forum-draft.js';
 import { missing } from './forum-discussion.js';
 import { compareIds } from './forum-task.js';
 import { planStarter } from './session-post.js';
+import { verifyLocalBase } from './forum-project.js';
+import { projectBaseLine } from './forum-publication.js';
 import { releasePlan } from './forum-plan.js';
 import { changed, planRequest, proposal, released, type Route } from './forum-proposal.js';
 
 export type PublishOptions = Route & { observe?:ObservePlan; expand?:boolean; report?: boolean; source?: Source; post?: string; seconds: number; planner?: Planner; signal?: AbortSignal };
 export { planRequest };
+export { sameRelease } from './forum-proposal.js';
 export type Confirmed = ReturnType<typeof planRequest> & { confirmation: string };
 
-async function deliver(agent: ForumAgent, rest: Transport, route: Route, request: Confirmed) {
-  const { source, confirmation, plan } = request;
+async function verifiedPin(request:Confirmed, source?:Source) {
+  if (!request.pin) return undefined;
+  if (!source || source.project!==request.project) throw Error('Use serve publish with the trusted project, base commit and repository.');
+  await verifyLocalBase(source);
+  return source.commit;
+}
+
+async function deliver(agent: ForumAgent, rest: Transport, route: PublishOptions, request: Confirmed) {
+  const { source, confirmation } = request;
+  const projectBase = await verifiedPin(request,route.source);
+  const plan = projectBase ? request.bind(projectBase) : request.plan;
   function check(view: Discussion) {
     const fresh = planRequest(view, route);
     if (fresh.digest !== request.digest || fresh.confirmation !== confirmation) throw Error(changed);
@@ -31,9 +43,9 @@ async function deliver(agent: ForumAgent, rest: Transport, route: Route, request
   const worker = await ForumAgent.connect(guarded, agent.forum, agent.now);
   if (worker.me !== request.publisher || worker.guild !== agent.guild) throw Error(changed);
   const result = await releasePlan(worker, guarded, plan);
-  const content = released + 'https://discord.com/channels/' + agent.guild + '/' + result.plan + '/' + result.release;
+  const content = released + 'https://discord.com/channels/' + agent.guild + '/' + result.plan + '/' + result.release + projectBaseLine(projectBase);
   const receipt = await agent.answer(source, confirmation, content, view => { check(view); });
-  return { source, confirmation, plan:result.plan, release:result.release, receipt:receipt.id };
+  return { source, confirmation, plan:result.plan, release:result.release, receipt:receipt.id, ...projectBase && {projectBase} };
 }
 
 function confirmed(view: Discussion, route: Route, bot: string) {
@@ -92,6 +104,7 @@ export async function* proposals(agent: ForumAgent, rest: Transport, options: Pu
 
 async function pending(agent: ForumAgent, rest: Transport, options: PublishOptions) {
   for await (const request of requests(agent, rest, options)) {
+    if (request.pin && !options.source && !options.post) continue;
     if ('plan' in request) {
       if (!request.result || options.post) return { release:request };
     } else if (options.planner) return { draft:request, planner:options.planner };

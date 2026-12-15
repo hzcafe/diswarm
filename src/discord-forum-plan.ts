@@ -155,6 +155,7 @@ function stopDetails(reader: Reader, result: Plan, lines: string[], stop?: Butto
 }
 
 function followUpStatus(result:Plan, lines:string[]) {
+  if (result.gate.task.projectBase) lines.splice(1,0,'Project base · `'+result.gate.task.projectBase+'`');
   if (result.pending) lines.splice(1,0,'Waiting for the publisher to add a '+result.pending.kind+' task.');
   else if (result.extra?.rejection) lines.splice(1,0,'Last task declined because a prerequisite was cancelled.');
 }

@@ -3,7 +3,7 @@ import { additionReceipt, declineReceipt, type Pending } from './forum-additions
 import type { Transport } from './forum-api.js';
 import { createTask } from './forum-create.js';
 import { followUp } from './forum-plan.js';
-import { planRequest, type Confirmed } from './forum-publish.js';
+import { planRequest, sameRelease, type Confirmed } from './forum-publish.js';
 import { readPlan } from './forum-plan-scope.js';
 
 const changed = 'Check the original plan and requested task before retrying.';
@@ -24,9 +24,8 @@ async function active(agent:ForumAgent, request:Context) {
 }
 
 function validate(request:Context, fresh:ReturnType<typeof planRequest>) {
-  const { plan,release } = request.result;
   if (fresh.digest!==request.digest || fresh.confirmation!==request.confirmation || fresh.report() ||
-      fresh.result?.receipt!==request.result.receipt || fresh.result.plan!==plan || fresh.result.release!==release) throw Error(changed);
+      !sameRelease(fresh.result,request.result)) throw Error(changed);
 }
 
 export async function addRequested(agent:ForumAgent, rest:Transport, request:Context, signal?:AbortSignal) {

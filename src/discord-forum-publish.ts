@@ -6,7 +6,7 @@ import { access, canPublish, deliveries, link, type Reader } from './discord-for
 import type { Discussion, ForumAgent } from './forum-agent.js';
 import { deadlineLine } from './forum-deadline.js';
 import { planTitle } from './forum-publish.js';
-import { declined, draftPreview, planRequest, proposal, type DraftRequest } from './forum-proposal.js';
+import { declined, draftPreview, planRequest, proposal, sameRelease, type DraftRequest } from './forum-proposal.js';
 import { discordId } from './forum-task.js';
 
 type Request = ReturnType<typeof proposal>;
@@ -58,6 +58,7 @@ function summary(plan: ReturnType<typeof planRequest>['plan']) {
 }
 
 function permissions(request:ReturnType<typeof planRequest>,lines:string[]) {
+  if (request.pin) lines.push('The publisher will pin one Git commit for all code tasks. Upgrade all bots first.');
   if (request.team) lines.push('Only these bots can work or review. Upgrade all bots first.'+teamLine(request.team));
   if (request.usage) lines.push(disclosure);
   const reviews = request.manage==='reviewers' ? ' change reviewers,' : '';
@@ -125,7 +126,6 @@ export async function checkSource(agent: ForumAgent, reader: Reader, prior: Publ
   const source = await agent.discussion(reader.channel);
   const fresh = planRequest(source, { from:reader.owner, via:agent.me });
   if (fresh.digest !== prior.digest || fresh.confirmation !== prior.confirmation ||
-      fresh.result?.receipt !== prior.published.receipt || fresh.result.plan !== prior.published.plan ||
-      fresh.result.release !== prior.published.release) throw Error();
+      !sameRelease(fresh.result,prior.published)) throw Error();
   return fresh;
 }

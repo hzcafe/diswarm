@@ -1552,6 +1552,301 @@
     },
     "coverage": "All 55 original Board rows and 69 msgboard rows remain indexed once. The final full suite ran all 122 linked test files. The index separately records limitations and historical provider integrations excluded by the Discord-only scope."
   },
+  "projectPin": {
+    "decision": "A member can ask the publisher to pin the starting Git commit for a named project. Carry the full commit in the release and its receipt. Derive every code task from that release, including later requests. Leave existing plans readable.",
+    "evidence": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L30-L32",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L38-L47",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L233-L251",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/tasks-batch.test.ts#L166-L191",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L144-L159",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt#L239-L247"
+    ],
+    "rationale": "Vercel Board binds batch retries to the same request. A msgboard version check rejects stale changes. The scaling study describes moving rebases to a Git server and serializing integration after approval. Diswarm uses a different approach for disconnected clones. The publisher fixes one input revision in Discord before claims. Workers can reconstruct approved dependencies from attachments without a shared checkout or a separate coordination server. The pin is a Diswarm design choice.",
+    "reproduction": {
+      "scope": "Supplementary simulated trial. Assign two code tasks in sample to separate workers. Give the second worker a different valid commit in its local clone. Have a third bot approve each available result. Repeat the publisher scan. Counts are claims by the first and second workers. The old behavior can leave two approved tasks with no combined report. Pinning keeps the second task available for a matching worker.",
+      "priorRevision": {
+        "counts": [
+          1,
+          1
+        ],
+        "phase": "completed",
+        "approved": 2,
+        "reportUnavailable": 1
+      },
+      "currentWithoutPin": {
+        "counts": [
+          1,
+          1
+        ],
+        "phase": "completed",
+        "approved": 2,
+        "reportUnavailable": 1
+      },
+      "currentWithPin": {
+        "counts": [
+          1,
+          0
+        ],
+        "phase": "ready",
+        "approved": 1,
+        "reportUnavailable": 0
+      }
+    },
+    "configuration": "Upgrade the bridge and all participating bots. Use the forum-agents.md Roles example with --project sample --base COMMIT and the local repository for serve publish. Open a Plan post with !plan @Publisher in sample with pin followed by a goal or JSON. Put pin after any other plan options and before the team. Confirm publication, check the commit on the panel, then inspect Join plan. Review the bot IDs and commit before running the suggested commands. Each host supplies its own clone containing that commit.",
+    "behavior": [
+      "The initial confirmation delegates commit selection to the named publisher. A local Git check precedes publication. The commit participates in the plan digest and appears in the publisher receipt. A changed receipt or a different source cannot authorize a retry.",
+      "The release binds new code claims, expired leases and requested code tasks. Text tasks require no Git repository. A dependent checkout includes the approved patches on top of the common input. A conflicting patch can still prevent assembly.",
+      "Unpinned project plans still take the first claim per task. Use the same commit across those hosts or ask for a pinned plan before starting."
+    ],
+    "bun test test/forum-pin.test.ts": "Covers direct and service claims, mismatched commits, lost publication, changed receipts, lease expiry, follow-ups, drafting, verified reporting and a second checkout.",
+    "bun run verify forum pin": {
+      "scope": "Scripted phone and Discord transport with real Codex and Claude Code. Every worker or reviewer CLI invocation starts in a new process with a fresh Git clone and no remote. The second worker tries before the first claim and again before review. The first approval enables the dependent checkout. The reviewer exhausts its limit, restarts with a higher limit, and approves the second patch. Compare both downloaded hashes, exact two-line file, clean status and report commit on a separate checkout. Repeat the closed commands and check isolation.",
+      "trials": [
+        {
+          "discord": "simulated",
+          "phone": "scripted",
+          "author": "codex",
+          "reviewer": "claude",
+          "processes": 12,
+          "freshClones": 12,
+          "workers": 2,
+          "reviewed": 2,
+          "projectBase": "34c2e86bfe2cd1d48ee8326e4f5535950ef8f0dc",
+          "dependentBase": "996debfd2706d5d4388520a1c4e7a6a23acdea06",
+          "hashes": [
+            "3e7197c5e566efbe753898c33ab8d2ea03f686310baaacb079ba0622a12d7f2a",
+            "11fc2c441778adafbb250944f99129610122dde272947e8b21faaf351ad22ddc"
+          ],
+          "combined": "038287b39018b2298886e073b0fb32aade682ff8",
+          "clean": true,
+          "matched": true,
+          "earlyClaims": 0,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "discord": "simulated",
+          "phone": "scripted",
+          "author": "claude",
+          "reviewer": "codex",
+          "processes": 12,
+          "freshClones": 12,
+          "workers": 2,
+          "reviewed": 2,
+          "projectBase": "0440f70e3c6db972937d1f9153388a4f2c5bebd5",
+          "dependentBase": "d69dab18fb8993e96722d50807918000eca4fa24",
+          "hashes": [
+            "1a1503cb8f35fd627e94d0e4010cbd5e0518fdd47e857db2b238cd411edc2337",
+            "a898c49f6883bffa4811be853b237abcaf19be88aad0aabf0fee485ffa6c5bc2"
+          ],
+          "combined": "28b92ebeeb240b6c4b21a4bce8edac30b2f5bcbc",
+          "clean": true,
+          "matched": true,
+          "earlyClaims": 0,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        }
+      ]
+    },
+    "checks": {
+      "bun --no-env-file scripts/live/forum-rollback.ts --join": {
+        "discord": "simulated",
+        "revision": "3403854bb155d7b8620e4bd9766fc04aa26f24f8",
+        "cases": [
+          {
+            "unknownCommandsDenied": 2,
+            "previousBotReclaimed": 0,
+            "completedAcrossVersions": 2,
+            "replayWrites": 0
+          }
+        ]
+      },
+      "bun --no-env-file scripts/live/forum-rollback.ts --pause": {
+        "discord": "simulated",
+        "revision": "3fc05d699e19c19cdb620ab7eec4fac64b95409f",
+        "cases": [
+          {
+            "previousHostDenied": 9,
+            "unexpectedWrites": 0,
+            "originalPlansUsable": true
+          }
+        ]
+      },
+      "bun --no-env-file scripts/live/forum-rollback.ts --team": {
+        "discord": "simulated",
+        "revision": "211f829fda0bd7c9117c6317f972ff78021999b9",
+        "cases": [
+          {
+            "previousPublisherSkipped": true,
+            "previousDirectAndPlanClaimsDenied": true,
+            "previousUnscopedClaims": 0,
+            "guidedWritesByLegacy": 0,
+            "guidance": false,
+            "team": true,
+            "stoppedByNewPublisher": true,
+            "ordinaryPlansInteroperable": true
+          },
+          {
+            "previousPublisherSkipped": true,
+            "previousDirectAndPlanClaimsDenied": true,
+            "previousUnscopedClaims": 0,
+            "guidedWritesByLegacy": 0,
+            "guidance": true,
+            "team": true,
+            "stoppedByNewPublisher": true,
+            "ordinaryPlansInteroperable": true
+          }
+        ]
+      },
+      "bun test test/forum-verify.test.ts": "The documented holds-pilot mode selects the live forum.ts pause trial. The pause mode rehearses plan pickup locally and holds rehearses reassignment. The work, scoped, join, team and pin modes each select the expected script. Dispatching holds-pilot without a pilot ID stopped at the configuration check.",
+      "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun scripts/live/forum-holds.ts 1582184013014114365": {
+        "matches": "taskHolds.archive",
+        "checkedAt": "2026-12-15T11:04:57.766Z",
+        "post": "1582184013014114365",
+        "messages": 9,
+        "selected": "First frame",
+        "production": {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        }
+      },
+      "dispatch": {
+        "method": "Compare the header with the unique forum branches and live runner allowlist. Evaluate tiers.forum for every name and check each target file and live argument without running the trial.",
+        "local": 48,
+        "live": 18,
+        "scripts": 32
+      },
+      "bun run verify flake": "39 passed across 2 files.",
+      "bun run verify forum": "816 passed across 65 files.",
+      "bun run verify full": "1543 passed across 153 files. Types and build passed.",
+      "bun run verify package linux-x64": "Release smoke test passed.",
+      "coverageIndex": {
+        "method": "Compare table rows in both pinned maps with the union in board-acceptance.json. Match named test files with Bun suite output. Index coverage alone cannot prove full behavior.",
+        "rows": {
+          "board": 55,
+          "msgboard": 69
+        },
+        "areas": 17,
+        "testFiles": 133,
+        "ran": 133,
+        "areasWithoutTests": [
+          "Slack, GitHub, Linear and Factory"
+        ]
+      }
+    },
+    "rollback": {
+      "revision": "9d553d2431aef11a11bba2b50ef41bdd12d3b203",
+      "procedure": "Finish or stop pinned plans with upgraded bots before downgrade. Keep the release history and local base commit for recovery. Restore the previous bridge and CLI together. Older bots skip pinned plans. Reinstall the upgraded clients with the same bot IDs and base to resume an unfinished plan. No database migration.",
+      "comparison": "Supplementary simulation on a shared Discord history. The previous publisher skips the proposal. Its worker skips or refuses nine inspection, claim and service paths. An older publisher can still publish and report an unpinned project with a new worker.",
+      "earlierPublisherSkipped": true,
+      "priorWorkerDenied": 9,
+      "writes": 0,
+      "modelCalls": 0,
+      "classicPublicationAndReport": true,
+      "unrelatedReads": 0,
+      "topicPickup": {
+        "method": "Repeat the Discord gateway case from test/topic-pickup.test.ts with a pinned project starter in post 650. Send the same inputs through each adapter using the simulated gateway, temporary Board and fake Claude SDK. Each flag records whether the post reached session input.",
+        "productionRevisionReported": "fabbda5435173b1c7bf2eecf42d7e0228659bf4d",
+        "reportedRevisionReplay": {
+          "forks": 3,
+          "ordinary": true,
+          "followup": true,
+          "task": false,
+          "pinnedPlan": true,
+          "taggedChat": true,
+          "parent": true
+        },
+        "priorRevisionReplay": {
+          "forks": 1,
+          "ordinary": true,
+          "followup": true,
+          "task": false,
+          "pinnedPlan": false,
+          "taggedChat": false,
+          "parent": true
+        },
+        "currentReplay": {
+          "forks": 1,
+          "ordinary": true,
+          "followup": true,
+          "task": false,
+          "pinnedPlan": false,
+          "taggedChat": false,
+          "parent": true
+        },
+        "order": "The reported production revision predates the plan and tag routing changes. Upgrade the bridge before posting plans or tagging independent chats. Before reverting all the way to that revision, stop new plan and tagged chat posts or disable pickupSession. An allowed member’s post could otherwise start a Claude session."
+      }
+    },
+    "archiveScope": "Read-only checks against the authorized forum. Repeat phonePlan.archiveCommands, planStop.readBackCommand, taskHolds and managedBoard read-back. The two completed plans and the stopped plan were terminal. Simulated phone targets agreed with the archived threads. No new live post was created.",
+    "archives": [
+      {
+        "matches": "phonePlan.archives[0]",
+        "checkedAt": "2026-12-15T11:05:20.279Z",
+        "posts": [
+          "1582202013918167071",
+          "1582202033052844192",
+          "1582202036995358784"
+        ],
+        "phase": "completed",
+        "openQueue": 0,
+        "checkoutDenied": true,
+        "remainingFiles": 0
+      },
+      {
+        "matches": "phonePlan.archives[1]",
+        "checkedAt": "2026-12-15T11:05:28.166Z",
+        "posts": [
+          "1582214681261637703",
+          "1582214704095436853",
+          "1582214705005727764"
+        ],
+        "phase": "completed",
+        "openQueue": 0,
+        "checkoutDenied": true,
+        "remainingFiles": 0
+      },
+      {
+        "matches": "planStop.readBack",
+        "checkedAt": "2026-12-15T11:05:39.058Z",
+        "posts": [
+          "1582232312492331119",
+          "1582232330809122896",
+          "1582232332172136458"
+        ],
+        "phase": "stopped",
+        "openQueue": 0,
+        "checkoutDenied": true,
+        "remainingFiles": 0
+      }
+    ],
+    "priorPilot": {
+      "matches": "managedBoard.receipt",
+      "checkedAt": "2026-12-15T11:05:09.964Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "bytes": 170,
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      }
+    },
+    "limits": "The real forum archives establish earlier delivery and isolation. The pin trials used one physical machine and simulated Discord. Verification with multiple live bots on separate machines is outstanding. Genuine member sign-off and wider deployment remain operator decisions."
+  },
   "joinedRecovery": {
     "decision": "Keep a joined author or reviewer connected while a plan is recoverable. Finishing a single post and finishing a whole release have different meanings. Use the same verified plan snapshot for the phone, worker and reviewer. A pending follow-up keeps the release open even after its last original answer.",
     "evidence": [
@@ -8471,7 +8766,7 @@
       "sameDigest": true,
       "ratio": 13.91
     },
-    "pilot": "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun run verify forum pause creates and archives a single scripted post in swarm-pilot. It permits only identity, parent and new-post reads, plus nine writes to create and complete that post. Reassignment names the same bot. Separate worker identities, real review and the phone UI are exercised in the simulated transport checks.",
+    "pilot": "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun run verify forum holds-pilot creates and archives a single scripted post in swarm-pilot. It permits only identity, parent and new-post reads, plus nine writes to create and complete that post. Reassignment names the same bot. Separate worker identities, real review and the phone UI are exercised in the simulated transport checks.",
     "live": {
       "post": "1582184013014114365",
       "hold": "1582184018823221278",

@@ -5,25 +5,18 @@
 //   bun run verify flake        repeat the changed test files to catch timing-dependent tests
 //   bun run verify package [T]  build the release for target T (default: this machine) and smoke-test it
 //   bun run verify live [NAME]  drive the real Claude SDK or Codex daemon with Discord faked (needs their logins)
-//   bun run verify forum        local checks for Discord conversations and coexistence with linked threads
-//   bun run verify forum work       real implementer and independent reviewer with simulated Discord
-//   bun run verify forum rounds     concurrent author and reviewer with simulated Discord
-//   bun run verify forum handoff    rehearse the two-bot pilot with simulated Discord
-//   bun run verify forum contention  1,000 scripted contenders on simulated Discord
-//   bun run verify forum review     independent patch reviews with real harnesses and simulated Discord
-//   bun run verify forum stop       chat interruption and recovery with real harnesses and simulated Discord
-//   bun run verify forum listener   automatic chat with real harnesses and simulated Discord
-//   bun run verify forum approvals  approval buttons with both harnesses and simulated Discord
-//   bun run verify forum routing    shared forum with real Claude pickup and a separate Codex listener
-//   bun run verify forum directed   two workers answering mentions in one simulated post
-//   bun run verify forum project    a phone task routed by project through two real harnesses with simulated Discord
-//   bun run verify forum brief      recover an attached task on real harnesses with simulated Discord
-//   bun run verify forum results    completed prerequisites across author and reviewer restarts
-//   bun run verify forum holds      owner pause and reassignment during independent review
-//   bun run verify forum delegation  answer a plan publisher's question with simulated Discord
-//   bun run verify forum decision   reviewer choices through the personal Inbox with simulated Discord
-//   bun run verify forum long       read an attached reply after a worker crash with both harnesses
-//   bun run verify forum restart    a fresh CLI per turn, real harnesses and simulated Discord
+//   bun run verify forum        offline checks for session posts, conversations and the task board
+//   bun run verify forum MODE   rehearsals with simulated Discord, including real agents where applicable
+//     Chat       bridge, routing, directed, images, listener, long, restart, stop, approvals
+//     Tasks      work, review, rounds, handoff, contention, results, project, brief, creation, adoption,
+//                note-history, writing-rehearsal, holds, delegation, decision, discussion
+//     Plans      planning, scoped, assembly, publishing, drafting, mixed, service, decisions, format,
+//                guidance, usage, join, team, pin, reopen, idle, replacement, management, follow-ups,
+//                pause (plan pickup), deadline, stopping, stop-panel
+//   Live swarm-pilot modes with DISWARM_PILOT_FORUM_ID
+//     codex, claude, transfer, writing, choices, holds-pilot (task holds), adopt, create, plan,
+//     stop-plan, notes, result-link, replan, cutover, cutover-codex, cutover-claude,
+//     handoff-codex, handoff-claude
 //   bun run verify performance  paired scans, replies and delivery lookups on local fixtures
 //   DISWARM_PILOT_FORUM_ID=... bun run verify forum codex|claude    relay in swarm-pilot
 //   DISWARM_PILOT_FORUM_ID=... DISWARM_PILOT_RESPONDER_ID=... bun run verify forum cutover
@@ -67,6 +60,8 @@ export const tiers = {
     ? [{ name: 'concurrent pickup and recovery', command: ['bun', 'scripts/stress-forum.ts'] }]
     : mode === 'results'
     ? [{ name: 'forum prerequisite results with real harnesses', command: ['bun', 'scripts/live/forum-results.ts'] }]
+    : mode === 'holds-pilot'
+    ? [{ name: 'live task holds in swarm-pilot', command: ['bun', 'scripts/live/forum.ts', 'pause'] }]
     : mode === 'holds'
     ? [{ name: 'owner hold and reassignment through the Inbox', command: ['bun', 'scripts/live/forum-decision.ts', '--reassign'] }]
     : mode === 'delegation'
@@ -95,6 +90,8 @@ export const tiers = {
     ? [{ name: 'rebuild the combined plan commit on a second clone', command: ['bun','scripts/live/forum-planning.ts','--scoped','--mobile','--decisions','--assembly'] }]
     : mode === 'publishing'
     ? [{ name: 'publish a plan from Discord and recover the release', command: ['bun', 'scripts/live/forum-planning.ts', '--scoped', '--mobile'] }]
+    : mode === 'pin'
+    ? [{ name: 'recover approved dependencies in fresh project clones', command: ['bun','scripts/live/forum-pin.ts'] }]
     : mode === 'reopen'
     ? [{ name: 'recover a joined worker and reviewer after a phone retry', command: ['bun','scripts/live/forum-reopen.ts'] }]
     : mode === 'pause'
@@ -154,7 +151,7 @@ export const tiers = {
     ? [{ name: 'linked forum conversations with real harnesses', command: ['bun', 'scripts/live/forum-bridge.ts'] }]
     : mode
     ? [{ name: 'live forum conversation', command: ['bun', 'scripts/live/forum.ts', mode] }]
-    : [{ name: 'forum conversations', command: ['bun', 'test', 'test/forum-agent.test.ts', 'test/forum-create.test.ts', 'test/forum-plan.test.ts', 'test/forum-plan-scope.test.ts', 'test/forum-plan-decisions.test.ts', 'test/forum-plan-stop.test.ts', 'test/forum-plan-control.test.ts', 'test/forum-plan-phone.test.ts', 'test/forum-publish.test.ts', 'test/forum-draft.test.ts', 'test/forum-service.test.ts','test/forum-idle.test.ts','test/forum-pause.test.ts','test/forum-queue.test.ts','test/forum-reopen.test.ts', 'test/forum-guidance.test.ts', 'test/forum-deadline.test.ts', 'test/forum-workers.test.ts', 'test/forum-join.test.ts', 'test/forum-additions.test.ts', 'test/forum-management.test.ts', 'test/forum-team.test.ts', 'test/forum-replacement.test.ts', 'test/forum-results-chat.test.ts', 'test/forum-report.test.ts', 'test/forum-assembly.test.ts', 'test/forum-mixed.test.ts', 'test/forum-approvals.test.ts', 'test/session-permissions.test.ts', 'test/forum-routing.test.ts', 'test/forum-directed.test.ts', 'test/forum-long.test.ts', 'test/forum-brief.test.ts', 'test/forum-project.test.ts', 'test/forum-claims.test.ts', 'test/forum-listen.test.ts', 'test/forum-activity.test.ts', 'test/forum-review.test.ts', 'test/forum-verdict.test.ts', 'test/forum-work.test.ts', 'test/forum-writing.test.ts', 'test/forum-format.test.ts', 'test/forum-lease.test.ts', 'test/forum-interrupt.test.ts', 'test/forum-conversation.test.ts',
+    : [{ name: 'forum conversations', command: ['bun', 'test', 'test/forum-agent.test.ts', 'test/forum-create.test.ts', 'test/forum-plan.test.ts', 'test/forum-plan-scope.test.ts', 'test/forum-plan-decisions.test.ts', 'test/forum-plan-stop.test.ts', 'test/forum-plan-control.test.ts', 'test/forum-plan-phone.test.ts', 'test/forum-publish.test.ts', 'test/forum-draft.test.ts', 'test/forum-service.test.ts','test/forum-idle.test.ts','test/forum-pause.test.ts','test/forum-queue.test.ts','test/forum-reopen.test.ts','test/forum-pin.test.ts','test/forum-verify.test.ts', 'test/forum-guidance.test.ts', 'test/forum-deadline.test.ts', 'test/forum-workers.test.ts', 'test/forum-join.test.ts', 'test/forum-additions.test.ts', 'test/forum-management.test.ts', 'test/forum-team.test.ts', 'test/forum-replacement.test.ts', 'test/forum-results-chat.test.ts', 'test/forum-report.test.ts', 'test/forum-assembly.test.ts', 'test/forum-mixed.test.ts', 'test/forum-approvals.test.ts', 'test/session-permissions.test.ts', 'test/forum-routing.test.ts', 'test/forum-directed.test.ts', 'test/forum-long.test.ts', 'test/forum-brief.test.ts', 'test/forum-project.test.ts', 'test/forum-claims.test.ts', 'test/forum-listen.test.ts', 'test/forum-activity.test.ts', 'test/forum-review.test.ts', 'test/forum-verdict.test.ts', 'test/forum-work.test.ts', 'test/forum-writing.test.ts', 'test/forum-format.test.ts', 'test/forum-lease.test.ts', 'test/forum-interrupt.test.ts', 'test/forum-conversation.test.ts',
         'test/forum-rounds.test.ts', 'test/forum-handoff.test.ts', 'test/forum-questions.test.ts', 'test/forum-notes.test.ts', 'test/forum-delegation.test.ts', 'test/forum-tasks.test.ts', 'test/forum-answers.test.ts', 'test/forum-choices.test.ts', 'test/forum-review-decision.test.ts', 'test/forum-images.test.ts', 'test/forum-evidence.test.ts', 'test/forum-results.test.ts', 'test/forum-needs.test.ts', 'test/forum-adopt.test.ts', 'test/forum-holds.test.ts', 'test/forum-download.test.ts', 'test/forum-upload.test.ts', 'test/inbound-discord.test.ts', timeout] }],
   live: (name?: string) => [{ name: 'live checks', command: ['bun', 'scripts/live/run.ts', ...(name ? [name] : [])] }],
 } satisfies Record<string, (argument?: string) => Step[]>;

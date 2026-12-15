@@ -30,6 +30,7 @@ type Status = 'discussion' | 'ready' | 'claimed' | 'blocked' | 'review' | 'done'
 export type ForumTask = {
   state: Status;
   plan?: string;
+  projectBase?: string;
   team?: Team;
   operator?: string;
   stopVia?: string;

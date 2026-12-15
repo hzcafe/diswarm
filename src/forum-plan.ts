@@ -9,7 +9,7 @@ import { pauseLine, stopRelay } from './forum-delegation.js';
 import type { Transport } from './forum-api.js';
 import { checkDraft, drafts, planEntry, publishDraft, requestFor, requestKey } from './forum-create.js';
 import type { Added, Pending } from './forum-additions.js';
-import { type Management, controlLine, taskKind, checkPages, mixedDigest, publication, stagePages, starterLine } from './forum-publication.js';
+import { type Management, controlLine, taskKind, checkPages, mixedDigest, projectBaseLine, publication, stagePages, starterLine } from './forum-publication.js';
 import { discordId } from './forum-task.js';
 import { dependencyOrder } from './task-dependencies.js';
 
@@ -54,7 +54,7 @@ function planKinds(steps: ReturnType<typeof parse>['steps'], { base, project }: 
   return { kinds, mixed, kindsLine };
 }
 
-type Preparation = PlanOptions & { team?:Team; pausable?:boolean; stopVia?:string; manage?:Management; additions?:boolean; guidance?:boolean; usage?:boolean; minutes?:number };
+type Preparation = PlanOptions & { projectBase?:string; team?:Team; pausable?:boolean; stopVia?:string; manage?:Management; additions?:boolean; guidance?:boolean; usage?:boolean; minutes?:number };
 
 const usageLine = (usage?:boolean) => usage ? '\n-# Usage · public worker tokens' : '';
 
@@ -71,6 +71,11 @@ function grant(operator:string,{stopVia,guidance,minutes,usage,additions,manage,
   return {operator,stopVia,...guidance && { guidance:true },...minutes && { minutes },...usage && { usage:true },...additions && { additions:true },...manage && { manage },...pausable && { pausable:true },...team && { team }};
 }
 
+function pinLine({project,projectBase,stopVia}:Preparation) {
+  if (projectBase!==undefined && (!project || !stopVia)) throw Error(conflict);
+  return projectBaseLine(projectBase);
+}
+
 export function prepare(agent: Pick<ForumAgent, 'me' | 'forum'>, document: unknown, options: Preparation) {
   const { steps, order, local, external } = parse(document);
   const { base, project, inbox, via } = options;
@@ -78,10 +83,10 @@ export function prepare(agent: Pick<ForumAgent, 'me' | 'forum'>, document: unkno
   checkTeam(options.team,steps,kinds.includes('code'));
   const operator = options.operator === undefined ? undefined : discordId(options.operator);
   const access = operator ? '\n-# Stop access · <@' + operator + '>' : '';
-  const relay = relayLine(agent.me, operator, options);
+  const relay = relayLine(agent.me, operator, options) + pinLine(options);
   const tags = [...new Set((options.tag ?? []).map(discordId))].toSorted();
   if (tags.length > 5) throw Error('Choose up to five tags.');
-  const digest = sha256Json([steps, base, project, tags, ...inbox ? [inbox, via] : [], ...operator ? [grant(operator,options)] : []]);
+  const digest = sha256Json([steps, options.projectBase ?? base, project, tags, ...inbox ? [inbox, via] : [], ...operator ? [grant(operator,options)] : []]);
   const name = 'plan/' + requestKey(options.request) + '/';
   const gate = requestFor(agent, {
     title: 'Publish plan · ' + digest.slice(0, 12),

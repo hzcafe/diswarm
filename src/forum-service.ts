@@ -1,14 +1,14 @@
 import { idlePlans, type ObservePlan } from './forum-idle.js';
 import { canWork, type Team } from './forum-team.js';
 import type { ForumAgent } from './forum-agent.js';
-import { localSource, type Source } from './forum-assembly.js';
+import { localSource } from './forum-assembly.js';
 import { draftPlan } from './forum-draft.js';
 import { joinedProposal, joinScope } from './forum-join.js';
 import { pause } from './forum-inference.js';
 import { nativeReply, type Respond } from './forum-native.js';
-import { verifyLocalBase } from './forum-project.js';
+import { matchesProposal, verifyLocalBase } from './forum-project.js';
 import { duration, pageSize, type Options } from './forum-options.js';
-import { planRequest, type Discovery, type Request } from './forum-publish.js';
+import { planRequest, sameRelease, type Discovery, type Request } from './forum-publish.js';
 import { discordId } from './forum-task.js';
 import { agentUsage } from './forum-usage.js';
 import { reviewPatch } from './forum-verdict.js';
@@ -34,10 +34,6 @@ function allow(values: Options, ...keys: (keyof Options)[]) {
   if (Object.keys(values).some(k => !accepted.has(k))) throw Error(agentUsage);
 }
 
-function matches(request: Request, source:Source) {
-  return source.project ? request.project === source.project : request.base === source.commit;
-}
-
 function publicationEvent(outcome:Awaited<ReturnType<ForumAgent['publish']>>) {
   if ('declined' in outcome) return { action:'declined', plan:outcome.plan, release:outcome.release, message:outcome.message };
   if ('added' in outcome) return { action:'added', plan:outcome.plan, release:outcome.release, message:outcome.message, task:outcome.added };
@@ -55,7 +51,7 @@ function publisherRole({ agent, values, arg, signal, respond }:Input): Role {
   return async (request,observe) => {
     const { from, via, source:post } = request;
     const source = request.project || request.base ? local : undefined;
-    if (source && !matches(request,source)) return undefined;
+    if (source ? !matchesProposal(request,source) : request.pin) return undefined;
     if (!('plan' in request)) {
       if (!planner) return undefined;
       const draft = await draftPlan(agent,request,planner,signal);
@@ -64,10 +60,6 @@ function publisherRole({ agent, values, arg, signal, respond }:Input): Role {
     const outcome = await agent.publish({ from, via, post, seconds:0, signal, observe, report:!!request.result, expand:!!request.result && request.additions, source });
     return publicationEvent(outcome);
   };
-}
-
-function sameRelease(a:Released['result'], b:Released['result']) {
-  return !!a && !!b && a.receipt === b.receipt && a.plan === b.plan && a.release === b.release;
 }
 
 async function checkProposal(agent:ForumAgent, request:Released, signal?:AbortSignal) {
@@ -132,7 +124,7 @@ function workerRole(input:Input, publisher:string):Role {
   return async (request,observe) => {
     if (!('plan' in request) || !request.result) return undefined;
     if (!allowedRole(input,request.team)) return undefined;
-    if (job.source && !matches(request,job.source)) return undefined;
+    if (job.source && !matchesProposal(request,job.source)) return undefined;
     const { plan, release } = request.result;
     const actor = agent.withChangeGuard(()=>checkProposal(agent,request,signal));
     const queue = { plan, release, observe, expected:request.plan, seconds:0, limit };
@@ -190,7 +182,7 @@ async function checkRole(request:Released, input:Input) {
   if (!request.plan.kinds.includes(kind)) throw Error('Choose a role in this plan.');
   if (values.text) return;
   const source = localSource(values);
-  if (!matches(request,source)) throw Error('Choose the source in this plan.');
+  if (!matchesProposal(request,source)) throw Error('Choose the source in this plan.');
   await verifyLocalBase(source);
 }
 

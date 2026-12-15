@@ -110,7 +110,7 @@ export async function planStatus(agent: ForumAgent, plan: string) {
     counts[state] = (counts[state] ?? 0) + 1;
     return { id, title, ...mixed && { kind:taskKind(view.task) }, state, url, assignee, holder, reviewer: review?.reviewer, waitingFor, archived, revision };
   });
-  return { plan, publisher, release, ...gate.task.team && {team:gate.task.team}, ...planProgress(snapshot), ...operator && { operator }, ...stopped && { stopped }, counts, tasks, workers:workers(views), queue:planQueue(snapshot) };
+  return { plan, publisher, release, ...gate.task.projectBase && { projectBase:gate.task.projectBase }, ...gate.task.team && {team:gate.task.team}, ...planProgress(snapshot), ...operator && { operator }, ...stopped && { stopped }, counts, tasks, workers:workers(views), queue:planQueue(snapshot) };
 }
 
 export async function stopPlan(agent: ForumAgent, plan: string, release: string) {

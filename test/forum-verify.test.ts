@@ -1,0 +1,20 @@
+import { expect, test } from 'bun:test';
+import { tiers } from '../scripts/verify.js';
+
+test('the documented task hold pilot stays separate from the plan pause rehearsal',async()=>{
+  const evidence = await Bun.file(new URL('../docs/forum-evidence.json',import.meta.url)).json();
+  const pilot = /bun run verify forum ([\w-]+)/.exec(evidence.taskHolds.pilot)?.[1];
+  expect(pilot).toBe('holds-pilot');
+  expect(tiers.forum(pilot)[0]?.command).toEqual(['bun','scripts/live/forum.ts','pause']);
+  expect(evidence.pickupPause['bun run verify forum pause']).toBeDefined();
+  expect(tiers.forum('pause')[0]?.command).toEqual(['bun','scripts/live/forum-join.ts','--pause']);
+  expect(tiers.forum('holds')[0]?.command).toEqual(['bun','scripts/live/forum-decision.ts','--reassign']);
+});
+
+test('forum rehearsal names select their own local scripts',()=>{
+  expect(tiers.forum('work')[0]?.command).toEqual(['bun','scripts/live/forum-work.ts']);
+  expect(tiers.forum('scoped')[0]?.command).toEqual(['bun','scripts/live/forum-planning.ts','--scoped']);
+  expect(tiers.forum('join')[0]?.command).toEqual(['bun','scripts/live/forum-join.ts']);
+  expect(tiers.forum('team')[0]?.command).toEqual(['bun','scripts/live/forum-join.ts','--team']);
+  expect(tiers.forum('pin')[0]?.command).toEqual(['bun','scripts/live/forum-pin.ts']);
+});

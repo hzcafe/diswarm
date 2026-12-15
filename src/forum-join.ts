@@ -3,7 +3,7 @@ import type { ForumAgent, RecordView } from './forum-agent.js';
 import type { Options } from './forum-options.js';
 import { planQueue } from './forum-queue.js';
 import { planProgress, readPlan, unfinished } from './forum-plan-scope.js';
-import type { planRequest } from './forum-proposal.js';
+import { sameRelease, type planRequest } from './forum-proposal.js';
 import { taskKind } from './forum-publication.js';
 import { reportReceipt } from './forum-report.js';
 import { discordId } from './forum-task.js';
@@ -60,6 +60,11 @@ function firstReviewer({team}:Proposal) {
   return team?.reviewers[0] ?? 'REVIEWER_ID';
 }
 
+function sourceArgs({project,base}:Proposal) {
+  const name = project ? ' --project '+project : '';
+  return name+' --base '+(base ?? 'COMMIT');
+}
+
 function commands(site:Site & {me:string}, scope:Scope, request:Proposal, {kinds,paused}:{kinds:Set<string>;paused?:boolean}) {
   const common = ' HARNESS --join '+link(site,scope)+trusted(scope)+' --once --limit 1';
   const worker = 'diswarm agent serve work'+common;
@@ -68,7 +73,7 @@ function commands(site:Site & {me:string}, scope:Scope, request:Proposal, {kinds
   const author = !paused && canWork(team,site.me);
   if (author && kinds.has('text')) result.push(worker+' --text');
   if (kinds.has('code')) {
-    const code = request.project ? ' --project '+request.project+' --base COMMIT' : ' --base '+request.base;
+    const code = sourceArgs(request);
     if (author) result.push(worker+code+' --path FILE --reviewer '+firstReviewer(request));
     if (!team || team.reviewers.includes(site.me)) {
       const by = team ? team.workers.join(' --by ') : 'AUTHOR_ID';
@@ -112,7 +117,7 @@ export async function readJoined(agent:ForumAgent, scope:Scope) {
   const result = await readPlan(agent,plan,new Set([scope.publisher]),{release,expected:request.plan});
   const fresh = await joinedProposal(agent,scope);
   if (fresh.digest!==request.digest || fresh.confirmation!==request.confirmation ||
-      fresh.result.plan!==plan || fresh.result.release!==release) throw Error(invalid);
+      !sameRelease(fresh.result,request.result)) throw Error(invalid);
   const report = reportReceipt(agent,fresh,result);
   if (report && 'invalid' in report) throw Error(invalid);
   return {request,result,team,plan,release};

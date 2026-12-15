@@ -71,8 +71,13 @@ function admitted(added:Added, task:ForumTask, before?:string) {
   return task.adoption.version===added.version && task.adoption.message===added.opening;
 }
 
+function projectAccess(task:ForumTask, gate?:ForumTask) {
+  const pinned = gate?.projectBase && task.project ? { ...task,commit:gate.projectBase } : task;
+  return gate?.team ? { ...pinned,team:gate.team } : pinned;
+}
+
 function delegated(task:ForumTask, gate?:ForumTask) {
-  const roster = gate?.team ? { ...task,team:gate.team } : task;
+  const roster = projectAccess(task,gate);
   const scoped = gate?.pickup ? { ...roster,pickup:gate.pickup } : roster;
   if (!gate?.controlRelease || task.inboxBot!==gate.stopVia || task.inboxFor!==gate.operator) return scoped;
   return { ...scoped,controlRelease:gate.controlRelease, ...gate.reviewChanges && {reviewChanges:true as const} };
@@ -138,7 +143,7 @@ function settle(frame: Frame, log: History, command?: string) {
 }
 
 function releasedTask(task:ForumTask,released:NonNullable<ReturnType<typeof governedRelease>>):ForumTask {
-  return { ...task, ...released.pausable && { pickup:{id:task.revision,paused:false} }, ...released.team && { team:released.team }, ...released.manage && { controlRelease:task.revision },
+  return { ...task, projectBase:released.projectBase, ...released.pausable && { pickup:{id:task.revision,paused:false} }, ...released.team && { team:released.team }, ...released.manage && { controlRelease:task.revision },
     ...released.reviewChanges && { reviewChanges:true as const }, operator:released.operator, ...released.stopVia && { stopVia:released.stopVia },
     ...released.expandable && { additions:true as const }, ...released.usage && { usage:true as const }, ...released.guidance && { guidance:true as const }, ...released.deadline && { deadline:released.deadline } };
 }

@@ -16,6 +16,11 @@ export async function verifyLocalBase(scope: Source & { repo?: string }) {
   if (found?.toString().trim() !== scope.commit) throw Error('The project base is not a full commit in the selected local repository.');
 }
 
+export function matchesProposal(request:{project?:string;base?:string}, source:Source) {
+  if (source.project) return request.project===source.project && (!request.base || request.base===source.commit);
+  return !request.project && request.base===source.commit;
+}
+
 export function matchesSource(task: ForumTask, scope: Source) {
   return task.project === scope.project && task.commit === scope.commit;
 }

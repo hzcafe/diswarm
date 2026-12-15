@@ -8,7 +8,8 @@ import { PatchConflict } from './swarm-provider.js';
 import { downloadPatch, verifyResult } from './forum-evidence.js';
 import { taskKind } from './forum-publication.js';
 import { planProgress, readPlan } from './forum-plan-scope.js';
-import { planRequest, proposals, type Confirmed, type PublishOptions } from './forum-publish.js';
+import { matchesProposal } from './forum-project.js';
+import { planRequest, proposals, sameRelease, type Confirmed, type PublishOptions } from './forum-publish.js';
 
 type Released = Confirmed & { result: NonNullable<Confirmed['result']> };
 type Progress = ReturnType<typeof planProgress>;
@@ -111,8 +112,7 @@ async function verify(views: RecordView[]) {
 function current(view: Discussion, route: PublishOptions, request: Released) {
   const fresh = planRequest(view, route);
   if (fresh.digest !== request.digest || fresh.confirmation !== request.confirmation ||
-      fresh.result?.receipt !== request.result.receipt || fresh.result.plan !== request.result.plan ||
-      fresh.result.release !== request.result.release) throw Error(changed);
+      !sameRelease(fresh.result,request.result)) throw Error(changed);
   return fresh.report();
 }
 
@@ -146,7 +146,7 @@ async function prepare(agent: ForumAgent, route: PublishOptions, request: Releas
 
 function matches(request: Confirmed, { source, post }: PublishOptions): request is Released {
   if (!request.result) return false;
-  if (!source || (source.project ? request.project === source.project : request.base === source.commit)) return true;
+  if (source ? matchesProposal(request,source) : !request.pin) return true;
   if (post) throw Error('Check the proposal’s project and base commit.');
   return false;
 }

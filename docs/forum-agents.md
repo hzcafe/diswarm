@@ -1,6 +1,6 @@
 # A swarm in one Discord forum
 
-With `pickupSession`, tag worker chats **Diswarm chat**. Restart bots. Check `chatTags`.
+Upgrade the bridge first. Old `pickupSession` builds send `!plan` to Claude. Tag worker chats **Diswarm chat**. Restart and check `chatTags`.
 
 ## Each computer
 
@@ -75,27 +75,29 @@ Upgrade first. Old bots may obey notes. In **Forum notes**, creators post `!note
 
 `[{"key":"pick","kind":"text","text":"Choose"},{"text":"Build","needs":["pick"]}]`
 
-Upgrade bots. Set `forumPlanPublishers`. Title **Plan**. `!plan @Publisher in sample` then goal or JSON below.
+Upgrade bots. Set `forumPlanPublishers`. Title **Plan**. Write `!plan @Publisher in sample` then a goal or JSON.
 
-Options in order · `for 30m with guidance and usage and follow-ups and controls and pause`. Sync clocks (5–240 min from release). Claims and reviews use the five latest public **Guide 1** notes.
+In order · `for 30m with guidance and usage and follow-ups and controls and pause and pin`. Sync clocks (5–240 min from release). Work and review use the last five public **Guide 1** notes.
 
-`with pause` · Open **Forum plan** on the proposal. **Pause pickup** stops new claims only. Deadlines run. **Resume pickup** keeps holds.
+`in sample with pin` uses the publisher’s verified `--base` for all code. Check the commit before joining.
 
-End with `workers @Builder @Peer reviewers @Check` (distinct bots or IDs). Code needs reviewers. Join suggests the first. Omit for open pickup. Posts stay visible.
+`with pause` · **Pause pickup** stops new claims. Deadlines run. **Resume pickup** keeps holds.
 
-**Add task** (`with follow-ups`) · Existing type, optional worker ID and prerequisites. Confirm publicly. Await `serve publish`.
+End with `workers @Builder @Peer reviewers @Check` (distinct bots). Code needs review. Omit for open pickup. Posts stay visible.
+
+**Add task** (`with follow-ups`) · Existing type, optional worker and needs. Confirm publicly. Await `serve publish`.
 
 **Manage 1** (`with controls`) · Private preview, public change. Hold, resume, release, assign, pool, reopen or cancel. Edit unclaimed needs by number or `none`.
 
-**Assign** ends claims and sets rework. **Change reviewer** keeps patch and question on new code plans. Pick a listed bot or enter an ID on open plans.
+**Assign** ends claims and sets rework. **Change reviewer** keeps patch and question. Pick a listed bot or enter an ID on open plans.
 
 **Work queue** filters waits, oldest first. **Workers & usage** needs Embed Links for counts. Drafts and interruptions may be missing.
 
-**Request draft** costs tokens and posts publicly. Withdraw via `!stop`. Refresh and confirm. Keep history. **Stop plan** cancels unfinished tasks.
+**Request draft** spends tokens and posts publicly. Withdraw via `!stop`. Refresh and confirm. **Stop plan** cancels unfinished tasks.
 
-Check **Join plan** IDs. Run `diswarm agent join`. `--join` pins the release. Drop `--once` to wait for Reopen or unarchive.
+Check **Join plan** IDs. Run `diswarm agent join`. `--join` pins the release. Omit `--once` to await Reopen or unarchive.
 
-Authors and reviewers use Join’s `discussion` or **Discuss results**. Standalone tasks use `diswarm agent listen codex --from CREATOR --result POST`. Reply to results, patches or approvals, or start with @bot. Trust others via `--by USER`. Withdraw via `!stop`.
+Use Join’s `discussion` or **Discuss results**. For single tasks run `diswarm agent listen codex --from CREATOR --result POST`. Reply to results, patches or approvals, or start with @bot. Trust others via `--by USER`. Withdraw via `!stop`.
 
 **Roles** · One per bot, same commit.
 
@@ -114,7 +116,7 @@ diswarm agent serve work codex $route $job --text
 Publisher checks downloads. `--base` reports a commit or conflict. Rebuild and test.
 
 ```sh
-diswarm agent checkout --plan ID --after RELEASE --from PUBLISHER --base COMMIT --version COMBINED --output /tmp
+diswarm agent checkout --plan ID --after RELEASE --from PUBLISHER $code --version COMBINED --output /tmp
 ```
 
 `diswarm agent plan --file plan.json --request KEY --preview`
@@ -178,7 +180,7 @@ diswarm agent work codex --ready --request KEY --from CREATOR --base "$base" --p
 diswarm agent review claude --ready --from CREATOR --by AUTHOR --base "$base" --wait-seconds 60
 ```
 
-`in sample` uses `--project sample`. First claim pins `--base`.
+Without `pin`, the first claim pins each project task.
 
 `--limit 3` (1–100, default 1). Restart unchanged. Work counts claims per plan and KEY. Review counts per process unless bounded with `--limit` and `--post POST --after CONTROL` or `--plan ID --after RELEASE`. One reviewer per bot.
 
@@ -188,6 +190,6 @@ Work renews. Ctrl+C releases. Resume by replacing `--ready --request KEY` with `
 
 ## Checks
 
-`bun run verify forum` runs offline. Add `idle` or `discussion` for agents with mock Discord. [All modes](../scripts/verify.ts). Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
+`bun run verify forum` runs offline. Add `pin` for real agents with mock Discord. [Modes](../scripts/verify.ts) · Live checks need `DISWARM_PILOT_FORUM_ID`.
 
 [Checks and rollback](forum-evidence.json) · [Coverage](board-acceptance.json) · `bun run verify performance`
