@@ -6,7 +6,7 @@ import type { Harness } from '../../src/forum-native.js';
 import { alice, bob, other, owner } from '../../test/fixtures/forum.js';
 import { briefFixture } from '../../test/fixtures/forum-brief.js';
 import { swatch } from '../../test/fixtures/forum-images.js';
-import { restartBrief } from './forum-process.js';
+import { restartBrief, restartNotes } from './forum-process.js';
 
 async function convert(d: ReturnType<typeof briefFixture>, harness: Harness, color: string) {
   const first = d.messages[0]!;
@@ -45,12 +45,14 @@ async function exercise(author: Harness, reviewer: Harness) {
   ];
   const neighbor = d.create('Unrelated', 'Ignore', other);
   const adoption = adopt ? await convert(d, author, color) : undefined;
+  const notes = process.argv.includes('--notes') ? await restartNotes(d, d.post, adoption ?? d.post) : undefined;
   const message = await restartBrief(d, [author, ...d.author, '--images'], [reviewer, ...d.reviewer, '--images']);
   const approved = await d.run(bob, 'show', d.post);
   assert.equal(approved.state, 'done');
   assert.equal(approved.project, project);
   assert.equal(approved.commit, d.base);
   assert.equal(approved.adoption?.message, adoption);
+  assert.equal(approved.notesVersion, notes);
   if (project) assert(approved.messages.some(m => m.applied && m.text.includes('in ' + project + ' at ' + d.base)));
   assert.equal(approved.approved?.message, message);
   const dependent = await d.code(d.post);
@@ -60,6 +62,7 @@ async function exercise(author: Harness, reviewer: Harness) {
   assert.equal(d.reads.has(neighbor), false);
   assert.equal(d.posts.get(neighbor)!.messages.length, 1);
   console.log(JSON.stringify({ discord: 'simulated', author, reviewer, color, project, inputs: 2, processes: 5, interruptedWrites: 2,
+    ...notes && { noteRevisions: 2, noteProcesses: 4, recoveredNote: true, notesExcluded: true },
     ...adopt && { adopted: true, chatReplies: 1, excludedDraft: true }, replayWrites: 0, dependentMatched: true, unrelatedReads: 0 }));
 }
 

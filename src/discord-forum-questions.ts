@@ -8,6 +8,7 @@ import { answerButton, answerControl, interactAnswer } from './discord-forum-ans
 import type { RecordView } from './forum-agent.js';
 import { readQuestion } from './forum-question.js';
 import { forumVersion, loadItems, questionOwner, type ForumItems, type Reader } from './discord-forum-inbox.js';
+import { notesPage, notesPanel } from './discord-forum-notes.js';
 import { interactResume, resumeControl, tasksPanel } from './discord-forum-tasks.js';
 import { discordId } from './forum-task.js';
 import { pageOf } from './pagination.js';
@@ -85,6 +86,8 @@ function inboxPage(input: PanelInput, prefix: string) {
 }
 
 function request(input: PanelInput, prefix: string) {
+  const notes = notesPage(input, prefix);
+  if (notes !== undefined) return notes;
   const page = inboxPage(input, prefix);
   if (page !== undefined) return page && { kind: 'page' as const, ...page };
   const resume = resumeControl(input, prefix);
@@ -102,7 +105,7 @@ function location(input: PanelInput, board: BoardService | undefined, forum: str
 }
 
 export async function interactInbox(input: PanelInput, board: BoardService | undefined,
-  config: Pick<Config, 'boardForumId' | 'forumQuestionOwners'>, store: Store) {
+  config: Pick<Config, 'boardForumId' | 'forumQuestionOwners' | 'boardNotes'>, store: Store) {
   const forum = config.boardForumId;
   const owner = input.user.id;
   const prefix = 'dx:inbox:' + forum + ':' + owner + ':';
@@ -120,7 +123,8 @@ export async function interactInbox(input: PanelInput, board: BoardService | und
   await deferPanel(input);
   let response: InteractionEditReplyOptions;
   try {
-    response = page.view === 'forum'
+    if (page.kind === 'notes') response = await notesPanel(input, reader, page.version, config.boardNotes);
+    else response = page.view === 'forum'
       ? panel(await loadItems(input, questions, (view, bot) => question(view, bot, questions)), questions, page.page)
       : await tasksPanel(input, reader, page.page, page.view === 'history');
   } catch {

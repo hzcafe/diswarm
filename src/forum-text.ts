@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { RecordView } from './forum-agent.js';
 import type { ForumMessage } from './forum-api.js';
+import { isNote } from './forum-note-log.js';
 import { draftBrief } from './forum-create.js';
 import { taskHistory } from './forum-graph.js';
 import { readQuestion } from './forum-question.js';
@@ -38,7 +39,7 @@ export function discussion(view: RecordView, reviewer = view.task.review?.review
   const { thread, task } = view;
   const authors = new Set([thread.owner_id, task.holder, reviewer]);
   return taskHistory(view).filter(m => {
-    if (m.webhook_id) return false;
+    if (m.webhook_id || isNote(m.content)) return false;
     if (!controlText(m.content)) return authors.has(m.author.id);
     // A new holder needs the question that gave meaning to the creator's reply.
     return discussionControl(view, m);

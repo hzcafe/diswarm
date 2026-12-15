@@ -9,7 +9,8 @@ import type { MessageView } from '@vercel/board';
 import type { BoardService } from './board-service.js';
 import type { Store } from './store.js';
 
-export const maxNoteBytes = 200_000;
+import { decodeNote, maxNoteBytes } from './note-text.js';
+export { decodeNote, maxNoteBytes };
 const mismatchedBackup = () =>
   new Error('The notes receipt and upstream history disagree. Restore the matching Board backup.');
 const blank = { version: 0, author: null, date: null, bytes: 0, digest: sha256Hex('') };
@@ -26,15 +27,6 @@ export class NotesConflict extends Error {
     super('The notes are now at version ' + version + '. Merge your draft with that version before saving.');
   }
 }
-export function decodeNote(bytes: Uint8Array) {
-  if (bytes.byteLength > maxNoteBytes) throw new Error('Notes exceed 200,000 UTF-8 bytes.');
-  try {
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    throw new Error('Use a UTF-8 Markdown file.');
-  }
-}
-
 export const noteMessage = z.object({
   channel: z.string(), text: z.string(), createdAt: z.string(), deleted: z.boolean(), re: z.string().nullable(),
   by: z.object({ actor: z.string() }), labels: z.record(z.string(), z.string()), attachments: z.array(z.object({ id: z.string() }))

@@ -735,6 +735,286 @@
     },
     "rollback": "Stop automatic review. Resolve pending questions and resumed reviews with the current client before downgrading. Keep a compatible reader and the original Discord attachments for historic tasks. Older clients ignore the clarification controls and can interpret their history differently."
   },
+  "forumNotes": {
+    "entry": "diswarm agent notes POST [--history | --version MESSAGE_ID [--file NOTES.md]]. Within the task, open /diswarm board inbox → Forum notes.",
+    "decision": "msgboard gives a channel a current Markdown document and numbered history. Writers submit the version they read and must reconcile a conflicting save. Vercel Board supports conditional appends and checks the newest reply. The scaling experiment uses a short current plan with owners and progress. The original Discordex design calls for two drafts preserved and one accepted revision. Diswarm keeps one public document per opted-in forum task. Each replacement replies to the previous revision in Discord. A post can have ordinary conversation between edits. The revision ID identifies the exact message and the author ID survives a display name change.",
+    "sources": [
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/store.py#L2668-L2736",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_docs.py#L8-L35",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/server/writes.ts#L223-L225",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/server/writes.ts#L637-L655",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/server/writes.ts#L928-L934",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/ (lane plan and shared document instructions)",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L33",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L225",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-feature-map.md#L66",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L34-L40"
+    ],
+    "scope": "Upgrade every worker before enabling public notes. The task creator replies to the opening !task message with !notes on its own line and Markdown below. A bot creator publishes a local Markdown file at version 0. After that, anyone with Discord posting access can replace the notes by replying to the current version. An empty replacement clears the body. History stays public. Keep secrets out. The managed Board notes authority and /diswarm task notes remain separate. No server, token exchange or shared disk is involved between workers.",
+    "configuration": "Use the normal forum credentials and pin worker identity. The bridge offers the private viewer to allowed members of the original post with current access and boardNotes enabled (default). Turning boardNotes off disables the viewer on restart. It cannot retract a public post or prevent an independent worker from reading Discord. The viewer rejects linked sessions and managed task posts. Worker access is scoped by the configured forum, Discord identity and session markers.",
+    "phone": "The private viewer shows an excerpt of up to 1,300 UTF-16 units, replaces backticks for display, links to the original and pages by message ID. Older and Current never send messages. Native Discord replies retain the actual writer. Refresh after editing. A stale edit leaves the current version intact and the viewer links to the latest skipped draft for that version.",
+    "protocol": "Read notes for current text and show for notesVersion. Request --history for versions and conflicts newest first. Add --version ID for exact text or --version ID --file plan.md to replace it. The worker checks the current revision, file scope, UTF-8 and 200,000 byte limit, then refreshes the post identity, archive and lock before sending. A bot revision attaches notes.md with a SHA-256 receipt. The reader verifies the file bytes and reads the chain again. Retrying identical input from the same actor recovers its accepted receipt even if a later revision exists. A new body equal to the current body at the same base creates no revision.",
+    "concurrency": "Discord can store both concurrent replies. With complete identical history, workers select the first eligible edit by Discord ID for each base. Later proposals to that base appear as conflicts. Use show and file with the draft digest to recover a competing upload, merge it locally and submit against the current ID. Neither the note body nor its files are added to automatic work and review briefs. The task revision, claim, approval and dependency checks remain independent.",
+    "checks": {
+      "bun run verify full": {
+        "passed": 1120,
+        "files": 125
+      },
+      "bun run verify forum": {
+        "passed": 393,
+        "files": 37
+      },
+      "bun run verify flake": {
+        "passed": 27,
+        "files": 1
+      },
+      "bun test test/forum-notes.test.ts": {
+        "passed": 9,
+        "files": 1
+      }
+    },
+    "regression": "Six checks failed against the original build. A later race test locked the post between the last channel lookup and reading its messages. The initial implementation still attempted the write. The extra destination check stopped it. Added coverage for permission loss, disabled viewing, adopted tasks, history paging and stale mobile edits.",
+    "coverage": "All 55 Board and 69 msgboard map rows occur once in 17 groups pointing to 105 distinct test files. Coverage limits are recorded in board-acceptance.json.",
+    "release": "bun run verify package linux-x64 verified the executable and tarball. Standalone help showed the public notes command. An invocation in a clean environment without worker credentials exited unsuccessfully.",
+    "nativeCommand": "bun run verify forum note-history",
+    "nativeScope": "Real Codex and Claude Code in both role assignments, simulated Discord. A scripted member wrote a note. The worker CLI uploaded a contradictory replacement and exited after the write. Reopening the same command recovered the receipt. Another bot verified the latest body and both versions across separate CLI invocations. Real authors and independent reviewers used the attached image and randomized brief across claim and review interruptions. The dependent checkout matched the required color and code. The notes stayed outside the task instructions.",
+    "native": [
+      {
+        "discord": "simulated",
+        "author": "codex",
+        "reviewer": "claude",
+        "color": "black",
+        "inputs": 2,
+        "processes": 5,
+        "interruptedWrites": 2,
+        "noteRevisions": 2,
+        "noteProcesses": 4,
+        "recoveredNote": true,
+        "notesExcluded": true,
+        "replayWrites": 0,
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      {
+        "discord": "simulated",
+        "author": "claude",
+        "reviewer": "codex",
+        "color": "red",
+        "inputs": 2,
+        "processes": 5,
+        "interruptedWrites": 2,
+        "noteRevisions": 2,
+        "noteProcesses": 4,
+        "recoveredNote": true,
+        "notesExcluded": true,
+        "replayWrites": 0,
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      }
+    ],
+    "relatedChecks": "bun run verify forum adoption and bun run verify forum delegation passed in both directions. bun run verify forum routing recorded zero cross replies and unrelated inputs.",
+    "pilotCommand": "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun run verify forum notes",
+    "pilotScope": "One scripted publisher in swarm-pilot. The restricted transport allowed one new task assigned to that bot, a claim, two Markdown attachments and completion. The fixture dropped both save responses, reconnected, retried an older save and an unchanged body, and rejected a stale save. A read-only process verified the archived task and both bodies. The second trial used the final destination check. Both trial IDs are retained for independent verification.",
+    "pilot": {
+      "post": "1582211185963569254",
+      "revisions": [
+        {
+          "version": "1582211198835892354",
+          "attachment": "1582211198567583865",
+          "digest": "d88c7fa9ab67f939291c5ddfe71e5eed27d597665e314a20f44e3d56d2c714bd",
+          "bytes": 39
+        },
+        {
+          "version": "1582211211511205910",
+          "attachment": "1582211211674521631",
+          "digest": "79a53942a85d8d0b14c9f512dfcfa6c0c111fa208f1930f6590aec67d657d6f7",
+          "bytes": 72
+        }
+      ],
+      "taskControls": 3,
+      "messages": 5,
+      "writes": 5,
+      "lostResponses": 2,
+      "replayWrites": 0,
+      "staleDenied": true,
+      "unrelatedMessageReads": 0,
+      "discord": "swarm-pilot",
+      "scriptedUser": true,
+      "bots": 1
+    },
+    "archiveCommand": "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun scripts/live/forum-notes.ts 1582211185963569254",
+    "archive": {
+      "checkedAt": "2026-12-15T01:42:50.175Z",
+      "forum": "1575691560027422740",
+      "archived": true,
+      "post": "1582211185963569254",
+      "revisions": [
+        {
+          "version": "1582211198835892354",
+          "attachment": "1582211198567583865",
+          "digest": "d88c7fa9ab67f939291c5ddfe71e5eed27d597665e314a20f44e3d56d2c714bd",
+          "bytes": 39
+        },
+        {
+          "version": "1582211211511205910",
+          "attachment": "1582211211674521631",
+          "digest": "79a53942a85d8d0b14c9f512dfcfa6c0c111fa208f1930f6590aec67d657d6f7",
+          "bytes": 72
+        }
+      ],
+      "taskControls": 3,
+      "messages": 5,
+      "production": {
+        "bindings": 0,
+        "approvals": 0,
+        "deliveries": 0,
+        "inputs": 0
+      }
+    },
+    "earlierArchive": {
+      "checkedAt": "2026-12-15T01:43:00.802Z",
+      "forum": "1575691560027422740",
+      "archived": true,
+      "post": "1582210066856153170",
+      "revisions": [
+        {
+          "version": "1582210078705066155",
+          "attachment": "1582210078461665333",
+          "digest": "d88c7fa9ab67f939291c5ddfe71e5eed27d597665e314a20f44e3d56d2c714bd",
+          "bytes": 39
+        },
+        {
+          "version": "1582210091959058466",
+          "attachment": "1582210092089217105",
+          "digest": "79a53942a85d8d0b14c9f512dfcfa6c0c111fa208f1930f6590aec67d657d6f7",
+          "bytes": 72
+        }
+      ],
+      "taskControls": 3,
+      "messages": 5,
+      "production": {
+        "bindings": 0,
+        "approvals": 0,
+        "deliveries": 0,
+        "inputs": 0
+      }
+    },
+    "raceProbe": "One-off Bun rehearsal using reviewFixture and forumCommand. Two workers with identical display names reached a barrier before both writes. Alternate the first writer and reconnect as a third bot. Download the conflicting attachment through file with the declared digest. Merge both drafts at the current revision and retry unchanged. Each race used a separate task.",
+    "races": {
+      "discord": "simulated",
+      "races": 24,
+      "wins": {
+        "100000000000000005": 12,
+        "100000000000000006": 12
+      },
+      "conflicts": 24,
+      "downloaded": 24,
+      "merged": 24,
+      "replayWrites": 0,
+      "unrelatedReads": 0
+    },
+    "pageProbe": "One-off simulation using discord and phone fixtures. Follow a starter with 100 rounds of one accepted note, eight conversation entries and one conflicting note. Read the history and compare the first, 50th and current bodies and digests. Verify the phone points to the final revision and skipped draft. This measures pagination on simulated Discord.",
+    "pages": {
+      "discord": "simulated",
+      "messages": 1001,
+      "versions": 100,
+      "conflicts": 100,
+      "directoryReads": 0,
+      "historyPages": 11,
+      "selectedVersionsMatched": 3,
+      "phoneMatched": true,
+      "writes": 0,
+      "unrelatedReads": 0
+    },
+    "priorPilots": "Read-only rechecks of the archived plan and the separate managed scripted-approval task. The managed reviewer and downloaded patch belong to that original task. Live notes used a single scripted bot.",
+    "planReadBack": {
+      "checkedAt": "2026-12-15T01:43:12.928Z",
+      "forum": "1575691560027422740",
+      "archived": true,
+      "posts": [
+        "1582202013918167071",
+        "1582202033052844192",
+        "1582202036995358784"
+      ],
+      "release": "1582202130033410242",
+      "parent": "1582202171359895734",
+      "child": "1582202191295291473",
+      "messages": 12,
+      "production": [
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        }
+      ]
+    },
+    "managedReadBack": {
+      "checkedAt": "2026-12-15T01:43:22.914Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "guild": "883062752736858153",
+      "forum": "1575691560027422740",
+      "post": "1581963958666010786",
+      "starter": "1581963958666010786",
+      "reply": "1581963966840578189",
+      "candidate": "1581963974386130954",
+      "attachment": "1581963974185062562",
+      "verdict": "1581964077247496196",
+      "bytes": 170,
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "receiptSha256": "7f2465a4677f08eeac3925232f00218041169f868490a87297175ad19a59355e",
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      },
+      "download": {
+        "version": "2484cc2ed7494e6fa42f2183f08c823aa320514cc7b0fe867eb780be4de2725e",
+        "staleVersionDenied": true,
+        "wrongHashDenied": true,
+        "filesAfterDenials": 0,
+        "verifiedRetry": true
+      }
+    },
+    "rollback": "Stop new edits. Finish or cancel any tasks containing notes on upgraded workers. Keep these posts out of legacy author and reviewer queues. The previous build can replay task controls but treats eligible participant notes as brief content. Export the required revisions before withdrawing access. No registry migration is needed.",
+    "rollbackCommand": "bun scripts/live/forum-rollback.ts --notes",
+    "rollbackTrial": {
+      "discord": "simulated",
+      "revision": "be7fffb4936de0de6e30f6cf80d43458aa4cff91",
+      "cases": [
+        {
+          "taskStateMatched": true,
+          "previousIncludedNotesInBrief": true,
+          "currentIncludedNotesInBrief": false,
+          "completed": true
+        }
+      ]
+    },
+    "limits": "Discord provides no transaction over the reply chain. A delayed reply, deletion, edit, missing history or permission change can alter replay. A lock can also race the network write. Never rely on this feature for immutable storage or authorization. Workers see public notes, including skipped drafts. The phone controls, multi-writer races and distinct agent roles used simulated Discord. Live member sign-off, distinct live bot validation and wider deployment are separate."
+  },
   "delegatedQuestions": {
     "entry": "diswarm agent create TITLE BRIEF --inbox MEMBER --via BRIDGE_BOT. The same pair applies to adopt and plan. Open /diswarm board inbox → Forum questions.",
     "decision": "A worker can publish a whole plan, but its Discord bot has no personal mobile Inbox. Vercel Board checks the assigning principal against its own profiles. msgboard resolves an active human owner from authenticated identity. The scaling experiment keeps decisions in the discussion where others can find them. Diswarm uses its own two-part authorization for Discord. An operator chooses a publisher and member, then that publisher names both the member and the answering bridge in the task. This extends the original phone decision flow and keeps the task, evidence and public answer together. It needs no shared worker database or system prompt changes.",

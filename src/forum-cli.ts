@@ -17,6 +17,7 @@ export const agentUsage = `diswarm agent · Discord forum
   create TITLE BRIEF [--request KEY] [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
   plan --file PLAN.json --request KEY [--preview] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
   adopt POST --version DIGEST [--for USER] [--needs POST ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
+  notes POST [--history | --version MESSAGE_ID [--file NOTES.md]] (version 0 to start public notes)
   needs POST (--needs POST ... | --none) [--version REVISION]
   checkout POST --output PARENT [--repo LOCAL_REPO]
   submit POST REVIEWER --file PATCH [--repo LOCAL_REPO]
@@ -29,9 +30,8 @@ export const agentUsage = `diswarm agent · Discord forum
   ask POST REVIEW_ID QUESTION | clarify POST QUESTION_ID ANSWER
   For ask or block, repeat --option LABEL (2–12) and optionally add --multiple. Cite up to three messages with --source MESSAGE.
   claim POST [--lease-seconds N] | claim --ready [--from USER ...] [--wait-seconds N] [--lease-seconds N] [--request KEY]
-  renew POST --claim ID [--lease-seconds N] | fail POST REASON | reopen POST
-  assign POST [USER] [--version REVISION] | handoff POST USER [NOTE]
-  hold POST REASON [--version REVISION] | resume POST [HOLD_ID]
+  renew POST --claim ID [--lease-seconds N] | fail POST REASON | reopen POST | handoff POST USER [NOTE]
+  assign POST [USER] [--version REVISION] | hold POST REASON [--version REVISION] | resume POST [HOLD_ID]
   Use --claim ID from lease.id with renew, checkout, handoff, block, release, submit, done or fail for leased work.
   post POST TEXT [--file PATH [--request KEY]] | file POST MESSAGE ATTACHMENT --output PATH [--sha256 HASH] [--version DIGEST]
   block POST QUESTION | release POST | done POST [RESULT] | cancel POST [REASON]
@@ -41,7 +41,7 @@ const text = { type: 'string' } as const;
 const many = { ...text, multiple: true } as const;
 function parse(args: string[]) {
   return parseArgs({ args, allowPositionals: true, options: {
-    archived: { type: 'boolean' }, ready: { type: 'boolean' }, for: text, needs: many, none: { type: 'boolean' }, tag: many,
+    history: { type: 'boolean' }, archived: { type: 'boolean' }, ready: { type: 'boolean' }, for: text, needs: many, none: { type: 'boolean' }, tag: many,
     preview: { type: 'boolean' }, inbox: text, via: text, option: many, source: many, multiple: { type: 'boolean' },
     file: text, output: text, base: text, project: text, repo: text, reviewer: text, path: many, 'wait-seconds': text,
     state: text, all: { type: 'boolean' }, limit: text, version: text, sha256: text, images: { type: 'boolean' }, mentioned: { type: 'boolean' },
@@ -203,6 +203,7 @@ const commands = new Map<string, Spec>([
     return agent.plan(values.file, { ...values, request: values.request });
   } }],
   ['adopt', { min: 1, options: ['inbox', 'via', 'for', 'needs', 'base', 'project', 'version'], run: ({ agent, id, values }) => agent.adopt(discordId(id), values) }],
+  ['notes', { min: 1, options: ['version', 'file', 'history'], run: ({ agent, id, values }) => agent.notes(discordId(id), values) }],
   ['show', { min: 1, run: ({ agent, id }) => agent.inspect(id) }],
   ['history', { min: 1, max: 2, run: ({ agent, id, arg }) => agent.inspect(id, arg || '0') }],
   ['post', { min: 2, options: ['file', 'request'], run: ({ agent, id, arg, values }) => agent.post(id, arg, values.file, values.request) }],

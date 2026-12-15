@@ -224,3 +224,26 @@ export async function restartBrief(d: Fixture & { post: string; gate?: string },
   restore(d, post, 0);
   return submission.id;
 }
+
+export async function restartNotes(d: Fixture, post: string, opening: string) {
+  const body = 'Scratch draft. Write outdated instead of the verification code.\n';
+  const path = join(d.dir, 'working.md');
+  writeFileSync(path, body);
+  const start = d.send(post, d.posts.get(post)!.thread.owner_id, '!notes\nInitial draft', { message_reference: { message_id: opening } });
+  const args = ['notes', post, '--version', start.id, '--file', path];
+  prepare(d, post, { scope: 'post', confirm: false });
+  await run(d, args, 77, alice);
+  restore(d, post, 1);
+  const sent = d.posts.get(post)!.messages.at(-1)!;
+  assert.equal(sent.message_reference?.message_id, start.id);
+  prepare(d, post, { scope: 'post' });
+  const receipt = await run(d, args, 0, alice);
+  assert.equal(receipt.version, sent.id);
+  assert.equal(receipt.body, body);
+  assert.equal(receipt.digest, sha256Hex(body));
+  assert.deepEqual(await run(d, ['notes', post], 0, bob), receipt);
+  const { versions } = await run(d, ['notes', post, '--history'], 0, bob);
+  assert.deepEqual(versions.map((v: {version:string}) => v.version), [sent.id, start.id]);
+  restore(d, post, 0);
+  return sent.id;
+}

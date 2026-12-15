@@ -7,6 +7,7 @@ import { commandTarget, compareIds, control, controlText, directReason, discordI
 import { sha256Hex } from './digest.js';
 import { checkChange, confirmChange, needsAttention, type ChangeProof } from './forum-claims.js';
 import { createTask, ordinaryStarter, taskHeader, type CreateOptions, type Opening } from './forum-create.js';
+import { notesVersion, isNote } from './forum-note-log.js';
 import { answer } from './forum-answer.js';
 import { prepareReply } from './forum-reply.js';
 import { decisions } from './forum-question.js';
@@ -62,7 +63,7 @@ export function summary(view: RecordView) {
   return {
     id: thread.id, title: thread.name, owner: thread.owner_id, archived: thread.thread_metadata?.archived,
     url: `https://discord.com/channels/${thread.guild_id}/${thread.id}`, tags: thread.applied_tags,
-    ...task, state: task.state === 'ready' && waitingFor.length ? 'waiting' : task.state,
+    ...task, ...notesVersion(view), state: task.state === 'ready' && waitingFor.length ? 'waiting' : task.state,
     waitingFor, last: messages.at(-1)?.id ?? thread.id
   };
 }
@@ -249,8 +250,13 @@ export class ForumAgent {
     return this.change(post, content, { expected: view.task.revision, owner: this.me });
   }
 
+  async notes(id: string, options: { version?: string; history?: boolean; file?: string }) {
+    const { forumNotes } = await import('./forum-notes.js');
+    return forumNotes(this, this.rest, id, options);
+  }
+
   async post(id: string, text: string, file?: string, request?: string) {
-    if (controlText(text)) throw Error('Use a task command for the first line of this reply.');
+    if (controlText(text) || isNote(text)) throw Error('Use a task command for the first line of this reply.');
     if (request !== undefined && (!file || !/^[A-Za-z0-9_.-]{1,128}$/.test(request)))
       throw Error('Use --request KEY with --file PATH.');
     const body = messageBody(text);
@@ -267,7 +273,7 @@ export class ForumAgent {
   }
 
   async answer(post: string, input: string, text: string, check?: Check) {
-    if (controlText(text)) throw Error('Use a task command for the first line of this reply.');
+    if (controlText(text) || isNote(text)) throw Error('Use a task command for the first line of this reply.');
     const target = discordId(input);
     const version = typeof check === 'string' ? check : undefined;
     const read = async () => {

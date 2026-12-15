@@ -74,8 +74,8 @@
     {
       "area": "Versioned channel notes and scoped attachment transfers",
       "board": [62,118], "msgboard": [66,86,88,89,117,138,140,151,152],
-      "tests": ["board-notes","board-protocol","board-discord-handoff","inbound-originals","artifacts","forum-review","forum-images","forum-brief","forum-download","forum-upload","forum-handoff"],
-      "limit": "The worker reads File components and ordinary attachments. See taskBriefs in forum-evidence.json for attached instructions, image previews, author and reviewer restarts and dependent checkout. The live scripted pilot rejected a stale version and an incorrect digest, then verified the approved bytes. A separate live single-bot discussion recovered an upload after a dropped response, rejected a conflicting retry and verified the archived copy. This relies on a visible receipt. Revocation during transfer and recovery used simulated Discord. See uploadRecovery and attachmentDelivery in forum-evidence.json for the mapped operations and hosted gaps."
+      "tests": ["board-notes","forum-notes","board-protocol","board-discord-handoff","inbound-originals","artifacts","forum-review","forum-images","forum-brief","forum-download","forum-upload","forum-handoff"],
+      "limit": "See forumNotes for public Discord-only Markdown history, conflicting saves, CLI recovery, phone controls and upgrade order. Managed task notes stay separate. The worker reads File components and ordinary attachments. See taskBriefs in forum-evidence.json for attached instructions, image previews, author and reviewer restarts and dependent checkout. The live scripted pilot rejected a stale version and an incorrect digest, then verified the approved bytes. A separate live single-bot discussion recovered an upload after a dropped response, rejected a conflicting retry and verified the archived copy. This relies on a visible receipt. Revocation during transfer and recovery used simulated Discord. See uploadRecovery and attachmentDelivery in forum-evidence.json for the mapped operations and hosted gaps."
     },
     {
       "area": "Named file storage and folder permissions",

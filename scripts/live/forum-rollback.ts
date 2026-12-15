@@ -10,13 +10,14 @@ import { temporaryDirectory } from '../../src/temporary-directory.js';
 import { alice, bob, discord, forum, inboxBot, other, owner, publisher } from '../../test/fixtures/forum.js';
 import { phone } from '../../test/fixtures/forum-phone.js';
 
+const notes = process.argv.includes('--notes');
 const delegate = process.argv.includes('--delegate');
 const plan = process.argv.includes('--plan');
 const create = process.argv.includes('--create');
 const tasks = process.argv.includes('--tasks');
 const holds = process.argv.includes('--holds');
 const adoption = process.argv.includes('--adoption');
-const revision = delegate ? '14f762f556b9b166012210cddf7af92969ba035b' : plan ? 'aa7aee2fba8ca86f7749597b7dbf04bf988a023f' : create ? '41b00a986a2b6767d7522c2fbe1063b9a2a79303' : tasks ? '4302815cfeaf2ca274d4fab40dbe08503888c0c5' : adoption ? 'c5bf69b3cee217fbadb2092a62b8a533d3fc4b5f' : holds ? 'b72c9c43751291dc2522ea159727da7c04979c72' : '52771846895c01ffc205969f216859bee2d80e3c';
+const revision = notes ? 'be7fffb4936de0de6e30f6cf80d43458aa4cff91' : delegate ? '14f762f556b9b166012210cddf7af92969ba035b' : plan ? 'aa7aee2fba8ca86f7749597b7dbf04bf988a023f' : create ? '41b00a986a2b6767d7522c2fbe1063b9a2a79303' : tasks ? '4302815cfeaf2ca274d4fab40dbe08503888c0c5' : adoption ? 'c5bf69b3cee217fbadb2092a62b8a533d3fc4b5f' : holds ? 'b72c9c43751291dc2522ea159727da7c04979c72' : '52771846895c01ffc205969f216859bee2d80e3c';
 const root = resolve(import.meta.dir, '../..');
 
 async function loadPrevious(dir: string) {
@@ -219,9 +220,27 @@ async function compareDelegation(legacy: Awaited<ReturnType<typeof loadPrevious>
   return { oldState: 'discussion', oldClaimsDenied: 2, currentCompleted: 2, legacyMemberAnswer: true };
 }
 
+async function compareNotes(legacy: Awaited<ReturnType<typeof loadPrevious>>, dir: string) {
+  const prior: typeof import('../../src/forum-brief.js') = await import(join(dir, 'src/forum-brief.ts'));
+  const { taskBrief } = await import('../../src/forum-brief.js');
+  const d = discord(), post = d.create('Release', '!task');
+  const old = await legacy.connect(d.api(alice), forum, d.now);
+  await old.change(post, '!claim');
+  const note = d.send(post, owner, '!notes\nShared plan', { message_reference: { message_id: post } });
+  const before = await old.snapshot()(post);
+  const now = await (await d.open(bob)).snapshot()(post);
+  assert.deepEqual(before.task, now.task);
+  assert.deepEqual((await prior.taskBrief(before)).history.map(m => m.id), [post, note.id]);
+  assert.deepEqual((await taskBrief(now)).history.map(m => m.id), [post]);
+  await old.change(post, '!done Checked');
+  const completed = await d.run(bob, 'show', post);
+  assert(completed.state === 'done' && completed.notesVersion === note.id);
+  return { taskStateMatched: true, previousIncludedNotesInBrief: true, currentIncludedNotesInBrief: false, completed: true };
+}
+
 await using dir = await temporaryDirectory(join(tmpdir(), 'forum-rollback-'));
 const legacy = await loadPrevious(dir.path);
-const cases = delegate ? [await compareDelegation(legacy)] : plan ? [await comparePlan(legacy)] : create ? [await compareCreation(legacy, dir.path)] : tasks ? [await compareResume(legacy, false), await compareResume(legacy, true)] : adoption ? [await compareAdoption(legacy, dir.path)] : holds
+const cases = notes ? [await compareNotes(legacy, dir.path)] : delegate ? [await compareDelegation(legacy)] : plan ? [await comparePlan(legacy)] : create ? [await compareCreation(legacy, dir.path)] : tasks ? [await compareResume(legacy, false), await compareResume(legacy, true)] : adoption ? [await compareAdoption(legacy, dir.path)] : holds
   ? [await compareHold(legacy, 'hold'), await compareHold(legacy, 'assign')]
   : [await compare(legacy, owner), await compare(legacy, alice)];
 console.log(JSON.stringify({ discord: 'simulated', revision, cases }));

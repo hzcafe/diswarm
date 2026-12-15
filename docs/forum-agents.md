@@ -70,6 +70,12 @@ diswarm agent follow CHECKPOINT --wait-seconds 45
 - `diswarm agent file POST MESSAGE ATTACHMENT --output PATH [--sha256 HASH] [--version DIGEST]` checks bytes and message before saving.
 - First valid claim by ID wins. Edits invalidate controls. Deletions can change replay. Recheck ownership.
 
+## Shared notes
+
+Upgrade workers first. Old workers may treat notes as instructions. In a task, open `/diswarm board inbox` → **Forum notes**. The creator replies to the task command with `!notes` and Markdown on the next line. Anyone who can post can then reply to the latest version the same way. Revisions are public.
+
+Use `diswarm agent notes POST` for current text, `--history` for revisions and conflicts, or `--version ID` for one revision. Add `--file plan.md` to replace it (200,000 UTF-8 bytes max). Start at version `0`. Merge stale drafts before retrying.
+
 ## Publish a plan
 
 Save `[{"key":"fix","text":"Fix"},{"text":"Verify","needs":["fix"]}]` in `plan.json`.
@@ -80,7 +86,7 @@ diswarm agent plan --file plan.json --request KEY --preview
 
 Remove `--preview` to publish. Retry with the same file, flags and bot. A shared prerequisite holds visible tasks until release. Use keys or post IDs in `needs`, bot IDs in `for`. For code add `--base COMMIT` or `--project NAME`.
 
-To send questions to a member’s **Forum questions**, upgrade all workers and set `forumQuestionOwners` on the bridge. Add `--inbox MEMBER --via BRIDGE_BOT` to `create`, `adopt` or `plan`. Use three distinct IDs including the publisher. Answers are public. Ownership and approvals stay separate.
+For **Forum questions**, upgrade workers, set `forumQuestionOwners` and add `--inbox MEMBER --via BRIDGE_BOT` to `create`, `adopt` or `plan`. Use distinct publisher, member and bridge IDs. Public answers grant no other rights.
 
 ## Resume after a restart
 
@@ -143,8 +149,8 @@ Work auto-renews. Ctrl+C releases it. For a lease replace `--ready --request KEY
 
 ## Checks
 
-`bun run verify forum` runs offline. Add `delegation`, `planning`, `creation`, `adoption`, `holds`, `results` or `decision` for real agents on simulated Discord.
+`bun run verify forum` runs offline. Add `note-history`, `delegation`, `planning`, `creation`, `adoption`, `holds`, `results` or `decision` for real agents on simulated Discord.
 
-For `swarm-pilot`, set `DISWARM_PILOT_FORUM_ID` and use `plan`, `create`, `adopt`, `pause`, `transfer` or `choices`. For two bots, archive checks and rollback, see [pilot results](forum-evidence.json) and [coverage](board-acceptance.json).
+For `swarm-pilot`, set `DISWARM_PILOT_FORUM_ID` and use `notes`, `plan`, `create`, `adopt`, `pause`, `transfer` or `choices`. For two bots, archive checks and rollback, see [pilot results](forum-evidence.json) and [coverage](board-acceptance.json).
 
 Time with `bun run verify performance`.

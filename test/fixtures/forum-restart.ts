@@ -114,6 +114,10 @@ const makeRequest: typeof DefaultRestOptions.makeRequest = async (url, init) => 
     assert(form && !body.message_reference && body.enforce_nonce);
     assert.match(body.nonce, /^[a-f0-9]{24}$/);
     assert(body.content.endsWith(body.nonce + '`'));
+  } else if (body.content.startsWith('!notes\n')) {
+    assert.equal(state.scope, 'post');
+    assert(body.enforce_nonce && body.message_reference.fail_if_not_exists);
+    assert.equal(body.message_reference.message_id, messages.at(-1)!.id);
   } else assert.equal(body.message_reference.channel_id, thread.id);
   const high = (state.neighbors ?? []).reduce((n, t) => {
     const last = BigInt(t.last_message_id ?? t.id);
@@ -125,6 +129,7 @@ const makeRequest: typeof DefaultRestOptions.makeRequest = async (url, init) => 
     const file = form.get('files[0]');
     assert(file instanceof File && state.files);
     if (state.scope === 'upload') assert.equal(file.name, 'checks.txt');
+    else if (file.name === 'notes.md') assert(body.content.startsWith('!notes\n-# notes.md · SHA-256 '));
     else if (file.name === 'reply.md') {
       assert.equal(state.scope, 'post');
       assert(body.enforce_nonce && body.message_reference.fail_if_not_exists);

@@ -13,7 +13,7 @@ const boardForum = forumChannel.extend({ available_tags: z.array(z.object({ id: 
 const threadSchema = forumChannel.extend({
   name: z.string(), parent_id: z.string().nullable(), owner_id: z.string(),
   last_message_id: z.string().nullish(), applied_tags: z.array(z.string()).optional(),
-  thread_metadata: z.object({ archived: z.boolean(), archive_timestamp: z.string() }).optional()
+  thread_metadata: z.object({ archived: z.boolean(), locked: z.boolean().optional(), archive_timestamp: z.string() }).optional()
 });
 export type ForumThread = z.infer<typeof threadSchema>;
 const threads = z.object({ threads: z.array(threadSchema), has_more: z.boolean().optional() });
