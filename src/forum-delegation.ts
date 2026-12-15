@@ -20,9 +20,9 @@ export function inboxTarget(args: string[], author: { actor: string; bot?: boole
 type Assignment = Pick<ForumTask, 'assignee' | 'project' | 'commit' | 'inboxBot' | 'inboxFor'>;
 
 export function reviewTarget(target: Assignment | undefined, args: string[], id: string,
-  author: { actor: string; bot?: boolean; receipt?: string }) {
+  author: { actor: string; bot?: boolean; receipt?: string; reply?:string }) {
   if (!target || args[0] !== 'with') return target;
-  if (args.splice(0,3).join(' ') !== 'with review changes' || author.bot || author.receipt !== id) return undefined;
+  if (args.splice(0,3).join(' ') !== 'with review changes' || author.bot || ![author.receipt,author.reply].includes(id)) return undefined;
   if (!target.project && !target.commit) return undefined;
   if (!target.inboxBot || [author.actor,target.assignee].includes(target.inboxBot)) return undefined;
   return { ...target, reviewChanges:true as const };

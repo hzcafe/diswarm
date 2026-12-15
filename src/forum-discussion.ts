@@ -3,6 +3,7 @@ import { ComponentType, SnowflakeUtil } from 'discord.js';
 import { z } from 'zod';
 import { getMessage, previousMessages, type ForumMessage, type ForumThread, type Transport } from './forum-api.js';
 import { chatTagged, isSessionStarter, taskStarter } from './session-post.js';
+import { controlText } from './forum-task.js';
 import { connectionHeading, sessionDirections } from './render.js';
 
 export function taskHistory({ task, messages, accepted }: RecordView) {
@@ -32,6 +33,17 @@ function connected(message: ForumMessage) {
   const card = connection.safeParse(message.components[0]).data;
   const [heading, directions] = card?.components[0]?.content.split('\n') ?? [];
   return heading?.includes('** · ' + connectionHeading) && directions?.startsWith(sessionDirections);
+}
+
+export function humanStarter(thread:ForumThread, starter:ForumMessage) {
+  return starter.author.id===thread.owner_id && !starter.author.bot && !starter.edited_timestamp && !starter.webhook_id && !starter.message_reference?.type;
+}
+
+export function taskCandidate(thread:ForumThread, starter:ForumMessage, tags:readonly string[], includeChats:boolean) {
+  if (!humanStarter(thread,starter)) return false;
+  if (/^!task(?:\s|$)/.test(starter.content.trimStart())) return true;
+  if (!includeChats || controlText(starter.content) || thread.last_message_id===thread.id) return false;
+  return !tags.length || chatTagged(tags,thread.applied_tags);
 }
 
 function memberChat(starter: ForumMessage) {

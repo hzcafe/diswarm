@@ -1,7 +1,7 @@
 import { teamAllows, type Team } from './forum-team.js';
 import { actionable, elapsed, postedAt } from './forum-deadline.js';
 import { authorize, directReview } from './forum-management.js';
-import { completion, current, firstLine } from './forum-reference.js';
+import { completion, current, firstLine, replyTo } from './forum-reference.js';
 export { commandTarget, addressed, directReason, references, replyTo } from './forum-reference.js';
 import { inboxTarget, mention, planControl, reviewTarget } from './forum-delegation.js';
 import type { ForumMessage, ForumThread } from './forum-api.js';
@@ -113,11 +113,12 @@ export function transition(task: ForumTask, thread: ForumThread, message: ForumM
   if (!current(active, thread, message)) return undefined;
   if (invalidSubmission(message)) return undefined;
   const ready = readyAfter !== null && compareIds(message.id, readyAfter) > 0;
-  const next = control(active, thread, { actor: message.author.id, bot: message.author.bot, content: message.content, ready, receipt: message.id });
+  const next = control(active, thread, { actor: message.author.id, bot: message.author.bot, content: message.content,
+    ready, receipt: message.id, reply:replyTo(message,thread) });
   return next && { ...next, revision: task.state === 'done' ? task.revision : message.id };
 }
 
-type Command = { now?: number; actor: string; bot?: boolean; content: string; ready: boolean; receipt?: string };
+type Command = { now?: number; actor: string; bot?: boolean; content: string; ready: boolean; receipt?: string; reply?:string };
 type Context = Command & {
   task: ForumTask; creator: string; owner: boolean; holder: boolean; args: string[]; target?: string;
 };

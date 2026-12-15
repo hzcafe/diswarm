@@ -76,7 +76,7 @@ export function finishedPost(view: RecordView | null | undefined) {
 }
 
 // Only replayed transitions belong to the review. Discord also retains losing and stale replies.
-export function reviewWindow(actor: string, after: string) {
+export function reviewWindow(actor: string, after: string, direct = false) {
   let decisions: string[] | undefined;
   function applied(view: RecordView | undefined | null) {
     if (!view) throw Error('The selected review history is unavailable.');
@@ -91,7 +91,8 @@ export function reviewWindow(actor: string, after: string) {
   }
   return {
     check(view: RecordView) {
-      if (!view.accepted.has(after)) throw Error('Choose an applied task control in this post for --after.');
+      const opening = direct ? view.task.adoption?.message ?? after : after;
+      if (!view.accepted.has(opening)) throw Error('Choose an applied task control in this post for --after.');
       return observe(applied(view));
     },
     plan(views: (RecordView | null | undefined)[]) {

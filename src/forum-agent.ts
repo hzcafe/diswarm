@@ -2,7 +2,7 @@ import { limitConcurrency } from './keyed-queue.js';
 import { ChannelType, Routes } from 'discord.js';
 import { connectForum, observedTransport, forumThreads, scanConcurrency, getMessage, getPost, messageBody, messageSchema, postReceipt,
   type ForumMessage, type ForumThread, type Transport } from './forum-api.js';
-import { addressedStarter, missing, MissingPost, readDiscussion, SessionPost } from './forum-discussion.js';
+import { addressedStarter, taskCandidate, missing, MissingPost, readDiscussion, SessionPost } from './forum-discussion.js';
 import { compareIds, control, controlText, directReason, discordId, replyTo, type ForumTask } from './forum-task.js';
 import { changePayload, checkChange, confirmChange, matchesAdoption, matchesEdit, needsAttention, type ChangeProof } from './forum-claims.js';
 import { createTask, ordinaryStarter, taskHeader, type CreateOptions, type Opening } from './forum-create.js';
@@ -146,11 +146,10 @@ export class ForumAgent {
     return thread;
   }
 
-  async taskOpening(thread: ForumThread) {
+  async taskOpening(thread: ForumThread, includeChats = false) {
     await this.scopedThread(thread.id,thread);
     const root = await getMessage(this.rest,thread.id,thread.id);
-    return root.author.id===thread.owner_id && !root.author.bot && !root.edited_timestamp && !root.webhook_id &&
-      !root.message_reference?.type && /^!task(?:\s|$)/.test(root.content.trimStart());
+    return taskCandidate(thread,root,this.chatTags,includeChats);
   }
 
   private async starter(id: string) {

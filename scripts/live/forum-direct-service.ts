@@ -17,17 +17,33 @@ const value = 'a'+randomBytes(8).toString('hex');
 const assigned = '!task <@'+alice+'> in sample';
 const after = d.create('Earlier',assigned);
 const neighbor = d.create('Elsewhere',assigned,other);
-const switchReviewer = process.argv.includes('--replacement');
+const tagged = process.argv.includes('--tagged');
+const switchReviewer = tagged || process.argv.includes('--replacement');
+const tag = '700000000000000001';
+const filter = tagged ? ['--tag',tag] : [];
+const unmarked = tagged ? d.create('Unmarked',assigned+'\n'+receiptGoal('wrong')) : undefined;
 const grant = switchReviewer ? ' via <@'+inboxBot+'> with review changes' : '';
-const post = d.create('Receipt','!task in sample'+grant+'\n'+receiptGoal(value));
+const firstLine = 'The verification code is '+value+'. What is the code? Reply with the code alone.';
+const post = d.create('Receipt',tagged ? firstLine : '!task in sample'+grant+'\n'+receiptGoal(value));
 const messages = d.posts.get(post)!.messages;
-const scope = ['--direct','--from',owner,'--project','sample','--base',d.base,'--limit','2'];
+const scope = ['--direct',...filter,'--from',owner,'--project','sample','--base',d.base,'--limit','2'];
 const reversed = process.argv.includes('--reverse');
 const author = reversed ? 'codex' : 'claude', reviewer = reversed ? 'claude' : 'codex';
 const worker = ['serve','work',author,...scope,'--after',after,'--path','receipt.txt','--reviewer',bob];
 const review = ['serve','review',reviewer,...scope,'--post',post,'--by',alice,'--once'];
 const clone = (name:string,actor=alice)=>machine(lab,join(d.dir,name),actor,{source:d.seed,native:true});
 
+const chatArgs = [author,'--from',owner,'--post',post];
+if (tagged) {
+  const chat = '700000000000000002';
+  d.tags.push({id:chat,name:'Diswarm chat'},{id:tag,name:'Work'});
+  d.posts.get(post)!.thread.applied_tags = [chat,tag];
+  await d.run(alice,'listen',...chatArgs);
+  assert.equal(messages.at(-1)?.content.trim(),value);
+  assert.equal(messages.at(-1)?.message_reference?.message_id,post);
+  d.send(post,owner,'Discarded draft',{attachments:[{id:tag,filename:'skip.zip',size:7,
+    url:'https://cdn.discordapp.com/attachments/'+post+'/'+tag+'/skip.zip'}]});
+}
 const first = clone('first');
 lab.faults.set(alice,'!claim');
 await using serving = first.run([...worker,'--repo',first.repo]);
@@ -36,7 +52,11 @@ while (!first.reads.has(post) && Date.now()<end && serving.child.exitCode===null
 assert(first.reads.has(post));
 await sleep(500);
 assert.equal(lab.writes.length,0);
-d.send(post,owner,'!assign <@'+alice+'>');
+if (tagged) {
+  d.send(post,owner,assigned+grant+'\nReplace receipt.txt with exactly the verification code from the starter followed by one LF.',reply(post));
+  const chat = await d.run(alice,'listen',...chatArgs);
+  assert.deepEqual(chat,{me:alice,harness:author,receipts:[]});
+} else d.send(post,owner,'!assign <@'+alice+'>');
 const held = await serving.result;
 assert.equal(held.code,77,held.err.slice(-500));
 
@@ -84,7 +104,7 @@ assert.equal(messages.at(-1)?.author.id,approver);
 async function followResult() {
   const verdict = messages.at(-1)!;
   const count = lab.downloads.length;
-  const options = ['--direct','--from',owner,'--limit','2'];
+  const options = ['--direct',...filter,'--from',owner,'--limit','2'];
   const listen = ['serve','listen',author,...options,'--after',after];
   const discuss = ['serve','listen',reviewer,...options,'--post',post,'--once','--by',other];
   const host = clone('listener');
@@ -119,9 +139,10 @@ async function followResult() {
   return {answers:3,lostReply:true,repeatedWrites:0,verifiedReaders:2};
 }
 
-const replies = process.argv.includes('--replies') ? await followResult() : undefined;
+const replies = tagged || process.argv.includes('--replies') ? await followResult() : undefined;
+if (unmarked) assert(!lab.reads.has(unmarked) && d.posts.get(unmarked)?.messages.length===1);
 assert(!lab.reads.has(neighbor) && !lab.reads.has(after));
 assert(!lab.directories.has(bob) && !lab.directories.has(approver));
 assert.deepEqual(lab.errors,[]);
 console.log(JSON.stringify({author,reviewer,assigned:true,losses:['claim','submit'],writes:lab.writes.length,
-  readBack:checkout.sha256,switchReviewer,replies,unrelatedReads:0,discord:'simulated'}));
+  readBack:checkout.sha256,switchReviewer,tagged,replies,unrelatedReads:0,discord:'simulated'}));

@@ -38,6 +38,7 @@ async function acquire(agent: ForumAgent, visible: RecordView[], options: Pickup
       const result = await agent.change(view.thread.id, content, { owner: view.thread.owner_id, expected: view.task.revision,
         check: fresh => {
           options.signal?.throwIfAborted();
+          if (!matchesDirect(fresh,options)) throw new ClaimTaken('Assignment changed.');
           if (fresh.task.pickup?.paused) throw new ClaimTaken('Pickup paused.');
           if (!canWork(fresh.task.team,agent.me,options.reviewer)) throw Error('The plan team changed.');
           if (!canPick(fresh, options) || fresh.task.commit !== view.task.commit) throw Error('The task commit changed before pickup.');
@@ -54,6 +55,10 @@ export type QueueScope = {
   only?:string; direct?:(view:RecordView)=>boolean;
   plan?:string; release?:string; expected?:Plan; observe?:ObservePlan;
 };
+export function matchesDirect(view:RecordView, {direct}:Pick<QueueScope,'direct'>) {
+  return !direct || direct(view);
+}
+
 type Wait = QueueScope & { seconds: number; archived?: boolean; signal?: AbortSignal };
 type Attempt<T> = (views: (RecordView | null | undefined)[], closed: boolean) => Promise<{ result?: T; deadline?: number }>;
 
@@ -67,7 +72,7 @@ async function poll(agent: ForumAgent, options: Wait, trusted: Set<string>, prev
   const version = sha256Json(threads.map(t => [t.id, t.last_message_id, t.owner_id, t.thread_metadata?.archived]));
   if (version === previous) return undefined;
   const { views } = await agent.collect(threads.filter(t => trusted.has(t.owner_id)));
-  if (options.direct && views[0] && !options.direct(views[0])) return undefined;
+  if (views[0] && !matchesDirect(views[0],options)) return undefined;
   return { version, views, closed:!!options.only && views.every(finishedPost) };
 }
 

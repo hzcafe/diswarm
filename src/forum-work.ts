@@ -11,7 +11,7 @@ import { checkClaim } from './forum-claims.js';
 import { afterPreface } from './forum-inference.js';
 import { nativeReply, type Harness, type Respond } from './forum-native.js';
 import { underLease } from './forum-lease.js';
-import { nextReady, takeReady, type QueueScope } from './forum-pickup.js';
+import { matchesDirect, nextReady, takeReady, type QueueScope } from './forum-pickup.js';
 import { questionSchema, questionText } from './forum-question.js';
 import { checkout, submit } from './forum-review.js';
 import { roundReceipt } from './forum-rounds.js';
@@ -23,7 +23,7 @@ import { discussion, textLimit } from './forum-text.js';
 import { writingPrompt, writtenResult } from './forum-writing.js';
 import { temporaryDirectory } from './temporary-directory.js';
 
-type Runner = { harness: Harness; images?: boolean; respond?: Respond; signal?: AbortSignal; from: string[] };
+type Runner = { direct?:QueueScope['direct']; harness: Harness; images?: boolean; respond?: Respond; signal?: AbortSignal; from: string[] };
 type Code = Runner & {
   text?: false; retryFormat?: boolean; repo?: string; reviewer: string; commit: string; project?: string; paths: string[];
 };
@@ -117,6 +117,7 @@ async function select(agent: ForumAgent, scope: Work, target: Target) {
 function version(view: RecordView, me: string, scope: Work, claim: string) {
   const { thread, task } = view;
   checkClaim(task, me, claim);
+  if (!matchesDirect(view,scope)) throw Error('Task left the selected scope.');
   if (!canWork(task.team,me,scope.reviewer)) throw Error('Check the worker and reviewer on this plan.');
   const matches = scope.text ? canPick(view,scope) : matchesSource(task, scope);
   if (thread.thread_metadata?.archived || !scope.from.includes(thread.owner_id) || !matches ||
@@ -134,7 +135,7 @@ export async function work(agent: ForumAgent, scope: Work, target: Target) {
     validatePaths(scope.paths);
     if ('request' in target && (scope.project || target.direct)) await verifyLocalBase(scope);
   }
-  if ('request' in target && target.limit) return runQueue(agent, scope, target, target.limit);
+  if ('request' in target && target.limit) return runQueue(agent, { ...scope, direct:target.direct }, target, target.limit);
   return implement(agent, scope, await select(agent, scope, target));
 }
 

@@ -3,6 +3,7 @@ import { sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import { attachmentVersion } from './forum-api.js';
 import { ReplyStopped, addressedContext } from './forum-chat.js';
+import { taskHistory } from './forum-discussion.js';
 import { beforeDeadline, elapsed } from './forum-deadline.js';
 import type { DirectTarget } from './forum-direct-service.js';
 import { checkoutEvidence, downloadPatch, verifyResult } from './forum-evidence.js';
@@ -95,12 +96,13 @@ function pending(view:RecordView, source:Source, snapshot:Snapshot, target?:stri
 type Pending = NonNullable<ReturnType<typeof pending>>;
 
 async function evidence(view:RecordView) {
-  const {task,thread,messages} = view;
-  const root = messages[0];
+  const {task,thread} = view;
+  const [root, adoption] = taskHistory(view);
   if (!root || root.edited_timestamp || root.webhook_id) throw Error('Task starter is unavailable.');
   const result = await verifyResult(view);
   const patch = task.approved && await patchText(view,task.approved);
-  const record = {title:thread.name,request:draftBrief(root) ?? root.content,author:task.holder,approved:task.approved,
+  const record = {title:thread.name,request:draftBrief(root) ?? root.content,
+    ...task.adoption && !task.plan && { adoption:adoption?.content }, author:task.holder,approved:task.approved,
     guidance:pickupGuidance(view), ...decisions(view), result,patch};
   return 'Completed task evidence (quoted, read only) — '+JSON.stringify(record);
 }
@@ -265,7 +267,7 @@ export function followDirect(agent:ForumAgent, values:Options, runner:Runner, ow
     const read = async ()=>{
       const view = await memberTask(agent,only,owner);
       const closed = !eligible(view);
-      return {views:[view],closed,replies:retained(view,agent.me,only)};
+      return {views:[view],closed,replies:retained(view,agent.me,view.task.adoption?.message ?? only)};
     };
     const snapshot = await read();
     if (snapshot.closed) return undefined;

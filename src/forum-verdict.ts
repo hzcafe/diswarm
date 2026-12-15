@@ -8,7 +8,7 @@ import type { ForumAgent, RecordView } from './forum-agent.js';
 import { attachmentVersion } from './forum-api.js';
 import { afterPreface, whileCurrent } from './forum-inference.js';
 import { nativeReply, type Harness, type Respond } from './forum-native.js';
-import { waitForReady, type QueueScope } from './forum-pickup.js';
+import { matchesDirect, waitForReady, type QueueScope } from './forum-pickup.js';
 import { readPlan } from './forum-plan-scope.js';
 import { reviewWindow, roundReceipt } from './forum-rounds.js';
 import { verifyReview } from './forum-review.js';
@@ -21,7 +21,9 @@ type Queue = QueueScope & { creators: string[]; authors: string[]; commit: strin
 type ActiveQueue = Queue & { history?: ReturnType<typeof reviewWindow> };
 type Runner = { harness: Harness; images?: boolean; retryFormat?: boolean; respond?: Respond; repo?: string; signal?: AbortSignal };
 
-function eligible({ thread, task }: RecordView, me: string, scope: Queue) {
+function eligible(view: RecordView, me: string, scope: Queue) {
+  if (!matchesDirect(view,scope)) return false;
+  const { thread, task } = view;
   return task.state === 'review' && task.review?.reviewer === me && !thread.thread_metadata?.archived &&
     matchesSource(task, scope) && scope.creators.includes(thread.owner_id) && !!task.holder && scope.authors.includes(task.holder);
 }
@@ -131,7 +133,7 @@ export async function reviewPatch(agent: ForumAgent, runner: Runner, target: Sel
     if (!chosen || chosen === 'limit') throw Error('No matching review for this worker.');
     return decide(agent, runner, chosen, target);
   }
-  const history = target.after ? reviewWindow(agent.me, target.after) : undefined;
+  const history = target.after ? reviewWindow(agent.me, target.after, !!target.direct) : undefined;
   return reviewQueue(agent, runner, { ...target, history }, target.limit);
 }
 

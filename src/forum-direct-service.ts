@@ -1,11 +1,12 @@
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import type { ForumThread } from './forum-api.js';
+import { humanStarter } from './forum-discussion.js';
 import { resultAnchor } from './forum-join.js';
 import { observedHead, stamp } from './forum-idle.js';
 import type { Options } from './forum-options.js';
 import { canPick } from './forum-project.js';
 import { serviceScope, watchPosts } from './forum-service-scan.js';
-import { compareIds } from './forum-task.js';
+import { compareIds, discordId } from './forum-task.js';
 import { agentUsage } from './forum-usage.js';
 
 type Input = { id:string; agent:ForumAgent; values:Options; signal?:AbortSignal };
@@ -19,7 +20,8 @@ function route({agent,values}:Input) {
   if (values.join!==undefined || values.publisher!==undefined || values.via!==undefined) throw Error(agentUsage);
   const peers = values.by ?? [values.reviewer];
   if (scope.from===agent.me || peers.includes(scope.from)) throw Error('Use a separate member and worker bots.');
-  return scope;
+  const tag = values.tag && discordId(values.tag[0]);
+  return {...scope,tag};
 }
 
 function available(thread:ForumThread) {
@@ -28,7 +30,17 @@ function available(thread:ForumThread) {
 
 function visible(thread:ForumThread, scope:ReturnType<typeof route>) {
   if (scope.after && compareIds(thread.id,scope.after)<=0) return false;
+  if (scope.tag && !thread.applied_tags?.includes(scope.tag)) return false;
   return thread.owner_id===scope.from && available(thread);
+}
+
+function opening(view:RecordView, scope:ReturnType<typeof route>) {
+  const {thread,messages,accepted,task} = view;
+  const root = messages[0];
+  if (!root || !humanStarter(thread,root) || task.plan || !visible(thread,scope)) return undefined;
+  if (accepted.has(thread.id)) return thread.id;
+  if (scope.tag && task.adoption) return task.adoption.message;
+  return undefined;
 }
 
 function addressed(view:RecordView, {id,agent,values}:Input, source?:Source) {
@@ -47,12 +59,12 @@ function directory(input:Input, scope:ReturnType<typeof route>, idle:Map<string,
   const { agent,signal } = input;
   return async function* (skip:(id:string)=>boolean) {
     const threads = await agent.threads(false,scope.post);
-    const active = new Set(threads.map(t=>t.id));
+    const active = new Set(threads.filter(t=>visible(t,scope)).map(t=>t.id));
     for (const id of idle.keys()) if (!active.has(id)) idle.delete(id);
     for (const thread of threads) {
       signal?.throwIfAborted();
       const {id} = thread;
-      if (!visible(thread,scope) || skip(id)) continue;
+      if (!active.has(id) || skip(id)) continue;
       if (unchanged(idle.get(id),thread,agent.now())) continue;
       idle.delete(id);
       yield {source:id,thread};
@@ -68,16 +80,19 @@ export function directScan<R extends {action:string}>(input:Input, prepare:(owne
   const discover = directory(input,scope,idle);
   return watchPosts(agent,{...scope,signal},discover,async ({thread})=>{
     const until = agent.now()+60_000;
-    if (!await agent.taskOpening(thread)) {
-      const head = stamp(thread);
+    const head = stamp(thread);
+    if (!await agent.taskOpening(thread,!!scope.tag)) {
       if (head) idle.set(thread.id,{head,until});
       return undefined;
     }
     let pending:Idle|undefined;
+    let start:string|undefined;
     const direct = (view:RecordView)=>{
-      const head = observedHead(view);
-      if (head && !view.waitingFor.length) pending ??= {head,until:Math.min(until,view.task.lease?.expiresAt ?? Infinity)};
-      return view.accepted.has(thread.id) && available(view.thread) && !view.task.plan && addressed(view,input,source);
+      pending = head && !view.waitingFor.length && head===observedHead(view)
+        ? {head,until:Math.min(until,view.task.lease?.expiresAt ?? Infinity)} : undefined;
+      const current = opening(view,scope);
+      start ??= current;
+      return !!current && start===current && addressed(view,input,source);
     };
     const result = await run({only:thread.id,direct});
     if (result?.action==='limit') idle.set(thread.id,'limit');

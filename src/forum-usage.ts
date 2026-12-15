@@ -27,6 +27,7 @@ export const agentUsage = `diswarm agent · Discord forum
   serve listen codex|claude (--publisher BOT | --direct) --limit 1-100 [--by MEMBER ...] [--images]
     Use --from MEMBER (--post ID | --after POST). Add --once for one scan.
     --direct follows that member's standalone !task posts. Limits count per bot and post.
+    Add --tag TAG_ID to follow only that tag, including chats the creator adopts by replying !task to the starter.
     Direct listeners answer mentions and replies about completed results they wrote or approved. Trust additional people with --by.
     Plan roles also need --via BRIDGE_BOT.
     For work, review or listen use --join PUBLISHED_MESSAGE_URL instead of --post or --after to pin a release.
