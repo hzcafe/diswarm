@@ -73,15 +73,26 @@ async function writing() {
   assert(selected);
   await answer(d,post,selected);
   assert.equal((await d.run(bob,'show',child)).state,'waiting');
+  const instruction = d.send(post,owner,'Return the exact code I confirmed.');
   await forumCommand(await d.open(bob), ['work','claude',...scope,'resume']);
   const finished = await d.run(alice,'show',post);
   assert.equal(finished.state,'done');
   assert.equal(finished.result?.trim(), selected);
   assert.equal((await d.run(alice,'show',child)).state,'ready');
+  instruction.content = 'The release colour has changed. Wait for a new decision.';
+  instruction.edited_timestamp = new Date().toISOString();
+  const saved = JSON.stringify([...d.posts]);
+  const blocked = await d.run(alice,'show',child);
+  assert.equal(blocked.state,'waiting');
+  assert.deepEqual(blocked.evidenceIssue,{scope:'dependency',reason:'inputs'});
+  const retry = await forumCommand(await d.open(alice),['work','codex','--ready','--text','--from',owner,
+    '--post',child,'--request','after-edit','--limit','1'],async()=>{throw Error('Stale input reached the model');});
+  assert.deepEqual(retry,{receipts:[],used:0,reason:'idle'});
+  assert.equal(JSON.stringify([...d.posts]),saved);
   assert(!d.reads.has(neighbor));
   assert.equal(d.posts.get(neighbor)?.messages.length,1);
   console.log(JSON.stringify({discord:'simulated',native:'request_user_input_async',phoneRestart:true,lostReceipt:true,
-    answers:1,resumedBy:'claude',matched:true,dependent:'ready',unrelatedReads:0}));
+    answers:1,resumedBy:'claude',matched:true,dependent:'ready',afterEdit:'waiting',staleClaims:0,unrelatedReads:0}));
 }
 
 async function review(d: ReturnType<typeof reviewFixture>) {

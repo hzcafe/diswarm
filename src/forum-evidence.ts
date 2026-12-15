@@ -53,8 +53,9 @@ export type PrerequisiteResult = ReturnType<typeof outcome>;
 function resultFile({ task, messages }: RecordView) {
   if (task.state !== 'done' || task.approved || !task.result) return undefined;
   const message = messages.find(m => m.id === task.revision);
-  if (message?.author.bot && attachedReply(message)) return { ...message, content:task.result };
-  return undefined;
+  if (!message?.author.bot) return undefined;
+  const reply = { ...message, content:task.result };
+  return attachedReply(reply) ? reply : undefined;
 }
 
 async function resultText(message: ForumMessage, expected?: string) {
@@ -64,6 +65,7 @@ async function resultText(message: ForumMessage, expected?: string) {
 }
 
 export async function verifyResult(view: RecordView, expected?: string) {
+  requireEvidence(view);
   const file = resultFile(view);
   if (file) return resultText(file, expected);
   if (expected) throw Error('The full task result is unavailable.');
@@ -90,11 +92,12 @@ const guidanceMarker = '\n-# Guidance SHA-256 ';
 const instructionsMarker = guidanceMarker + 'v2 ';
 
 const problems = {
+  inputs: 'The inputs to the written answer changed. Check the original task and prerequisites.',
   instructions: 'The guidance differs from the submission. Check the original evidence and operator notes.',
   results: 'Prerequisite results changed. Inspect the original tasks.',
-  source: 'The patch evidence is missing or changed. Check the original task.'
+  source: 'The evidence is missing or changed. Check the original task.'
 };
-export type EvidenceIssue = { scope:'patch'|'dependency'; reason:keyof typeof problems };
+export type EvidenceIssue = { scope:'patch'|'writing'|'dependency'; reason:keyof typeof problems };
 
 class StaleEvidence extends Error {
   constructor(readonly reason: EvidenceIssue['reason']) { super(problems[reason]); }
@@ -104,11 +107,30 @@ export function requireEvidence(view: RecordView) {
   if (view.evidenceIssue) throw new StaleEvidence(view.evidenceIssue.reason);
 }
 
-export function instructionsLine(view: RecordView, reviewer: string) {
+function instructionsVersion(view: RecordView, reviewer?: string) {
   const { thread, task } = view;
   const history = discussion(view, reviewer).map(attachmentVersion);
-  const digest = sha256Json([thread.id, thread.name, thread.owner_id, task.holder, reviewer, history, view.guidance && pickupGuidance(view)]);
-  return instructionsMarker + '`' + digest + '`';
+  return sha256Json([thread.id, thread.name, thread.owner_id, task.holder, reviewer, history, view.guidance && pickupGuidance(view)]);
+}
+
+export function instructionsLine(view: RecordView, reviewer: string) {
+  return instructionsMarker + '`' + instructionsVersion(view, reviewer) + '`';
+}
+
+export function writingInputs(view: RecordView) {
+  return sha256Json([instructionsVersion(view), view.prerequisiteVersion]);
+}
+
+function writingIssue(view: RecordView, expected: string): EvidenceIssue | undefined {
+  const end = view.messages.findIndex(m => m.id === view.task.revision);
+  if (end < 0) return { scope:'writing', reason:'source' };
+  try {
+    const original = { ...view, messages:view.messages.slice(0,end) };
+    if (writingInputs(original) === expected) return undefined;
+    return { scope:'writing', reason:'inputs' };
+  } catch {
+    return { scope:'writing', reason:'source' };
+  }
 }
 
 // A rejection or reassignment can reach Discord before the author confirms the upload.
@@ -153,7 +175,8 @@ export function submissionBrief(view: RecordView, submission: ForumMessage) {
 }
 
 // A completed task keeps its original approval even when its inputs no longer match.
-export function patchIssue(view: RecordView): EvidenceIssue | undefined {
+export function resultIssue(view: RecordView): EvidenceIssue | undefined {
+  if (view.task.writtenInputs) return writingIssue(view, view.task.writtenInputs);
   const candidate = view.task.review ?? view.task.approved;
   if (!candidate) return undefined;
   const message = view.messages.find(m => m.id === candidate.message);
@@ -180,7 +203,8 @@ export type CheckoutEvidence = { base: string; submission?: string; resultFile?:
 export function checkoutEvidence(view: RecordView): CheckoutEvidence {
   const { thread, task, messages, waitingFor } = view;
   const guidance = view.guidance ? [pickupGuidance(view)] : [];
-  const base = sha256Json([thread.id, thread.owner_id, task.commit, task.needs, waitingFor, view.prerequisiteVersion, ...guidance]);
+  const writing = task.writtenInputs ? [task.writtenInputs, view.evidenceIssue] : [];
+  const base = sha256Json([thread.id, thread.owner_id, task.commit, task.needs, waitingFor, view.prerequisiteVersion, ...guidance, ...writing]);
   const candidate = task.review ?? task.approved;
   if (!candidate) {
     const file = resultFile(view);

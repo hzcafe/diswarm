@@ -174,6 +174,11 @@ test('an archived long answer feeds the last line to a text worker, code author,
   expect(checkout.prerequisiteResults?.[0]?.result).toBe(long);
   expect(git(checkout.cwd,'show',':receipt.txt').toString()).toBe('aqua\n');
   const dependent = await d.code(next);
+  const original = d.posts.get(post)!.thread;
+  original.name = 'A different task';
+  expect(await d.run(alice,'show',next)).toMatchObject({state:'done',evidenceIssue:{scope:'dependency',reason:'inputs'}});
+  await expect(d.checkout(bob,dependent)).rejects.toThrow('inputs to the written answer changed');
+  original.name = 'Long';
   d.files.set(file.id,Buffer.alloc(file.size));
   await expect(d.checkout(bob,dependent)).rejects.toThrow('digest mismatch');
 },20_000);
@@ -272,4 +277,88 @@ test('the pilot can recover and deliver the last line without reading a neighbor
   expect(proof).toMatchObject({ posts:ids,writes:12,replayWrites:0,lastLineMatched:true,lostReceipt:true });
   expect(d.reads.has(neighbor)).toBeFalse();
   expect(d.posts.get(neighbor)!.messages).toHaveLength(1);
+});
+
+test('a later computer holds a dependent when the instructions behind a written result change',async()=>{
+  const d=discord();
+  const post=d.create('Pick','!task\nChoose the release colour.');
+  const note=d.send(post,owner,'Choose Aqua.');
+  const child=d.create('Use','!task after <#'+post+'>\nUse the chosen colour.');
+  const neighbor=d.create('Other','Private',other);
+  await write(d,async()=>'Aqua',[...ready,'--post',post]);
+  const pickup=[...limited,'--post',child];
+  expect(await d.run(bob,'show',post)).toMatchObject({state:'done',result:'Aqua'});
+  d.send(post,owner,'Thanks.');
+  expect((await d.run(bob,'show',child)).state).toBe('ready');
+  note.content='Choose Red.';
+  const saved=JSON.stringify([...d.posts]);
+  const calls:string[]=[];
+  const worker=()=>write(d,async(_,prompt)=>{calls.push(prompt);return 'Applied';},pickup,bob);
+  expect(await worker()).toMatchObject({reason:'idle',receipts:[],used:0});
+  expect(calls).toHaveLength(0);
+  expect(JSON.stringify([...d.posts])).toBe(saved);
+  expect(await d.run(bob,'show',post)).toMatchObject({state:'done',result:'Aqua',evidenceIssue:{scope:'writing',reason:'inputs'}});
+  expect(await d.run(bob,'show',child)).toMatchObject({state:'waiting',waitingFor:[post],evidenceIssue:{scope:'dependency',reason:'inputs'}});
+  note.content='Choose Aqua.';
+  expect(await worker()).toMatchObject({receipts:[{state:'done',post:child}]});
+  expect(calls).toHaveLength(1);
+  expect(JSON.parse(calls[0]!.split('\n').at(-1)!).prerequisiteResults[0].result).toBe('Aqua');
+  expect(d.reads.has(neighbor)).toBeFalse();
+});
+
+test('a legacy result remains readable but a new answer detects a changed prerequisite across a text chain',async()=>{
+  const d=discord();
+  const parent=d.create('Legacy','!task');
+  await d.run(alice,'claim',parent);
+  await d.run(alice,'done',parent,'Aqua');
+  const original=d.posts.get(parent)!.messages.at(-1)!;
+  expect(original.content).toBe('!done Aqua');
+  const task=d.create('Report','!task after <#'+parent+'>');
+  const child=d.create('Ship','!task after <#'+task+'>');
+  await write(d,async()=>'Chose Aqua',[...ready,'--post',task],bob);
+  expect((await d.run(alice,'show',child)).state).toBe('ready');
+  original.content='!done Gold';
+  expect(await d.run(alice,'show',task)).toMatchObject({state:'done',result:'Chose Aqua',evidenceIssue:{scope:'writing',reason:'inputs'}});
+  await expect(d.run(alice,'claim',child)).rejects.toThrow('inputs to the written answer changed');
+  original.content='!done Aqua';
+  expect((await d.run(alice,'show',child)).state).toBe('ready');
+});
+
+test('an edit during completion leaves a single stale receipt, including after the author restarts',async()=>{
+  const d=discord();
+  const post=d.create('Answer','!task');
+  const note=d.send(post,owner,'Aqua');
+  const api=d.api(alice), deliver=api.post;
+  api.post=async(...args)=>{
+    const result=await deliver(...args);
+    if(d.posts.get(post)!.messages.at(-1)?.content.startsWith('!done')){
+      note.content='Gold';
+      throw Error('Lost response');
+    }
+    return result;
+  };
+  const worker=await ForumAgent.connect(api,forum,d.now);
+  await expect(forumCommand(worker,['work','codex',...limited],async()=>'Aqua')).rejects.toThrow('inputs to the written answer changed');
+  expect(await write(d,forbidden,limited)).toEqual(spent);
+  expect(d.posts.get(post)!.messages.filter(m=>m.content.startsWith('!done'))).toHaveLength(1);
+  expect((await d.run(bob,'show',post)).evidenceIssue?.scope).toBe('writing');
+});
+
+test('the receipt preserves a quoted footer and spills only the answer above the inline limit',async()=>{
+  using d=fixture();
+  const quoted='Aqua\n-# Inputs SHA-256 `'+'f'.repeat(64)+'`';
+  const post=d.create('Quote','!task');
+  await write(d,async()=>quoted,[...ready,'--post',post]);
+  const result=await d.run(bob,'show',post);
+  expect(result.result).toBe(quoted);
+  expect(result.writtenInputs).not.toBe('f'.repeat(64));
+  expect(result.evidenceIssue).toBeUndefined();
+  const size=d.posts.get(post)!.messages.at(-1)!.content.length-quoted.length;
+  const spill=d.create('Long','!task');
+  const text='A'.repeat(2001-size);
+  await write(d,async()=>text,[...ready,'--post',spill]);
+  const saved=d.posts.get(spill)!.messages.at(-1)!;
+  expect(saved.attachments).toHaveLength(1);
+  expect(d.files.get(saved.attachments[0]!.id)?.toString()).toBe(text);
+  expect(saved.content.length).toBeLessThanOrEqual(2000);
 });

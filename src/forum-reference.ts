@@ -27,6 +27,15 @@ export function directReason(message: ForumMessage, thread: Destination, me: str
 
 export const firstLine = (text: string) => (text.split('\n', 1)[0] ?? '').trim();
 
+export const writingFooter = (digest: string) => '\n-# Inputs SHA-256 `' + digest + '`';
+
+export function completion(text: string, bot?: boolean) {
+  const digest = bot && text.match(/`([0-9a-f]{64})`$/)?.[1];
+  if (digest && text.endsWith(writingFooter(digest)))
+    return { result:text.slice(0, -writingFooter(digest).length), writtenInputs:digest };
+  return { result:text };
+}
+
 export function commandTarget(task: ForumTask, content: string) {
   if (firstLine(content) === '!resume' && task.hold) return task.hold.id;
   if (/^!clarify(?:\s|$)/.test(content.trimStart()) && task.questionId) return task.questionId;

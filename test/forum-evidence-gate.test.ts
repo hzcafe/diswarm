@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { forumCommand } from '../src/forum-cli.js';
-import { alice, bob, carol, inboxBot, other, owner, publisher } from './fixtures/forum.js';
+import { alice, bob, carol, discord, inboxBot, other, owner, publisher } from './fixtures/forum.js';
 import { briefFixture } from './fixtures/forum-brief.js';
 import { proposal } from './fixtures/forum-idle.js';
 import { phone } from './fixtures/forum-phone.js';
@@ -192,4 +192,38 @@ test('acknowledged activity flags lost and restored evidence once even for the o
     expect(restored[0]!.task!.evidenceIssue).toBeUndefined();
     expect(await read()).toEqual([]);
   }
+});
+
+test('a lost writing instruction retires its report and the phone links back to the completed answer',async()=>{
+  const d=discord();
+  const plan=await proposal(d,[{text:'Choose a colour'}]);
+  const {post,task}=plan;
+  const note=d.send(task,publisher,'Choose Aqua.');
+  const args=['work','codex','--text','--ready','--from',publisher,'--post',task,'--request','first'];
+  await forumCommand(await d.open(alice),args,async()=>'Aqua');
+  const reply=d.posts.get(task)!.messages.at(-1)!;
+  const report=()=>d.run(publisher,'report','--post',post,'--from',owner,'--via',inboxBot);
+  const original=await report();
+  const join=()=>d.run(bob,'join',...invite(plan));
+  const joined=await join();
+  await using ui=phone(d,{...settings,channelId:post});
+  const page=await ui.interact('plan');
+  expect(page.buttons.some(b=>b.label==='View report')).toBeTrue();
+  const history=d.posts.get(task)!.messages;
+  const index=history.indexOf(note);
+  history.splice(index,1);
+  const before=JSON.stringify([...d.posts]);
+  await expect(report()).rejects.toThrow('inputs to the written answer changed');
+  await expect(join()).rejects.toThrow('Plan published message link');
+  expect(await d.run(bob,'show',task)).toMatchObject({state:'done',evidenceIssue:{scope:'writing',reason:'inputs'}});
+  const stale=await ui.interact(page.press('Refresh'));
+  expect(stale.buttons.map(b=>b.label)).not.toContain('View report');
+  expect(stale.buttons.map(b=>b.label)).not.toContain('Discuss results');
+  const focus=await ui.interact(stale.press('Needs attention'));
+  expect(focus.content).toContain('Answer inputs changed');
+  expect(focus.buttons.find(b=>b.label==='Open 1')?.url).toEndWith('/'+task+'/'+reply.id);
+  expect(JSON.stringify([...d.posts])).toBe(before);
+  history.splice(index,0,note);
+  expect(await report()).toEqual(original);
+  expect(await join()).toEqual(joined);
 });

@@ -1,7 +1,7 @@
 import { teamAllows, type Team } from './forum-team.js';
 import { actionable, elapsed, postedAt } from './forum-deadline.js';
 import { authorize } from './forum-management.js';
-import { current, firstLine } from './forum-reference.js';
+import { completion, current, firstLine } from './forum-reference.js';
 export { commandTarget, addressed, directReason, references, replyTo } from './forum-reference.js';
 import { inboxTarget, mention, planControl } from './forum-delegation.js';
 import type { ForumMessage, ForumThread } from './forum-api.js';
@@ -57,6 +57,7 @@ export type ForumTask = {
   review?: Review;
   approved?: Candidate;
   result?: string;
+  writtenInputs?: string;
   question?: string;
   questionId?: string;
   hold?: { id: string; reason: string; viaInbox?: true };
@@ -282,9 +283,9 @@ const controls = new Map<string, (input: Context) => ForumTask | undefined>([
     if (task.review.requeue) return { ...free(task), state: 'ready' };
     return { ...task, state: 'claimed', review: undefined };
   }],
-  ['!done', ({ task, holder, content }) => {
+  ['!done', ({ task, holder, content, bot }) => {
     if (task.commit || !holder || task.state !== 'claimed') return undefined;
-    return { ...task, lease: undefined, state: 'done', result: content.slice(5).trim() };
+    return { ...task, lease: undefined, state: 'done', ...completion(content.slice(5).trim(), bot) };
   }],
   ['!cancel', ({ task, owner, content }) => {
     if (!owner) return undefined;

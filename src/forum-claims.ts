@@ -80,6 +80,11 @@ function lastControl(task: ForumTask) {
   return task.stopped?.id ?? task.revision;
 }
 
+function checkReceipt(view: RecordView, proof: ChangeProof, id: string) {
+  if (proof.evidence) checkEvidence(view, proof.evidence);
+  if (view.task.writtenInputs && view.task.revision === id) requireEvidence(view);
+}
+
 // The next worker can act before Discord returns our write.
 export function confirmChange(fresh: RecordView, actor: string, change:Change, sent: Sent) {
   const {prior,content,proof} = change;
@@ -87,7 +92,7 @@ export function confirmChange(fresh: RecordView, actor: string, change:Change, s
     m.message_reference?.message_id === commandTarget(prior, content) && fresh.accepted.has(m.id));
   if (!message) unconfirmed(fresh, actor, change, sent);
   if ('id' in sent && message.id !== sent.id) throw Error('Discord returned a different command receipt.');
-  if (proof.evidence) checkEvidence(fresh, proof.evidence);
+  checkReceipt(fresh, proof, message.id);
   if (lastControl(fresh.task) === message.id) {
     if (fresh.task.expired) throw Error('The claim expired before confirmation. Read the current task.');
     if (!proof.patch) return {};

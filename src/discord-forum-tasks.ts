@@ -35,7 +35,7 @@ function prerequisites(waiting: string[], steps?: Map<string, number>) {
   return 'Waiting for ' + names.join(', ');
 }
 
-const evidenceLabels = {instructions:'Instructions changed', results:'Prerequisite results changed', source:'Evidence unavailable'};
+const evidenceLabels = {inputs:'Answer inputs changed', instructions:'Instructions changed', results:'Prerequisite results changed', source:'Evidence unavailable'};
 
 function evidenceLabelsFor({ task, evidenceIssue }: RecordView) {
   if (!evidenceIssue) return [];

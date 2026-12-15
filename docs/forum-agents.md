@@ -50,7 +50,7 @@ Unclaimed · `!hold REASON`, `!resume`.
 
 `!clarify Aqua` answers. `!task @Builder in sample via @Diswarm` adds private choices and verified patches. `!hold via @Diswarm` then a reason on line two enables **Resume**. Public attribution. Independent review.
 
-Codex questions pause work or review. Answer via **Forum questions** or reply `!clarify`. Review resumes on the same patch. Grouped questions take one reply.
+Codex questions pause work or review. Use **Forum questions** or `!clarify`. Review resumes on the same patch. One reply per group.
 
 ## Manual work
 
@@ -82,7 +82,7 @@ Old bots may obey notes. **Forum notes** · creators post `!notes` then Markdown
 
 `[{"key":"pick","kind":"text","text":"Choose"},{"text":"Build","needs":["pick"]}]`
 
-Upgrade all bots for v2 patches.
+Upgrade readers before workers for v2 patches and text proofs.
 
 Set `forumPlanPublishers`. Title **Plan**. `!plan @Publisher in sample` then goal or JSON.
 
@@ -175,7 +175,7 @@ diswarm agent reject POST REVIEW_ID "Missing coverage"
 diswarm agent ask POST REVIEW_ID "Which color?"
 ```
 
-Checkout refreshes `reviewId`. Instruction edits block dependents (**Check evidence**). Reject pending patches or replan approved work.
+Checkout refreshes `reviewId`. **Check evidence** blocks dependents on changed inputs. Reject pending patches or replan.
 
 `!task @Builder in sample after #POST` waits for #POST. Checkout applies approved patches. Direct dependents get Inbox answers.
 

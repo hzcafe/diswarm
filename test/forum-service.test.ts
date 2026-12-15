@@ -206,5 +206,7 @@ test('interrupting the running service releases the claim, and the next process 
   const result = await scan(d,alice,args,async () => 'Resumed');
   expect(result.events[0]).toMatchObject({ action:'limit',count:1,used:2 });
   const task = [...d.posts.values()].find(item => item.thread.name==='Interrupt')!;
-  expect(task.messages.filter(m => m.content.startsWith('!done')).map(m => m.content)).toEqual(['!done Resumed']);
+  const replies = task.messages.filter(m => m.content.startsWith('!done'));
+  expect(replies).toHaveLength(1);
+  expect(replies[0]!.content).toMatch(/^!done Resumed\n-# Inputs SHA-256 `[a-f0-9]{64}`$/);
 });

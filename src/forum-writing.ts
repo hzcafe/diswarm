@@ -2,7 +2,9 @@ import type { RecordView } from './forum-agent.js';
 import type { Brief } from './forum-brief.js';
 import { questionSchema, questionText } from './forum-question.js';
 import { prepareReply } from './forum-reply.js';
+import { writingFooter } from './forum-reference.js';
 import { controlText } from './forum-task.js';
+import { writingInputs } from './forum-evidence.js';
 import { discussion, textLimit } from './forum-text.js';
 
 export function writingPrompt(view: RecordView, { history, prerequisiteResults, prerequisiteDecisions }: Brief) {
@@ -28,6 +30,7 @@ export function writtenResult(view: RecordView, answer: string) {
   }
   if (controlText(text)) throw Error('Expected plain text or a !block question.');
   const prefix = '!done ';
-  const { content, full } = prepareReply(text, 2000 - prefix.length);
-  return { command:prefix + content, full };
+  const footer = writingFooter(writingInputs(view));
+  const { content, full } = prepareReply(text, 2000 - prefix.length - footer.length);
+  return { command:prefix + content + footer, full };
 }

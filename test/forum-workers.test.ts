@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { writingFooter } from '../src/forum-reference.js';
 import { ForumAgent } from '../src/forum-agent.js';
 import { forumCommand } from '../src/forum-cli.js';
 import { taskBrief } from '../src/forum-brief.js';
@@ -42,7 +43,7 @@ test('the plan preview discloses public counts. Recovery reads the landed reply 
     throw Error('Lost response');
   };
   const worker = await ForumAgent.connect(transport,forum,t.now);
-  const text = 'A'.repeat(1994);
+  const text = 'A'.repeat(1994 - writingFooter('0'.repeat(64)).length);
   await forumCommand(worker,t.args,async (_,prompt,signal,options) => {
     expect(prompt).not.toContain('turns measured');
     expect((await t.status()).participants[0]).toMatchObject({id:alice,held:1});
@@ -50,7 +51,11 @@ test('the plan preview discloses public counts. Recovery reads the landed reply 
     return text;
   });
   const reply = t.task.messages.at(-1)!;
-  expect(reply.content).toBe('!done '+text);
+  const task = await t.run(bob,'show',t.task.thread.id);
+  expect(task.result).toBe(text);
+  expect(reply.content).toBe('!done '+text+writingFooter(task.writtenInputs!));
+  expect(reply.content).toHaveLength(2000);
+  expect(reply.attachments).toHaveLength(0);
   expect(reply.embeds).toEqual([{description:'-# Codex · 1234 tokens · 1/1 turns measured'}]);
   const saved = JSON.stringify([...t.posts]);
   t.reads.clear();

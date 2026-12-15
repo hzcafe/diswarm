@@ -5,7 +5,7 @@ import { planStarter } from './session-post.js';
 import type { Discussion, RecordView } from './forum-agent.js';
 import { attachmentVersion, type ForumMessage, type ForumThread } from './forum-api.js';
 import { missing } from './forum-discussion.js';
-import { patchIssue, prerequisiteEvidence } from './forum-evidence.js';
+import { prerequisiteEvidence, resultIssue } from './forum-evidence.js';
 import { governedRelease, starterLine } from './forum-publication.js';
 export { starterLine } from './forum-publication.js';
 import { compareIds, controlText, initialTask, references, free, taskAt, transition, type ForumTask } from './forum-task.js';
@@ -234,7 +234,7 @@ export function graph(load: Load, now: () => number) {
     const issue = parents.find(p => p?.evidenceIssue)?.evidenceIssue;
     if (issue && view.task.state !== 'cancelled') return { ...view, evidenceIssue:{scope:'dependency', reason:issue.reason} };
     const result = { ...view, ...prerequisiteEvidence(parents, view) };
-    const evidenceIssue = patchIssue(result);
+    const evidenceIssue = resultIssue(result);
     return evidenceIssue ? { ...result, evidenceIssue } : result;
   }
   return read;

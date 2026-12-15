@@ -32,7 +32,7 @@ test('one active directory read covers waiting plans and only an updated task wa
   worker.reset();
   expect(await worker.tick()).toMatchObject({events:[{post:second.post,action:'work',count:1}]});
   expect(d.reads).toEqual(new Set([second.post,second.plan,second.task]));
-  expect(d.posts.get(second.task)!.messages.at(-1)?.content).toBe('!done Teal');
+  expect(d.posts.get(second.task)!.messages.at(-1)?.content).toMatch(/^!done Teal\n-# Inputs SHA-256 `[a-f0-9]{64}`$/);
   const added = await proposal(d,[{text:'Another'}]);
   expect(await worker.tick()).toMatchObject({events:[{post:added.post,count:1}]});
 });
@@ -74,7 +74,7 @@ test('a quiet plan wakes for the earliest live lease and honors a renewal before
   expect(worker.cost().posts).toBe(0);
   d.advance(1);
   expect(await worker.tick()).toMatchObject({events:[{post,action:'work',count:1}]});
-  expect(d.posts.get(task)!.messages.at(-1)?.content).toBe('!done Reclaimed');
+  expect(d.posts.get(task)!.messages.at(-1)?.content).toMatch(/^!done Reclaimed\n-# Inputs SHA-256 `[a-f0-9]{64}`$/);
 });
 
 test('a confirmed deadline wakes the publisher without waiting for a new message',async ()=>{
