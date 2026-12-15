@@ -124,7 +124,7 @@ diswarm agent serve work codex $route $job --text
 
 Publisher verifies downloads. `--base` reports a commit or conflict.
 
-Reviewers · Join’s `checkPlan` runs your trusted Bun script (checkout path, commit). Isolate it. Script SHA-256 and exit are public. Zero passes.
+Join · `checkOnReport` waits for publication. `checkPlan` pins a commit. Isolate your trusted Bun script (checkout path, commit). Hash and exit are public.
 
 ```sh
 diswarm agent checkout --plan ID --after RELEASE --from PUBLISHER $code --version COMBINED --output /tmp

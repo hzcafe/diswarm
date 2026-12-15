@@ -32,7 +32,7 @@ export function actionable(task:ForumTask, {receipt,now}:{receipt?:string; now?:
 }
 
 // A host can lose its Discord connection in the middle of a turn.
-export async function beforeDeadline(task:ForumTask, now:()=>number, parent:AbortSignal, run:(signal:AbortSignal)=>Promise<string>) {
+export async function beforeDeadline<T>(task:ForumTask, now:()=>number, parent:AbortSignal, run:(signal:AbortSignal)=>Promise<T>) {
   if (task.deadline === undefined) return run(parent);
   const remaining = task.deadline - now();
   const reason = Error('Plan time limit reached.');

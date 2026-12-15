@@ -4,6 +4,7 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Routes } from 'discord.js';
+import { sha256Hex } from '../../src/digest.js';
 import type { assemble } from '../../src/forum-assembly.js';
 import type { Harness } from '../../src/forum-native.js';
 import { planRequest } from '../../src/forum-proposal.js';
@@ -30,6 +31,7 @@ function team(d:Fixture, lab:Lab, after:string, { author, reviewer }:{author:Har
   const work = ['work',author,'--path','receipt.txt','--reviewer',bob];
   const review = ['review',reviewer,'--by',alice,'--by',carol];
   const roles = {
+    checker:process.argv.includes('--check') ? clone('checker',bob) : undefined,
     publish:role('publisher',publisher,['publish']),
     first:role('first',alice,work), second:role('dependent',carol,work), review:role('reviewer',bob,review),
     resume:role('resume',alice,work), finish:role('finish',bob,review), consumer:clone('consumer',carol)
@@ -48,6 +50,31 @@ function proposal(d:Fixture, word:string) {
 }
 
 type Team = ReturnType<typeof team>;
+
+async function watchReport(host:Host, invitation:string, word:string) {
+  const args=invitation.split(' ').slice(2);
+  const info=await once(host,args);
+  assert(info.checkOnReport && !info.report);
+  const file=join(host.dir,'verify.ts');
+  const script=`import assert from 'node:assert/strict';
+    assert.equal(process.env.DISWARM_AGENT_TOKEN_FILE,undefined);
+    assert.equal(await Bun.file(Bun.argv[2]+'/receipt.txt').text(),${JSON.stringify((word+'\n').repeat(2))});
+    console.log('local check log');`;
+  const hash=sha256Hex(script);
+  await Bun.write(file,script);
+  const command=info.checkOnReport.split(' ').slice(2).map((v:string)=>v==='FILE'?file:v==='HASH'?hash:v);
+  const watcher=host.run([...command,'--repo',host.repo]);
+  async function replay(replacement:Host) {
+    const local=join(replacement.dir,'verify.ts');
+    await Bun.write(local,script);
+    const retry=command.map((v:string)=>v===file?local:v);
+    const result=await once(replacement,[...retry,'--repo',replacement.repo]);
+    assert.equal(result.sha256,hash);
+    assert.equal(result.status,'passed');
+    return result;
+  }
+  return {watcher,replay};
+}
 
 async function drive(d:Fixture, lab:Lab, roles:Team, word:string) {
   const running = new Set<Process>();
@@ -93,10 +120,34 @@ async function drive(d:Fixture, lab:Lab, roles:Team, word:string) {
     await until('unconfirmed proposal scan',()=>lab.directories.get(publisher)! > scans);
     assert.equal(lab.writes.length,0);
     await ui.interact(preview.press('Confirm publication'));
+    const messages=d.posts.get(post)!.messages;
+    let check;
+    if (roles.checker) {
+      await until('publication',()=>messages.some(m=>m.content.startsWith('**Plan published**')));
+      const panel=await ui.interact((await ui.interact('plan')).press('Join plan'));
+      assert(panel.content.includes('checkOnReport'));
+      const invite=panel.content.split('\n').find(line=>line.startsWith('diswarm agent join '));
+      assert(invite);
+      check=await watchReport(roles.checker,invite,word);
+      running.add(check.watcher);
+    }
     await recover(alice,first,roles.resume);
     await recover(bob,review,roles.finish);
-    await until('report',()=>!!d.posts.get(post)?.messages.at(-1)?.content.includes('**Plan completed**'));
-    return post;
+    if (check) lab.faults.set(bob,'**Plan');
+    await until('report',()=>messages.some(m=>m.content.startsWith('**Plan completed**')));
+    if (!check) return {post};
+    await until('checker interruption',()=>check.watcher.child.exitCode!==null);
+    assert.equal((await check.watcher.result).code,77);
+    const count=lab.writes.length;
+    const proof=await check.replay(roles.finish.host);
+    assert.equal(lab.writes.length,count);
+    const replies=messages.filter(m=>m.author.id===bob && m.content.startsWith('**Plan check'));
+    assert.equal(replies.length,1);
+    assert.equal(replies[0]?.id,proof.message);
+    assert(!replies[0]?.content.includes('local check log'));
+    const card=await ui.interact('plan');
+    assert(card.content.includes('Checks passed') && card.content.includes('/'+post+'/'+proof.message));
+    return {post,proof};
   } catch (cause) {
     throw Error(receiptProgress(d,post),{cause});
   } finally {
@@ -169,14 +220,16 @@ async function run(d:Fixture, author:Harness, reviewer:Harness) {
   d.send(neighbor,other,'Secret');
   const roles = team(d,lab,anchor,{author,reviewer});
   const word = randomBytes(6).toString('hex');
-  const post = await drive(d,lab,roles,word);
+  const {post,proof} = await drive(d,lab,roles,word);
   const result = await verify(d,lab,roles,{post,word});
   for (const id of [anchor,neighbor]) {
     assert(!lab.reads.has(id) && !d.reads.has(id));
     assert.equal(d.posts.get(id)?.messages.length,2);
   }
-  return {discord:'simulated',phone:'scripted',author,reviewer,continuousRoles:4,clones:7,
-    lostReceipts:['!submit','!accept'],unrelatedReads:0,...result};
+  if (proof) assert.equal(proof.combined,result.combined);
+  return {discord:'simulated',phone:'scripted',author,reviewer,continuousRoles:4,clones:proof?8:7,
+    lostReceipts:['!submit','!accept',...proof?['check']:[]],unrelatedReads:0,...result,
+    ...proof && {checkOnReport:{status:proof.status,script:proof.sha256,matchedPhone:true,writes:1}}};
 }
 
 for (const [author,reviewer] of [['codex','claude'],['claude','codex']] as const) {

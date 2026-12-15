@@ -2559,6 +2559,109 @@
     },
     "limits": "Discord is the source. Removed messages can change reconstructed history. A team limits which workers can use the invitation. It cannot hide posts from other forum readers. The harness runs used separate CLI processes with simulated Discord. Live cross-bot validation still needs another bot identity. No member sign-off or deployment is implied."
   },
+  "checkOnReport": {
+    "date": "2026-12-15",
+    "gap": "On 7428e18 the reviewer could choose a check only after the publisher reported the combined commit. The new CLI test started before the first claim and found no checkOnReport command. A publisher and reviewer could both finish with no test of the two changes together.",
+    "decision": "Allow an independent reviewer to opt in to one future report through a confirmed Discord invitation. Bind the decision to the release, local base, project and a trusted script digest. When the report appears, bind to that exact message and combined Git ID. Use the existing independent check and public receipt. No new model instructions, external queue, merge or repository write to a user checkout.",
+    "why": "The original plan calls for integration checks on the queued result. The previous pilot verified a reviewed single patch. The integrationChecks rehearsal demonstrated that clean assembly of two approved patches can still fail a joint test. Board makes a task ready when the final prerequisite completes and checks the destination of replies. The msgboard restore test recovers file bytes and request IDs. The scaling article describes shared tests on combined changes before merging. Waiting for a single publisher report is a Diswarm choice. Repository owners retain control of merge and deployment.",
+    "sources": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L204-L206",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L46-L55",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/tasks.test.ts#L470-L513",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/reply-after.test.ts#L26-L55",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_replicate.py#L23-L41",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt#L237-L247 (local SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f)",
+      "integrationChecks, independentMachines, readRecovery and managedBoard.receipt in this file"
+    ],
+    "operation": [
+      "Use Join plan on a confirmed code plan. Check the forum, member, bridge, publisher, project and base. Run the read-only join command as an independent reviewer. The publisher needs --base and a repository containing that commit to report a combined checkout.",
+      "After release and before the combined report, use checkOnReport from Join on an isolated host. Supply the path and SHA-256 of a trusted local Bun script. Supply the full commit for unpinned projects. Append --repo PATH when outside the clone. The reviewer also runs its normal review process. The checker spends no model tokens and cannot approve patches.",
+      "Example command template follows the same invitation as review. Use diswarm agent check-plan --join PUBLISHED_MESSAGE_URL --from MEMBER --via BRIDGE --publisher PUBLISHER --project sample --base COMMIT --repo PATH --on-report --check FILE --sha256 HASH. Replace --on-report with --version COMBINED for manual selection after publication. Omit --project for a plan created at a commit.",
+      "During the wait the checker polls the proposal and gate every five seconds, rechecking the plan when the heads change or the idle hint expires. Temporary Discord reads during discovery back off. SIGINT and SIGTERM interrupt the wait. An active plan may remain open for repair, including paused pickup or an archived task. Denied access, cancellation or an invalid invitation stops the check.",
+      "The script receives the checkout path and commit as arguments. A reviewer must have approved a patch and hold no task in the plan. The checker verifies every code patch and rebuilds the exact combined commit. It rereads the local script, checks the digest, watches for changes while running, and enforces the plan deadline for automatic checks. The five-minute local script timeout still applies.",
+      "The proposal gets a direct reply containing the combined commit, script digest, exit status and receipt digest. The checker omits script output and local credentials from the reply. Exit zero passes. A failing script also makes the CLI return nonzero on replay. Preserve the report and its replies, and rerun unchanged to recover a visible result. Open Forum plans to follow the link."
+    ],
+    "checks": {
+      "upstream": "80 tests passed in the pinned Board tasks and reply-after files. Both selected msgboard cases passed, test_snapshot_round_trip_with_attachments and test_sdk_retry_after_lost_response_posts_once.",
+      "bun test test/forum-check-report.test.ts test/forum-check-plan.test.ts test/forum-verify.test.ts": "Start before claims, approve and report from separate roles, restart, verify one invocation, recover a nonzero status, and deny ambiguous selection, an unrelated reviewer, expired or withdrawn consent, changed scripts, a replacement report with identical text and a report without a combined commit. The manual suite covers corruption, false receipts and a lost acknowledgement.",
+      "bun run verify forum check-on-report": [
+        {
+          "discord": "simulated",
+          "phone": "scripted",
+          "author": "codex",
+          "reviewer": "claude",
+          "continuousRoles": 4,
+          "clones": 8,
+          "lostReceipts": [
+            "!submit",
+            "!accept",
+            "check"
+          ],
+          "unrelatedReads": 0,
+          "base": "37368601c14690276669911eeec9b9daeac059f9",
+          "dependentBase": "7cf956111977a338cb9173ed30ca1f9c1781e5bd",
+          "hashes": [
+            "2723982dee6c2e44eaa7c858f34bcb8ca36c3ca4ff51ec9106e5d4d828f30546",
+            "6cd0320510d2fe7d3932af915316b1772485066a0ff4e3a8ccfbde7ccd76d043"
+          ],
+          "combined": "0234685db848932a592e9d47fa9caca22d8b4a20",
+          "clean": true,
+          "replayWrites": 0,
+          "checkOnReport": {
+            "status": "passed",
+            "script": "1eb84de29c0ba8735d84c63e8d454017788efda1d2a60e88ef72fa49e509f85c",
+            "matchedPhone": true,
+            "writes": 1
+          }
+        },
+        {
+          "discord": "simulated",
+          "phone": "scripted",
+          "author": "claude",
+          "reviewer": "codex",
+          "continuousRoles": 4,
+          "clones": 8,
+          "lostReceipts": [
+            "!submit",
+            "!accept",
+            "check"
+          ],
+          "unrelatedReads": 0,
+          "base": "8a6e78e93c173adbf0d1fecd6bcb6cf8c77ee22e",
+          "dependentBase": "2433076e5a49072eca94840f4b44d31dac0f20ff",
+          "hashes": [
+            "ca551d8e7a4031339087155868357c2f4ca19b584096b71bb93022bb45aa41d3",
+            "c4e28976fdf3082bcd9dcb613b5dcf628c2204c3989586c79b80cfe532159563"
+          ],
+          "combined": "086f1af6387a8416aed0051ca74f6bc1b7c282b0",
+          "clean": true,
+          "replayWrites": 0,
+          "checkOnReport": {
+            "status": "passed",
+            "script": "6ec5c380200e323f37583d8d58f590db55c806634d20e0486712d99781a486bc",
+            "matchedPhone": true,
+            "writes": 1
+          }
+        }
+      ],
+      "bun run verify full": "Bun 1.4.4 from an isolated copy of 7428e18 with these changes. Types, 1,686 tests in 166 files and the build passed. All 146 test files in the acceptance index recorded passes. The index maps all 55 Board rows and 69 msgboard rows once each. Only this evidence record changed afterward.",
+      "VERIFY_BASE=HEAD bun run verify flake": "In the same checkout before committing, three runs of both changed tests passed all 36 executions.",
+      "rollback": "Scripted CLI exercise with forumLab, one approved patch, one independent reviewer and separate clones. The new CLI checked an existing combined result using --on-report. The CLI from 7428e18 rejected the new option. Its own Join output supplied --version for the same report. Both that command and a second new CLI invocation returned the exact original receipt without a second script run or reply.",
+      "rollbackResult": {
+        "oldRefusedOnReport": true,
+        "manualRecovered": true,
+        "upgradedAgain": true,
+        "scriptStarts": 1,
+        "writes": 1,
+        "unrelatedReads": 0,
+        "combined": "22100dd7557fd5c0e470bd4b579ea5d0fdb879ec"
+      },
+      "stoppedPlan": "Read-only Discord verification at 2026-12-15T19:04:39.217Z matched integrationChecks.archivedPlan on every field except check time. Zero queued tasks. Checkout denied. No files left. Zero production routing records for any of the three posts."
+    },
+    "rehearsal": "The phone confirms a two-task plan with pinned source and distinct workers. Eight clones per pairing run on one host. Both real Codex and Claude Code perform author and independent reviewer work in opposite pairings. The checker starts from the Join panel before the report. The simulated Discord server interrupts each of the first submission, first approval and check reply after accepting it. Another CLI process recovers the check from a different clone. The phone link, single reply, two approved patches, dependent checkout and unrelated posts are verified.",
+    "limits": "The trusted script runs with the OS user’s permissions. Use an isolated host. A digest identifies its bytes and cannot prove coverage. A crash before posting, concurrent checkers or missing messages can repeat local execution. Keep one checker per reviewer and plan. A real second Discord bot and physical host separation remain unverified. This rehearsal used no live Discord writes.",
+    "rollback": "Stop the waiting process and omit --on-report. Keep the existing report and check replies. Use the earlier checkPlan command with --version for manual checks. No migration or credential change is required."
+  },
   "integrationChecks": {
     "decision": "Allow an independent reviewer to test the exact combined checkout and reply to the publisher report in Discord. The test result is distinct from the approval of each patch. The publisher never runs project tests. No automatic merge, external CI callback or change to a session harness.",
     "why": "The original design calls for integration checks on the queued result. On f6e9bd1, two approved patches could combine cleanly even when the two resulting values disagreed. The publisher truthfully reported tests not run. The managedBoard pilot verified an individual patch and the combinedCheckout pilot verified Git assembly. Neither established that a check over both changes passed.",

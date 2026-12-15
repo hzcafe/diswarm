@@ -179,7 +179,7 @@ const commands = new Map<string, Spec>([
   ['create', { min: 2, options: ['inbox', 'via', 'for', 'needs', 'tag', 'base', 'project', 'request'], run: ({ agent, id, arg, values }) => agent.create(id, arg, values) }],
   ['join', { min:1, options:['from','via','publisher'], run:async ({agent,id,values}) =>
     (await import('./forum-join.js')).inspectJoin(agent,id,values) }],
-  ['check-plan', { min:0, options:['join','from','via','publisher','base','project','repo','version','check','sha256'],
+  ['check-plan', { min:0, options:['join','from','via','publisher','base','project','repo','version','on-report','check','sha256'],
     run:async ({agent,values,signal}) => (await import('./forum-check-plan.js')).checkPlan(agent,values,signal) }],
   ['serve', { min:1, max:2, options: ['join','once','from','via','post','after','base','project','repo','planner','publisher','limit','images',
     'text','path','reviewer','lease-seconds','retry-format','by'], run: async input => (await import('./forum-service.js')).serve(input) }],
@@ -285,12 +285,16 @@ async function runCommand(connect: (signal?:AbortSignal) => Promise<ForumAgent>,
   }
 }
 
+function watches(args:string[]) {
+  if (args[0]==='check-plan') return !!parse(args).values['on-report'];
+  return args[0]==='serve' && !parse(args).values.once;
+}
+
 export async function forumCli(args: string[], env = process.env) {
   if (!args.length || args[0] === 'help' || args[0] === '--help') return agentUsage;
   const path = env.DISWARM_AGENT_TOKEN_FILE, forum = env.DISWARM_AGENT_FORUM_ID, expected = env.DISWARM_AGENT_BOT_ID;
   if (!path || !forum) throw Error(agentUsage);
   const { workerConnection } = await import('./forum-connection.js');
-  const continuous = args[0] === 'serve' && !parse(args).values.once;
-  const connect = await workerConnection(path,forum,{expected,continuous});
+  const connect = await workerConnection(path,forum,{expected,continuous:watches(args)});
   return JSON.stringify(await runCommand(connect, args), null, 2);
 }

@@ -68,6 +68,7 @@ export function joinPanel(reader:Reader, plan:Plan):InteractionEditReplyOptions 
     'Choose a command from the result and replace the placeholders. Use codex or claude for HARNESS. Work and review can spend tokens and post publicly.',
     'Use `planChat` for progress questions in the proposal. Start with @Bot, then reply to it. Answers are public.',
     ...plan.report && 'combined' in plan.report ? ['Approving reviewers who wrote no tasks can use `checkPlan` with a trusted local Bun script. The status and script hash are public.'] : [],
+    ...!plan.report && plan.views.some(v=>v.task.commit || v.task.project) ? ['Independent reviewers can start `checkOnReport` now with an isolated, trusted local script. Results are public.'] : [],
     ...plan.discussion ? ['Use the optional `discussion` command to answer questions on completed tasks.'] : [],
     '-# Share only with trusted participants who already have forum access. Never share your bot token.'
   ];

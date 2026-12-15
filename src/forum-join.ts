@@ -125,10 +125,23 @@ export async function readJoined(agent:ForumAgent, scope:Scope) {
   return {request,result,team,plan,release,source,report};
 }
 
-function checkCommand(agent:ForumAgent, {report,request,result}:Awaited<ReturnType<typeof readJoined>>) {
-  if (!report?.combined || !reviewers(result.views).has(agent.me)) return undefined;
-  return 'diswarm agent check-plan --join '+destination(agent,request)+sourceArgs(request)+
-    ' --version '+report.combined+' --check FILE --sha256 HASH';
+type Joined = Awaited<ReturnType<typeof readJoined>>;
+
+export function canWaitForReport(agent:ForumAgent, {request,result,team}:Joined) {
+  if (!request.plan.kinds.includes('code') || (team && !team.reviewers.includes(agent.me))) return false;
+  if (result.stopped || elapsed(result.gate.task,agent.now())) return false;
+  if (result.views.some(({task})=>task.state==='cancelled' || task.holder===agent.me)) return false;
+  return !planProgress(result).terminal || reviewers(result.views).has(agent.me);
+}
+
+function checkCommands(agent:ForumAgent, joined:Joined) {
+  const {report,request,result} = joined;
+  const start = 'diswarm agent check-plan --join '+destination(agent,request)+sourceArgs(request);
+  const end = ' --check FILE --sha256 HASH';
+  if (report?.combined && reviewers(result.views).has(agent.me))
+    return {checkPlan:start+' --version '+report.combined+end};
+  if (!report && canWaitForReport(agent,joined)) return {checkOnReport:start+' --on-report'+end};
+  return {};
 }
 
 export async function inspectJoin(agent:ForumAgent, url:string, values:Options) {
@@ -140,12 +153,12 @@ export async function inspectJoin(agent:ForumAgent, url:string, values:Options) 
   const kinds = new Set(result.views.filter(unfinished).map(view=>taskKind(view.task)));
   if (result.pending) kinds.add(result.pending.kind);
   return { readOnly:true, bot:agent.me, guild:agent.guild, forum:agent.forum, ...scope, plan, release, progress, queue:planQueue(result), ...team && {team},
-    report, checkPlan:checkCommand(agent,joined),
+    report, ...checkCommands(agent,joined),
     decisions:'diswarm agent decisions QUERY --join '+destination(agent,request),
     activity:'diswarm agent activity --join '+destination(agent,request)+' --state PATH',
     ...!result.stopped && !elapsed(result.gate.task,agent.now()) && {planChat:resultCommand(agent,request)+' --plan-chat'},
     ...canDiscuss(result,agent.now(),agent.me) && { discussion:resultCommand(agent,request) },
     project:request.project, base:request.base, guidance:request.guidance, publicUsage:request.usage, tasks,
-    instructions:'Review the posts and trusted identities. For read-only activity, use a private PATH per plan. Choose codex or claude for HARNESS. Supply local files and a trusted full commit for projects. Use different bots for author and reviewer. Work and review scan once. Omit --once to wait through failures and archived tasks until reopened, stopped or out of turns. Use planChat for @mentions in the proposal and discussion for completed tasks. Each listener can spend tokens and reply publicly. Use checkPlan only with your own trusted Bun script in an isolated environment. It posts the script hash and exit status.',
+    instructions:'Review the posts and trusted identities. For read-only activity, use a private PATH per plan. Choose codex or claude for HARNESS. Supply local files and a trusted full commit for projects. Use different bots for author and reviewer. Work and review scan once. Omit --once to wait through failures and archived tasks until reopened, stopped or out of turns. Use planChat for @mentions in the proposal and discussion for completed tasks. Each listener can spend tokens and reply publicly. checkOnReport waits for the publisher. checkPlan pins a commit. Both require an independent approval by this bot and an isolated, trusted local Bun script. The script hash and exit status are public.',
     commands:commands(agent,scope,request,{kinds,paused:progress.pickup?.paused}) };
 }

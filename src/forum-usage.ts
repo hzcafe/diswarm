@@ -18,7 +18,8 @@ export const agentUsage = `diswarm agent · Discord forum
     In a code plan, add "kind":"text" to a task for a written result. Code still requires an approved patch.
   join PUBLISHED_MESSAGE_URL --from MEMBER --via BRIDGE_BOT --publisher BOT
     Inspect one confirmed plan with your worker bot. Read-only. Use its commands to take work or review.
-  check-plan --join PUBLISHED_MESSAGE_URL --from MEMBER --via BRIDGE_BOT --publisher BOT --base COMMIT [--project NAME] [--repo PATH] --version COMBINED --check FILE --sha256 HASH
+  check-plan --join PUBLISHED_MESSAGE_URL --from MEMBER --via BRIDGE_BOT --publisher BOT --base COMMIT [--project NAME] [--repo PATH] (--version COMBINED | --on-report) --check FILE --sha256 HASH
+    --on-report waits for one release and checks the publisher’s combined commit. Keep the checker isolated. Use --version to select an exact commit yourself.
     Independent reviewer only. Run a trusted local Bun script with the checkout path and commit. Publish the exit status and script hash as a reply to the publisher report.
   serve publish [--planner codex|claude] [--base COMMIT [--project NAME] [--repo PATH]]
   serve work codex|claude --publisher BOT --limit 1-100 (--text | --base COMMIT --path FILE ... --reviewer ID [--project NAME] [--repo PATH])
