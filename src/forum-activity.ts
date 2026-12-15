@@ -4,9 +4,12 @@ import { sha256Json } from './digest.js';
 import { entry, summary, type ForumAgent, type RecordView } from './forum-agent.js';
 import { messageVersion, type ForumMessage, type ForumThread } from './forum-api.js';
 import { ForumCheckpoint, type Watch } from './forum-checkpoint.js';
+import { joinScope, readJoined } from './forum-join.js';
+import type { Options as Arguments } from './forum-options.js';
 import { addressed, compareIds, directReason } from './forum-task.js';
 
-type Options = { archived?: boolean; all?: boolean; limit: number; seconds: number };
+type Scope = ReturnType<typeof joinScope>;
+type Options = { archived?: boolean; all?: boolean; limit: number; seconds: number; scope?: Scope };
 type Reason = 'mention' | 'reply' | 'following' | 'discussion' | 'edited' | 'deleted' | 'task';
 type Event = {
   reason: Reason; post: string; id: string; version: string | null;
@@ -115,8 +118,28 @@ function nextPage(state: ForumCheckpoint, events: Event[], limit: number) {
   return events.toSorted((a, b) => compareIds(a.id, b.id)).slice(0, limit);
 }
 
-async function readEvents(agent: ForumAgent, state: ForumCheckpoint, threads: ForumThread[], all: boolean) {
-  const { changed, views } = await agent.collect(threads);
+export function activityScope(agent: ForumAgent, values: Arguments) {
+  if (values.join !== undefined) return joinScope(agent, values.join, values);
+  if (values.from || values.via !== undefined || values.publisher !== undefined)
+    throw Error('Supply --join with --from, --via and --publisher for plan activity.');
+  return undefined;
+}
+
+async function joinedViews(agent: ForumAgent, scope: Scope) {
+  const { source, result } = await readJoined(agent,scope);
+  return [source, result.gate, ...result.views];
+}
+
+async function feed(agent: ForumAgent, source: Scope | ForumThread[], archived?:boolean) {
+  if (Array.isArray(source)) return agent.collect(source);
+  const plan = await joinedViews(agent,source);
+  const views = plan.filter(v=>archived || !v.thread.thread_metadata?.archived);
+  return { changed: views.map(v=>v.thread), views };
+}
+
+type Scan = { generation:number; source:Scope | ForumThread[] };
+async function poll(agent: ForumAgent, state: ForumCheckpoint, options: Options, {generation,source}:Scan) {
+  const { changed, views } = await feed(agent,source,options.archived);
   const events: Event[] = [], unavailable: string[] = [];
   let deadline = Infinity;
   for (const [i, thread] of changed.entries()) {
@@ -124,32 +147,38 @@ async function readEvents(agent: ForumAgent, state: ForumCheckpoint, threads: Fo
     if (view === null) continue;
     if (!view) { unavailable.push(thread.id); continue; }
     deadline = Math.min(deadline, nextDeadline(view.task), view.task.lease?.expiresAt ?? Infinity);
-    const reader = audience(view, agent.me, all, state.watch(thread.id));
+    const reader = audience(view, agent.me, !!options.all, state.watch(thread.id));
     for (const event of changes(view, reader, state.seen(thread.id))) events.push(event);
   }
-  return { events, unavailable, deadline };
-}
-
-async function poll(agent: ForumAgent, state: ForumCheckpoint, options: Options, scan: { threads: ForumThread[]; generation: number }) {
-  const { events, unavailable, deadline } = await readEvents(agent, state, scan.threads, !!options.all);
   const items = nextPage(state, events, options.limit);
-  const receipt = state.stage(scan.generation, items.map(mark));
+  const receipt = state.stage(generation, items.map(mark));
   return { deadline, page: { me: agent.me, receipt, items, more: events.length > items.length, unavailable } };
 }
 
+function checkpoint(path:string, agent:ForumAgent, scope?:Scope) {
+  if (!scope) return ForumCheckpoint.open(path, agent);
+  const {post, receipt, from, via, publisher} = scope;
+  return ForumCheckpoint.open(path, agent, { scope:sha256Json([post,receipt,from,via,publisher]) });
+}
+
+function directoryVersion({source,generation}:Scan) {
+  if (Array.isArray(source))
+    return sha256Json([generation, source.map(t => [t.id, t.last_message_id, t.thread_metadata?.archived])]);
+  return undefined;
+}
+
 export async function activity(agent: ForumAgent, path: string, options: Options) {
-  using state = ForumCheckpoint.open(path, agent);
+  using state = checkpoint(path,agent,options.scope);
   state.bindFilter(JSON.stringify([!!options.archived, !!options.all]));
   const end = Date.now() + options.seconds * 1000;
   const delay = Math.min(5000, options.seconds * 500);
-  let previous = '', recheck = 0;
+  let previous: string | undefined, recheck = 0;
   for (;;) {
-    const generation = state.position();
-    const threads = await agent.threads(!!options.archived);
-    const revision = sha256Json([generation, threads.map(t => [t.id, t.last_message_id, t.thread_metadata?.archived])]);
+    const scan = { generation:state.position(), source:options.scope ?? await agent.threads(!!options.archived) };
+    const revision = directoryVersion(scan);
     // An edit or deletion may leave the latest message ID unchanged.
-    if (previous !== revision || Date.now() >= recheck) {
-      const { deadline, page } = await poll(agent, state, options, { threads, generation });
+    if (!revision || previous !== revision || Date.now() >= recheck) {
+      const { deadline, page } = await poll(agent, state, options, scan);
       if (page.items.length || page.unavailable.length || Date.now() >= end) return page;
       previous = revision;
       recheck = Math.min(end, Date.now() + Math.min(30000, deadline - agent.now()));
@@ -158,16 +187,17 @@ export async function activity(agent: ForumAgent, path: string, options: Options
   }
 }
 
-export async function watch(agent: ForumAgent, path: string, post: string, mode: Watch['mode']) {
-  using state = ForumCheckpoint.open(path, agent);
+export async function watch(agent: ForumAgent, path: string, post: string, {mode,scope}:{mode:Watch['mode'];scope?:Scope}) {
+  using state = checkpoint(path,agent,scope);
   const generation = state.position();
-  const view = await agent.snapshot()(post);
+  const view = scope ? (await joinedViews(agent,scope)).find(v=>v.thread.id===post) : await agent.snapshot()(post);
+  if (!view) throw Error('Choose a post in this plan.');
   const last = view.messages.at(-1)?.id ?? post;
   const ready = taskPosition(view);
   return state.subscribe(post, mode, compareIds(last, ready) > 0 ? last : ready, generation);
 }
 
 export function acknowledge(agent: ForumAgent, path: string, receipt: string) {
-  using state = ForumCheckpoint.open(path, agent, false);
+  using state = ForumCheckpoint.open(path, agent, 'ack');
   return state.ack(receipt);
 }

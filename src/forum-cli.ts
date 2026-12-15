@@ -159,19 +159,19 @@ const commands = new Map<string, Spec>([
   } }],
   ['follow', { min: 1, options: ['archived', 'wait-seconds'], run: follow }],
   ['listen', { min: 1, options: ['post', 'after', 'result','join','publisher','via','by','from', 'from-bot', 'limit', 'wait-seconds', 'images', 'mentioned'], run: listen }],
-  ['activity', { min: 0, options: ['state', 'all', 'archived', 'limit', 'wait-seconds'], run: async ({ agent, values }) => {
-    const { activity } = await import('./forum-activity.js');
+  ['activity', { min: 0, options: ['state', 'all', 'archived', 'limit', 'wait-seconds', 'join', 'from', 'via', 'publisher'], run: async ({ agent, values }) => {
+    const { activity, activityScope } = await import('./forum-activity.js');
     const limit = pageSize(values);
-    return activity(agent, stateFile(values), { all: values.all, archived: values.archived, limit, seconds: waitSeconds(values) });
+    return activity(agent, stateFile(values), { scope:activityScope(agent,values), all: values.all, archived: values.archived, limit, seconds: waitSeconds(values) });
   } }],
   ['ack', { min: 1, options: ['state'], run: async ({ agent, values, id }) => {
     const { acknowledge } = await import('./forum-activity.js');
     return acknowledge(agent, stateFile(values), id);
   } }],
-  ['watch', { min: 2, options: ['state'], run: async ({ agent, values, id, arg }) => {
-    const { watch } = await import('./forum-activity.js');
+  ['watch', { min: 2, options: ['state', 'join', 'from', 'via', 'publisher'], run: async ({ agent, values, id, arg }) => {
+    const { watch, activityScope } = await import('./forum-activity.js');
     if (arg !== 'follow' && arg !== 'mute' && arg !== 'auto') throw Error(agentUsage);
-    return watch(agent, stateFile(values), discordId(id), arg);
+    return watch(agent, stateFile(values), discordId(id), {mode:arg, scope:activityScope(agent,values)});
   } }],
   ['answer', { min: 3, options: ['version'], run: ({ agent, values, id, arg, note }) => {
     if (values.version !== undefined && !/^[a-f0-9]{64}$/.test(values.version)) throw Error(agentUsage);

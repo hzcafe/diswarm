@@ -3,7 +3,7 @@ import type { ForumAgent, RecordView } from './forum-agent.js';
 import type { Options } from './forum-options.js';
 import { planQueue } from './forum-queue.js';
 import { planProgress, readPlan, unfinished } from './forum-plan-scope.js';
-import { sameRelease, type planRequest } from './forum-proposal.js';
+import { sameRelease, planRequest } from './forum-proposal.js';
 import { taskKind } from './forum-publication.js';
 import { reportReceipt } from './forum-report.js';
 import { discordId } from './forum-task.js';
@@ -115,12 +115,13 @@ export async function readJoined(agent:ForumAgent, scope:Scope) {
   const team = membership(request,agent.me);
   const { plan,release } = request.result;
   const result = await readPlan(agent,plan,new Set([scope.publisher]),{release,expected:request.plan});
-  const fresh = await joinedProposal(agent,scope);
-  if (fresh.digest!==request.digest || fresh.confirmation!==request.confirmation ||
+  const source = await agent.snapshot(id=>id!==scope.post)(scope.post);
+  const fresh = planRequest(source,scope);
+  if (fresh.publisher!==scope.publisher || fresh.digest!==request.digest || fresh.confirmation!==request.confirmation ||
       !sameRelease(fresh.result,request.result)) throw Error(invalid);
   const report = reportReceipt(agent,fresh,result);
   if (report && 'invalid' in report) throw Error(invalid);
-  return {request,result,team,plan,release};
+  return {request,result,team,plan,release,source};
 }
 
 export async function inspectJoin(agent:ForumAgent, url:string, values:Options) {
@@ -131,8 +132,9 @@ export async function inspectJoin(agent:ForumAgent, url:string, values:Options) 
   const kinds = new Set(result.views.filter(unfinished).map(view=>taskKind(view.task)));
   if (result.pending) kinds.add(result.pending.kind);
   return { readOnly:true, bot:agent.me, guild:agent.guild, forum:agent.forum, ...scope, plan, release, progress, queue:planQueue(result), ...team && {team},
+    activity:'diswarm agent activity --join '+destination(agent,request)+' --state PATH',
     ...canDiscuss(result,agent.now(),agent.me) && { discussion:resultCommand(agent,request) },
     project:request.project, base:request.base, guidance:request.guidance, publicUsage:request.usage, tasks,
-    instructions:'Review the posts and trusted identities. Choose codex or claude for HARNESS. Supply local files and a trusted full commit for projects. Use different bots for author and reviewer. Work and review scan once. Omit --once to wait through failures and archived tasks until reopened, stopped or out of turns. Optional discussion waits for addressed questions. All three can spend tokens and reply publicly.',
+    instructions:'Review the posts and trusted identities. For read-only activity, use a private PATH per plan. Choose codex or claude for HARNESS. Supply local files and a trusted full commit for projects. Use different bots for author and reviewer. Work and review scan once. Omit --once to wait through failures and archived tasks until reopened, stopped or out of turns. Optional discussion waits for addressed questions. All three can spend tokens and reply publicly.',
     commands:commands(agent,scope,request,{kinds,paused:progress.pickup?.paused}) };
 }

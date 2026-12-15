@@ -37,19 +37,22 @@ function readPosition(db: Database) {
 export class ForumCheckpoint {
   private constructor(private db: Database) {}
 
-  static open(path: string, agent: ForumAgent, create = true) {
+  static open(path: string, agent: ForumAgent, mode: { scope?: string } | 'ack' = {}) {
     const file = resolve(path);
-    const fresh = privateFile(file, create);
+    const fresh = privateFile(file, mode !== 'ack');
     const db = new Database(file, { readwrite: true, strict: true });
     try {
-      const owner = JSON.stringify(['diswarm-activity-v1', agent.guild, agent.forum, agent.me]);
+      const account = JSON.stringify(['diswarm-activity-v1', agent.guild, agent.forum, agent.me]);
+      const owner = mode !== 'ack' && mode.scope ? account + ':' + mode.scope : account;
       db.exec('PRAGMA busy_timeout=3000');
       db.transaction(() => {
-        if (fresh && create && !db.query('SELECT 1 FROM sqlite_schema LIMIT 1').get()) {
+        if (fresh && mode !== 'ack' && !db.query('SELECT 1 FROM sqlite_schema LIMIT 1').get()) {
           db.exec(schema);
           db.run('INSERT INTO position(id,owner) VALUES(1,?)', [owner]);
         }
-        if (readPosition(db).owner !== owner) throw Error('This activity file belongs to another bot or forum.');
+        const stored = readPosition(db).owner;
+        if (mode === 'ack' && stored.startsWith(account+':') && /^[a-f0-9]{64}$/.test(stored.slice(account.length+1))) return;
+        if (stored !== owner) throw Error('This activity file belongs to another bot or forum or a different plan.');
       }).immediate();
       return new ForumCheckpoint(db);
     } catch (error) { db.close(); throw error; }

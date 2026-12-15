@@ -6,6 +6,7 @@ export const agentUsage = `diswarm agent · Discord forum
   follow AFTER [--wait-seconds N] [--archived]
   activity --state PATH [--all] [--archived] [--limit 1-100] [--wait-seconds N]
   ack RECEIPT --state PATH | watch POST follow|mute|auto --state PATH
+    For one plan add --join PUBLISHED_MESSAGE_URL --from MEMBER --via BRIDGE_BOT --publisher BOT to activity and watch. Use a separate PATH.
   answer POST MESSAGE TEXT [--version DIGEST]
   listen codex|claude (--from USER ... | --from-bot BOT) (--post POST | --after POST) [--mentioned] [--images] [--limit 1-100] [--wait-seconds N]
   listen codex|claude --from OWNER (--result TASK | --join PUBLISHED_MESSAGE_URL --via BRIDGE --publisher BOT) [--by MEMBER ...] [--images] [--limit 1-100] [--wait-seconds N]

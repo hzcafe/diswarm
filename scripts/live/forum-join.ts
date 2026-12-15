@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { assemble } from '../../src/forum-assembly.js';
 import { forumCommand } from '../../src/forum-cli.js';
 import { nativeReply, type Harness, type Respond } from '../../src/forum-native.js';
-import { alice, bob, carol, inboxBot, other, owner, publisher } from '../../test/fixtures/forum.js';
+import { alice, bob, carol, inboxBot, other, owner, publisher, type Result } from '../../test/fixtures/forum.js';
 import { phone } from '../../test/fixtures/forum-phone.js';
 import { git, reviewFixture } from '../../test/fixtures/forum-review.js';
 import { joinProcess, receiptGoal } from './forum-process.js';
@@ -210,6 +210,25 @@ async function checkQueue(d:Fixture,{plan,post}:Launch,joined:unknown,states:str
   assert.equal(JSON.stringify([...d.posts]),prior);
 }
 
+async function reviewNotice(d:Fixture, command:string, post:string, related:string[]) {
+  const path = join(d.dir,'reviewer.sqlite');
+  const args = commandArgs(command).map(arg=>arg==='PATH'?path:arg);
+  const run = (input:string[])=>joinProcess(d,post,related,{actor:bob,args:input,writes:0});
+  const page:Result<'activity'> = await run(args);
+  assert(page.receipt && !page.more && !page.unavailable.length);
+  assert.deepEqual(await run(args),page);
+  const review = page.items.find(i=>i.post===post && i.reason==='task')?.task?.review;
+  assert(review && review.reviewer===bob);
+  const ack = ['ack',page.receipt,'--state',path];
+  return async (approved:{message:string;hash:string})=>{
+    assert.equal(review.message,approved.message);
+    assert.equal(review.hash,approved.hash);
+    const receipt = await run(ack);
+    assert(receipt.acknowledged);
+    assert.deepEqual(await run(ack),receipt);
+  };
+}
+
 async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   const neighbor = d.create('Plan private','Secret',other);
   const word = randomBytes(6).toString('hex');
@@ -231,6 +250,7 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   if (pause) await checkQueue(d,context,second.queue,['review','prerequisite']);
   if (added) assert.deepEqual(second.tasks[1].waitingFor,[task]);
   assert(second.readOnly && second.bot===bob && second.tasks[0].reviewer===bob);
+  const notice = pause && await reviewNotice(d,second.activity,task,related);
   const review = [...commandArgs(roleCommand(second,'review').replace('HARNESS',reviewer).replace('AUTHOR_ID',alice)),'--repo',d.second,'--retry-format'];
   const selected = replace ? backup : bob;
   const original = replace ? await transfer(d,post,task,1) : undefined;
@@ -243,6 +263,7 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   assert.equal((await run(selected,review,1)).events[0].count,1);
   const { approved } = await d.run(publisher,'show',task);
   assert(approved?.reviewer===selected);
+  if (notice) await notice(approved);
   if (original) assert(approved.message===original.message && approved.hash===original.hash);
   const hashes = [approved.hash];
   if (added) {
@@ -261,10 +282,12 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
     }
     assert.equal((await more(alice,twice(edit),2)).events[0].count,1);
     const pending = replace ? await transfer(d,post,added.id,2) : undefined;
+    const followUp = pause && await reviewNotice(d,second.activity,added.id,[post,plan,task]);
     if (pending) assert.deepEqual((await more(bob,review)).events,[]);
     assert.equal((await more(selected,twice(review),1)).events[0].count,1);
     const later = await d.run(publisher,'show',added.id);
     assert(later.approved?.reviewer===selected && later.approved.hash!==approved.hash);
+    if (followUp) await followUp(later.approved);
     if (pending) assert(later.approved.message===pending.message && later.approved.hash===pending.hash);
     hashes.push(later.approved.hash);
   }
@@ -288,7 +311,8 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   assert.equal(git(result.cwd,'status','--porcelain').length,0);
   assert.equal(JSON.stringify([...d.posts]),saved);
   assert(!d.reads.has(neighbor));
-  return { author,reviewer,membership,interrupted,processes:pause ? 13 : replace ? 14 : added ? 11 : 7,
+  return { author,reviewer,membership,interrupted,processes:pause ? 21 : replace ? 14 : added ? 11 : 7,
+    ...pause && {activity:{notices:2,replayedPages:2,replayedAcks:2,matchedPatches:2,writes:0}},
     ...replace && {transfers:2,lostResponses:2,priorReviewerWrites:0,matchingSubmissions:true},
     ...added && {hashes,retainedLimits:true,waitedForReview:true},...pause && {entry:'Forum plans',queueSnapshots:4,queueWrites:0,reviewWhilePaused:true,pausedWorkerWrites:0,resumed:true},readOnlyInspections:replace || pause ? 4 : 3,patch:approved.hash,combined,tokens:workers.totals.tokens,
     clean:true, matched:true, replayWrites:0, unrelatedReads:0 };

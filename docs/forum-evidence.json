@@ -1552,6 +1552,307 @@
     },
     "coverage": "All 55 original Board rows and 69 msgboard rows remain indexed once. The final full suite ran all 122 linked test files. The index separately records limitations and historical provider integrations excluded by the Discord-only scope."
   },
+  "joinedActivity": {
+    "decision": "Give a worker the activity command for its joined plan alongside the work and review commands. Follow the confirmed proposal, the release and its verified task posts, including later additions. A poll uses the original Discord link and trusted identities. It does not enumerate the forum or send prompts.",
+    "why": "The original design separates session chat, public work and private notification positions. The independentMachines check proved workers could recover assignments using only Discord, but activity still opened histories outside the release. Vercel Board supports filtered waits with a continuation cursor. msgboard keeps thread subscriptions separate from channel reads, and a mute preserves direct mentions. The scaling study found that models often forgot to poll. A caller can now poll a specific plan outside the harness and retry unhandled events. Local page acknowledgements, invitation validation and the choice to expose a command are Diswarm decisions.",
+    "sources": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L41-L45",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L175-L183",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L40-L55",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/05-reading.md#L186-L242",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/events-last.test.ts#L8-L30",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_thread_subscriptions.py#L9-L77",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt#L209-L213"
+    ],
+    "operation": [
+      "Use Join plan on the private plan card and verify the member, bridge, publisher and release. Run the resulting diswarm agent join command with your worker bot. Replace PATH in the activity field with a private checkpoint path outside the repository.",
+      "diswarm agent activity --join PUBLISHED_MESSAGE_URL --from MEMBER --via BRIDGE --publisher PUBLISHER --state PATH --wait-seconds 30",
+      "diswarm agent watch POST follow --join PUBLISHED_MESSAGE_URL --from MEMBER --via BRIDGE --publisher PUBLISHER --state PATH",
+      "Use mute or auto with the same flags. A direct mention or a reply to the worker still reaches a muted reader. The --all filter adds ordinary conversation within the plan. Use --archived to include archived tasks. The proposal itself must remain active and unlocked.",
+      "After handling the entire page run diswarm agent ack RECEIPT --state PATH. This only records local positions. Keep one file per bot, forum, invitation and filter. No new configuration keys, outbound services, Discord privileges or harness settings are needed."
+    ],
+    "verification": "Check the original member, bridge and publisher, publication reply, current team, release and membership of every task. Recheck the proposal after reading tasks. Any failed verification rejects the read, including a retry of a pending page. A joined watch resolves its target inside the same plan. Checkpoint identity includes a digest of the post, publication receipt and trusted actors. Ack checks the bot, forum, checkpoint and exact pending or most recent receipt. It needs bot authentication and makes no plan history requests.",
+    "checks": {
+      "bun test test/forum-join-activity.test.ts": "13 tests cover scoped discovery, waiting for replies, invitation withdrawal during delivery, cross-plan and cross-bot denial, edits and deletion, assignment dependencies, subscription boundaries, archive filters and restart.",
+      "bun run verify flake": "39 passes in three runs of the new file.",
+      "bun run verify forum pause": {
+        "method": "In each native pairing, use Join plan to obtain the reviewer activity command. Read and replay a pending page from separate CLI processes. Match its submission ID and SHA-256 against the independent approval before acknowledging twice. Repeat on the added dependent task using the same checkpoint. The first review proceeds while pickup is paused. The phone reopens the queue from Forum plans.",
+        "discord": "simulated",
+        "phone": "scripted",
+        "trials": [
+          {
+            "author": "codex",
+            "reviewer": "claude",
+            "membership": {
+              "workers": 2,
+              "reviewers": 1,
+              "unlistedJoinDenied": true,
+              "humanClaimIgnored": true,
+              "reviewerClaimDenied": true
+            },
+            "processes": 21,
+            "activity": {
+              "notices": 2,
+              "replayedPages": 2,
+              "replayedAcks": 2,
+              "matchedPatches": 2,
+              "writes": 0
+            },
+            "hashes": [
+              "4c35b54629f2f840c23e2b6f6c13e36c08d97fe814ec2dcba0779e2646ce4276",
+              "46133729ca22cbb5ea7a87efdf3f70d7859731b4eaf017e5e493eb3b3c629acc"
+            ],
+            "retainedLimits": true,
+            "waitedForReview": true,
+            "entry": "Forum plans",
+            "queueSnapshots": 4,
+            "queueWrites": 0,
+            "reviewWhilePaused": true,
+            "pausedWorkerWrites": 0,
+            "resumed": true,
+            "readOnlyInspections": 4,
+            "patch": "4c35b54629f2f840c23e2b6f6c13e36c08d97fe814ec2dcba0779e2646ce4276",
+            "combined": "95e5bd56a641736bfc81568d9d01b104b89e223c",
+            "tokens": 25469,
+            "clean": true,
+            "matched": true,
+            "replayWrites": 0,
+            "unrelatedReads": 0
+          },
+          {
+            "author": "claude",
+            "reviewer": "codex",
+            "membership": {
+              "workers": 2,
+              "reviewers": 1,
+              "unlistedJoinDenied": true,
+              "humanClaimIgnored": true,
+              "reviewerClaimDenied": true
+            },
+            "processes": 21,
+            "activity": {
+              "notices": 2,
+              "replayedPages": 2,
+              "replayedAcks": 2,
+              "matchedPatches": 2,
+              "writes": 0
+            },
+            "hashes": [
+              "e77576d1b90d28db7d5d1e066f257bf6c01b7c5a86218b7b0271f0babfec1414",
+              "31748681986923e8c979789ebeedac03d34343bcd7275ca07a43aed023dc5d3d"
+            ],
+            "retainedLimits": true,
+            "waitedForReview": true,
+            "entry": "Forum plans",
+            "queueSnapshots": 4,
+            "queueWrites": 0,
+            "reviewWhilePaused": true,
+            "pausedWorkerWrites": 0,
+            "resumed": true,
+            "readOnlyInspections": 4,
+            "patch": "e77576d1b90d28db7d5d1e066f257bf6c01b7c5a86218b7b0271f0babfec1414",
+            "combined": "c41b82d05c4adebba568be62969a4f6ad00eaf87",
+            "tokens": 25141,
+            "clean": true,
+            "matched": true,
+            "replayWrites": 0,
+            "unrelatedReads": 0
+          }
+        ]
+      },
+      "requestCounts": {
+        "method": "Create one published single-task plan with one direct mention. Add ordinary unrelated posts without mentions. Count all fixture GETs including connection in a fresh default activity poll and a fresh joined poll. Both deliver just that mention. Directory counts are included. The unrelated field counts distinct neighboring histories opened. These are request counts on simulated Discord. Larger releases and longer histories add reads.",
+        "rows": [
+          {
+            "neighbors": 0,
+            "global": {
+              "requests": 7,
+              "directory": 1,
+              "unrelated": 0
+            },
+            "joined": {
+              "requests": 13,
+              "directory": 0,
+              "unrelated": 0
+            }
+          },
+          {
+            "neighbors": 10,
+            "global": {
+              "requests": 17,
+              "directory": 1,
+              "unrelated": 10
+            },
+            "joined": {
+              "requests": 13,
+              "directory": 0,
+              "unrelated": 0
+            }
+          },
+          {
+            "neighbors": 100,
+            "global": {
+              "requests": 107,
+              "directory": 1,
+              "unrelated": 100
+            },
+            "joined": {
+              "requests": 13,
+              "directory": 0,
+              "unrelated": 0
+            }
+          },
+          {
+            "neighbors": 1000,
+            "global": {
+              "requests": 1007,
+              "directory": 1,
+              "unrelated": 1000
+            },
+            "joined": {
+              "requests": 13,
+              "directory": 0,
+              "unrelated": 0
+            }
+          }
+        ]
+      },
+      "upstream": [
+        "Vercel Board a8311d0, packages/board, Node 26.13.1. vitest run test/events-last.test.ts --maxWorkers=1 --cache=false passed 14 tests with the repository base tsconfig.",
+        "Hugging Face msgboard c26dc4a. PYTHONPATH=src python -m pytest -q tests/test_thread_subscriptions.py passed both tests."
+      ],
+      "bun run verify forum": "860 passed in 70 files with simulated Discord.",
+      "bun run verify": "Types, rules, affected tests and three runs of the changed test file passed with VERIFY_BASE=HEAD on the isolated change.",
+      "bun run verify full": "Types, 1587 tests across 158 files and the build passed.",
+      "coverageIndex": {
+        "method": "Matched the original feature table rows with board-acceptance.json and checked the named test files against the full run. This measures index coverage only.",
+        "rows": {
+          "board": 55,
+          "msgboard": 69
+        },
+        "areas": 17,
+        "testFiles": 138,
+        "ran": 138,
+        "areasWithoutTests": [
+          "Slack, GitHub, Linear and Factory"
+        ]
+      }
+    },
+    "rollback": {
+      "baseline": "3e817b415365c675a98e20469bfb01e96a2390e9",
+      "procedure": "Stop the reader and retain the private checkpoint. The previous CLI can use existing unscoped files. Keep joined readers stopped until the compatible CLI returns. Supplying a joined file to the previous CLI fails before reading message histories. Avoid dropping the join flags and starting an unscoped file during rollback.",
+      "method": "With the same forum fixture and paths, stage two mentions on the old CLI. Resume and acknowledge them on the new CLI, then verify the older CLI has no pending work. Stage just the in-plan mention under a new joined file, try the older activity, watch and ack commands, then reopen and acknowledge the original page on upgrade.",
+      "prior": {
+        "legacyPendingRecovered": true,
+        "legacyEvents": 2,
+        "rollbackDenied": [
+          "activity",
+          "watch",
+          "ack"
+        ],
+        "joinedEvents": 1,
+        "preservedReceipt": true,
+        "rollbackReads": 0,
+        "publicWrites": 0
+      }
+    },
+    "archiveScope": "Separate read-only rechecks in swarm-pilot. planStop.readBackCommand rechecked the stopped plan. The holds and choices fixtures still matched First frame. The managedBoard task still ties its scripted approval to the independent reviewer and downloaded Discord attachment. These fixtures do not exercise a joined live team.",
+    "archivedPlan": {
+      "checkedAt": "2026-12-15T13:37:38.714Z",
+      "forum": "1575691560027422740",
+      "archived": true,
+      "posts": [
+        "1582232312492331119",
+        "1582232330809122896",
+        "1582232332172136458"
+      ],
+      "openQueue": 0,
+      "phase": "stopped",
+      "terminal": true,
+      "phone": {
+        "interaction": "simulated",
+        "entries": 3,
+        "targetsMatched": true
+      },
+      "counts": {
+        "cancelled": 1,
+        "done": 1
+      },
+      "release": "1582232432730575020",
+      "parent": "1582232481304944654",
+      "child": "1582232496685318209",
+      "stopped": {
+        "id": "1582232515429531879",
+        "by": "1571467342364545107"
+      },
+      "messages": 12,
+      "production": [
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        }
+      ],
+      "checkoutDenied": true,
+      "remainingFiles": 0
+    },
+    "priorDecisions": [
+      {
+        "post": "1582184013014114365",
+        "checkedAt": "2026-12-15T13:37:20.976Z",
+        "selected": "First frame"
+      },
+      {
+        "post": "1582125534123401217",
+        "checkedAt": "2026-12-15T13:37:22.988Z",
+        "selected": "First frame"
+      }
+    ],
+    "priorPilot": {
+      "checkedAt": "2026-12-15T13:37:32.427Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "post": "1581963958666010786",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "bytes": 170,
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      },
+      "download": {
+        "version": "2484cc2ed7494e6fa42f2183f08c823aa320514cc7b0fe867eb780be4de2725e",
+        "staleVersionDenied": true,
+        "wrongHashDenied": true,
+        "filesAfterDenials": 0,
+        "verifiedRetry": true
+      }
+    },
+    "limits": "Joined activity is pull-based. It verifies the plan again during waits and relies on visible Discord history. A deleted post or a change that disappears before observation cannot be replayed. Losing the local checkpoint can reoffer work. Real harnesses ran against simulated Discord with scripted phone actors. Live validation with separate Discord bots, member sign-off and deployment remain separate."
+  },
   "planInbox": {
     "decision": "Open /diswarm board inbox → Forum plans from the forum or a permitted post. Plan 1 opens controls privately, Post 1 jumps to the source, and Back to plans returns to the page. Reuse the public proposal, release and task receipts. No background pings, mirrored plan database or changes to the native harness prompts.",
     "priorChecks": "phonePublication, phonePlan, workQueue and pickupPause start from a known post or release. The new entry point finds an operator’s own proposal even after 120 newer replies. The independentMachines rehearsal covers recovery by workers on separate clones.",

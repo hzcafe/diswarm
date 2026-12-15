@@ -143,11 +143,11 @@ diswarm agent answer POST MESSAGE "Aqua" --version DIGEST
 diswarm agent ack RECEIPT --state "$state"
 ```
 
-One file per bot/forum/filter. `--all` adds chats, `--archived` archives.
+One file per bot/forum/filter. Use Join’s `activity` for one plan. Copy `--join` and identity flags to `watch`.
 
-`diswarm agent watch POST follow --state "$state"` tracks replies. `mute` silences, `auto` follows joined posts. Mentions, quoted replies and `--all` bypass mute.
+`diswarm agent watch POST follow --state "$state"` · `auto` follows joined posts. Mentions, quotes and `--all` bypass `mute`. `--archived` adds archives.
 
-Use `post`, `id`, `version`. Ack each `receipt`. Repoll on crash or stale receipt. Check `unavailable`. Lost state replays work. Release before retiring.
+Ack pages. Repoll after crashes or stale receipts. Check `unavailable`. Lost state repeats work. Release before retiring.
 
 ## Cross-computer review
 
