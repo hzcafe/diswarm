@@ -6,20 +6,21 @@ import { ReplyStopped, addressedContext } from './forum-chat.js';
 import { beforeDeadline, elapsed } from './forum-deadline.js';
 import { checkoutEvidence, downloadPatch, verifyResult } from './forum-evidence.js';
 import { pickupGuidance } from './forum-guidance.js';
-import { idleConversation } from './forum-idle.js';
+import { idleConversation, type ObservePlan } from './forum-idle.js';
 import { whileCurrent } from './forum-inference.js';
-import { joinScope, readJoined, resultAnchor } from './forum-join.js';
+import { joinScope, readJoined, resultAnchor, type JoinScope } from './forum-join.js';
 import { nativeReply, type Harness, type Respond } from './forum-native.js';
 import type { Options } from './forum-options.js';
 import { planConversation } from './forum-plan-chat.js';
 import { chatPrompt } from './forum-prompt.js';
 import { draftBrief } from './forum-publication.js';
 import { decisions } from './forum-question.js';
-import { compareIds, discordId, textLimit } from './forum-task.js';
+import { compareIds, controlText, discordId, replyTo, textLimit } from './forum-task.js';
 import { agentUsage } from './forum-usage.js';
 
 type Runner = { harness:Harness; limit:number; seconds:number; respond?:Respond; signal?:AbortSignal };
-type Snapshot = { views:RecordView[]; release?:string; closed:boolean; conversation?:ReturnType<typeof planConversation>; idle?:()=>Promise<boolean> };
+type Snapshot = { views:RecordView[]; release?:string; closed:boolean; conversation?:ReturnType<typeof planConversation>;
+  replies?:Delivery[]; idle?:()=>Promise<boolean> };
 type Source = { read:()=>Promise<Snapshot>; owner:string; me:string; actors:Set<string>; bot:false };
 type Delivery = { post:string; input:string; reply:string };
 type Prompt = ReturnType<typeof chatPrompt>;
@@ -36,7 +37,7 @@ function direct(agent:ForumAgent, values:Options, owner:string) {
   };
 }
 
-function joined(agent:ForumAgent, url:string, values:Options) {
+function joinedChat(agent:ForumAgent, url:string, values:Options) {
   const scope = joinScope(agent,url,values);
   return async () => {
     const verified = await readJoined(agent,scope);
@@ -54,12 +55,16 @@ function ownerFor(values:Options) {
   return discordId(values.from[0]);
 }
 
-function sourceFor(agent:ForumAgent, values:Options):Source {
-  const owner = ownerFor(values);
+function audience(agent:ForumAgent, values:Options, owner:string) {
   const actors = new Set([owner,...(values.by ?? []).map(discordId)]);
   if (actors.has(agent.me)) throw Error('Choose a different sender from the worker bot.');
-  const read = values.join===undefined ? direct(agent,values,owner) : joined(agent,values.join,values);
-  return {read,owner,me:agent.me,actors,bot:false};
+  return {owner,me:agent.me,actors,bot:false} as const;
+}
+
+function sourceFor(agent:ForumAgent, values:Options):Source {
+  const owner = ownerFor(values);
+  const read = values.join===undefined ? direct(agent,values,owner) : joinedChat(agent,values.join,values);
+  return {read,...audience(agent,values,owner)};
 }
 
 function completed(view:RecordView, me:string, release?:string) {
@@ -72,12 +77,14 @@ function completed(view:RecordView, me:string, release?:string) {
 }
 
 function pending(view:RecordView, source:Source, snapshot:Snapshot, target?:string) {
-  const topic = snapshot.conversation ?? completed(view,source.me,snapshot.release);
+  const conversation = snapshot.conversation?.post===view.thread.id ? snapshot.conversation : undefined;
+  const topic = conversation ?? completed(view,source.me,snapshot.release);
   if (!topic) return undefined;
   const turn = addressedContext(view,source,{...topic,owner:source.owner},target);
   if (!turn) return undefined;
-  const digest = sha256Json([topic.digest,turn.digest]);
-  return {view,turn,digest,post:view.thread.id,task:topic.task,status:snapshot.conversation?.text};
+  const prior = snapshot.replies?.filter(r=>r.input!==turn.input.id);
+  const digest = sha256Json([topic.digest,turn.digest,prior]);
+  return {view,turn,digest,post:view.thread.id,task:topic.task,status:conversation?.text};
 }
 type Pending = NonNullable<ReturnType<typeof pending>>;
 
@@ -99,12 +106,17 @@ async function patchText(view:RecordView, patch:NonNullable<RecordView['task']['
   return new TextDecoder('utf-8',{fatal:true}).decode(data);
 }
 
+function answered(snapshot:Snapshot, selected:Pending) {
+  return snapshot.replies?.some(r=>r.input===selected.turn.input.id);
+}
+
 function guard(source:Source, selected:Pending, signal?:AbortSignal) {
-  return async ()=>{
+  return async (confirming=false)=>{
     signal?.throwIfAborted();
     const current = await source.read();
     const view = current.views.find(v=>v.thread.id===selected.post);
     if (current.closed || !view) throw new ReplyStopped();
+    if (!confirming && answered(current,selected)) throw new ReplyStopped();
     const fresh = pending(view,source,current,selected.turn.input.id);
     if (!fresh || fresh.digest!==selected.digest) throw Error('The task or discussion changed before delivery.');
     signal?.throwIfAborted();
@@ -121,10 +133,10 @@ async function deliver(agent:ForumAgent, selected:Pending, prompt:Awaited<Return
     respond(harness,prompt.text,active,{pngs:prompt.pngs})));
   const input = selected.turn.input.id;
   const sent = await agent.answer(selected.post,input,reply.trim(),async ()=>{
-    const fresh = await current();
+    const fresh = await current(true);
     if (!selected.status) {
       await evidence(fresh);
-      if (fresh.task.approved || checkoutEvidence(fresh).resultFile) await check();
+      if (fresh.task.approved || checkoutEvidence(fresh).resultFile) await current(true);
     }
     signal?.throwIfAborted();
   });
@@ -145,9 +157,8 @@ async function waitForChange(end:number, signal?:AbortSignal, idle?:Snapshot['id
   }
 }
 
-export async function listenResults(agent:ForumAgent, values:Options, runner:Runner) {
-  const source = sourceFor(agent,values);
-  const receipts:Delivery[] = [], prepare = chatPrompt(values.images);
+function discussion(agent:ForumAgent, values:Options, runner:Runner, source:Source) {
+  const prepare = chatPrompt(values.images);
   const failed = new Map<string,string>();
   async function next(snapshot:Snapshot) {
     for (const item of ordered(source,snapshot)) {
@@ -164,20 +175,80 @@ export async function listenResults(agent:ForumAgent, values:Options, runner:Run
     }
     return undefined;
   }
+  const unanswered = () => [...failed].map(([post,input])=>({post,input,reason:'prompt'}));
+  return {next,unanswered};
+}
+
+export async function listenResults(agent:ForumAgent, values:Options, runner:Runner) {
+  const source = sourceFor(agent,values);
+  const receipts:Delivery[] = [], chat = discussion(agent,values,runner,source);
   const duration = runner.seconds*1000;
   let end = Date.now()+duration;
   while (receipts.length<runner.limit) {
     runner.signal?.throwIfAborted();
     const snapshot = await source.read();
     if (snapshot.closed) break;
-    const receipt = await next(snapshot);
+    const receipt = await chat.next(snapshot);
     if (receipt) {
       receipts.push(receipt);
       end = Date.now()+duration;
       continue;
     }
-    if (!await waitForChange(end,runner.signal,failed.size ? undefined : snapshot.idle)) break;
+    if (!await waitForChange(end,runner.signal,chat.unanswered().length ? undefined : snapshot.idle)) break;
   }
-  const unanswered = [...failed].map(([post,input])=>({post,input,reason:'prompt'}));
+  const unanswered = chat.unanswered();
   return {me:agent.me,harness:runner.harness,receipts,...unanswered.length && {unanswered}};
+}
+
+function retained({thread,messages}:RecordView, me:string, after:string) {
+  const authors = new Map(messages.map(m=>[m.id,m.author]));
+  const replies:Delivery[] = [];
+  for (const message of messages) {
+    if (message.author.id!==me || message.webhook_id || compareIds(message.id,after)<=0 || controlText(message.content)) continue;
+    const input = replyTo(message,thread);
+    if (input && !authors.get(input)?.bot) replies.push({post:thread.id,input,reply:message.id});
+  }
+  return replies;
+}
+
+async function followSnapshot(agent:ForumAgent, scope:JoinScope) {
+  const joined = await readJoined(agent,scope);
+  const {result,source,release,plan} = joined;
+  const views = [source,...result.views];
+  const conversation = planConversation(joined,agent.me);
+  const closed = !!result.stopped || elapsed(result.gate.task,agent.now());
+  const replies = views.flatMap(view=>retained(view,agent.me,view===source ? scope.receipt : release));
+  return {source,views,conversation,closed,replies,plan,release,result};
+}
+
+type FollowSnapshot = Awaited<ReturnType<typeof followSnapshot>>;
+
+async function followEvent(snapshot:FollowSnapshot, chat:ReturnType<typeof discussion>, limit:number) {
+  const {plan,release,replies} = snapshot;
+  const event = {plan,release,count:0,used:replies.length};
+  if (snapshot.closed) return {...event,action:'closed'};
+  if (event.used>=limit) return {...event,action:'limit'};
+  const answer = await chat.next(snapshot);
+  const unanswered = chat.unanswered();
+  if (!answer) return unanswered.length ? {...event,action:'unanswered',unanswered} : undefined;
+  const used = event.used+1;
+  return {plan,release,action:used>=limit ? 'limit' : 'listen',count:1,used,answer,...unanswered.length && {unanswered}};
+}
+
+export function followUps(agent:ForumAgent, values:Options, runner:Runner, owner:string) {
+  const participants = audience(agent,values,owner);
+  let idle:Snapshot['idle'];
+  return async (scope:JoinScope, observe?:ObservePlan) => {
+    if (await idle?.()) return undefined;
+    idle = undefined;
+    const read = ()=>followSnapshot(agent,scope);
+    const snapshot = await read();
+    const chat = discussion(agent,values,runner,{...participants,read});
+    const event = await followEvent(snapshot,chat,runner.limit);
+    if (event) return event;
+    const {result} = snapshot;
+    observe?.(result);
+    if (values.join || values.post) idle = idleConversation(agent,snapshot.source,result.gate,result.views);
+    return undefined;
+  };
 }

@@ -24,8 +24,10 @@ export const agentUsage = `diswarm agent · Discord forum
   serve publish [--planner codex|claude] [--base COMMIT [--project NAME] [--repo PATH]]
   serve work codex|claude --publisher BOT --limit 1-100 (--text | --base COMMIT --path FILE ... --reviewer ID [--project NAME] [--repo PATH])
   serve review codex|claude --publisher BOT --limit 1-100 --by AUTHOR ... --base COMMIT [--project NAME] [--repo PATH]
+  serve listen codex|claude --publisher BOT --limit 1-100 [--by MEMBER ...] [--images]
     Each role needs --from MEMBER --via BRIDGE_BOT (--post PROPOSAL | --after POST). Add --once for one scan.
-    For work or review use --join PUBLISHED_MESSAGE_URL instead of --post or --after to pin a release.
+    For work, review or listen use --join PUBLISHED_MESSAGE_URL instead of --post or --after to pin a release.
+    Listen answers mentions and replies on the proposal and your completed tasks, even after the report. Retained replies count per bot and plan.
     Follow active Plan proposals. Limits count claims or decisions per bot and plan across restarts. Work uses request key serve.
   publish (--ready | --post POST) --from MEMBER --via BRIDGE_BOT [--wait-seconds N] [--planner codex|claude]
     Draft plain-language goals on request. Run again after confirmation to publish.

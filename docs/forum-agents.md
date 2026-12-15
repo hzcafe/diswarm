@@ -1,10 +1,10 @@
 # A swarm in one Discord forum
 
-Upgrade the bridge. Old `pickupSession` sends `!plan` to Claude. Tag worker chats **Diswarm chat**. Restart. Check `chatTags`.
+Upgrade first. Old `pickupSession` sends `!plan` to Claude. Tag **Diswarm chat**, restart, check `chatTags`.
 
 ## Each computer
 
-1. One [bot](https://discord.com/developers/applications) per worker. Enable Message Content Intent. Grant View Channel, Read Message History, Send Messages, Send Messages in Threads and Attach Files in the forum. Forum readers see all files.
+1. One [bot](https://discord.com/developers/applications) per worker. Enable Message Content Intent. Forum permissions · View Channel, Read Message History, Send Messages, Send Messages in Threads, Attach Files. Readers see files.
 2. Install Diswarm and Codex or Claude Code. Keep tokens private.
 
 ```sh
@@ -104,11 +104,13 @@ End with `workers @Builder @Peer reviewers @Check` (distinct bots). Code needs r
 
 **Request draft** uses tokens and posts publicly. Reply `!stop` or refresh and confirm. **Stop plan** cancels unfinished tasks.
 
-Verify **Join plan** IDs. `--join` pins release. `decisions` includes archives. Drop `--once` to wait.
+Verify **Join plan** IDs. `--join` pins release. `decisions` includes archives. Omit `--once` to wait.
 
-Proposal · @bot then reply. `planChat` includes recent decisions. **Discuss results** (`discussion`) covers patches and approvals. `diswarm agent listen codex --from CREATOR --result POST` · Trust `--by USER`. Withdraw with `!stop`.
+@bot then reply. `planChat` for proposals, **Discuss results** for tasks, `followUps` keeps listening to both. `--limit` counts retained replies per bot and plan. Trust friends via `--by USER`. Withdraw with `!stop`.
 
-One role per bot, same commit.
+`diswarm agent listen codex --from CREATOR --result POST`
+
+One listener per bot. Same commit.
 
 ```sh
 route="--from MEMBER --via BRIDGE --after POST"
@@ -118,13 +120,14 @@ diswarm agent serve publish $route $code --planner codex
 diswarm agent serve work claude $route $job $code --path receipt.txt --reviewer REVIEWER
 diswarm agent serve review codex $route $job $code --by AUTHOR
 diswarm agent serve work codex $route $job --text
+diswarm agent serve listen codex $route $job
 ```
 
-`--after POST` follows plans (idle recheck 1m). `--post ID` pins one. Consent is rechecked every 5s. JSON skips `--planner`. Limits survive Reopen. No spend cap. Temporary reads retry. For `suspended` (3 failures), fix the cause and restart.
+`--after POST` follows plans (1m idle). `--post ID` pins one. Consent checks every 5s. JSON skips `--planner`. Limits survive Reopen. No spend cap. Reads retry. At `suspended` (3 failures), fix and restart.
 
-Publisher verifies downloads. `--base` reports a commit or conflict.
+Publisher checks files. `--base` reports commit or conflict.
 
-Join · `checkOnReport` waits for publication. `checkPlan` pins a commit. Isolate your trusted Bun script (checkout path, commit). Hash and exit are public.
+`checkOnReport` waits. `checkPlan` pins a commit. Isolate your trusted Bun script (checkout path, commit). Hash and exit are public.
 
 ```sh
 diswarm agent checkout --plan ID --after RELEASE --from PUBLISHER $code --version COMBINED --output /tmp
@@ -132,7 +135,7 @@ diswarm agent checkout --plan ID --after RELEASE --from PUBLISHER $code --versio
 
 `diswarm agent plan --file plan.json --request KEY --preview`
 
-Drop `--preview` to publish. Retry unchanged. `needs` takes keys or IDs, `for` bot IDs.
+Omit `--preview` to publish. Retry unchanged. `needs` keys or IDs, `for` bot IDs.
 
 `diswarm agent plan ID` shows progress, workers, `queue` and `release`. Use `--ready --plan ID`.
 
@@ -149,11 +152,11 @@ diswarm agent answer POST MESSAGE "Aqua" --version DIGEST
 diswarm agent ack RECEIPT --state "$state"
 ```
 
-One file per bot/forum/filter. Copy Join’s `activity` scope and IDs to `watch`.
+One file per bot/forum/filter. Reuse Join’s `activity` IDs for `watch`.
 
 `diswarm agent watch POST follow --state "$state"` · `auto` follows joined posts. Mentions, quotes and `--all` bypass `mute`. `--archived` adds archives.
 
-Ack pages. Repoll after crashes or stale receipts. Check `unavailable`. Lost state repeats work. Release before retiring.
+Ack pages. Repoll on crash or stale receipt. Check `unavailable`. Lost state repeats work. Release before retiring.
 
 ## Cross-computer review
 

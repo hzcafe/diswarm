@@ -41,16 +41,16 @@ function snapshot({source,sourceHead}:Proposal, {gate,views}:Plan, start:number)
   return {heads,until};
 }
 
-export function idleConversation(agent:ForumAgent, source:Discussion, gate:RecordView) {
+export function idleConversation(agent:ForumAgent, source:Discussion, gate:RecordView, views:RecordView[]=[]) {
   const proposal = {source:source.thread.id,sourceHead:observedHead(source)};
-  const idle = snapshot(proposal,{gate,views:[]},agent.now());
+  const idle = snapshot(proposal,{gate,views},agent.now());
   if (!idle) return undefined;
   return async () => {
     if (agent.now()>=idle.until) return false;
     const active = new Map<string,ForumThread>();
     for (const id of idle.heads.keys()) {
       const [thread] = await agent.threads(true,id);
-      if (thread) active.set(id,thread);
+      if (thread && !thread.thread_metadata?.archived) active.set(id,thread);
     }
     return agent.now()<idle.until && same(idle.heads,active);
   };

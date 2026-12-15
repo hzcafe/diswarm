@@ -5,6 +5,7 @@ import type { ForumAgent } from './forum-agent.js';
 import { localSource } from './forum-assembly.js';
 import { draftPlan } from './forum-draft.js';
 import { joinedProposal, joinScope } from './forum-join.js';
+import { followUps } from './forum-results-chat.js';
 import { pause, whileCurrent } from './forum-inference.js';
 import { nativeReply, type Respond } from './forum-native.js';
 import { matchesProposal, verifyLocalBase } from './forum-project.js';
@@ -142,18 +143,22 @@ function workerRole(input:Input, publisher:string):Role {
   };
 }
 
-function watcher(agent:ForumAgent, scope:Discovery, run:Role) {
+function existingReport(request:Request) {
+  return 'plan' in request && request.report();
+}
+
+function watcher(agent:ForumAgent, scope:Discovery, run:Role, follow=false) {
   const completed = new Map<string,string>(), exhausted = new Set<string>();
   const failures = readRecovery(agent.now);
   const idle = scope.after ? idlePlans(agent.now) : undefined;
   const skip:Discovery['skip'] = ({ id, last_message_id:head }) =>
     failures.skip(id) || exhausted.has(id) || (!!head && completed.get(id) === head) || !!idle?.skip(id);
   async function process(request:Request) {
-    const report = 'plan' in request && request.report();
+    const report = follow ? undefined : existingReport(request);
     if (report) { completed.set(request.source,report.id); return undefined; }
     const result = idle ? await idle.scan(request,observe=>run(request,observe)) : await run(request);
     if (result?.action === 'reported' && result.message) completed.set(request.source,result.message);
-    if (result?.action === 'limit') exhausted.add(request.source);
+    if (result && ['limit','closed'].includes(result.action)) exhausted.add(request.source);
     return result;
   }
   return async () => {
@@ -193,6 +198,14 @@ async function checkRole(request:Released, input:Input) {
   await verifyLocalBase(source);
 }
 
+function pinned(post:string, scan:()=>Promise<Result|undefined>) {
+  return async () => {
+    const result = await scan();
+    const closed = result?.action === 'closed' || result?.action === 'limit';
+    return { closed, events:result ? [{post,...result}] : [], unavailable:[], suspended:[] };
+  };
+}
+
 function joinedScan(input:Input & ReturnType<typeof serviceTraffic>, url:string) {
   const { agent, values, signal } = input;
   const scope = joinScope(agent,url,values);
@@ -200,18 +213,37 @@ function joinedScan(input:Input & ReturnType<typeof serviceTraffic>, url:string)
   const reserved = new Set([scope.from,scope.via,scope.publisher]);
   const peers = values.reviewer ? [values.reviewer] : values.by ?? [];
   if (peers.some(id=>reserved.has(id))) throw Error('Choose separate worker and reviewer bots.');
-  return async () => {
+  return pinned(scope.post,async () => {
     signal?.throwIfAborted();
     const request = await joinedProposal(agent,scope);
     await checkRole(request,input);
-    const result = request.report() ? { action:'closed' } : await run(request);
-    const closed = result?.action === 'closed' || result?.action === 'limit';
-    return { closed, events:result ? [{post:scope.post,...result}] : [], unavailable:[], suspended:[] };
-  };
+    return request.report() ? { action:'closed' } : run(request);
+  });
+}
+
+function listenerScan(input:Input & ReturnType<typeof serviceTraffic>) {
+  const {agent,arg,values,signal,respond} = input;
+  allow(values,'join','publisher','by','images','limit');
+  if ((arg!=='codex' && arg!=='claude') || !values.limit) throw Error(agentUsage);
+  const runner = {harness:arg,signal,respond,limit:pageSize(values),seconds:0} as const;
+  if (values.join!==undefined) {
+    const scope = joinScope(agent,values.join,values);
+    const run = input.guard(followUps(agent,values,runner,scope.from));
+    return pinned(scope.post,()=>run(scope));
+  }
+  const scope = route(input);
+  const run = input.guard(followUps(agent,values,runner,scope.from));
+  return watcher(agent,{...scope,signal},async(request,observe)=>{
+    if (!('plan' in request) || !request.result) return undefined;
+    const {team} = request;
+    if (team && !team.workers.includes(agent.me) && !team.reviewers.includes(agent.me)) return undefined;
+    return run({...scope,post:request.source,receipt:request.result.receipt},observe);
+  },true);
 }
 
 export function serviceScan(options:Input) {
   const input = { ...options, ...serviceTraffic(options.agent, options.respond) };
+  if (input.id==='listen') return listenerScan(input);
   if (input.values.join!==undefined) return joinedScan(input,input.values.join);
   const scope = route(input);
   const run = input.id === 'publish' ? publisherRole(input) : workerRole(input,scope.publisher);

@@ -10,16 +10,16 @@ import { reportReceipt } from './forum-report.js';
 import { discordId } from './forum-task.js';
 import { elapsed } from './forum-deadline.js';
 
-type Scope = { from:string; via:string; publisher:string; post:string; receipt:string };
+export type JoinScope = { from:string; via:string; publisher:string; post:string; receipt:string };
 type Site = Pick<ForumAgent,'guild'|'forum'>;
 const invalid = 'Check the publisher’s original Plan published message link, member, bridge, publisher and forum.';
 const pattern = /^https:\/\/discord\.com\/channels\/(\d+)\/(\d+)\/(\d+)$/;
 
-function link(site:Site, scope:Scope) {
+function link(site:Site, scope:JoinScope) {
   return 'https://discord.com/channels/'+discordId(site.guild)+'/'+discordId(scope.post)+'/'+discordId(scope.receipt);
 }
 
-function trusted(scope:Scope) {
+function trusted(scope:JoinScope) {
   return ' --from '+discordId(scope.from)+' --via '+discordId(scope.via)+' --publisher '+discordId(scope.publisher);
 }
 
@@ -33,7 +33,7 @@ export function invitation(site:Site, request:ReturnType<typeof planRequest>) {
   return 'diswarm agent join '+destination(site,request);
 }
 
-export function joinScope(agent:ForumAgent, url:string, values:Options):Scope {
+export function joinScope(agent:ForumAgent, url:string, values:Options):JoinScope {
   const parsed = pattern.exec(url);
   if (values.from?.length!==1 || values.after!==undefined || values.post!==undefined ||
       !parsed || parsed[1]!==agent.guild) throw Error(invalid);
@@ -42,7 +42,7 @@ export function joinScope(agent:ForumAgent, url:string, values:Options):Scope {
   return { from,via,publisher,post:discordId(parsed[2]),receipt:discordId(parsed[3]) };
 }
 
-export async function joinedProposal(agent:ForumAgent, scope:Scope) {
+export async function joinedProposal(agent:ForumAgent, scope:JoinScope) {
   for await (const request of agent.requests(scope)) {
     if ('plan' in request && request.result?.receipt===scope.receipt)
       return { ...request, result:request.result };
@@ -66,7 +66,7 @@ function sourceArgs({project,base}:Proposal) {
   return name+' --base '+(base ?? 'COMMIT');
 }
 
-function commands(site:Site & {me:string}, scope:Scope, request:Proposal, {kinds,paused}:{kinds:Set<string>;paused?:boolean}) {
+function commands(site:Site & {me:string}, scope:JoinScope, request:Proposal, {kinds,paused}:{kinds:Set<string>;paused?:boolean}) {
   const common = ' HARNESS --join '+link(site,scope)+trusted(scope)+' --once --limit 1';
   const worker = 'diswarm agent serve work'+common;
   const result = [];
@@ -111,7 +111,7 @@ export function canDiscuss(plan:Awaited<ReturnType<typeof readPlan>>, now:number
   return !plan.stopped && !elapsed(plan.gate.task,now) && plan.views.some(view=>resultAnchor(view,bot));
 }
 
-export async function readJoined(agent:ForumAgent, scope:Scope) {
+export async function readJoined(agent:ForumAgent, scope:JoinScope) {
   const request = await joinedProposal(agent,scope);
   const team = membership(request,agent.me);
   const { plan,release } = request.result;
@@ -156,9 +156,12 @@ export async function inspectJoin(agent:ForumAgent, url:string, values:Options) 
     report, ...checkCommands(agent,joined),
     decisions:'diswarm agent decisions QUERY --join '+destination(agent,request),
     activity:'diswarm agent activity --join '+destination(agent,request)+' --state PATH',
-    ...!result.stopped && !elapsed(result.gate.task,agent.now()) && {planChat:resultCommand(agent,request)+' --plan-chat'},
+    ...!result.stopped && !elapsed(result.gate.task,agent.now()) && {
+      planChat:resultCommand(agent,request)+' --plan-chat',
+      followUps:'diswarm agent serve listen HARNESS --join '+destination(agent,request)+' --limit 4'
+    },
     ...canDiscuss(result,agent.now(),agent.me) && { discussion:resultCommand(agent,request) },
     project:request.project, base:request.base, guidance:request.guidance, publicUsage:request.usage, tasks,
-    instructions:'Review the posts and trusted identities. For read-only activity, use a private PATH per plan. Choose codex or claude for HARNESS. Supply local files and a trusted full commit for projects. Use different bots for author and reviewer. Work and review scan once. Omit --once to wait through failures and archived tasks until reopened, stopped or out of turns. Use planChat for @mentions in the proposal and discussion for completed tasks. Each listener can spend tokens and reply publicly. checkOnReport waits for the publisher. checkPlan pins a commit. Both require an independent approval by this bot and an isolated, trusted local Bun script. The script hash and exit status are public.',
+    instructions:'Review the posts and trusted identities. For read-only activity, use a private PATH per plan. Choose codex or claude for HARNESS. Supply local files and a trusted full commit for projects. Use different bots for author and reviewer. Work and review scan once. Omit --once to wait through failures and archived tasks until reopened, stopped or out of turns. Use planChat for the proposal, discussion for completed tasks or followUps to keep answering both after the report. Run one listener per bot. Each can spend tokens and reply publicly. The followUps limit counts retained replies per bot across both locations. checkOnReport waits for the publisher. checkPlan pins a commit. Both require an independent approval by this bot and an isolated, trusted local Bun script. The script hash and exit status are public.',
     commands:commands(agent,scope,request,{kinds,paused:progress.pickup?.paused}) };
 }

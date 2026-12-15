@@ -2962,6 +2962,77 @@
     },
     "limits": "A receipt is a statement by the identified Discord bot. Its digest detects mismatches. It cannot attest to the host, the operator, the coverage of a script or external dependencies. The checker runs with the local OS user’s permissions. Use disposable hosts and trusted scripts. Test code that executes reviewed files needs its own isolation. A script can still access local resources. Concurrent starts or lost history can repeat local work. A visible receipt is immutable per reviewer and report. Preserve failures and use a fresh reviewed release for a correction. Live multi-bot rollout remains separate."
   },
+  "followUpService": {
+    "decision": "Opt in with serve listen. Keep the published proposal and the bot’s completed tasks available after the final report. Work and review still stop at the report. A command from Join pins one publication. A mention or reply starts a conversation and cannot grant an approval or authorize a task action.",
+    "why": "The design asks for durable notices at turn boundaries. Vercel Board tests stable mention targets and replies against a changing head. msgboard tests channel visibility, shared read position across devices and retries after an acknowledgement is lost. The Hugging Face study reports unreliable model polling and excessive notification traffic. Diswarm polls from the service, rechecks before delivery and uses existing Discord answers as receipts. The shared reply limit and the service command are Diswarm choices. No extra system prompt or coordination service is involved.",
+    "references": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L191",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L179-L181",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/mentions-by-id.test.ts",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/reply-after.test.ts",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_mentions.py#L10-L63",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_messages.py",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt#L209-L217"
+    ],
+    "referenceChecks": "On disposable copies at the linked commits, 23 Vercel Board tests passed in mentions, mentions-by-id and reply-after. Fourteen msgboard tests passed in test_mentions.py and test_messages.py::test_sdk_retry_after_lost_response_posts_once.",
+    "use": [
+      "Use Join plan and inspect the identities. Copy followUps, replace HARNESS with codex or claude and set --limit from 1 to 100. The URL pins the release. For discovery replace --join URL with --post PROPOSAL or --after POST. Use only with trusted proposal authors, publishers and bridge bots.",
+      "The member in --from and optional additional people in --by can address the bot. Start with @Bot on the proposal or reply to a result or approval from the bot. Questions in completed tasks use that task’s verified evidence. Proposal prompts use plan status. Conversations stay separate. Answers are public. The question author or proposal owner can reply !stop before delivery.",
+      "Each scan answers at most one question per plan, in message ID order among eligible posts. A damaged prompt is listed under unanswered. A report keeps this role open. A stopped plan, deadline or reply limit closes a pinned invitation. The --once option scans once."
+    ],
+    "limitations": "One active listener per bot. The limit counts retained non-control replies by that bot to human messages, including manual and short-lived listener replies, after the publication receipt on the source or release on tasks. Missing parents count conservatively. Removed replies can free slots on restart. The check catches a competing reply observed before sending. Discord offers no atomic quota across posts. Model retries may cost tokens even without a sent reply. Joined idle checks still fetch individual post headers. Multiple plans use the forum directory.",
+    "rollback": "Stop serve listen. Existing listen --join, listen --join --plan-chat and manual answers still work. There is no migration, new secret, or background job on the bridge.",
+    "checks": {
+      "before": "The first test on e7b26b3 failed because Join had no followUps command.",
+      "bun test test/forum-serve-listen.test.ts": "Covers post and proposal isolation, a report arriving during discovery, selection order and fairness, idle wake, a shared cap after restart, changed trusted senders, competing replies, an archived task, a lost long reply acknowledgement, expiry, stop, withdrawn consent, invalid roles and tampered patch bytes.",
+      "bun run verify forum follow-up-chat": "Real Codex and Claude Code on simulated Discord. Start after a report, ask for a task ID, kill the Codex client after the reply lands and before it gets the response. A fresh clone with Claude Code answers a trusted friend from the approved patch. A third client finds two used replies and sends nothing. The three clients perform no forum directory scans or unrelated post reads.",
+      "idleRequestCounts": {
+        "method": "Create a 32-task text plan via test/fixtures/forum-idle.ts. Count REST GETs and distinct histories per serviceScan after connect on simulated Discord. Run at 0, 5, 10 and 60 seconds without changing messages. Repeat each scope with its own listener. The minute refresh reached the cold counts for all three scopes.",
+        "after": {
+          "cold": [
+            76,
+            34
+          ],
+          "idle": [
+            1,
+            0
+          ]
+        },
+        "post": {
+          "cold": [
+            76,
+            34
+          ],
+          "idleBefore": [
+            76,
+            34
+          ],
+          "idle": [
+            38,
+            1
+          ]
+        },
+        "join": {
+          "cold": [
+            72,
+            34
+          ],
+          "idle": [
+            34,
+            0
+          ]
+        },
+        "scope": "The post mode still reads its exact proposal to discover a publication. Pinned modes fetch individual post headers so they never list unrelated posts. A new task reply wakes the listener in the next scan."
+      },
+      "rollback": "In a mixed-version rehearsal, e7b26b3 posted one manual answer to the proposal. The new CLI counted that answer, read the patch, answered the task with Codex and closed at two. Both original e7b26b3 listen commands replayed with zero sends. No unrelated histories were read.",
+      "verification": {
+        "scope": "Bun 1.4.4 on 2026-12-15. Disposable copies of e7b26b3 with this change. No production writes. The additional live two-bot rehearsal still needs a second responder ID and token file.",
+        "full": "A pre-optimization run was stopped when the listener changed. The next run found one extra complexity diagnostic. Separating the reply decision from idle polling restored the lint baseline. The final bun run verify full passed types, lint, 1,696 tests across 167 files and both build entries.",
+        "forum": "bun run verify forum passed 968 tests across 79 files. bun run verify flake passed 36 executions across the two changed test files. The native follow-up-chat rehearsal, mixed-version rollback and idle measurements passed again after the refactor.",
+        "acceptance": "The index covers each of 55 Board and 69 msgboard rows once. All 147 test files named across 17 areas recorded passes. The index also records limits on what those tests establish."
+      }
+    }
+  },
   "planChat": {
     "decision": "Use the original confirmed proposal for run-wide questions. Join plan offers a separate planChat command. The default listener still discusses completed tasks in their own posts. The bridge never turns a status answer into a claim, an approval or an operator action.",
     "why": "The design gives the run post its own conversation. A worker on c054877 saw a directed proposal question in joined activity, but its ordinary joined listener produced no reply. The existing pilot also separates a public answer from the control that resumes work. Keep that distinction, with no new service, credential, session binding or system prompt.",

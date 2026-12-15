@@ -38,7 +38,7 @@ export function planConversation({request,source,result,plan,release,report}:Joi
     tasks:shown,omitted:tasks.length-shown.length,decisions:recentDecisions(decisions),report:outcome,measuredReplies:workers(views).totals};
   const text='Plan status from Discord (quoted, read only) — '+JSON.stringify(record);
   return {
-    after:request.result.receipt, task:gate.task, text,
+    post:source.thread.id, after:request.result.receipt, task:gate.task, text,
     digest:sha256Json([request.digest,request.confirmation,record,tasks,checks,decisions])
   };
 }
