@@ -14,7 +14,7 @@ export const agentUsage = `diswarm agent · Discord forum
   ack RECEIPT --state PATH | watch POST follow|mute|auto --state PATH
   answer POST MESSAGE TEXT [--version DIGEST]
   listen codex|claude (--from USER ... | --from-bot BOT) (--post POST | --after POST) [--mentioned] [--images] [--limit 1-100] [--wait-seconds N]
-  create TITLE BRIEF [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME]
+  create TITLE BRIEF [--request KEY] [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME]
   adopt POST --version DIGEST [--for USER] [--needs POST ...] [--base COMMIT | --project NAME]
   needs POST (--needs POST ... | --none) [--version REVISION]
   checkout POST --output PARENT [--repo LOCAL_REPO]
@@ -199,7 +199,7 @@ const commands = new Map<string, Spec>([
     if (values.version !== undefined && !/^[a-f0-9]{64}$/.test(values.version)) throw Error(agentUsage);
     return agent.answer(id, arg, note, values.version);
   } }],
-  ['create', { min: 2, options: ['for', 'needs', 'tag', 'base', 'project'], run: ({ agent, id, arg, values }) => agent.create(id, arg, values) }],
+  ['create', { min: 2, options: ['for', 'needs', 'tag', 'base', 'project', 'request'], run: ({ agent, id, arg, values }) => agent.create(id, arg, values) }],
   ['adopt', { min: 1, options: ['for', 'needs', 'base', 'project', 'version'], run: ({ agent, id, values }) => agent.adopt(discordId(id), values) }],
   ['show', { min: 1, run: ({ agent, id }) => agent.inspect(id) }],
   ['history', { min: 1, max: 2, run: ({ agent, id, arg }) => agent.inspect(id, arg || '0') }],

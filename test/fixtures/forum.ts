@@ -86,10 +86,12 @@ export function discord(step = 1n) {
       },
       async post(path,opts) {
         if (path===Routes.threads(forum)) {
-          const body = opts?.body as { message: Body; name: string };
+          const body = opts?.body as { message: Body; name: string; applied_tags?: string[] };
           assert.deepEqual(body.message.allowed_mentions.parse, []);
           const post=create(body.name,body.message.content,id);
-          return posts.get(post)!.thread;
+          const thread = posts.get(post)!.thread;
+          if (body.applied_tags?.length) thread.applied_tags = body.applied_tags;
+          return thread;
         }
         for (const [post] of posts) if (path===Routes.channelMessages(post)) {
           const body = opts?.body as Body;

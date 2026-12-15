@@ -3,15 +3,18 @@ import { execFileSync } from 'node:child_process';
 import { symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { context } from '../../src/forum-chat.js';
+import { ForumAgent } from '../../src/forum-agent.js';
 import { discussion } from '../../src/forum-text.js';
 import { temporaryDirectory } from '../../src/temporary-directory.js';
 import { alice, bob, discord, forum, inboxBot, other, owner } from '../../test/fixtures/forum.js';
 import { phone } from '../../test/fixtures/forum-phone.js';
 
+const create = process.argv.includes('--create');
 const tasks = process.argv.includes('--tasks');
 const holds = process.argv.includes('--holds');
 const adoption = process.argv.includes('--adoption');
-const revision = tasks ? '4302815cfeaf2ca274d4fab40dbe08503888c0c5' : adoption ? 'c5bf69b3cee217fbadb2092a62b8a533d3fc4b5f' : holds ? 'b72c9c43751291dc2522ea159727da7c04979c72' : '52771846895c01ffc205969f216859bee2d80e3c';
+const revision = create ? '41b00a986a2b6767d7522c2fbe1063b9a2a79303' : tasks ? '4302815cfeaf2ca274d4fab40dbe08503888c0c5' : adoption ? 'c5bf69b3cee217fbadb2092a62b8a533d3fc4b5f' : holds ? 'b72c9c43751291dc2522ea159727da7c04979c72' : '52771846895c01ffc205969f216859bee2d80e3c';
 const root = resolve(import.meta.dir, '../..');
 
 async function loadPrevious(dir: string) {
@@ -126,9 +129,41 @@ async function compareResume(legacy: Awaited<ReturnType<typeof loadPrevious>>, c
   return { previous, current, recovered };
 }
 
+async function compareCreation(legacy: Awaited<ReturnType<typeof loadPrevious>>, dir: string) {
+  const prior: typeof import('../../src/forum-chat.js') = await import(join(dir, 'src/forum-chat.ts'));
+  const d = discord();
+  const rest = d.api(alice), send = rest.post;
+  rest.post = async (...args) => {
+    if (d.posts.size) throw Error('Interrupted after creating the draft');
+    return send(...args);
+  };
+  const args = ['Build', 'Update the receipt', { request: 'build', for: bob }] as const;
+  const creator = await ForumAgent.connect(rest, forum, d.now);
+  await assert.rejects(creator.create(...args), /Interrupted/);
+  const [post] = d.posts.keys();
+  assert(post);
+  const old = await legacy.connect(d.api(bob), forum, d.now);
+  const audience = { actors: new Set([alice]), me: bob, bot: true };
+  const draft = await old.discussion(post);
+  assert.equal((await old.inspect(post)).state, 'discussion');
+  assert(prior.context(draft, audience));
+  assert.equal(context(draft, audience), undefined);
+  const active = await (await d.open(alice)).create(...args);
+  assert.equal(active.id, post);
+  assert.equal((await old.inspect(post)).state, 'ready');
+  assert.equal(prior.context(await old.discussion(post), audience), undefined);
+  await old.change(post, '!claim');
+  const done = await old.change(post, '!done Delivered');
+  const replay = await (await d.open(alice)).create(...args);
+  assert.equal(replay.revision, done.revision);
+  assert.equal(replay.state, 'done');
+  assert.equal(replay.messages.length, 4);
+  return { oldDraftChat: true, currentDraftChat: false, oldAfterActivation: 'ready', replay: replay.state, messages: 4 };
+}
+
 await using dir = await temporaryDirectory(join(tmpdir(), 'forum-rollback-'));
 const legacy = await loadPrevious(dir.path);
-const cases = tasks ? [await compareResume(legacy, false), await compareResume(legacy, true)] : adoption ? [await compareAdoption(legacy, dir.path)] : holds
+const cases = create ? [await compareCreation(legacy, dir.path)] : tasks ? [await compareResume(legacy, false), await compareResume(legacy, true)] : adoption ? [await compareAdoption(legacy, dir.path)] : holds
   ? [await compareHold(legacy, 'hold'), await compareHold(legacy, 'assign')]
   : [await compare(legacy, owner), await compare(legacy, alice)];
 console.log(JSON.stringify({ discord: 'simulated', revision, cases }));

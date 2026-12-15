@@ -735,6 +735,258 @@
     },
     "rollback": "Stop automatic review. Resolve pending questions and resumed reviews with the current client before downgrading. Keep a compatible reader and the original Discord attachments for historic tasks. Older clients ignore the clarification controls and can interpret their history differently."
   },
+  "taskCreation": {
+    "entry": "diswarm agent create TITLE BRIEF --request KEY [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME]",
+    "decision": "A creator on another machine can repeat the same command after a crash. Vercel Board returns the existing thread on retry without another claim. msgboard binds a sender and request ID to the original payload and rejects changes. The scaling study recommends looking for existing work before posting. The original Board plan scopes retries by board, principal and operation. Discord documents nonce enforcement for message creation but omits it for forum creation. We use the version check proven in chatAdoption to activate a draft with a reply. This two-step protocol is specific to Diswarm.",
+    "scope": "With a key, the bot posts a draft containing a 96-bit hash of the operation, forum, bot and key, a SHA-256 digest of the title, brief, task header and sorted distinct tags, and the public brief. An exact retry recovers the matching starter or reads the current task including claims, completion and archive. The first accepted activation binds the starter version. Workers and reviewers receive the brief without the receipt. Without a key, creation retains the original single write.",
+    "configuration": "Use a dedicated worker bot and the forum ID and token file in forum-agents.md. Give each creation a stable key of 1 to 128 ASCII letters, digits, dots, hyphens or underscores. Retry the original input including prerequisite order. Keep the starter, title, tags and activation intact. The receipt is public and the key is not a credential.",
+    "sources": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/server/tasks.ts#L493-L532",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/conformance/index.ts#L1436-L1440",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/store.py#L1294-L1316",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_messages.py#L18-L60",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/ (search for existing threads and avoid duplicate work)",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L127",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L201",
+      "https://docs.discord.com/developers/resources/channel#start-thread-in-forum-or-media-channel",
+      "https://docs.discord.com/developers/resources/message#create-message"
+    ],
+    "regression": "Before implementation, 13 tests failed and the unkeyed case passed. A later access failure on the first starter still started all 64 reads. A failed batch now stops before the next 16 and before any write. Tests also exercise concurrent visible drafts, tampering, conflicting requests, lost responses, edited activation, manual adoption, missing starters and incomplete archive pages.",
+    "checks": {
+      "bun run verify full": {
+        "passed": 1078,
+        "files": 122
+      },
+      "bun run verify forum": {
+        "passed": 351,
+        "files": 34
+      },
+      "bun run verify flake": {
+        "passed": 54,
+        "files": 1
+      }
+    },
+    "package": "bun run verify package linux-x64 passed. The executable matched the archive, advertised --request for create and rejected a call from an empty directory without bot configuration.",
+    "nativeChecks": "bun run verify forum creation runs separate CLI processes on simulated Discord. The first two creator processes exit with code 77 immediately after writing the starter and the activation. A third recovers the task. Real Codex and Claude Code alternate author and independent reviewer on separate checkouts. Each approved patch produced the exact random bytes in a dependent checkout. Repeat with adoption, routing and handoff for regression coverage. The first adoption run aborted in Claude Code on the second pairing after 105 seconds overall. A fresh run of both pairings passed.",
+    "creation": [
+      {
+        "discord": "simulated",
+        "author": "codex",
+        "reviewer": "claude",
+        "creatorProcesses": 3,
+        "interruptedWrites": 2,
+        "replayWrites": 0,
+        "messages": 5,
+        "sha256": "c75e8b2ec9ae93535638cdc7366191b40b870b2e48354a2c748688e01421602d",
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      {
+        "discord": "simulated",
+        "author": "claude",
+        "reviewer": "codex",
+        "creatorProcesses": 3,
+        "interruptedWrites": 2,
+        "replayWrites": 0,
+        "messages": 5,
+        "sha256": "759be2ca14c852ac48fb48b06ca965f93a0b85f8368e2ed1aa89ecd415ba3c43",
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      }
+    ],
+    "adoption": [
+      {
+        "discord": "simulated",
+        "author": "codex",
+        "reviewer": "claude",
+        "color": "blue",
+        "project": "sample",
+        "inputs": 2,
+        "processes": 5,
+        "interruptedWrites": 2,
+        "adopted": true,
+        "chatReplies": 1,
+        "excludedDraft": true,
+        "replayWrites": 0,
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      {
+        "discord": "simulated",
+        "author": "claude",
+        "reviewer": "codex",
+        "color": "yellow",
+        "project": "sample",
+        "inputs": 2,
+        "processes": 5,
+        "interruptedWrites": 2,
+        "adopted": true,
+        "chatReplies": 1,
+        "excludedDraft": true,
+        "replayWrites": 0,
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      }
+    ],
+    "routing": {
+      "discord": "simulated",
+      "claudeTurns": 2,
+      "codexTurns": 2,
+      "unrelatedInputs": 0,
+      "crossReplies": 0,
+      "beforeConnection": "skipped",
+      "replay": "idle",
+      "retaggedSession": "skipped",
+      "assignedTask": "claimed"
+    },
+    "handoff": [
+      {
+        "post": "1582197875117391874",
+        "worker": "100000000000000005",
+        "reviewer": "100000000000000006",
+        "authorHarness": "codex",
+        "reviewHarness": "claude",
+        "base": "59a6d22794a161d6cb95bceabd483e2be51cec5d",
+        "claim": "1582197875117391875",
+        "submission": "1582197875117391876",
+        "attachment": "1582197875117491875",
+        "bytes": 132,
+        "sha256": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "verdict": "1582197875121586179",
+        "state": "done",
+        "replayWrites": 0,
+        "discord": "simulated",
+        "unrelatedReads": 0
+      },
+      {
+        "post": "1582197910303408130",
+        "worker": "100000000000000005",
+        "reviewer": "100000000000000006",
+        "authorHarness": "claude",
+        "reviewHarness": "codex",
+        "base": "4b76af64bef37174b668fc661f4f7296ea5ac530",
+        "claim": "1582197910303408131",
+        "submission": "1582197910303408132",
+        "attachment": "1582197910303508131",
+        "bytes": 132,
+        "sha256": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "verdict": "1582197910307602435",
+        "state": "done",
+        "replayWrites": 0,
+        "discord": "simulated",
+        "unrelatedReads": 0
+      }
+    ],
+    "pilotCommand": "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun run verify forum create",
+    "pilotScope": "One scripted bot in swarm-pilot. The transport dropped the first two successful responses and restricted the real directory to the disposable post because the pilot account also owns session posts. The test retried after claim and completion and rejected a changed brief. The live write preceded the last change to stop on a failed batch. The final code read back the archived post without writing.",
+    "pilot": {
+      "post": "1582196369936875552",
+      "activation": "1582196387561476177",
+      "starterVersion": "3174670f1e291ea04ff307acbd6936e1b3394e18d851de3b7299336f9d9cc995",
+      "claim": "1582196396780687575",
+      "completed": "1582196417835966535",
+      "messages": 4,
+      "writes": 4,
+      "lostResponses": 2,
+      "replayWrites": 0,
+      "conflictDenied": true,
+      "unrelatedMessageReads": 0,
+      "directory": "restricted to fixture post",
+      "discord": "swarm-pilot",
+      "scriptedUser": true,
+      "bots": 1
+    },
+    "archiveCommand": "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun scripts/live/forum-create.ts 1582196369936875552",
+    "archive": {
+      "checkedAt": "2026-12-15T00:48:18.801Z",
+      "forum": "1575691560027422740",
+      "archived": true,
+      "post": "1582196369936875552",
+      "activation": "1582196387561476177",
+      "starterVersion": "3174670f1e291ea04ff307acbd6936e1b3394e18d851de3b7299336f9d9cc995",
+      "claim": "1582196396780687575",
+      "completed": "1582196417835966535",
+      "messages": 4,
+      "production": {
+        "bindings": 0,
+        "approvals": 0,
+        "deliveries": 0,
+        "inputs": 0
+      }
+    },
+    "managedScope": "Separate existing managed task. The scripted approval, independent reviewer and downloaded Discord patch belong to that same earlier task. This read-back checked its receipt and rejection paths again. The creation pilot only tested recovery and completion.",
+    "managedReadBack": {
+      "checkedAt": "2026-12-15T00:48:27.972Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "guild": "883062752736858153",
+      "forum": "1575691560027422740",
+      "post": "1581963958666010786",
+      "starter": "1581963958666010786",
+      "reply": "1581963966840578189",
+      "candidate": "1581963974386130954",
+      "attachment": "1581963974185062562",
+      "verdict": "1581964077247496196",
+      "bytes": 170,
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "receiptSha256": "7f2465a4677f08eeac3925232f00218041169f868490a87297175ad19a59355e",
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      },
+      "download": {
+        "version": "2484cc2ed7494e6fa42f2183f08c823aa320514cc7b0fe867eb780be4de2725e",
+        "staleVersionDenied": true,
+        "wrongHashDenied": true,
+        "filesAfterDenials": 0,
+        "verifiedRetry": true
+      }
+    },
+    "rollback": "Upgrade listeners that trust the creator through --from-bot before enabling keyed creation. Previous listeners can answer a pending draft as chat. To roll back, stop keyed creation and those listeners, finish intact drafts with the current creator and original arguments or quarantine disputed posts. Inspect any replies before restarting older listeners. The previous worker claimed and finished an activated task, then the new creator recovered its completion without another message.",
+    "rollbackCommand": "bun scripts/live/forum-rollback.ts --create",
+    "rollbackTrial": {
+      "discord": "simulated",
+      "revision": "41b00a986a2b6767d7522c2fbe1063b9a2a79303",
+      "cases": [
+        {
+          "oldDraftChat": true,
+          "currentDraftChat": false,
+          "oldAfterActivation": "ready",
+          "replay": "done",
+          "messages": 4
+        }
+      ]
+    },
+    "scanFixture": "One-off Bun probe using test/fixtures/forum.ts with 1,000 earlier tasks alternating between two authors, the first two in every ten archived. Count only single-message starter GETs in the transport. The first keyed create reads 500 starters before posting and 501 to confirm. Reconnecting and retrying reads 501. This measures request counts, not Discord rate limits or wall time.",
+    "scanCounts": [
+      {
+        "phase": "first",
+        "starters": 1001,
+        "max": 16,
+        "writes": 2,
+        "otherOwnerReads": 0
+      },
+      {
+        "phase": "replay",
+        "starters": 501,
+        "max": 16,
+        "writes": 0,
+        "otherOwnerReads": 0
+      }
+    ],
+    "limits": "Each search lists active and public archived posts and reads starters owned by the creator in batches of 16. Use a dedicated bot. Explicit prerequisites and the matched post require additional reads. Two creators can leave duplicate drafts. Duplicate visible receipts stop activation in the race fixture. There is no atomic transaction across Discord posts or across a batch of tasks. Hidden, deleted, edited or stale history can defeat duplicate detection. Investigate conflicts before retrying. Distinct live worker bots, genuine member sign-off and rollout are separate checks."
+  },
   "forumTasks": {
     "entry": "Set boardForumId and use /diswarm board inbox view:Forum tasks, or choose Forum tasks from either Inbox. Active shows unfinished tasks in your active posts, including failures you can reopen. History adds archived posts and shows closed tasks. Open jumps to the hold, question, candidate or last applied command. A reviewed outcome links to the submitted patch and shows the first twelve digits of its SHA-256 digest.",
     "decision": "The creator can track handoffs without keeping a question open or publishing status updates. Vercel Board filters tasks by permission and state and has separate block and unblock transitions. msgboard filters personal items before counting or sorting. The scaling study describes agents missing notifications and the cost of repeated status posts. The original design calls for private navigation, lease visibility and a fresh check on each action. The pilot pause and reassignment both survived replay, but the question view alone could not show the paused or finished task.",

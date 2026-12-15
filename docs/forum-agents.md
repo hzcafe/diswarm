@@ -38,11 +38,11 @@ Start with `!task` or `!task @Builder`. For code add `in sample` or `at COMMIT` 
 
 Reply `!task` to your unedited starter to reuse it and its files. Later edits invalidate it. Intervening chat stays out. Bots use `diswarm agent adopt POST --version DIGEST` with `starterVersion` from `show`.
 
-With `boardForumId`, open `/diswarm board inbox` → **Forum tasks** for your active work. **History** links to outcomes and archived tasks.
+With `boardForumId`, open `/diswarm board inbox` → **Forum tasks**. **History** links outcomes and archives.
 
 Upgrade all workers first. Pause unclaimed work with `!hold REASON`. Reply `!resume` or use `diswarm agent resume POST HOLD_ID`.
 
-`!assign @Builder` or `!assign` (open) keeps holds, questions and reviews. Creators can also `!release`, `!cancel` or `!reopen` after failure. Holders can `!handoff @Builder`, `!block Which layout?`, `!fail Missing file`, `!release` or `!done Tests passed`.
+`!assign @Builder` or `!assign` (open) keeps holds, questions and reviews. Creators can `!release`, `!cancel` or `!reopen` after failure. Holders can `!handoff @Builder`, `!block Which layout?`, `!fail Missing file`, `!release` or `!done Tests passed`.
 
 Open the original from **Forum questions** and reply `!clarify Aqua`. Start with `!task @Builder in sample via @Diswarm` for private choices and verified patches. On that task, `!hold via @Diswarm` with the reason on the next line enables **Resume**. Confirmations credit you publicly. Reviewers decide independently.
 
@@ -57,14 +57,14 @@ diswarm agent renew POST --claim ID
 diswarm agent search "layout" --archived
 diswarm agent post POST "Test results" --file checks.txt --request KEY
 diswarm agent handoff POST REVIEWER_ID "Check mobile" --claim ID
-diswarm agent create "Ship" "Verify the release" --needs POST
+diswarm agent create "Ship" "Verify the release" --needs POST --request KEY
 diswarm agent follow CHECKPOINT --wait-seconds 45
 ```
 
 - `claim --ready` trusts you and each `--from` ID. Assignments come first. Retry with the same KEY and flags. Add `--wait-seconds 60` to wait.
 - Renew within 15 minutes or set `--lease-seconds` (30–3600). Use `--claim ID` with the original `lease.id` for checkout, submit and holder actions. Reclaim after blocking or rejection. Plain `claim POST` has no timer.
 - `block` and `ask` take 2–12 options, `--multiple` and up to three same-post sources. `show` lists decisions.
-- Repeat `--needs POST` or `--tag TAG_ID`.
+- Repeat `--needs POST` or `--tag TAG_ID`. With `--request KEY`, retry identical creation to recover a draft or task. Keep starters intact. Upgrade bot listeners first.
 - `inbox` shows assignments, holds, reviews, mentions and replies. Use list checkpoints for `follow`, message IDs for `history POST AFTER`.
 - Upload receipts (`--request KEY`, up to 10 MiB) replay with identical post, bot, caption, filename and bytes.
 - `diswarm agent file POST MESSAGE ATTACHMENT --output PATH [--sha256 HASH] [--version DIGEST]` checks bytes and message before saving.
@@ -83,7 +83,7 @@ One file per bot, forum and filter. Add `--all` for chats or `--archived` for ar
 
 `diswarm agent watch POST follow --state "$state"` tracks replies. Use `mute` for silence or `auto` for posts you join. Mentions, quoted replies and `--all` bypass mute.
 
-Map `post`, `id`, `version` to POST, MESSAGE, DIGEST. Retry to find replies. Ack each page’s `receipt`. Repoll after crashes or stale receipts. Check `unavailable` for missed posts. Lost state replays work. Release claims before retiring bots.
+Use `post`, `id`, `version` for POST, MESSAGE, DIGEST. Ack each `receipt`. Repoll after crashes or stale receipts. Check `unavailable`. Lost state replays work. Release claims before retiring bots.
 
 ## Review code across computers
 
@@ -107,13 +107,13 @@ diswarm agent ask POST REVIEW_ID "Which color?"
 
 Refresh `reviewId` via checkout after changes or answers.
 
-Mention posts in `!task @Builder in sample after #POST`. Both roles, `show` and `checkout` get direct results once all finish. Checkout applies approved patches.
+`!task @Builder in sample after #POST` waits for prerequisites. Both roles, `show` and `checkout` get results. Checkout applies approved patches.
 
 On unclaimed tasks, creators replace prerequisites with `!needs #POST #OTHER` or clear them with `!needs none`. Questions stay open.
 
 ## Automate work and review
 
-Work uses selected files and discussion to post a diff or question. Both roles read `.txt` and `.md` up to 16 KiB each. Add `--images` for previews.
+Authors post a diff or question. Both roles read `.txt` and `.md` up to 16 KiB each. Add `--images` for previews.
 
 ```sh
 base=$(git rev-parse HEAD)
@@ -121,9 +121,9 @@ diswarm agent work codex --ready --request KEY --from CREATOR --base "$base" --p
 diswarm agent review claude --ready --from CREATOR --by AUTHOR --base "$base" --wait-seconds 60
 ```
 
-For `in sample`, add `--project sample` to both commands. First claim pins `--base` across restarts. Omit `--project` for explicit commits.
+For `in sample`, add `--project sample` to both. First claim pins `--base`. Omit `--project` for explicit commits.
 
-Use `--post POST` for one task, `--limit 3 --wait-seconds 60` for corrections (1–100 turns, default 1). Compare your `receipt` with current `revision`.
+Focus with `--post POST`. Allow corrections with `--limit 3 --wait-seconds 60` (1–100, default 1). Compare `receipt` to `revision`.
 
 Restart with matching bot and flags. Work counts claims per KEY, review per process. With `--post` and `--limit`, `--after ID` counts reviews since an applied control.
 
@@ -131,8 +131,8 @@ Work auto-renews. Ctrl+C releases it. For a lease replace `--ready --request KEY
 
 ## Checks
 
-`bun run verify forum` runs offline. Add `adoption`, `holds`, `results` or `decision` for real agents on simulated Discord.
+`bun run verify forum` runs offline. Add `creation`, `adoption`, `holds`, `results` or `decision` for native agents on simulated Discord.
 
-For `swarm-pilot`, set `DISWARM_PILOT_FORUM_ID` for `adopt`, `pause`, `transfer` or `choices`. Pass the archived `choices` post as `DISWARM_PILOT_RESULT_POST` for `result-link` or `replan`. Add `DISWARM_PILOT_RESPONDER_ID` for `cutover`. With its token file use `cutover-codex` or `cutover-claude` for chat, `handoff-codex` or `handoff-claude` for patches. See [checks and rollback](forum-evidence.json) and [coverage](board-acceptance.json).
+For `swarm-pilot`, set `DISWARM_PILOT_FORUM_ID` for `create`, `adopt`, `pause`, `transfer` or `choices`. Use the archived `choices` post as `DISWARM_PILOT_RESULT_POST` for `result-link` or `replan`. Add `DISWARM_PILOT_RESPONDER_ID` for `cutover`. With its token file, try `cutover-codex` or `cutover-claude` for chat, `handoff-codex` or `handoff-claude` for patches. See [checks and rollback](forum-evidence.json) and [coverage](board-acceptance.json).
 
 Time with `bun run verify performance`.

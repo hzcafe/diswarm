@@ -63,8 +63,8 @@ export function simulatedWorker(d: Fixture, neighbor: string, selected: () => st
   };
 }
 
-async function run(d: Fixture, args: string[], expected = 0) {
-  const child = Bun.spawn({ ...invocation(d, args), stdout: 'pipe', stderr: 'pipe' });
+async function run(d: Fixture, args: string[], expected = 0, actor?: string) {
+  const child = Bun.spawn({ ...invocation(d, args, actor), stdout: 'pipe', stderr: 'pipe' });
   const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   assert.equal(code, expected, stderr);
   if (expected) {
@@ -72,6 +72,23 @@ async function run(d: Fixture, args: string[], expected = 0) {
     return null;
   }
   return JSON.parse(stdout);
+}
+
+export async function recoverCreation(d: Fixture, creator: string, args: string[]) {
+  const post = d.create(args[1]!, '', creator);
+  d.posts.get(post)!.messages.length = 0;
+  prepare(d, post, { creating: true, confirm: false });
+  await run(d, args, 77, creator);
+  const draft = JSON.parse(readFileSync(join(d.dir, 'discord.json'), 'utf8'));
+  assert.equal(draft.messages.length, 1);
+  assert(draft.messages[0].content.startsWith('-# Task request'));
+  await run(d, args, 77, creator);
+  const result = await run(d, args, 0, creator);
+  assert.equal(result.id, post);
+  assert.equal(result.state, 'ready');
+  assert.equal(result.adoption.message, result.messages[1].id);
+  restore(d, post, 2);
+  return post;
 }
 
 async function restartReviewer(d: Fixture, args: string[]) {

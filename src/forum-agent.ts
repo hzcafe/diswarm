@@ -1,11 +1,12 @@
 import { limitConcurrency } from './keyed-queue.js';
 import { ChannelType, Routes } from 'discord.js';
-import { connectForum, forumThreads, getMessage, getPost, messageSchema, postReceipt,
+import { connectForum, forumThreads, scanConcurrency, getMessage, getPost, messageSchema, postReceipt,
   type ForumMessage, type ForumThread, type Transport } from './forum-api.js';
 import { addressedStarter, missing, MissingPost, readDiscussion, SessionPost } from './forum-discussion.js';
-import { commandTarget, compareIds, control, controlText, directReason, discordId, gitCommit, patchName, projectName, replyTo, type ForumTask } from './forum-task.js';
+import { commandTarget, compareIds, control, controlText, directReason, discordId, patchName, replyTo, type ForumTask } from './forum-task.js';
 import { sha256Hex } from './digest.js';
 import { checkChange, confirmChange, needsAttention, type ChangeProof } from './forum-claims.js';
+import { createTask, ordinaryStarter, taskHeader, type CreateOptions, type Opening } from './forum-create.js';
 import { answer } from './forum-answer.js';
 import { prepareReply } from './forum-reply.js';
 import { decisions } from './forum-question.js';
@@ -26,7 +27,7 @@ export type RecordView = {
   prerequisiteResults?: PrerequisiteResult[];
   prerequisiteBase?: string | null;
 };
-export const scanConcurrency = 16;
+export { scanConcurrency };
 
 // A post releases its slot before waiting on its parents. A full batch of children could otherwise deadlock.
 function boundedReader(load: ForumAgent['discussion']) {
@@ -73,23 +74,6 @@ function inboxItem(view: RecordView, me: string) {
   const replies = messages.slice(last + 1).filter(m => directReason(m, view.thread, me, sent));
   if (!needsAttention(view, me) && !replies.length) return undefined;
   return { ...summary(view), messages: replies.map(m => entry(m, view.thread, accepted)) };
-}
-
-function origin(commit?: string, project?: string) {
-  if (project !== undefined) {
-    if (commit !== undefined || !projectName.test(project)) throw Error('Use a project name or a full commit.');
-    return ' in ' + project;
-  }
-  if (commit !== undefined && !gitCommit.test(commit)) throw Error('Supply a full Git commit ID.');
-  return commit ? ' at ' + commit : '';
-}
-
-type Opening = { for?: string; needs?: string[]; base?: string; project?: string };
-
-function taskHeader({ for: assignee, needs = [], base, project }: Opening) {
-  const target = assignee === undefined ? '' : ' <@' + discordId(assignee) + '>';
-  const prerequisites = needs.length ? ' after ' + needs.map(id => '<#' + id + '>').join(' ') : '';
-  return '!task' + target + origin(base, project) + prerequisites;
 }
 
 function matchesAdoption({ task, messages }: RecordView, content: string) {
@@ -223,32 +207,24 @@ export class ForumAgent {
     return { me: this.me, checkpoint, items, unavailable };
   }
 
-  async create(title: string, brief: string, options: Opening & { tag?: string[] } = {}) {
-    const { needs = [], tag: tags = [] } = options;
-    if (!title.trim() || title.length > 100 || !brief.trim()) throw Error('Supply a title and a brief.');
-    const header = taskHeader(options);
-    const message = messageBody(header+'\n'+brief);
-    const read = this.snapshot();
-    const parents = await Promise.all(needs.map(id => read(id)));
-    if (parents.some(parent => parent.task.state === 'discussion')) throw Error('Choose a task as a prerequisite.');
-    const created = postReceipt.parse(await this.rest.post(Routes.threads(this.forum), {body:{
-      name: title, applied_tags: tags.map(discordId), message
-    }}));
-    return this.inspect(created.id);
+  async create(title: string, brief: string, options: CreateOptions = {}) {
+    return createTask(this, this.rest, { title, brief, options });
   }
 
-  async adopt(post: string, options: Opening & { version?: string }) {
+  async adopt(post: string, options: Opening & { version?: string }, check = ordinaryStarter) {
     const { needs = [], version } = options;
     if (!version) throw Error('Supply --version with starterVersion from show.');
     const read = this.snapshot();
     const view = await read(post);
     if (view.thread.owner_id !== this.me) throw Error('Only the creator can adopt a post.');
+    check(view);
     const content = taskHeader(options) + starterLine(version);
     if (matchesAdoption(view, content)) return summary(view);
     if (view.task.state !== 'discussion') throw Error('This post is already a task.');
     if (needs.some(id => compareIds(id, post) >= 0)) throw Error('Choose older task posts as prerequisites.');
     if (!await validNeeds(post, needs, id => read(id))) throw Error('Choose eligible prerequisites without cycles.');
     return this.change(post, content, { expected: post, owner: this.me, check: fresh => {
+      check(fresh);
       if (starterVersion(fresh) !== version) throw Error('The starter changed. Check the post again.');
     } });
   }

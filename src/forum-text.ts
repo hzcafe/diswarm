@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { RecordView } from './forum-agent.js';
 import type { ForumMessage } from './forum-api.js';
+import { draftBrief } from './forum-create.js';
 import { taskHistory } from './forum-graph.js';
 import { readQuestion } from './forum-question.js';
 import { controlText, inboxReply } from './forum-task.js';
@@ -45,7 +46,7 @@ export function discussion(view: RecordView, reviewer = view.task.review?.review
 }
 
 export function taskMessage({ task, thread, accepted }: RecordView, message: ForumMessage) {
-  const entry = { id: message.id, author: message.author.id, text: message.content };
+  const entry = { id: message.id, author: message.author.id, text: draftBrief(message) ?? message.content };
   const creator = thread.owner_id;
   if (!accepted.has(message.id) || entry.author !== task.inboxBot || entry.author === creator ||
       !entry.text.trimStart().startsWith(inboxReply(creator, ''))) return entry;

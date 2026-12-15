@@ -1,3 +1,4 @@
+import { draftBrief } from './forum-create.js';
 import { sha256Json } from './digest.js';
 import type { Discussion } from './forum-agent.js';
 import { attachmentVersion, type ForumMessage } from './forum-api.js';
@@ -87,7 +88,7 @@ function converted({ thread, messages }: Discussion, target?: string) {
 
 export function context(view: Discussion, audience: Audience, target?: string) {
   const starter = view.messages[0];
-  if (!starter || view.thread.thread_metadata?.archived || !incoming(starter, audience)) return undefined;
+  if (!starter || view.thread.thread_metadata?.archived || draftBrief(starter) !== undefined || !incoming(starter, audience)) return undefined;
   if (converted(view, target)) return undefined;
   return select(turns(view, starter, audience), target);
 }

@@ -4,6 +4,7 @@ import { chatTagIds } from './session-post.js';
 import { sha256Json } from './digest.js';
 import { compareIds, discordId, fileLimit } from './forum-task.js';
 
+export const scanConcurrency = 16;
 export type Transport = Pick<REST, 'get' | 'post'>;
 const user = z.object({ id: z.string(), username: z.string().optional(), bot: z.boolean().optional() });
 const forumChannel = z.object({ id: z.string(), type: z.enum(ChannelType), guild_id: z.string() });

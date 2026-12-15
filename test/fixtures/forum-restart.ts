@@ -7,6 +7,7 @@ import type { ForumMessage, ForumThread } from '../../src/forum-api.js';
 type State = {
   thread: ForumThread; messages: ForumMessage[]; bot: string;
   related?: { thread: ForumThread; messages: ForumMessage[] }[];
+  creating?: boolean;
   loseHistoryOnDownload?: boolean;
   fileMessage?: string;
   loseHandoffResponses?: boolean;
@@ -64,6 +65,18 @@ const makeRequest: typeof DefaultRestOptions.makeRequest = async (url, init) => 
   if (path === Routes.currentApplication()) return json({ id: bot, flags: ApplicationFlags.GatewayMessageContentLimited });
   if (path === Routes.channel(thread.parent_id!)) return json({ id: thread.parent_id, guild_id: thread.guild_id,
     type: ChannelType.GuildForum, available_tags: state.tags });
+  if (state.creating && path === Routes.threads(thread.parent_id!)) {
+    assert(init.method === 'POST' && typeof init.body === 'string' && !messages.length);
+    const { name, message, applied_tags } = JSON.parse(init.body);
+    assert.deepEqual(message.allowed_mentions, { parse: [], replied_user: false });
+    assert(thread.owner_id === bot && name === thread.name);
+    thread.applied_tags = applied_tags;
+    thread.last_message_id = thread.id;
+    messages.push({ ...message, id: thread.id, channel_id: thread.id, author: { id: bot, bot: true }, attachments: [] });
+    save(state);
+    return process.exit(77);
+  }
+  if (state.creating && path === Routes.channelMessage(thread.id, thread.id)) return json(messages[0]);
   if (state.fileMessage) {
     assert.equal(init.method, 'GET');
     if (path === Routes.channel(thread.id)) return json(thread);
@@ -82,7 +95,7 @@ const makeRequest: typeof DefaultRestOptions.makeRequest = async (url, init) => 
     assert(path === Routes.channel(thread.id) || path === Routes.channelMessages(thread.id));
   }
   if (path === Routes.channelThreads(thread.parent_id!, 'public')) return json({ threads: [], has_more: false });
-  if (path === Routes.guildActiveThreads(thread.guild_id)) return json({ threads: [thread, ...state.neighbors ?? []] });
+  if (path === Routes.guildActiveThreads(thread.guild_id)) return json({ threads: [...state.creating && !messages.length ? [] : [thread], ...state.neighbors ?? []] });
   if (path === Routes.channel(thread.id)) return json(thread);
   assert.equal(path, Routes.channelMessages(thread.id));
   if (init.method === 'GET') return json(messages.toReversed());
