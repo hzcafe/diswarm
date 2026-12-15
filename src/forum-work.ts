@@ -5,11 +5,13 @@ import { sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import { attachmentVersion } from './forum-api.js';
 import { checkClaim } from './forum-claims.js';
+import { afterPreface } from './forum-inference.js';
 import { nativeReply, type Harness, type Respond } from './forum-native.js';
 import { underLease } from './forum-lease.js';
 import { nextReady, takeReady } from './forum-pickup.js';
 import { questionSchema, questionText } from './forum-question.js';
 import { checkout, submit } from './forum-review.js';
+import { roundReceipt } from './forum-rounds.js';
 import { matchesSource, validateSource, verifyLocalBase } from './forum-project.js';
 import { controlText } from './forum-task.js';
 import { patch, sources, type Source } from './forum-files.js';
@@ -18,7 +20,7 @@ import { discussion, textLimit } from './forum-text.js';
 import { temporaryDirectory } from './temporary-directory.js';
 
 type Work = {
-  harness: Harness; images?: boolean; respond?: Respond; signal?: AbortSignal; repo?: string; from: string[]; reviewer: string; commit: string; project?: string; paths: string[];
+  harness: Harness; images?: boolean; retryFormat?: boolean; respond?: Respond; signal?: AbortSignal; repo?: string; from: string[]; reviewer: string; commit: string; project?: string; paths: string[];
 };
 type Claimed = { post: string; claim: string };
 type Queue = { request: string; seconds: number; lease: number; limit?: number; only?: string; plan?: string };
@@ -57,8 +59,41 @@ function promptFor(view: RecordView, files: Map<string, Source>, reviewer: strin
 function parse(text: string) {
   if (Buffer.byteLength(text) > textLimit) throw Error('Work response exceeds 64 KiB.');
   const value = text.trim().replace(/^```(?:json)?\r?\n([\s\S]*)\r?\n```$/, '$1');
-  try { return answer.parse(JSON.parse(value)); }
-  catch { throw Error('Invalid work response. Retry this claim.'); }
+  let raw: unknown;
+  try { raw = JSON.parse(value); }
+  catch { return undefined; }
+  const result = answer.safeParse(raw);
+  if (!result.success) throw Error('Invalid work response. Retry this claim.');
+  return result.data;
+}
+
+function prefacedKind(body: string, paths: string[]) {
+  const value = parse(body);
+  if (!value) return undefined;
+  if ('files' in value) return value.files.every(file => paths.includes(file.path)) ? 'files' : undefined;
+  return controlText(value.question) ? undefined : 'question';
+}
+
+function retryKind(text: string, paths: string[]) {
+  const body = afterPreface(text);
+  if (body) return prefacedKind(body, paths);
+  if (text.includes('}') || text.split('\n').some(controlText)) return undefined;
+  if (/^\{\s*"files"\s*:\s*\[/.test(text)) return 'files';
+  if (/^\{\s*"question"\s*:\s*"/.test(text)) return 'question';
+  return undefined;
+}
+
+async function propose(run: () => Promise<string>, scope: Work, recheck: () => Promise<void>) {
+  const first = await run();
+  const complete = parse(first);
+  if (complete) return { response: complete };
+  const kind = scope.retryFormat && retryKind(first.trim(), scope.paths);
+  if (!kind) throw Error('Invalid work response. Retry this claim.');
+  await recheck();
+  const response = parse(await run());
+  if (!response) throw Error('Invalid work response. Retry this claim.');
+  if (!(kind in response)) throw Error('Work response type changed. Retry this claim.');
+  return { response, formatRetried: true };
 }
 
 async function select(agent: ForumAgent, scope: Work, target: Target) {
@@ -99,8 +134,7 @@ async function runQueue(agent: ForumAgent, scope: Work, target: Queue, limit: nu
     const held = { post: selected.id, claim: selected.lease.id };
     const result = await implement(agent, scope, held);
     completed = index + 1;
-    const { revision, state } = result.receipt ?? result;
-    receipts.push({ ...held, turn: completed, revision, state });
+    receipts.push({ ...held, turn: completed, ...roundReceipt(result) });
   }
   return { receipts, used: completed, reason: 'limit' };
 }
@@ -118,19 +152,27 @@ async function implement(agent: ForumAgent, scope: Work, { post, claim }: Claime
     const files = await sources(cwd, scope.paths);
     const brief = await taskBrief(view, { reviewer: scope.reviewer, images: scope.images, signal });
     const prompt = promptFor(view, files, scope.reviewer, brief.history);
-    check(await agent.snapshot()(post));
-    const text = await (scope.respond ?? nativeReply)(scope.harness, prompt, signal, brief.pngs);
-    signal.throwIfAborted();
-    const response = parse(text);
+    const run = async () => {
+      check(await agent.snapshot()(post));
+      const text = await (scope.respond ?? nativeReply)(scope.harness, prompt, signal, brief.pngs);
+      signal.throwIfAborted();
+      return text;
+    };
+    const recheck = async () => {
+      const fresh = await checkout(agent, post, dir.path, options);
+      if (fresh.base !== base) throw Error('The working base changed before retry.');
+      await brief.recheck(agent, check);
+    };
+    const { response, ...receipt } = await propose(run, scope, recheck);
     await brief.recheck(agent, check);
     if ('question' in response) {
       if (controlText(response.question)) throw Error('Expected a question for the creator.');
       const messages = discussion(view, scope.reviewer);
       const body = questionText({ ...view, messages }, response);
       await finish();
-      return await agent.change(post, '!block ' + body, { claim, check });
+      return { ...await agent.change(post, '!block ' + body, { claim, check }), ...receipt };
     }
     const bytes = await patch(cwd, files, response.files);
-    return await submit(agent, post, scope.reviewer, { ...options, bytes, base, finish, brief: brief.hash });
+    return { ...await submit(agent, post, scope.reviewer, { ...options, bytes, base, finish, brief: brief.hash }), ...receipt };
   });
 }

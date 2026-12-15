@@ -735,6 +735,353 @@
     },
     "rollback": "Stop automatic review. Resolve pending questions and resumed reviews with the current client before downgrading. Keep a compatible reader and the original Discord attachments for historic tasks. Older clients ignore the clarification controls and can interpret their history differently."
   },
+  "formatRecovery": {
+    "entry": "On the computer running diswarm agent work or diswarm agent review, add --retry-format to the normal arguments. This works with explicit claims and reviews, --ready, --post, --plan, --limit and the existing review checkpoint. No bridge change or new bot permission is required.",
+    "decision": "Board rejects writes from expired or superseded claims. msgboard ties task receipts to the same actor and request and checks the current version before resolving an item. The scaling study describes recovery after losing a worker and independent review. Retaining the Discord claim, exact evidence and reviewer follows those constraints and the original recovery and isolation design. A single optional retry for malformed output is a Diswarm decision prompted by the phonePlan trials. The references do not prescribe this parser or retry policy.",
+    "sources": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/server/tasks.ts#L78-L84",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/conformance/index.ts#L1081-L1099",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/conformance/index.ts#L1123-L1140",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L420-L448",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L80-L119",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L141-L156",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/ (review rules and Legion workspace recovery)",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md",
+      "phonePlan.nativeLimit, workerRounds and independentForumReview in this record"
+    ],
+    "observed": "One native Claude Code author response started with a sentence, a blank line and the requested JSON. Another native review began with an explanation. Those examples establish that extra prose can occur. The original failures from earlier runs have no retained reply and cannot be diagnosed retroactively. A delegation run without the flag also stopped on an ambiguous review. The final delegation check passed with normal strict parsing.",
+    "behavior": "Keep one call by default. With the flag, retry once on a partial files array or question string, a bare verdict missing its reason, or a recognizable answer after a short one-line preface and blank line. The preface check excludes control and verdict markers. The first reply supplies no patch, answer or approval. A new isolated turn gets the original input without the failed reply. It must return the same kind of author output or the same review label and pass the original validation. Changed choice, conflicting labels, invalid evidence, access loss and model errors stop the operation.",
+    "scope": "Rebuild the checkout or verify the same staged candidate, recheck task attachments and refresh the task before the extra call. Keep the original claim monitor or review cancellation checks. Verify the result before writing. No system prompts, model settings, Discord controls or stored message formats change. Success after recovery adds formatRetried to the CLI result or queue receipt only. First-try receipts retain their original fields.",
+    "budget": "The extra model call can incur cost. The bound is per attempted turn in one invocation. A process restart can request inference again on unfinished work. The existing --limit counts claims or review decisions. After failure inspect the task, reuse the original work key or claim while current, and check the exact pending review before retrying. A completed control spends its normal round.",
+    "checks": {
+      "bun run verify full": {
+        "passed": 1156,
+        "files": 128
+      },
+      "bun run verify forum": {
+        "passed": 429,
+        "files": 40
+      },
+      "bun run verify flake": {
+        "passed": 21,
+        "files": 1
+      },
+      "bun test test/forum-format.test.ts test/forum-handoff.test.ts": {
+        "passed": 30,
+        "files": 2
+      }
+    },
+    "coverage": "The first six regression cases failed against the prior build. The seventh covers a preface before a real answer. The handoff tests caught an undefined extra field on ordinary in-process receipts. The final runs include that correction. The coverage index still maps 55 Board and 69 msgboard data rows in 17 areas with 108 distinct test files. Its limits still apply.",
+    "package": "bun run verify package linux-x64 checked the standalone executable and archive.",
+    "nativeCommand": "bun run verify forum format",
+    "nativeScope": "Real Codex daemon and Claude Code SDK, disposable Git repositories and simulated Discord. Start from the interrupted plan publication drill. At the forumCommand response boundary truncate the first Codex result in each role. For Claude use a single preface, preserving an existing one if detected. The early fixture could add a second preface and stopped on an ambiguous review. Pass the second model response unchanged and check identical input, one claim, one submission, one acceptance, phone links, hashes, dependent files and unrelated reads.",
+    "native": {
+      "discord": "simulated",
+      "scope": "plan",
+      "creatorProcesses": 5,
+      "injectedPrefaces": 2,
+      "nativePrefaces": 0,
+      "truncatedNativeReplies": 2,
+      "freshNativeReplies": 4,
+      "duplicateControls": 0,
+      "phoneReviews": 2,
+      "phoneApprovals": 2,
+      "phoneRestarts": 2,
+      "interruptedWrites": [
+        5,
+        7,
+        8
+      ],
+      "prematureClaimsDenied": 3,
+      "parent": {
+        "author": "codex",
+        "reviewer": "claude",
+        "sha256": "9adc67138b0612f4b577d742506c65d70f918a35fb34b69f32bbf860c8177e04"
+      },
+      "child": {
+        "author": "claude",
+        "reviewer": "codex",
+        "sha256": "b0a9e8f9ca01707d6a2acebcff7254cbf5f4ab8199b823c7b7c37fd554fd8b48"
+      },
+      "replayWrites": 0,
+      "dependentMatched": true,
+      "unrelatedReads": 0
+    },
+    "cliCommand": "bun run verify forum scoped",
+    "cliScope": "Separate CLI processes with --ready --plan and --retry-format on both roles, real harnesses and simulated Discord. No injected errors.",
+    "scoped": {
+      "discord": "simulated",
+      "scope": "plan",
+      "creatorProcesses": 5,
+      "phoneReviews": 2,
+      "phoneApprovals": 2,
+      "phoneRestarts": 2,
+      "interruptedWrites": [
+        5,
+        7,
+        8
+      ],
+      "prematureClaimsDenied": 3,
+      "parent": {
+        "author": "codex",
+        "reviewer": "claude",
+        "sha256": "82d0e2813dffbcd3ea8f9227cbf49122fc5adbef2025a8bf69d058d6f749a7c0"
+      },
+      "child": {
+        "author": "claude",
+        "reviewer": "codex",
+        "sha256": "78fbe09d5a24fc6b70459e13c51f6b0381088187a4ce5bb2182b158b004a37fe"
+      },
+      "replayWrites": 0,
+      "dependentMatched": true,
+      "unrelatedReads": 0
+    },
+    "relatedChecks": {
+      "bun run verify forum delegation": [
+        {
+          "discord": "simulated",
+          "author": "codex",
+          "reviewer": "claude",
+          "messages": 10,
+          "publisher": "100000000000000023",
+          "answerer": "100000000000000004",
+          "operatorDenied": true,
+          "removedMappingDenied": true,
+          "answerCredited": true,
+          "fromPlan": true,
+          "scriptedChoice": "teal",
+          "inboxRestarts": 2,
+          "lostResponses": 1,
+          "answerWrites": 1,
+          "rejected": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+          "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+          "dependentMatched": true,
+          "unrelatedReads": 0
+        },
+        {
+          "discord": "simulated",
+          "author": "claude",
+          "reviewer": "codex",
+          "messages": 10,
+          "publisher": "100000000000000023",
+          "answerer": "100000000000000004",
+          "operatorDenied": true,
+          "removedMappingDenied": true,
+          "answerCredited": true,
+          "fromPlan": true,
+          "scriptedChoice": "teal",
+          "inboxRestarts": 2,
+          "lostResponses": 1,
+          "answerWrites": 1,
+          "rejected": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+          "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+          "dependentMatched": true,
+          "unrelatedReads": 0
+        }
+      ],
+      "bun run verify forum routing": {
+        "discord": "simulated",
+        "claudeTurns": 2,
+        "codexTurns": 2,
+        "unrelatedInputs": 0,
+        "crossReplies": 0,
+        "beforeConnection": "skipped",
+        "replay": "idle",
+        "retaggedSession": "skipped",
+        "assignedTask": "claimed"
+      }
+    },
+    "restartProbe": "Additional offline exercise with briefFixture and offlineWorker. Use a disposable Codex socket returning a partial files array, kill the author on its second turn and restart the same command. Return a partial array then a valid receipt edit. Interrupt the reviewer with SIGINT after a bare verdict starts its second inference. Restart with the same --after control, return a bare verdict and then the complete one. Replay both spent commands and check messages and interrupt IDs.",
+    "restart": {
+      "discord": "simulated",
+      "codex": "socket fixture",
+      "worker": "real CLI",
+      "processes": 6,
+      "modelCalls": 8,
+      "authorKilledOnRetry": true,
+      "sameClaim": true,
+      "reviewInterruptedOnRetry": true,
+      "interrupts": 1,
+      "sameCandidate": true,
+      "samePromptPerRole": true,
+      "controls": [
+        "!task",
+        "!claim",
+        "!submit",
+        "!accept"
+      ],
+      "replayCalls": 0
+    },
+    "leaseProbe": "Additional simulated forumCommand drill with briefFixture, a 30-second claim and 1,000 matching neighbors. Advance the clock through renewal while retrying on the original claim. Race an independent accept against a second inference, then substitute same-length prerequisite bytes during the child author call. Check that the digest failure precedes any second call, restore the bytes and compare the dependent checkout.",
+    "lease": {
+      "discord": "simulated",
+      "scripted": true,
+      "otherPosts": 1000,
+      "unrelatedReads": 0,
+      "authorCalls": 2,
+      "renewed": true,
+      "reviewerCalls": 2,
+      "competingAcceptanceFenced": true,
+      "remainingDecisions": 0,
+      "controls": [
+        "!task",
+        "!claim",
+        "!renew",
+        "!submit",
+        "!accept"
+      ],
+      "dependentCallsBeforeDigestDenied": 1,
+      "recoveredBytes": true
+    },
+    "archiveCommands": [
+      "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun scripts/live/forum-plan.ts \"Publish plan · d92de3846db4\" 1582202013918167071 1582202033052844192 1582202036995358784",
+      "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun scripts/live/forum-plan.ts \"Publish plan · d92de3846db4\" 1582214681261637703 1582214704095436853 1582214705005727764"
+    ],
+    "archiveScope": "Read-only verification of two previously archived releases in swarm-pilot. The forum posts and the local routing registry are real. Phone interactions are simulated.",
+    "archives": [
+      {
+        "checkedAt": "2026-12-15T02:36:34.875Z",
+        "forum": "1575691560027422740",
+        "archived": true,
+        "posts": [
+          "1582202013918167071",
+          "1582202033052844192",
+          "1582202036995358784"
+        ],
+        "phone": {
+          "interaction": "simulated",
+          "entries": 3,
+          "targetsMatched": true
+        },
+        "counts": {
+          "done": 2
+        },
+        "release": "1582202130033410242",
+        "parent": "1582202171359895734",
+        "child": "1582202191295291473",
+        "messages": 12,
+        "production": [
+          {
+            "bindings": 0,
+            "approvals": 0,
+            "deliveries": 0,
+            "inputs": 0
+          },
+          {
+            "bindings": 0,
+            "approvals": 0,
+            "deliveries": 0,
+            "inputs": 0
+          },
+          {
+            "bindings": 0,
+            "approvals": 0,
+            "deliveries": 0,
+            "inputs": 0
+          }
+        ]
+      },
+      {
+        "checkedAt": "2026-12-15T02:36:30.324Z",
+        "forum": "1575691560027422740",
+        "archived": true,
+        "posts": [
+          "1582214681261637703",
+          "1582214704095436853",
+          "1582214705005727764"
+        ],
+        "phone": {
+          "interaction": "simulated",
+          "entries": 3,
+          "targetsMatched": true
+        },
+        "counts": {
+          "done": 2
+        },
+        "release": "1582214802019983442",
+        "parent": "1582214851709632604",
+        "child": "1582214883293007994",
+        "messages": 12,
+        "production": [
+          {
+            "bindings": 0,
+            "approvals": 0,
+            "deliveries": 0,
+            "inputs": 0
+          },
+          {
+            "bindings": 0,
+            "approvals": 0,
+            "deliveries": 0,
+            "inputs": 0
+          },
+          {
+            "bindings": 0,
+            "approvals": 0,
+            "deliveries": 0,
+            "inputs": 0
+          }
+        ]
+      }
+    ],
+    "managedScope": "Read-only recheck of the earlier managed pilot. The scripted approval, separate reviewer turn and verified Discord patch belong to the same historical task. This did not use the new retry flag.",
+    "managedReadBack": {
+      "checkedAt": "2026-12-15T02:36:45.045Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "guild": "883062752736858153",
+      "forum": "1575691560027422740",
+      "post": "1581963958666010786",
+      "starter": "1581963958666010786",
+      "reply": "1581963966840578189",
+      "candidate": "1581963974386130954",
+      "attachment": "1581963974185062562",
+      "verdict": "1581964077247496196",
+      "bytes": 170,
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "receiptSha256": "7f2465a4677f08eeac3925232f00218041169f868490a87297175ad19a59355e",
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      },
+      "download": {
+        "version": "2484cc2ed7494e6fa42f2183f08c823aa320514cc7b0fe867eb780be4de2725e",
+        "staleVersionDenied": true,
+        "wrongHashDenied": true,
+        "filesAfterDenials": 0,
+        "verifiedRetry": true
+      }
+    },
+    "rollbackCommand": "bun scripts/live/forum-rollback.ts --format",
+    "rollbackTrial": {
+      "discord": "simulated",
+      "revision": "b4ed3e3e37e590d24a786e2ab4a68b7aa6292813",
+      "cases": [
+        {
+          "exhaustedRetries": 2,
+          "previousAuthorResumed": true,
+          "previousReviewerResumed": true,
+          "sameHash": true,
+          "duplicateControls": 0
+        }
+      ]
+    },
+    "rollback": "Remove the flag. To downgrade, use the previous worker without the flag and retain the original work key or review checkpoint. The rollback drill exhausts both author and reviewer retries, then uses the old CLI handler to resume each and verifies one approval of the same hash. No data conversion is needed.",
+    "limits": "Unrecognized formats still stop. Native output varies. The retry cannot guarantee completion or one billable call across a process crash. Distinct worker bots on the live forum, genuine member sign-off and wider deployment remain separate."
+  },
   "phonePlan": {
     "entry": "In the Discord post for a released plan or one of its tasks, run /diswarm board inbox and choose Forum plan. Refresh, Previous and Next replace the private message. Open plan jumps to the release receipt. Open N jumps to the hold, question, candidate patch or latest task control.",
     "decision": "Board filters tasks by access, state, owner and prerequisites and evaluates expired claims at read time. msgboard recomputes visible sources before returning personal cards and counts. The scaling study puts progress and ownership in each lane. The original Discordex design called for a run card with blockers and workers. Use the verified Discord release for an on-demand plan view and keep the existing personal Inbox responsible for answers. This is a Diswarm interface choice. It adds no public status feed.",

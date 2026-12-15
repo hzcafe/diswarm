@@ -1,5 +1,12 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 
+// Some native replies put a sentence before the requested output.
+export function afterPreface(text: string) {
+  const match = /^([^\r\n!{}]{1,400})\r?\n\r?\n([\s\S]+)$/.exec(text);
+  if (!match?.[1] || /\b(?:approv|reject|change|question|deny|denied)/i.test(match[1])) return undefined;
+  return match[2];
+}
+
 export async function pause(delay: number, signal: AbortSignal) {
   try { await sleep(delay, undefined, { signal }); }
   catch (error) { if (!signal.aborted) throw error; }

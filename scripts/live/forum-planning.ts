@@ -2,13 +2,17 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Harness } from '../../src/forum-native.js';
+import { forumCommand } from '../../src/forum-cli.js';
+import { afterPreface } from '../../src/forum-inference.js';
+import { nativeReply, type Harness } from '../../src/forum-native.js';
 import { phone } from '../../test/fixtures/forum-phone.js';
 import { alice, bob, forum, inboxBot, other } from '../../test/fixtures/forum.js';
 import { reviewFixture } from '../../test/fixtures/forum-review.js';
 import { forumProcess } from './forum-process.js';
 
 const scoped = process.argv.includes('--scoped');
+const malformed = process.argv.includes('--malformed');
+let nativePrefaces = 0;
 type Trial = ReturnType<typeof reviewFixture>;
 
 function publish(d: Trial, stop?: number) {
@@ -50,15 +54,47 @@ async function approvedOnPhone(d: Trial, post: string, refresh: string, {hash, m
   assert(page.buttons.some(b => b.url?.endsWith('/' + post + '/' + message)));
 }
 
+async function interrupted(d: Trial, post: string, command: 'work' | 'review', input: { actor: string; args: string[] }) {
+  const prompts: string[] = [];
+  const messages = d.posts.get(post)!.messages;
+  const before = messages.length;
+  const result = await forumCommand(await d.open(input.actor), [command, ...input.args, '--retry-format'], async (...args) => {
+    prompts.push(args[1]);
+    assert.equal(prompts[0], args[1]);
+    assert.equal(messages.length, before + (command === 'work' ? 1 : 0));
+    const answer = await nativeReply(...args);
+    if (prompts.length === 2) return answer;
+    if (args[0] === 'claude') {
+      if (!afterPreface(answer.trim())) return 'I checked the provided text.\n\n' + answer;
+      nativePrefaces++;
+      return answer;
+    }
+    if (command === 'review') {
+      const choice = answer.trim().split(/\r?\n/)[0];
+      assert.equal(choice, 'APPROVE');
+      return choice;
+    }
+    const opening = /\{\s*"files"\s*:\s*\[/.exec(answer);
+    assert(opening);
+    return opening[0];
+  });
+  assert.equal(prompts.length, 2);
+  assert(result && typeof result === 'object' && 'formatRetried' in result && result.formatRetried);
+  assert.equal(messages.length, before + (command === 'work' ? 2 : 1));
+  return d.run(input.actor, 'show', post);
+}
+
 async function pair(d: Trial, item: { post: string; path: string; related: string[] }, author: Harness, reviewer: Harness) {
   const { post, path, related } = item;
   const target = scoped ? ['--plan', related[0]!] : ['--post', post];
   const scope = ['--ready', ...target, '--from', inboxBot, '--base', d.base];
-  const work = await forumProcess(d, post, 'work', { actor: alice, related,
+  if (scoped && !malformed) scope.push('--retry-format');
+  const run = malformed ? interrupted : forumProcess;
+  const work = await run(d, post, 'work', { actor: alice, related,
     args: [author, ...scope, '--path', path, '--reviewer', bob, '--request', 'work-' + post, ...d.repo] });
   assert(work.review && work.holder === alice && work.review.reviewer === bob);
   const refresh = scoped ? await reviewOnPhone(d,post,work.review.message) : undefined;
-  const review = await forumProcess(d, post, 'review', { actor: bob, related,
+  const review = await run(d, post, 'review', { actor: bob, related,
     args: [reviewer, ...scope, '--by', alice, '--repo', d.second] });
   assert.equal(review.state, 'done');
   assert.equal(review.approved?.hash, work.review.hash);
@@ -84,6 +120,7 @@ async function verify() {
     await assert.rejects(d.run(alice,'claim',first), /unavailable/);
     publish(d, 8);
     const receipt = publish(d);
+    if (malformed) d.advance(Date.now() - d.now() + 1);
     const gate = receipt.plan, copy = receipt.tasks[0].id;
     assert.equal(first, receipt.tasks[1].id);
     await assert.rejects(d.run(alice,'claim',copy), /unavailable/);
@@ -96,6 +133,7 @@ async function verify() {
     for (const name of ['receipt.txt', 'copy.txt']) assert.equal(readFileSync(join(checkout.cwd, name), 'utf8'), code + '\n');
     assert(!d.reads.has(neighbor) && d.posts.get(neighbor)?.messages.length === 1);
     console.log(JSON.stringify({ discord:'simulated', scope: scoped ? 'plan' : 'post', creatorProcesses:5,
+      ...malformed && { injectedPrefaces:2-nativePrefaces, nativePrefaces, truncatedNativeReplies:2, freshNativeReplies:4, duplicateControls:0 },
       ...scoped && { phoneReviews:2, phoneApprovals:2, phoneRestarts:2 }, interruptedWrites:[5,7,8], prematureClaimsDenied:3,
       parent:{ author:'codex', reviewer:'claude', sha256:parent }, child:{ author:'claude', reviewer:'codex', sha256:child },
       replayWrites:0, dependentMatched:true, unrelatedReads:0 }));

@@ -16,7 +16,7 @@ function parse(args: string[]) {
     history: { type: 'boolean' }, archived: { type: 'boolean' }, ready: { type: 'boolean' }, for: text, needs: many, none: { type: 'boolean' }, tag: many,
     preview: { type: 'boolean' }, inbox: text, via: text, option: many, source: many, multiple: { type: 'boolean' },
     file: text, output: text, base: text, project: text, repo: text, reviewer: text, path: many, 'wait-seconds': text,
-    state: text, all: { type: 'boolean' }, limit: text, version: text, sha256: text, images: { type: 'boolean' }, mentioned: { type: 'boolean' },
+    state: text, all: { type: 'boolean' }, limit: text, version: text, sha256: text, images: { type: 'boolean' }, 'retry-format': { type: 'boolean' }, mentioned: { type: 'boolean' },
     from: many, by: many, 'from-bot': text, post: text, plan: text, after: text, 'lease-seconds': text, claim: text, request: text
   } });
 }
@@ -121,7 +121,7 @@ async function implement({ agent, id, arg, values, respond, signal }: Input) {
   if (id !== 'codex' && id !== 'claude') throw Error(agentUsage);
   if (!values.from || !values.base || !values.path) throw Error(agentUsage);
   const { work } = await import('./forum-work.js');
-  return work(agent, { harness: id, respond, signal, images: values.images, repo: values.repo, commit: values.base, project: values.project, paths: values.path,
+  return work(agent, { harness: id, respond, signal, images: values.images, retryFormat: values['retry-format'], repo: values.repo, commit: values.base, project: values.project, paths: values.path,
     reviewer: discordId(values.reviewer), from: values.from.map(discordId) }, workTarget(arg, values));
 }
 
@@ -135,7 +135,7 @@ async function review({ agent, id, arg, note, values, respond, signal }: Input) 
   if (id !== 'codex' && id !== 'claude') throw Error(agentUsage);
   const after = reviewAnchor(values);
   const { reviewPatch } = await import('./forum-verdict.js');
-  const options = { harness: id, images: values.images, repo: values.repo, respond, signal } as const;
+  const options = { harness: id, images: values.images, retryFormat: values['retry-format'], repo: values.repo, respond, signal } as const;
   if (values.ready) {
     if (arg || !values.from || !values.by || !values.base) throw Error(agentUsage);
     return reviewPatch(agent, options, { creators: values.from.map(discordId), authors: values.by.map(discordId),
@@ -200,8 +200,8 @@ const commands = new Map<string, Spec>([
     const { submit } = await import('./forum-review.js');
     return submit(agent, id, arg, { file: values.file, repo: values.repo, ...proof(values) });
   } }],
-  ['work', { min: 1, max: 2, options: ['repo', 'ready', 'from', 'reviewer', 'base', 'path', 'claim', 'request', 'wait-seconds', 'lease-seconds', 'post', 'plan', 'limit', 'images', 'project'], run: implement }],
-  ['review', { min: 1, max: 3, options: ['repo', 'ready', 'from', 'by', 'base', 'wait-seconds', 'post', 'plan', 'limit', 'after', 'images', 'project'], run: review }],
+  ['work', { min: 1, max: 2, options: ['repo', 'ready', 'from', 'reviewer', 'base', 'path', 'claim', 'request', 'wait-seconds', 'lease-seconds', 'post', 'plan', 'limit', 'images', 'project', 'retry-format'], run: implement }],
+  ['review', { min: 1, max: 3, options: ['repo', 'ready', 'from', 'by', 'base', 'wait-seconds', 'post', 'plan', 'limit', 'after', 'images', 'project', 'retry-format'], run: review }],
   ['accept', { min: 2, max: 3, options: ['repo'], run: async ({ agent, id, arg, note, values }) => {
     const { accept } = await import('./forum-review.js');
     return accept(agent, id, arg, { note, repo: values.repo });

@@ -1,8 +1,15 @@
 import { sha256Json } from './digest.js';
-import type { ForumAgent, RecordView } from './forum-agent.js';
+import type { ForumAgent, RecordView, summary } from './forum-agent.js';
 
 type Receipt = { view: RecordView; claim: string };
 export type Rounds = { limit: number; completed: number };
+
+type Outcome = Pick<ReturnType<typeof summary>, 'revision' | 'state'>;
+
+export function roundReceipt(result: Outcome & { receipt?: Outcome; formatRetried?: boolean }) {
+  const { revision, state } = result.receipt ?? result;
+  return { revision, state, ...result.formatRetried && { formatRetried: true } };
+}
 
 export function requestKeys(agent: ForumAgent, request: string, limit: number, plan?: string) {
   const first = sha256Json([agent.guild, agent.forum, agent.me, request, ...plan ? [plan] : []]);

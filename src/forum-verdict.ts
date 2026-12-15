@@ -4,10 +4,10 @@ import { discussion, stagedDiff, textLimit } from './forum-text.js';
 import { sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import { attachmentVersion } from './forum-api.js';
-import { whileCurrent } from './forum-inference.js';
+import { afterPreface, whileCurrent } from './forum-inference.js';
 import { nativeReply, type Harness, type Respond } from './forum-native.js';
 import { waitForReady } from './forum-pickup.js';
-import { finished, reviewWindow } from './forum-rounds.js';
+import { finished, reviewWindow, roundReceipt } from './forum-rounds.js';
 import { verifyReview } from './forum-review.js';
 import { canPick, matchesSource, validateSource } from './forum-project.js';
 import { questionSchema, questionText } from './forum-question.js';
@@ -16,7 +16,7 @@ import { controlText } from './forum-task.js';
 type Selection = { post: string; review: string };
 type Queue = { creators: string[]; authors: string[]; commit: string; project?: string; seconds: number; limit?: number; only?: string; plan?: string; after?: string };
 type ActiveQueue = Queue & { history?: ReturnType<typeof reviewWindow> };
-type Runner = { harness: Harness; images?: boolean; respond?: Respond; repo?: string; signal?: AbortSignal };
+type Runner = { harness: Harness; images?: boolean; retryFormat?: boolean; respond?: Respond; repo?: string; signal?: AbortSignal };
 
 function eligible({ thread, task }: RecordView, me: string, scope: Queue) {
   return task.state === 'review' && task.review?.reviewer === me && !thread.thread_metadata?.archived &&
@@ -103,6 +103,18 @@ function verdict(text: string, review: string, hash: string, view: RecordView) {
   throw Error('No clear review verdict. Read the candidate and retry.');
 }
 
+async function readDecision(run: () => Promise<string>, interpret: (text: string) => string, retry?: () => Promise<void>) {
+  const first = (await run()).trim();
+  const body = retry && first.length <= 2000 ? afterPreface(first) : undefined;
+  if (!retry || (!body && !/^(APPROVE|CHANGES|QUESTION)$/.test(first))) return { command: interpret(first) };
+  if (body) interpret(body);
+  const choice = (body ?? first).split(/\r?\n/, 1)[0];
+  await retry();
+  const answer = (await run()).trim();
+  if (answer.split(/\r?\n/, 1)[0] !== choice) throw Error('Review decision changed. Read the candidate and retry.');
+  return { command: interpret(answer), formatRetried: true };
+}
+
 export async function reviewPatch(agent: ForumAgent, runner: Runner, target: Selection | Queue) {
   runner.signal?.throwIfAborted();
   if ('post' in target) return decide(agent, runner, target);
@@ -126,8 +138,8 @@ async function reviewQueue(agent: ForumAgent, runner: Runner, scope: ActiveQueue
       return { receipts, ...history?.summary(), reason: chosen === null ? 'closed' : 'idle' };
     }
     const result = await decide(agent, runner, chosen, scope);
-    const { revision, state } = result.receipt ?? result;
-    receipts.push({ ...chosen, state, revision });
+    const { revision, ...outcome } = roundReceipt(result);
+    receipts.push({ ...chosen, ...outcome, revision });
     if (history && history.add(revision) >= limit) break;
   }
   return { receipts, ...history?.summary(), reason: 'limit' };
@@ -149,13 +161,19 @@ async function decide(agent: ForumAgent, runner: Runner, { post, review }: Selec
   const refresh = async () => check(await agent.snapshot()(post));
   const brief = await taskBrief(view, runner);
   const prompt = input(view, candidate.data, brief.history);
-  await refresh();
-  const answer = await whileCurrent(runner.signal, refresh, signal =>
-    (runner.respond ?? nativeReply)(runner.harness, prompt, signal, brief.pngs));
-  runner.signal?.throwIfAborted();
-  const command = verdict(answer, review, candidate.hash, view);
-  await brief.recheck(agent, check);
-  await verifyReview(agent, post, review, { repo: runner.repo, check });
+  const run = async () => {
+    await refresh();
+    return whileCurrent(runner.signal, refresh, signal =>
+      (runner.respond ?? nativeReply)(runner.harness, prompt, signal, brief.pngs));
+  };
+  const recheck = async () => {
+    await brief.recheck(agent, check);
+    await verifyReview(agent, post, review, { repo: runner.repo, check });
+  };
+  const interpret = (text: string) => verdict(text, review, candidate.hash, view);
+  const { command, ...receipt } = await readDecision(run, interpret, runner.retryFormat ? recheck : undefined);
+  await recheck();
   const approved = command.startsWith('!accept ');
-  return agent.change(post, command, { expected: review, check, evidence: approved ? checkoutEvidence(view) : undefined });
+  const result = await agent.change(post, command, { expected: review, check, evidence: approved ? checkoutEvidence(view) : undefined });
+  return { ...result, ...receipt };
 }
