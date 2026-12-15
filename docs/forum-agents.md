@@ -106,11 +106,11 @@ Optional team · `workers @Builder @Peer reviewers @Check`. Distinct bots. Publi
 
 Verify **Join plan** IDs. `--join` pins release. `decisions` includes archives. Omit `--once` to wait.
 
-@bot then reply. `planChat` for proposals, **Discuss results** for tasks, `followUps` keeps listening to both. `--limit` counts retained replies per bot and plan. Trust via `--by USER`. Withdraw with `!stop`.
+@bot then reply. `planChat` for proposals, **Discuss results** for tasks, `followUps` for both. `--limit` counts retained replies per bot and plan. Trust via `--by USER`. Withdraw with `!stop`.
 
 `diswarm agent listen codex --from CREATOR --result POST`
 
-One listener per bot. Same commit.
+One listener per bot. Match commits.
 
 ```sh
 route="--from MEMBER --via BRIDGE --after POST"
@@ -123,7 +123,7 @@ diswarm agent serve work codex $route $job --text
 diswarm agent serve listen codex $route $job
 ```
 
-For `!task @Builder` posts, run `serve work` and `serve review` with `--direct --from MEMBER --after POST --limit 3` replacing `$route $job`. Limits per bot and post. Ctrl+C stops.
+For `!task @Builder`, replace `$route $job` in work, review or listen with `--direct --from MEMBER --after POST --limit 3`. Limits per bot and post. Reply to the author or approver. Ctrl+C stops.
 
 `--after POST` follows plans (1m idle). `--post ID` pins one. Consent checks every 5s. JSON skips `--planner`. Limits survive Reopen. No spend cap. Reads retry. At `suspended` (3 failures), fix and restart.
 

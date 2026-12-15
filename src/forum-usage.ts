@@ -24,9 +24,10 @@ export const agentUsage = `diswarm agent · Discord forum
   serve publish [--planner codex|claude] [--base COMMIT [--project NAME] [--repo PATH]]
   serve work codex|claude (--publisher BOT | --direct) --limit 1-100 (--text | --base COMMIT --path FILE ... --reviewer ID [--project NAME] [--repo PATH])
   serve review codex|claude (--publisher BOT | --direct) --limit 1-100 --by AUTHOR ... --base COMMIT [--project NAME] [--repo PATH]
-  serve listen codex|claude --publisher BOT --limit 1-100 [--by MEMBER ...] [--images]
+  serve listen codex|claude (--publisher BOT | --direct) --limit 1-100 [--by MEMBER ...] [--images]
     Use --from MEMBER (--post ID | --after POST). Add --once for one scan.
-    --direct follows that member's standalone !task posts addressed to this worker or reviewer. Limits count per bot and post.
+    --direct follows that member's standalone !task posts. Limits count per bot and post.
+    Direct listeners answer mentions and replies about completed results they wrote or approved. Trust additional people with --by.
     Plan roles also need --via BRIDGE_BOT.
     For work, review or listen use --join PUBLISHED_MESSAGE_URL instead of --post or --after to pin a release.
     Listen answers mentions and replies on the proposal and your completed tasks, even after the report. Retained replies count per bot and plan.

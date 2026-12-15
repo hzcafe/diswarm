@@ -1,5 +1,6 @@
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import type { ForumThread } from './forum-api.js';
+import { resultAnchor } from './forum-join.js';
 import { observedHead, stamp } from './forum-idle.js';
 import type { Options } from './forum-options.js';
 import { canPick } from './forum-project.js';
@@ -7,9 +8,10 @@ import { serviceScope, watchPosts } from './forum-service-scan.js';
 import { compareIds } from './forum-task.js';
 import { agentUsage } from './forum-usage.js';
 
-type Input = { agent:ForumAgent; values:Options; signal?:AbortSignal };
+type Input = { id:string; agent:ForumAgent; values:Options; signal?:AbortSignal };
 type Source = { commit:string; project?:string };
-type Run<R> = (from:string[], queue:{only:string; direct:(view:RecordView)=>boolean})=>Promise<R|undefined>;
+export type DirectTarget = {only:string; direct:(view:RecordView)=>boolean};
+type Run<R> = (queue:DirectTarget)=>Promise<R|undefined>;
 type Idle = { head:string; until:number } | 'limit';
 
 function route({agent,values}:Input) {
@@ -29,9 +31,9 @@ function visible(thread:ForumThread, scope:ReturnType<typeof route>) {
   return thread.owner_id===scope.from && available(thread);
 }
 
-function addressed(view:RecordView, {agent,values}:Input, source?:Source) {
-  const {task,thread} = view;
-  if (!view.accepted.has(thread.id) || !available(thread) || task.plan) return false;
+function addressed(view:RecordView, {id,agent,values}:Input, source?:Source) {
+  const {task} = view;
+  if (id==='listen') return !!resultAnchor(view,agent.me);
   if (!canPick(view,source ?? {text:true})) return false;
   if (!values.by) return task.assignee===agent.me;
   return task.review?.reviewer===agent.me && values.by.includes(task.holder ?? '');
@@ -58,9 +60,10 @@ function directory(input:Input, scope:ReturnType<typeof route>, idle:Map<string,
   };
 }
 
-export function directScan<R extends {action:string}>(input:Input, run:Run<R>, source?:Source) {
+export function directScan<R extends {action:string}>(input:Input, prepare:(owner:string)=>Run<R>, source?:Source) {
   const {agent,signal} = input;
   const scope = route(input);
+  const run = prepare(scope.from);
   const idle = new Map<string,Idle>();
   const discover = directory(input,scope,idle);
   return watchPosts(agent,{...scope,signal},discover,async ({thread})=>{
@@ -73,12 +76,12 @@ export function directScan<R extends {action:string}>(input:Input, run:Run<R>, s
     let pending:Idle|undefined;
     const direct = (view:RecordView)=>{
       const head = observedHead(view);
-      pending = head && !view.waitingFor.length ? {head,until:Math.min(until,view.task.lease?.expiresAt ?? Infinity)} : undefined;
-      return addressed(view,input,source);
+      if (head && !view.waitingFor.length) pending ??= {head,until:Math.min(until,view.task.lease?.expiresAt ?? Infinity)};
+      return view.accepted.has(thread.id) && available(view.thread) && !view.task.plan && addressed(view,input,source);
     };
-    const result = await run([scope.from],{only:thread.id,direct});
+    const result = await run({only:thread.id,direct});
     if (result?.action==='limit') idle.set(thread.id,'limit');
-    else if (pending && !result) idle.set(thread.id,pending);
+    else if (pending && (!result || result.action==='unanswered')) idle.set(thread.id,pending);
     return result;
   });
 }

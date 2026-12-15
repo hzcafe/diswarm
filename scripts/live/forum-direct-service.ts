@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { alice, bob, other, owner } from '../../test/fixtures/forum.js';
+import { reply } from '../../test/fixtures/forum-discussion.js';
 import { forumLab, machine, once } from '../../test/fixtures/forum-lab.js';
 import { reviewFixture } from '../../test/fixtures/forum-review.js';
 import { receiptGoal } from './forum-process.js';
@@ -56,8 +57,47 @@ const checkout = await once(reader,['checkout',post,'--repo',reader.repo,'--outp
 assert.equal(readFileSync(join(checkout.cwd,'receipt.txt'),'utf8'),value+'\n');
 assert.deepEqual(lab.writes.map(w=>w.command),['!claim','!submit','!accept']);
 assert.equal(messages.at(-1)?.message_reference?.message_id,candidate.id);
+async function followResult() {
+  const verdict = messages.at(-1)!;
+  const count = lab.downloads.length;
+  const options = ['--direct','--from',owner,'--limit','2'];
+  const listen = ['serve','listen',author,...options,'--after',after];
+  const discuss = ['serve','listen',reviewer,...options,'--post',post,'--once','--by',other];
+  const host = clone('listener');
+  lab.faults.set(alice,value);
+  await using watching = host.run(listen);
+  const until = Date.now()+30_000;
+  while (!host.reads.has(post) && Date.now()<until && watching.child.exitCode===null) await sleep(100);
+  assert(host.reads.has(post));
+  await sleep(400);
+  assert.equal(lab.writes.length,3);
+  const why = d.send(post,other,'Reply with only the exact single word in receipt.txt before the patch.',reply(verdict.id));
+  const what = d.send(post,owner,'Reply with only the new value of receipt.txt in the approved patch.',reply(candidate.id));
+  const sent = await watching.result;
+  assert.equal(sent.code,77,sent.err.slice(-500)+sent.out.slice(-500));
+  const saved = messages.at(-1)!;
+  assert.equal(saved.content.trim(),value);
+  assert.equal(saved.message_reference?.message_id,what.id);
+  const answer = await once(clone('peer-chat',bob),discuss);
+  assert.equal(answer.events[0].answer.input,why.id);
+  assert.equal(messages.at(-1)?.content.trim(),'pending');
+  const next = d.send(post,owner,'What file changed? Reply only with the filename, without formatting.',reply(saved.id));
+  const continued = await once(clone('listener-new'),[...listen,'--once']);
+  assert.equal(continued.events[0].answer.input,next.id);
+  assert.equal(continued.events[0].used,2);
+  assert.equal(messages.at(-1)?.content.trim(),'receipt.txt');
+  const retry = await once(clone('listener-retry'),[...listen,'--once']);
+  assert.deepEqual(retry.events,[{post,action:'limit',used:2,count:0}]);
+  assert.deepEqual((await once(clone('peer-retry',bob),discuss)).events,[]);
+  const downloads = lab.downloads.slice(count);
+  for (const actor of [alice,bob]) assert(downloads.some(f=>f.actor===actor && f.file===file.id));
+  assert.equal(lab.writes.length,6);
+  return {answers:3,lostReply:true,repeatedWrites:0,verifiedReaders:2};
+}
+
+const replies = process.argv.includes('--replies') ? await followResult() : undefined;
 assert(!lab.reads.has(neighbor) && !lab.reads.has(after));
 assert(!lab.directories.has(bob));
 assert.deepEqual(lab.errors,[]);
 console.log(JSON.stringify({author,reviewer,assigned:true,losses:['claim','submit'],writes:lab.writes.length,
-  readBack:checkout.sha256,unrelatedReads:0,discord:'simulated'}));
+  readBack:checkout.sha256,replies,unrelatedReads:0,discord:'simulated'}));

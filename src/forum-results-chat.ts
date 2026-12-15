@@ -4,6 +4,7 @@ import type { ForumAgent, RecordView } from './forum-agent.js';
 import { attachmentVersion } from './forum-api.js';
 import { ReplyStopped, addressedContext } from './forum-chat.js';
 import { beforeDeadline, elapsed } from './forum-deadline.js';
+import type { DirectTarget } from './forum-direct-service.js';
 import { checkoutEvidence, downloadPatch, verifyResult } from './forum-evidence.js';
 import { pickupGuidance } from './forum-guidance.js';
 import { idleConversation, type ObservePlan } from './forum-idle.js';
@@ -25,14 +26,19 @@ type Source = { read:()=>Promise<Snapshot>; owner:string; me:string; actors:Set<
 type Delivery = { post:string; input:string; reply:string };
 type Prompt = ReturnType<typeof chatPrompt>;
 
+async function memberTask(agent:ForumAgent, post:string, owner:string) {
+  const [thread] = await agent.threads(true,post);
+  if (thread?.owner_id!==owner) throw Error('Choose a task created by the trusted member.');
+  const view = await agent.snapshot()(post,thread);
+  if (view.task.plan || view.messages[0]?.author.bot) throw Error('Use --join for a published plan.');
+  return view;
+}
+
 function direct(agent:ForumAgent, values:Options, owner:string) {
   if (values.publisher!==undefined || values.via!==undefined) throw Error(agentUsage);
   const post = discordId(values.result);
   return async () => {
-    const [thread] = await agent.threads(true,post);
-    if (thread?.owner_id!==owner) throw Error('Choose a task created by the trusted member.');
-    const view = await agent.snapshot()(post,thread);
-    if (view.task.plan || view.messages[0]?.author.bot) throw Error('Use --join for a published plan.');
+    const view = await memberTask(agent,post,owner);
     return {views:[view], closed:['discussion','cancelled'].includes(view.task.state)};
   };
 }
@@ -221,18 +227,18 @@ async function followSnapshot(agent:ForumAgent, scope:JoinScope) {
   return {source,views,conversation,closed,replies,plan,release,result};
 }
 
-type FollowSnapshot = Awaited<ReturnType<typeof followSnapshot>>;
+type FollowSnapshot = Snapshot & { replies:Delivery[]; plan?:string };
 
 async function followEvent(snapshot:FollowSnapshot, chat:ReturnType<typeof discussion>, limit:number) {
   const {plan,release,replies} = snapshot;
-  const event = {plan,release,count:0,used:replies.length};
+  const event = {...plan && {plan,release},count:0,used:replies.length};
   if (snapshot.closed) return {...event,action:'closed'};
   if (event.used>=limit) return {...event,action:'limit'};
   const answer = await chat.next(snapshot);
   const unanswered = chat.unanswered();
   if (!answer) return unanswered.length ? {...event,action:'unanswered',unanswered} : undefined;
   const used = event.used+1;
-  return {plan,release,action:used>=limit ? 'limit' : 'listen',count:1,used,answer,...unanswered.length && {unanswered}};
+  return {...event,action:used>=limit ? 'limit' : 'listen',count:1,used,answer,...unanswered.length && {unanswered}};
 }
 
 export function followUps(agent:ForumAgent, values:Options, runner:Runner, owner:string) {
@@ -250,5 +256,20 @@ export function followUps(agent:ForumAgent, values:Options, runner:Runner, owner
     observe?.(result);
     if (values.join || values.post) idle = idleConversation(agent,snapshot.source,result.gate,result.views);
     return undefined;
+  };
+}
+
+export function followDirect(agent:ForumAgent, values:Options, runner:Runner, owner:string) {
+  const participants = audience(agent,values,owner);
+  return async ({only,direct:eligible}:DirectTarget)=>{
+    const read = async ()=>{
+      const view = await memberTask(agent,only,owner);
+      const closed = !eligible(view);
+      return {views:[view],closed,replies:retained(view,agent.me,only)};
+    };
+    const snapshot = await read();
+    if (snapshot.closed) return undefined;
+    const chat = discussion(agent,values,runner,{...participants,read});
+    return followEvent(snapshot,chat,runner.limit);
   };
 }

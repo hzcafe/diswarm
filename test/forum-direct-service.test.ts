@@ -105,7 +105,7 @@ test('direct roles reject ambiguous authority, mixed plan routes and duplicate l
     await expect(run(d,alice,[...pin,...args])).rejects.toThrow();
   await expect(run(d,alice,['serve','work','codex','--text','--from',owner,'--post',post,'--limit','1','--once'])).rejects.toThrow();
   await expect(run(d,owner,pin)).rejects.toThrow();
-  await expect(run(d,alice,['serve','listen','codex',...direct,'--post',post])).rejects.toThrow();
+  await expect(run(d,alice,['serve','listen','codex',...direct,'--post',post,'--text'])).rejects.toThrow();
   expect(d.reads.size).toBe(0);
 });
 

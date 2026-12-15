@@ -8,7 +8,7 @@ import type { ForumAgent } from './forum-agent.js';
 import { localSource } from './forum-assembly.js';
 import { draftPlan } from './forum-draft.js';
 import { joinedProposal, joinScope } from './forum-join.js';
-import { followUps } from './forum-results-chat.js';
+import { followDirect, followUps } from './forum-results-chat.js';
 import { pause, whileCurrent } from './forum-inference.js';
 import { nativeReply, type Respond } from './forum-native.js';
 import { matchesProposal, verifyLocalBase } from './forum-project.js';
@@ -211,9 +211,10 @@ function joinedScan(input:Input & ReturnType<typeof serviceTraffic>, url:string)
 
 function listenerScan(input:Input & ReturnType<typeof serviceTraffic>) {
   const {agent,arg,values,signal,respond} = input;
-  allow(values,'join','publisher','by','images','limit');
+  allow(values,'direct','join','publisher','by','images','limit');
   if ((arg!=='codex' && arg!=='claude') || !values.limit) throw Error(agentUsage);
   const runner = {harness:arg,signal,respond,limit:pageSize(values),seconds:0} as const;
+  if (values.direct) return directScan(input,owner=>input.guard(followDirect(agent,values,runner,owner)));
   if (values.join!==undefined) {
     const scope = joinScope(agent,values.join,values);
     const run = input.guard(followUps(agent,values,runner,scope.from));
@@ -231,11 +232,12 @@ function listenerScan(input:Input & ReturnType<typeof serviceTraffic>) {
 
 export function serviceScan(options:Input) {
   const input = { ...options, ...serviceTraffic(options.agent, options.respond) };
+  if (input.id==='listen') return listenerScan(input);
   if (input.values.direct) {
     const job = worker(input);
-    return directScan(input,input.guard(job.run),job.source);
+    const run = input.guard(job.run);
+    return directScan(input,owner=>target=>run([owner],target),job.source);
   }
-  if (input.id==='listen') return listenerScan(input);
   if (input.values.join!==undefined) return joinedScan(input,input.values.join);
   const scope = route(input);
   const run = input.id === 'publish' ? publisherRole(input) : workerRole(input,scope.publisher);
