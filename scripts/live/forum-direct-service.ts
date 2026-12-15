@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { alice, bob, other, owner } from '../../test/fixtures/forum.js';
+import { forumLab, machine, once } from '../../test/fixtures/forum-lab.js';
+import { reviewFixture } from '../../test/fixtures/forum-review.js';
+import { receiptGoal } from './forum-process.js';
+
+const fixture = reviewFixture();
+using d = {...fixture,[Symbol.dispose]:fixture.cleanup};
+await using lab = forumLab(d);
+const value = 'a'+randomBytes(8).toString('hex');
+const assigned = '!task <@'+alice+'> in sample';
+const after = d.create('Earlier',assigned);
+const neighbor = d.create('Elsewhere',assigned,other);
+const post = d.create('Receipt','!task in sample\n'+receiptGoal(value));
+const messages = d.posts.get(post)!.messages;
+const scope = ['--direct','--from',owner,'--project','sample','--base',d.base,'--limit','2'];
+const reversed = process.argv.includes('--reverse');
+const author = reversed ? 'codex' : 'claude', reviewer = reversed ? 'claude' : 'codex';
+const worker = ['serve','work',author,...scope,'--after',after,'--path','receipt.txt','--reviewer',bob];
+const review = ['serve','review',reviewer,...scope,'--post',post,'--by',alice,'--once'];
+const clone = (name:string,actor=alice)=>machine(lab,join(d.dir,name),actor,{source:d.seed,native:true});
+
+const first = clone('first');
+lab.faults.set(alice,'!claim');
+await using serving = first.run([...worker,'--repo',first.repo]);
+const end = Date.now()+30_000;
+while (!first.reads.has(post) && Date.now()<end && serving.child.exitCode===null) await sleep(100);
+assert(first.reads.has(post));
+await sleep(500);
+assert.equal(lab.writes.length,0);
+d.send(post,owner,'!assign <@'+alice+'>');
+const held = await serving.result;
+assert.equal(held.code,77,held.err.slice(-500));
+
+lab.faults.set(alice,'!submit');
+const replacement = clone('replacement');
+await using resumed = replacement.run([...worker,'--repo',replacement.repo,'--once']);
+const submitted = await resumed.result;
+assert.equal(submitted.code,77,submitted.err.slice(-500)+submitted.out.slice(-500));
+const candidate = messages.at(-1)!;
+const file = candidate.attachments[0]!;
+const replay = clone('third');
+assert.deepEqual((await once(replay,[...worker,'--repo',replay.repo,'--once'])).events,[]);
+
+const peer = clone('reviewer',bob);
+const result = await once(peer,[...review,'--repo',peer.repo]);
+assert.deepEqual(result.events,[{post,action:'review',count:1,used:1}]);
+assert(lab.downloads.some(f=>f.actor===bob && f.file===file.id));
+const reader = clone('independent',bob);
+assert.deepEqual((await once(reader,[...review,'--repo',reader.repo])).events,[]);
+const checkout = await once(reader,['checkout',post,'--repo',reader.repo,'--output',reader.dir]);
+assert.equal(readFileSync(join(checkout.cwd,'receipt.txt'),'utf8'),value+'\n');
+assert.deepEqual(lab.writes.map(w=>w.command),['!claim','!submit','!accept']);
+assert.equal(messages.at(-1)?.message_reference?.message_id,candidate.id);
+assert(!lab.reads.has(neighbor) && !lab.reads.has(after));
+assert(!lab.directories.has(bob));
+assert.deepEqual(lab.errors,[]);
+console.log(JSON.stringify({author,reviewer,assigned:true,losses:['claim','submit'],writes:lab.writes.length,
+  readBack:checkout.sha256,unrelatedReads:0,discord:'simulated'}));

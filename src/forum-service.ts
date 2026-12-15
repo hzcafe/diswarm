@@ -1,4 +1,7 @@
-import { readRecovery, retryRead, serviceTraffic } from './forum-service-retry.js';
+import { directScan } from './forum-direct-service.js';
+import { serviceScope, watchPosts } from './forum-service-scan.js';
+import type { QueueScope } from './forum-pickup.js';
+import { retryRead, serviceTraffic } from './forum-service-retry.js';
 import { idlePlans, type ObservePlan } from './forum-idle.js';
 import { canWork, type Team } from './forum-team.js';
 import type { ForumAgent } from './forum-agent.js';
@@ -22,13 +25,12 @@ type Role = (request:Request, observe?:ObservePlan) => Promise<Result | undefine
 type Released = Extract<Request,{plan:unknown}>;
 
 function route({ agent, id, values }: Input) {
-  if (values.from?.length !== 1 || (values.post === undefined) === (values.after === undefined)) throw Error(agentUsage);
-  const from = discordId(values.from[0]), via = discordId(values.via);
+  const scope = serviceScope(values);
+  const via = discordId(values.via);
   const publisher = id === 'publish' ? agent.me : discordId(values.publisher);
-  const identities = [from,via,publisher,...id === 'publish' ? [] : [agent.me]];
+  const identities = [scope.from,via,publisher,...id === 'publish' ? [] : [agent.me]];
   if (new Set(identities).size !== identities.length) throw Error('Use separate member, bridge, publisher and worker identities.');
-  const scope = values.post !== undefined ? { post:discordId(values.post) } : { after:discordId(values.after) };
-  return { from, via, publisher, ...scope };
+  return { via, publisher, ...scope };
 }
 
 function allow(values: Options, ...keys: (keyof Options)[]) {
@@ -83,7 +85,7 @@ function guarded(agent:ForumAgent, request:Released, respond:Respond = nativeRep
 }
 
 function assignment({ agent, id, values }:Input) {
-  const common = ['publisher','images','limit','join'] as const;
+  const common = ['publisher','images','limit','join','direct'] as const;
   const code = ['repo','base','project','retry-format'] as const;
   if (id === 'review') {
     allow(values,...common,...code,'by');
@@ -104,11 +106,11 @@ function assignment({ agent, id, values }:Input) {
   return { source:localSource(values), paths, reviewer };
 }
 
-function queueEvent({ id, values }:Input, output:{ reason:string; receipts:unknown[]; used?:number }, plan:string, release:string) {
+function queueEvent({ id, values }:Input, output:{ reason:string; receipts:unknown[]; used?:number }, plan?:string, release?:string):Result|undefined {
   const count = output.receipts.length;
   if (values.join && output.reason === 'closed' && !count) return { action:'closed', plan, release };
   const action = output.reason === 'limit' ? 'limit' : id;
-  return count || action === 'limit' ? { action, plan, release, used:output.used, count } : undefined;
+  return count || action === 'limit' ? { action, ...plan && {plan,release}, used:output.used, count } : undefined;
 }
 
 function allowedRole({agent,values,id}:Input, team?:Team) {
@@ -119,27 +121,35 @@ function allowedRole({agent,values,id}:Input, team?:Team) {
   return values.join ? values.by.every(listed) : values.by.some(listed);
 }
 
-function workerRole(input:Input, publisher:string):Role {
-  const { agent, arg, values, signal, respond } = input;
+function worker(input:Input) {
+  const { agent, arg, values, signal } = input;
   if ((arg !== 'codex' && arg !== 'claude') || !values.limit) throw Error(agentUsage);
   const job = assignment(input);
   const limit = pageSize(values), lease = duration(values) ?? 900;
   const runner = { harness:arg, signal, images:values.images, retryFormat:values['retry-format'], repo:values.repo } as const;
+  async function run(from:string[], scope:QueueScope, actor=agent, respond=input.respond) {
+    const queue = { ...scope, seconds:0, limit };
+    const model = { ...runner, respond };
+    const output = job.authors
+      ? await reviewPatch(actor,model,{ ...queue, ...job.source, after:scope.release ?? scope.only, creators:from, authors:job.authors })
+      : await work(actor,{ ...model, from, ...job.text ? job : { ...job.source, paths:job.paths, reviewer:job.reviewer } },
+        { ...queue, lease, request:scope.only ? 'serve-'+scope.only : 'serve' });
+    if (!('receipts' in output)) throw Error('Missing queue receipts.');
+    return queueEvent(input,output,scope.plan,scope.release);
+  }
+  return { source:job.source, run };
+}
+
+function workerRole(input:Input, publisher:string):Role {
+  const { agent, signal, respond } = input;
+  const job = worker(input);
   return async (request,observe) => {
     if (!('plan' in request) || !request.result) return undefined;
     if (!allowedRole(input,request.team)) return undefined;
     if (job.source && !matchesProposal(request,job.source)) return undefined;
     const { plan, release } = request.result;
     const actor = agent.withChangeGuard(()=>checkProposal(agent,request,signal));
-    const queue = { plan, release, observe, expected:request.plan, seconds:0, limit };
-    const model = { ...runner, respond:guarded(agent,request,respond) };
-    const from = [publisher];
-    const output = job.authors
-      ? await reviewPatch(actor,model,{ ...queue, ...job.source, after:release, creators:from, authors:job.authors })
-      : await work(actor,{ ...model, from, ...job.text ? job : { ...job.source, paths:job.paths, reviewer:job.reviewer } },
-        { ...queue, lease, request:'serve' });
-    if (!('receipts' in output)) throw Error('Missing queue receipts.');
-    return queueEvent(input,output,plan,release);
+    return job.run([publisher],{ plan, release, observe, expected:request.plan },actor,guarded(agent,request,respond));
   };
 }
 
@@ -149,10 +159,9 @@ function existingReport(request:Request) {
 
 function watcher(agent:ForumAgent, scope:Discovery, run:Role, follow=false) {
   const completed = new Map<string,string>(), exhausted = new Set<string>();
-  const failures = readRecovery(agent.now);
   const idle = scope.after ? idlePlans(agent.now) : undefined;
   const skip:Discovery['skip'] = ({ id, last_message_id:head }) =>
-    failures.skip(id) || exhausted.has(id) || (!!head && completed.get(id) === head) || !!idle?.skip(id);
+    exhausted.has(id) || (!!head && completed.get(id) === head) || !!idle?.skip(id);
   async function process(request:Request) {
     const report = follow ? undefined : existingReport(request);
     if (report) { completed.set(request.source,report.id); return undefined; }
@@ -161,30 +170,9 @@ function watcher(agent:ForumAgent, scope:Discovery, run:Role, follow=false) {
     if (result && ['limit','closed'].includes(result.action)) exhausted.add(request.source);
     return result;
   }
-  return async () => {
-    const events = [];
-    const unavailable:string[] = [];
-    const retrying:{post:string;retryMs:number}[] = [];
-    const fail = (post:string,error:unknown) => {
-      unavailable.push(post);
-      const retryMs = failures.record(post,error);
-      if (retryMs) retrying.push({post,retryMs});
-    };
-    if (failures.skip(scope.post)) return {events:[],unavailable:[],suspended:failures.suspended()};
-    for await (const request of agent.requests({ ...scope, skip, reconcile:idle?.reconcile, unavailable:fail })) {
-      const post = request.source;
-      scope.signal?.throwIfAborted();
-      try {
-        const result = await process(request);
-        if (result) events.push({ post, ...result });
-        failures.clear(post);
-      } catch (error) {
-        if (scope.signal?.aborted) throw error;
-        fail(post,error);
-      }
-    }
-    return { events, unavailable, suspended:failures.suspended(), ...retrying.length && { retrying } };
-  };
+  return watchPosts(agent,scope,(failed,unavailable) => agent.requests({
+    ...scope, skip:thread=>failed(thread.id) || skip(thread), reconcile:idle?.reconcile, unavailable
+  }),process);
 }
 
 async function checkRole(request:Released, input:Input) {
@@ -243,6 +231,10 @@ function listenerScan(input:Input & ReturnType<typeof serviceTraffic>) {
 
 export function serviceScan(options:Input) {
   const input = { ...options, ...serviceTraffic(options.agent, options.respond) };
+  if (input.values.direct) {
+    const job = worker(input);
+    return directScan(input,input.guard(job.run),job.source);
+  }
   if (input.id==='listen') return listenerScan(input);
   if (input.values.join!==undefined) return joinedScan(input,input.values.join);
   const scope = route(input);

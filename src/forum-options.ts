@@ -6,7 +6,7 @@ const text = { type: 'string' } as const;
 const many = { ...text, multiple: true } as const;
 export function parse(args: string[]) {
   const parsed = parseArgs({ args, tokens:true, allowPositionals: true, options: {
-    text: { type: 'boolean' }, history: { type: 'boolean' }, archived: { type: 'boolean' }, ready: { type: 'boolean' }, for: text, needs: many, none: { type: 'boolean' }, tag: many,
+    direct:{type:'boolean'}, text: { type: 'boolean' }, history: { type: 'boolean' }, archived: { type: 'boolean' }, ready: { type: 'boolean' }, for: text, needs: many, none: { type: 'boolean' }, tag: many,
     'on-report': { type:'boolean' }, once: { type: 'boolean' }, publisher: text, join:text, planner: text, preview: { type: 'boolean' }, operator: text, inbox: text, via: text, option: many, source: many, multiple: { type: 'boolean' },
     file: text, check: text, output: text, base: text, project: text, repo: text, reviewer: text, path: many, 'wait-seconds': text,
     state: text, all: { type: 'boolean' }, limit: text, before: text, version: text, sha256: text, images: { type: 'boolean' }, 'retry-format': { type: 'boolean' }, mentioned: { type: 'boolean' }, 'plan-chat': { type: 'boolean' },
@@ -14,7 +14,8 @@ export function parse(args: string[]) {
   } });
   const { positionals, values } = parsed;
   const decisions = positionals[0] === 'decisions';
-  if (decisions || positionals[0] === 'join' || values.join !== undefined || values.result !== undefined) {
+  const scoped = [values.join,values.result,values.direct].some(value=>value!==undefined);
+  if (decisions || scoped || positionals[0] === 'join') {
     const repeat = decisions ? ['by', 'from'] : ['by', 'path'];
     const once = new Set<string>();
     for (const token of parsed.tokens) {

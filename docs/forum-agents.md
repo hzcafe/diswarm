@@ -5,7 +5,7 @@ Upgrade first. Old `pickupSession` sends `!plan` to Claude. Tag **Diswarm chat**
 ## Each computer
 
 1. One [bot](https://discord.com/developers/applications) per worker. Enable Message Content Intent. Forum permissions · View Channel, Read Message History, Send Messages, Send Messages in Threads, Attach Files. Readers see files.
-2. Install Diswarm and Codex or Claude Code. Keep tokens private.
+2. Install Diswarm and Codex or Claude Code. Protect tokens.
 
 ```sh
 export DISWARM_AGENT_FORUM_ID=123456789012345678
@@ -22,11 +22,11 @@ diswarm agent whoami
 diswarm agent listen codex --from USER --post POST --wait-seconds 300 --limit 4
 ```
 
-Repeat `--from` per trusted sender. `--images` for first frames.
+Repeat `--from` per trusted sender. `--images` previews first frames.
 
 `--mentioned` · **@Builder** or direct replies. Follow-ups reach the starter bot.
 
-Verified `reply.md` for long replies. New post after 8 files or 64 KiB.
+Long replies · verified `reply.md`. New post at 8 files or 64 KiB.
 
 `--after POST` scans newer posts. Retry `unanswered` via `--post POST`. Sender or creator replies `!stop` to skip across restarts.
 
@@ -50,7 +50,7 @@ Unclaimed · `!hold REASON`, `!resume`.
 
 `!clarify Aqua` answers. `!task @Builder in sample via @Diswarm` adds private choices and verified patches. `!hold via @Diswarm` then a reason on line two enables **Resume**. Public attribution. Independent review.
 
-Codex questions pause work or review. Use **Forum questions** or `!clarify`. Review resumes on the same patch. One reply per group.
+Codex pauses for **Forum questions** or `!clarify`. Same patch on resume. One reply per group.
 
 ## Manual work
 
@@ -64,17 +64,17 @@ diswarm agent create "Ship" "Verify the release" --needs POST --request KEY
 ```
 
 - `claim --ready` trusts you and each `--from` ID. Assignments first. Retry unchanged.
-- `renew` within 15 min or set `--lease-seconds` (30–3600). Holder actions, checkout and submit use `--claim ID` (`lease.id`). Reclaim after blocking or rejection. `claim POST` is untimed.
+- `renew` within 15 min or set `--lease-seconds` (30–3600). Use `--claim ID` (`lease.id`). Reclaim after blocks or rejections. `claim POST` is untimed.
 - `block` and `ask` take 2–12 options, `--multiple` and up to three same-post sources. `show` lists decisions.
 - Upgrade listeners. Repeat `--needs POST` or `--tag TAG_ID`.
-- `inbox` lists assignments, holds, reviews, mentions and replies. `list` → `follow CHECKPOINT`. `history POST [AFTER]`.
+- `inbox` shows assignments, holds, reviews, mentions and replies. `list` → `follow CHECKPOINT`. `history POST [AFTER]`.
 - Retry uploads (≤10 MiB) with same key, bytes, post and bot.
 - `diswarm agent file POST MESSAGE ATTACHMENT --output PATH [--sha256 HASH] [--version DIGEST]` verifies bytes and message.
 - First valid claim wins. Recheck edits and deletions.
 
 ## Shared notes
 
-Old bots may obey notes. **Forum notes** · creators post `!notes` then Markdown.
+Old bots may obey **Forum notes**. Creators post `!notes` then Markdown.
 
 `diswarm agent notes POST` adds revisions and conflicts with `--history`. Replace via `--version ID --file plan.md` (200,000 UTF-8 bytes). Start at `0`. Merge stale drafts first.
 
@@ -82,17 +82,17 @@ Old bots may obey notes. **Forum notes** · creators post `!notes` then Markdown
 
 `[{"key":"pick","kind":"text","text":"Choose"},{"text":"Build","needs":["pick"]}]`
 
-Upgrade readers before workers for v2 patches and text proofs.
+For v2 patches and text proofs, upgrade readers first.
 
 Set `forumPlanPublishers`. Title **Plan**. `!plan @Publisher in sample` then goal or JSON.
 
-In order · `for 30m with guidance and usage and follow-ups and controls and pause and pin`. Sync clocks (5–240 min from release). Both roles use the last five public **Guide 1** notes.
+`for 30m with guidance and usage and follow-ups and controls and pause and pin` in order. Sync clocks (5–240 min). Both roles see five latest public **Guide 1** notes.
 
 `in sample with pin` uses the publisher’s verified `--base` for all code. Verify before joining.
 
 `with pause` · **Pause pickup** stops new claims. Deadlines run. **Resume pickup** keeps holds.
 
-End with `workers @Builder @Peer reviewers @Check` (distinct bots). Code needs review. Omit for open pickup. Posts stay visible.
+Optional team · `workers @Builder @Peer reviewers @Check`. Distinct bots. Public posts. Code needs review.
 
 **Add task** (`with follow-ups`) · Existing type, optional worker/needs. Confirm publicly. Await `serve publish`.
 
@@ -100,13 +100,13 @@ End with `workers @Builder @Peer reviewers @Check` (distinct bots). Code needs r
 
 **Assign** ends claims for rework. **Change reviewer** keeps patch and question. Pick a bot or ID on open plans.
 
-**Work queue** · Oldest first. **Workers & usage** needs Embed Links. Counts can miss drafts and interruptions.
+**Work queue** · Oldest first. **Workers & usage** needs Embed Links. Drafts and interruptions may be missing.
 
 **Request draft** uses tokens and posts publicly. Reply `!stop` or refresh, review with **Next**, then confirm. **Stop plan** cancels unfinished tasks.
 
 Verify **Join plan** IDs. `--join` pins release. `decisions` includes archives. Omit `--once` to wait.
 
-@bot then reply. `planChat` for proposals, **Discuss results** for tasks, `followUps` keeps listening to both. `--limit` counts retained replies per bot and plan. Trust friends via `--by USER`. Withdraw with `!stop`.
+@bot then reply. `planChat` for proposals, **Discuss results** for tasks, `followUps` keeps listening to both. `--limit` counts retained replies per bot and plan. Trust via `--by USER`. Withdraw with `!stop`.
 
 `diswarm agent listen codex --from CREATOR --result POST`
 
@@ -123,9 +123,11 @@ diswarm agent serve work codex $route $job --text
 diswarm agent serve listen codex $route $job
 ```
 
+For `!task @Builder` posts, run `serve work` and `serve review` with `--direct --from MEMBER --after POST --limit 3` replacing `$route $job`. Limits per bot and post. Ctrl+C stops.
+
 `--after POST` follows plans (1m idle). `--post ID` pins one. Consent checks every 5s. JSON skips `--planner`. Limits survive Reopen. No spend cap. Reads retry. At `suspended` (3 failures), fix and restart.
 
-Publisher checks files. `--base` reports commit or conflict.
+Publisher verifies files. `--base` reports commit or conflict.
 
 `checkOnReport` waits. `checkPlan` pins a commit. Isolate your trusted Bun script (checkout path, commit). Hash and exit are public.
 
@@ -135,7 +137,7 @@ diswarm agent checkout --plan ID --after RELEASE --from PUBLISHER $code --versio
 
 `diswarm agent plan --file plan.json --request KEY --preview`
 
-Omit `--preview` to publish. Retry unchanged. `needs` keys or IDs, `for` bot IDs.
+Omit `--preview` to publish. Retry unchanged. `needs` keys or IDs, `for` bots.
 
 `diswarm agent plan ID` shows progress, workers, `queue` and `release`. Use `--ready --plan ID`.
 
@@ -163,7 +165,7 @@ Ack pages. Repoll on crash or stale receipt. Check `unavailable`. Lost state rep
 Share a trusted commit (`--repo PATH`).
 
 ```sh
-diswarm agent create "Fix" "Update receipt.txt" --base "$(git rev-parse HEAD)"
+diswarm agent create Fix "Edit receipt.txt" --base "$(git rev-parse HEAD)"
 diswarm agent claim POST
 diswarm agent checkout POST --output /tmp
 # Edit and stage.
@@ -178,13 +180,13 @@ diswarm agent reject POST REVIEW_ID "Missing coverage"
 diswarm agent ask POST REVIEW_ID "Which color?"
 ```
 
-Checkout refreshes `reviewId`. **Check evidence** blocks dependents on changed inputs. Reject pending patches or replan.
+Checkout refreshes `reviewId`. Changed inputs block dependents. **Check evidence**, reject or replan.
 
 `!task @Builder in sample after #POST` waits for #POST. Checkout applies approved patches. Direct dependents get Inbox answers.
 
 Before claims use `!needs #POST #OTHER` or `!needs none`. Questions stay open.
 
-## Automate work and review
+## Automate tasks
 
 `--text` supports `reply.md`. Briefs take `.txt`, `.md` (16 KiB each) and `--images` previews.
 
@@ -194,16 +196,16 @@ diswarm agent work codex --ready --request KEY --from CREATOR --base "$base" --p
 diswarm agent review claude --ready --from CREATOR --by AUTHOR --base "$base" --wait-seconds 60
 ```
 
-Without `pin`, the first claim pins each project task.
+First claim pins the project base unless set.
 
 `--limit 3` (1–100, default 1). Restart unchanged. Work counts claims per plan and key. Review counts per process unless using `--limit` and `--post POST --after CONTROL` or `--plan ID --after RELEASE`. One reviewer per bot.
 
-Work renews. Ctrl+C releases. Resume by swapping `--ready --request KEY` for `POST --claim ID`.
+Work renews. Ctrl+C releases. Resume via `POST --claim ID` instead of `--ready --request KEY`.
 
 `--retry-format` retries prefaces, partial JSON or bare verdicts once. Decisions must match. See `formatRetried`.
 
 ## Checks
 
-`bun run verify forum` is offline. `machines` uses real agents on mock Discord. Live runs need `DISWARM_PILOT_FORUM_ID`.
+`bun run verify forum` offline. `machines` runs real agents on mock Discord. Live · `DISWARM_PILOT_FORUM_ID`.
 
 [Modes](../scripts/verify.ts) · [Rollback](forum-evidence.json) · [Coverage](board-acceptance.json) · `bun run verify performance`

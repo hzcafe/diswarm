@@ -8,7 +8,7 @@ type Proposal = { source:string; sourceHead?:string };
 type Heads = Map<string,string | null>;
 type Idle = { heads:Heads; until:number };
 
-function stamp(thread:ForumThread) {
+export function stamp(thread:ForumThread) {
   const {last_message_id,owner_id,name,thread_metadata,applied_tags} = thread;
   if (!last_message_id || !thread_metadata || thread_metadata.archived) return undefined;
   return sha256Json([last_message_id,owner_id,name,thread_metadata,applied_tags]);

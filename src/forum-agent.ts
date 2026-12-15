@@ -146,6 +146,13 @@ export class ForumAgent {
     return thread;
   }
 
+  async taskOpening(thread: ForumThread) {
+    await this.scopedThread(thread.id,thread);
+    const root = await getMessage(this.rest,thread.id,thread.id);
+    return root.author.id===thread.owner_id && !root.author.bot && !root.edited_timestamp && !root.webhook_id &&
+      !root.message_reference?.type && /^!task(?:\s|$)/.test(root.content.trimStart());
+  }
+
   private async starter(id: string) {
     const thread = await this.scopedThread(id);
     return addressedStarter({ rest: this.rest, tags: this.chatTags, thread });

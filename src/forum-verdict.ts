@@ -8,7 +8,7 @@ import type { ForumAgent, RecordView } from './forum-agent.js';
 import { attachmentVersion } from './forum-api.js';
 import { afterPreface, whileCurrent } from './forum-inference.js';
 import { nativeReply, type Harness, type Respond } from './forum-native.js';
-import { waitForReady, type PlanScope } from './forum-pickup.js';
+import { waitForReady, type QueueScope } from './forum-pickup.js';
 import { readPlan } from './forum-plan-scope.js';
 import { reviewWindow, roundReceipt } from './forum-rounds.js';
 import { verifyReview } from './forum-review.js';
@@ -17,7 +17,7 @@ import { questionSchema, questionText } from './forum-question.js';
 import { controlText } from './forum-task.js';
 
 type Selection = { post: string; review: string };
-type Queue = PlanScope & { creators: string[]; authors: string[]; commit: string; project?: string; seconds: number; limit?: number; only?: string; after?: string };
+type Queue = QueueScope & { creators: string[]; authors: string[]; commit: string; project?: string; seconds: number; limit?: number; after?: string };
 type ActiveQueue = Queue & { history?: ReturnType<typeof reviewWindow> };
 type Runner = { harness: Harness; images?: boolean; retryFormat?: boolean; respond?: Respond; repo?: string; signal?: AbortSignal };
 

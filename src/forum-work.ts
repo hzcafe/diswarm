@@ -11,7 +11,7 @@ import { checkClaim } from './forum-claims.js';
 import { afterPreface } from './forum-inference.js';
 import { nativeReply, type Harness, type Respond } from './forum-native.js';
 import { underLease } from './forum-lease.js';
-import { nextReady, takeReady, type PlanScope } from './forum-pickup.js';
+import { nextReady, takeReady, type QueueScope } from './forum-pickup.js';
 import { questionSchema, questionText } from './forum-question.js';
 import { checkout, submit } from './forum-review.js';
 import { roundReceipt } from './forum-rounds.js';
@@ -29,7 +29,7 @@ type Code = Runner & {
 };
 type Work = Code | (Runner & { text:true; reviewer?:never });
 type Claimed = { post: string; claim: string };
-type Queue = PlanScope & { request: string; seconds: number; lease: number; limit?: number; only?: string };
+type Queue = QueueScope & { request: string; seconds: number; lease: number; limit?: number };
 type Target = Claimed | Queue;
 const edit = z.strictObject({ path: z.string(), text: z.string().nullable() });
 const answer = z.union([z.strictObject({ files: z.array(edit).min(1) }), questionSchema]);
@@ -132,7 +132,7 @@ export async function work(agent: ForumAgent, scope: Work, target: Target) {
     if (scope.reviewer === agent.me) throw Error('Choose an independent reviewer.');
     validateSource(scope);
     validatePaths(scope.paths);
-    if ('request' in target && scope.project) await verifyLocalBase(scope);
+    if ('request' in target && (scope.project || target.direct)) await verifyLocalBase(scope);
   }
   if ('request' in target && target.limit) return runQueue(agent, scope, target, target.limit);
   return implement(agent, scope, await select(agent, scope, target));

@@ -6709,6 +6709,143 @@
     "rehearsal": "With signed-in Codex and Claude Code, a scripted phone requests a draft and confirms it. Simulated Discord refuses three active forum listings to the author and three proposal starter reads to the reviewer. The check counts one claim, submission and independent approval, applies the exact patch in a second checkout and checks the result and isolation. All roles ran on one host. This check makes no live Discord writes.",
     "rollback": "Stop the affected serve processes. Run their prior build with the same credentials and scope. There is no schema or forum migration. Older processes can require a manual restart after temporary Discord failures."
   },
+  "directService": {
+    "date": "2026-12-15",
+    "feature": "A member starts a standalone !task in the configured forum. Dedicated worker and reviewer bots can each keep running on a different machine. They share the task, decisions and patch through Discord.",
+    "decision": "Vercel Board distinguishes assignments from its open pool and keeps claims with their profile. The scaling article describes named requests and notifications between rounds. msgboard checks answer rights and preserves decision receipts. Diswarm makes continuous standalone pickup opt-in and requires a named worker. A trusted member may open a pool task and assign it later. The current assignee, independent reviewer, task state and receipts come from replaying Discord controls. This is a Diswarm routing decision. Neither upstream product specifies this CLI.",
+    "references": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L55-L59",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L37-L42",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L11-L16",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/cli-tasks-claims.test.ts#L11-L184",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L55-L262",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt (L121-L127, SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f)",
+      "roleService, readRecovery, reviewDecisions, managedBoard and publicationPreview in this file"
+    ],
+    "setup": [
+      "Use the per-computer credentials in forum-agents.md. Author and reviewer use distinct bot identities and matching local repositories. Replace the uppercase placeholders with Discord IDs and a full Git commit. Run from each checkout or add --repo PATH.",
+      "diswarm agent serve work claude --direct --from MEMBER --after POST --limit 3 --project sample --base COMMIT --path receipt.txt --reviewer REVIEWER",
+      "diswarm agent serve review codex --direct --from MEMBER --after POST --limit 3 --project sample --base COMMIT --by AUTHOR",
+      "diswarm agent serve work codex --direct --from MEMBER --post TASK --limit 3 --text",
+      "Open an active post with !task @Builder in sample on the first line and the request below. Use !task @Builder for writing. Add via @Diswarm for Inbox choices on the configured bridge. A later !assign @Builder also works. --after uses the opening post ID, even if an older task has a new reply. --post pins one task. --once scans once."
+    ],
+    "recovery": "An accepted claim key includes the forum, bot and serve-POST request. A replacement process reuses the last live lease and counts previous claims. An independent reviewer counts applied decisions since the opening control, including questions and rejections. Restart with the same identity and flags. A changed limit applies to the same history. An idle hint expires within a minute or at lease expiry. Posts waiting on a dependency stay eligible for immediate checks. Read failures back off and three persistent failures suspend just that post.",
+    "limits": "Only standalone, unedited human !task starters qualify. Adopted chats and published plans retain their existing routes. Discovery reads newer active starters by the trusted member to identify task posts. The queue can also read explicit prerequisites. A reviewer must be named on the submission and trust the author via --by. Limits apply per bot and task to retained claims or decisions. They do not bound spend or the number of posts a trusted creator can open. A lost in-flight inference may run again. Deleting Discord controls can change replay. The separate live worker-bot rehearsal still needs its own credentials.",
+    "checks": {
+      "upstream": "16 Vercel Board CLI claim tests and 3 msgboard task tests passed on disposable copies at the cited commits. The latter checked source permissions, concurrent answer uniqueness and receipt recovery.",
+      "offline": "bun test test/forum-direct-service.test.ts covers named pickup, scope, assignment withdrawal, lease expiry, private answers, retries, rejection limits, dependency wakeup, missing bases, suspended posts and independent patch read-back.",
+      "native": "bun run verify forum direct-service uses both native harness pairings with simulated Discord. The member assigns the open task while the worker is running. A process exits after the claim and a replacement exits after submission, both before seeing a receipt. Fresh clones replay both roles. Verify one claim, one submission, one acceptance, the downloaded patch and exact file bytes. An older post and a different member’s task remain unread.",
+      "nativeRuns": [
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "assigned": true,
+          "losses": [
+            "claim",
+            "submit"
+          ],
+          "writes": 3,
+          "readBack": "ec9d005708f587dcb426971af47880bdb3172618db4bc843d1aa388babb3826e",
+          "unrelatedReads": 0,
+          "discord": "simulated"
+        },
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "assigned": true,
+          "losses": [
+            "claim",
+            "submit"
+          ],
+          "writes": 3,
+          "readBack": "76a519bbf6cd32f2ae12986d4ec3aacf8766dc4cdcee8e5cb3aeba46e0c69cb9",
+          "unrelatedReads": 0,
+          "discord": "simulated"
+        }
+      ],
+      "regression": {
+        "bun run verify forum routing": {
+          "discord": "simulated",
+          "claudeTurns": 2,
+          "codexTurns": 2,
+          "unrelatedInputs": 0,
+          "crossReplies": 0,
+          "planStop": "cancelled",
+          "stopDeliveries": 2,
+          "beforeConnection": "skipped",
+          "replay": "idle",
+          "retaggedSession": "skipped",
+          "assignedTask": "claimed"
+        },
+        "bun run verify forum service": {
+          "discord": "simulated",
+          "phone": "scripted",
+          "continuousRoles": 3,
+          "planner": "codex",
+          "author": "claude",
+          "reviewer": "codex",
+          "publicationConfirmed": true,
+          "planIdsProvidedToWorkers": 0,
+          "operatorShellActionsAfterStart": 0,
+          "combined": "899bdbe01ccebbb2e497d9d4e72e8b0a0a5d975b",
+          "patch": "9a650ba9da643b8ae5a17a140f85d0b2ecabbd08149df64b52bee6bbf8a7a034",
+          "cleanSecondCheckout": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        "bun scripts/bench-service.ts": {
+          "role": "direct",
+          "tasks": 32,
+          "seconds": 60,
+          "cold": {
+            "directory": 1,
+            "posts": 96
+          },
+          "directory": 12,
+          "posts": 96,
+          "reads": 108,
+          "repeated": 1164,
+          "wakePosts": 1
+        },
+        "measurement": "The direct fixture watches 32 posts assigned to a different worker. Twelve polls at five-second intervals cost 108 simulated reads versus 1,164 for twelve full scans. A single assignment wakes just that post. This compares request counts, independent of runtime or Discord latency."
+      },
+      "liveReadBack": {
+        "checkedAt": "2026-12-15T20:24:01.987Z",
+        "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+        "post": "1581963958666010786",
+        "bytes": 170,
+        "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+        "production": {
+          "bindings": 0,
+          "inputs": 0,
+          "approvals": 0,
+          "routedMessages": 0
+        },
+        "scope": "Read-only verification of the separate managedBoard pilot. All returned fields except checkedAt matched managedBoard.receipt. Scripted approval, nine successful commands in the independent Codex turn, Discord patch applied. Stale version and wrong digest left zero files. No live direct worker was started."
+      },
+      "validation": {
+        "base": "cd2272639360da867516361f5f8ad2dcd8559e27",
+        "bun run verify full": {
+          "passed": 1718,
+          "files": 169
+        },
+        "bun run verify forum": {
+          "passed": 990,
+          "files": 81
+        },
+        "bun run verify flake": {
+          "passed": 36,
+          "files": 2
+        },
+        "rule checks": {
+          "passed": 42,
+          "files": 5
+        },
+        "scope": "Bun 1.4.4 on isolated copies. The full suite and build ran with all production and test changes. The benchmark extension then passed type checking, the rule checks and its three measurements. The written results were added afterward. All 55 Board and 69 msgboard map rows have an entry, with passing tests in each of the 149 referenced files. Mapping alone does not establish provider parity or live readiness."
+      }
+    },
+    "rollback": "Stop each direct service with Ctrl+C. Inspect the post with diswarm agent show POST. Release an unfinished claim or wait for expiry if necessary. Keep the task and its patch for manual work and review. Plan services and ordinary session posts need no changes. No schema migration."
+  },
   "roleService": {
     "date": "2026-12-15",
     "feature": "Keep the publisher, text worker, patch author and independent reviewer running on their respective machines. Start each role once. A member can then request a draft, confirm publication, answer questions and stop a plan from Discord. Jobs, approvals and outcomes use existing forum messages. The service needs no coordinator, shared disk or new model instructions.",

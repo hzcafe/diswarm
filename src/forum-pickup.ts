@@ -50,8 +50,11 @@ async function acquire(agent: ForumAgent, visible: RecordView[], options: Pickup
   return { result: undefined, deadline };
 }
 
-export type PlanScope = { observe?:ObservePlan; plan?: string; release?: string; expected?: Plan };
-type Wait = PlanScope & { seconds: number; archived?: boolean; signal?: AbortSignal; only?: string };
+export type QueueScope = {
+  only?:string; direct?:(view:RecordView)=>boolean;
+  plan?:string; release?:string; expected?:Plan; observe?:ObservePlan;
+};
+type Wait = QueueScope & { seconds: number; archived?: boolean; signal?: AbortSignal };
 type Attempt<T> = (views: (RecordView | null | undefined)[], closed: boolean) => Promise<{ result?: T; deadline?: number }>;
 
 async function poll(agent: ForumAgent, options: Wait, trusted: Set<string>, previous?: string) {
@@ -64,6 +67,7 @@ async function poll(agent: ForumAgent, options: Wait, trusted: Set<string>, prev
   const version = sha256Json(threads.map(t => [t.id, t.last_message_id, t.owner_id, t.thread_metadata?.archived]));
   if (version === previous) return undefined;
   const { views } = await agent.collect(threads.filter(t => trusted.has(t.owner_id)));
+  if (options.direct && views[0] && !options.direct(views[0])) return undefined;
   return { version, views, closed:!!options.only && views.every(finishedPost) };
 }
 
