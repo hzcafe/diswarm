@@ -12,7 +12,7 @@ type Context = Parameters<typeof manageButtons>[0];
 type Queue = ReturnType<typeof planQueue>;
 const labels = {all:'All',ready:'Ready',review:'Review',claimed:'Claimed',waiting:'Waiting'};
 const states = {
-  ready:'Ready', review:'In review', claimed:'Claimed', question:'Question', held:'On hold', failed:'Failed',
+  evidence:'Check evidence', ready:'Ready', review:'In review', claimed:'Claimed', question:'Question', held:'On hold', failed:'Failed',
   archived:'Archived', prerequisite:'Waiting for prerequisites', stranded:'Prerequisite cancelled', paused:'Pickup paused'
 };
 const age = (ms:number)=>'<t:'+Math.floor(ms/1000)+':R>';

@@ -92,13 +92,14 @@ type ProgressInput = Pick<Awaited<ReturnType<typeof readPlan>>, 'gate' | 'views'
 export function planProgress({gate,views,pending}:ProgressInput) {
   const open = views.filter(unfinished);
   const done = views.filter(v => v.task.state === 'done').length;
+  const evidenceIssues = views.filter(v => v.evidenceIssue).length;
   const approved = views.filter(v => v.task.approved).length;
   const total = views.length;
   const cancelled = total - done - open.length;
   const terminal = total > 0 && open.length === 0 && !pending;
   const {deadline,pickup} = gate.task;
   const phase = terminal ? endState(views,cancelled) : pickup?.paused ? 'paused' : activeState(open);
-  return { ...pickup && { pickup }, ...pending && { pendingTask:pending.id }, phase, terminal, done, cancelled, approved, total, ...deadline && { deadline } } as const;
+  return { ...pickup && { pickup }, ...pending && { pendingTask:pending.id }, phase, terminal, done, cancelled, approved, total, ...evidenceIssues && { evidenceIssues }, ...deadline && { deadline } } as const;
 }
 
 export async function planStatus(agent: ForumAgent, plan: string) {
@@ -108,7 +109,7 @@ export async function planStatus(agent: ForumAgent, plan: string) {
   const tasks = views.map(view => {
     const { id, title, state, url, assignee, holder, review, waitingFor, archived, revision } = summary(view);
     counts[state] = (counts[state] ?? 0) + 1;
-    return { id, title, ...mixed && { kind:taskKind(view.task) }, state, url, assignee, holder, reviewer: review?.reviewer, waitingFor, archived, revision };
+    return { id, title, ...mixed && { kind:taskKind(view.task) }, state, url, assignee, holder, reviewer: review?.reviewer, waitingFor, ...view.evidenceIssue && { evidenceIssue:view.evidenceIssue }, archived, revision };
   });
   return { plan, publisher, release, ...gate.task.projectBase && { projectBase:gate.task.projectBase }, ...gate.task.team && {team:gate.task.team}, ...planProgress(snapshot), ...operator && { operator }, ...stopped && { stopped }, counts, tasks, workers:workers(views), queue:planQueue(snapshot) };
 }

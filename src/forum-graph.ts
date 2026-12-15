@@ -5,7 +5,7 @@ import { planStarter } from './session-post.js';
 import type { Discussion, RecordView } from './forum-agent.js';
 import { attachmentVersion, type ForumMessage, type ForumThread } from './forum-api.js';
 import { missing } from './forum-discussion.js';
-import { prerequisiteEvidence } from './forum-evidence.js';
+import { patchIssue, prerequisiteEvidence } from './forum-evidence.js';
 import { governedRelease, starterLine } from './forum-publication.js';
 export { starterLine } from './forum-publication.js';
 import { compareIds, controlText, initialTask, references, free, taskAt, transition, type ForumTask } from './forum-task.js';
@@ -199,7 +199,7 @@ function dependencies(id: string, needs: string[], parents: (RecordView | undefi
   let readyAfter = id;
   for (const [i, need] of needs.entries()) {
     const prior = parents[i];
-    if (prior?.task.state !== 'done') waitingFor.push(need);
+    if (prior?.task.state !== 'done' || prior.evidenceIssue) waitingFor.push(need);
     else if (compareIds(prior.task.revision, readyAfter) > 0) readyAfter = prior.task.revision;
   }
   return { waitingFor, readyAfter: waitingFor.length ? null : readyAfter,
@@ -231,7 +231,11 @@ export function graph(load: Load, now: () => number) {
     const guidance = task.plan && !unavailablePlan ? readGuidance(log,task,parents.find(p => p?.thread.id === task.plan)) : undefined;
     const view = { thread: log.thread, messages: log.messages, reviewSince, task: visibleTask(taskAt(task, now())), accepted: log.accepted, ...guidance && { guidance },
       ...dependencies(id, task.needs, parents) };
-    return { ...view, ...prerequisiteEvidence(parents, view) };
+    const issue = parents.find(p => p?.evidenceIssue)?.evidenceIssue;
+    if (issue && view.task.state !== 'cancelled') return { ...view, evidenceIssue:{scope:'dependency', reason:issue.reason} };
+    const result = { ...view, ...prerequisiteEvidence(parents, view) };
+    const evidenceIssue = patchIssue(result);
+    return evidenceIssue ? { ...result, evidenceIssue } : result;
   }
   return read;
 }

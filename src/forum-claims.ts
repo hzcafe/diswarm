@@ -1,4 +1,4 @@
-import { checkEvidence, type CheckoutEvidence } from './forum-evidence.js';
+import { checkEvidence, requireEvidence, type CheckoutEvidence } from './forum-evidence.js';
 import type { RecordView } from './forum-agent.js';
 import { sha256Hex } from './digest.js';
 import { attachmentVersion, messageBody } from './forum-api.js';
@@ -23,7 +23,8 @@ export function changePayload(id:string, task:ForumTask, content:string, proof:C
   return { body,files };
 }
 
-export function needsAttention({ task, thread }: RecordView, me: string) {
+export function needsAttention({ task, thread, evidenceIssue }: RecordView, me: string) {
+  if (evidenceIssue && [thread.owner_id, task.holder, task.approved?.reviewer].includes(me)) return true;
   if (['blocked', 'failed'].includes(task.state) && thread.owner_id === me) return true;
   if (['done', 'cancelled', 'failed'].includes(task.state)) return false;
   return [task.holder, task.assignee, task.review?.reviewer, task.expired?.holder].includes(me);
@@ -56,6 +57,7 @@ export function checkChange(view: RecordView, actor: string, content: string, pr
   if (view.task.hold && /^!resume(?:\s|$)/.test(content.trimStart()) && !proof.expected) throw Error('Supply the current hold.id to resume.');
   checkTarget(view, actor, proof, commandTarget(view.task, content));
   if (proof.evidence) checkEvidence(view, proof.evidence);
+  if (/^!(claim|renew|submit|done|accept|ask|block)(?:\s|$)/.test(content)) requireEvidence(view);
   if (proof.claim || /^!(renew|submit|release|fail|block|handoff|done)(?:\s|$)/.test(content))
     checkClaim(view.task, actor, proof.claim);
   return proof.check?.(view);

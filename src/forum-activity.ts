@@ -60,7 +60,7 @@ function relevantTask(view: RecordView, reader: Audience) {
 function taskVersion(view: RecordView, reader: Audience, previous: ReturnType<Seen['get']>) {
   const relevant = relevantTask(view, reader);
   if (!relevant && (!previous || reader.watch?.mode === 'mute')) return undefined;
-  const version = relevant ? sha256Json([view.task, view.waitingFor, view.readyAfter]) : null;
+  const version = relevant ? sha256Json([view.task, view.waitingFor, view.readyAfter, ...view.evidenceIssue ? [view.evidenceIssue] : []]) : null;
   if (version === previous?.version) return undefined;
   return version;
 }
@@ -69,14 +69,18 @@ function localSource({ task }: RecordView) {
   return task.plan ? task.revision : task.stopped?.id ?? task.pickup?.id ?? task.revision;
 }
 
+function ownAction(view: RecordView, reader: Audience, source?: ForumMessage) {
+  return source?.author.id === reader.me && taskPosition(view) === source.id &&
+    !view.task.timedOut && !view.task.expired && !view.evidenceIssue;
+}
+
 function taskUpdate(view: RecordView, reader: Audience, previous: ReturnType<Seen['get']>): Event | undefined {
-  const { thread, task, messages } = view;
+  const { thread, messages } = view;
   const version = taskVersion(view, reader, previous);
   if (version === undefined) return undefined;
   const id = localSource(view);
   const source = messages.find(m => m.id === id);
-  const ownAction = !task.timedOut && !task.expired && source?.author.id === reader.me && taskPosition(view) === id;
-  if (ownAction && previous?.id !== id) return undefined;
+  if (previous?.id !== id && ownAction(view, reader, source)) return undefined;
   return { reason: 'task', post: thread.id, id, version, task: summary(view),
     message: source && entry(source, view.thread, view.accepted) };
 }

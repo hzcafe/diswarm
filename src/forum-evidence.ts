@@ -89,6 +89,21 @@ export async function expandedResults({ prerequisiteResults, prerequisiteFiles }
 const guidanceMarker = '\n-# Guidance SHA-256 ';
 const instructionsMarker = guidanceMarker + 'v2 ';
 
+const problems = {
+  instructions: 'The guidance differs from the submission. Check the original evidence and operator notes.',
+  results: 'Prerequisite results changed. Inspect the original tasks.',
+  source: 'The patch evidence is missing or changed. Check the original task.'
+};
+export type EvidenceIssue = { scope:'patch'|'dependency'; reason:keyof typeof problems };
+
+class StaleEvidence extends Error {
+  constructor(readonly reason: EvidenceIssue['reason']) { super(problems[reason]); }
+}
+
+export function requireEvidence(view: RecordView) {
+  if (view.evidenceIssue) throw new StaleEvidence(view.evidenceIssue.reason);
+}
+
 export function instructionsLine(view: RecordView, reviewer: string) {
   const { thread, task } = view;
   const history = discussion(view, reviewer).map(attachmentVersion);
@@ -114,7 +129,7 @@ function checkGuidance(view: RecordView, submission: ForumMessage) {
   const proof = originalInstructions(view, submission) ||
     (view.guidance && guidanceMarker + '`' + sha256Json(pickupGuidance(view)) + '`');
   if (!proof || start < 0 || notes.slice(start) !== proof)
-    throw Error('The guidance differs from the submission. Check the original evidence and operator notes.');
+    throw new StaleEvidence('instructions');
   return notes.slice(0, start);
 }
 
@@ -133,8 +148,21 @@ export function submissionBrief(view: RecordView, submission: ForumMessage) {
   const start = notes.indexOf(resultsMarker);
   if (start < 0 && notes.includes(decisionsMarker)) throw Error('Missing prerequisite results.');
   if (start < 0) return notes;
-  if (notes.slice(start) !== resultsLine(view)) throw Error('Prerequisite results changed. Inspect the original tasks.');
+  if (notes.slice(start) !== resultsLine(view)) throw new StaleEvidence('results');
   return notes.slice(0, start);
+}
+
+// A completed task keeps its original approval even when its inputs no longer match.
+export function patchIssue(view: RecordView): EvidenceIssue | undefined {
+  const candidate = view.task.review ?? view.task.approved;
+  if (!candidate) return undefined;
+  const message = view.messages.find(m => m.id === candidate.message);
+  if (!message) return { scope:'patch', reason:'source' };
+  try { submissionBrief(view, message); }
+  catch (error) {
+    return { scope:'patch', reason:error instanceof StaleEvidence ? error.reason : 'source' };
+  }
+  return undefined;
 }
 
 export async function downloadPatch(view: RecordView, message: string, hash: string) {
@@ -160,7 +188,7 @@ export function checkoutEvidence(view: RecordView): CheckoutEvidence {
   }
   const message = messages.find(m => m.id === candidate.message);
   if (!message) throw Error('Missing patch evidence.');
-  const instructions = originalInstructions(view, message);
+  const instructions = view.evidenceIssue ?? originalInstructions(view, message);
   const version = attachmentVersion(message);
   return { base, submission: instructions ? sha256Json([version, instructions]) : version };
 }

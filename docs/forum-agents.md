@@ -173,9 +173,9 @@ diswarm agent reject POST REVIEW_ID "Missing coverage"
 diswarm agent ask POST REVIEW_ID "Which color?"
 ```
 
-Refresh `reviewId` via checkout. Title or instruction edits break v2 verification. Reject and resubmit.
+Checkout refreshes `reviewId`. Instruction edits block dependents (**Check evidence**). Reject pending patches or replan approved work.
 
-`!task @Builder in sample after #POST` waits for #POST. Checkout applies approved patches. Direct plan dependents get recent Inbox answers.
+`!task @Builder in sample after #POST` waits for #POST. Checkout applies approved patches. Direct dependents get Inbox answers.
 
 Before claims use `!needs #POST #OTHER` or `!needs none`. Questions stay open.
 

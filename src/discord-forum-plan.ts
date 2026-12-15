@@ -96,7 +96,8 @@ export function planAudience(reader: Reader) {
   return { origin, version, allow, beforeRead, recheck: () => allow([...seen]) };
 }
 
-function attention({ task, thread }: RecordView) {
+function attention({ task, thread, evidenceIssue }: RecordView) {
+  if (evidenceIssue) return true;
   if (task.state === 'done' || task.state === 'cancelled') return false;
   return thread.thread_metadata?.archived || task.state === 'blocked' || task.state === 'review' || task.state === 'failed';
 }
@@ -110,20 +111,26 @@ export const phaseLabel = {
   review:'Awaiting review', blocked:'Blocked', failed:'Failed', waiting:'Waiting on prerequisites'
 };
 
+function planHeading(progress: ReturnType<typeof planProgress>, pending: number, conflict?: string) {
+  const { done, total, cancelled, phase, deadline, terminal, evidenceIssues } = progress;
+  const counts = ['**Forum plan** · ' + done + '/' + total + ' done', conflict ? 'Needs integration' : phaseLabel[phase]];
+  if (evidenceIssues) counts.push('Check evidence (' + evidenceIssues + ')');
+  if (deadline) counts.push((terminal ? 'Deadline ' : 'Ends ') + '<t:' + Math.floor(deadline / 1000) + (terminal ? ':f>' : ':R>'));
+  if (cancelled) counts.push(cancelled + ' cancelled');
+  if (pending) counts.push('Needs attention (' + pending + ')');
+  return counts.join(' · ');
+}
+
 function rows(plan: Plan, reader: Reader, request: Request, conflict?: string) {
   const { views,mixed } = plan;
   const items = views.map((view, i) => ({ view, number:i + 1 }));
   const steps = new Map(items.map(item => [item.view.thread.id, item.number]));
-  const { done, cancelled, phase, deadline, terminal } = planProgress(plan);
+  const progress = planProgress(plan);
   const cancelledIds = new Set(views.filter(v => v.task.state === 'cancelled').map(v => v.thread.id));
   const stranded = (view: RecordView) => view.task.state === 'ready' && view.waitingFor.some(id => cancelledIds.has(id));
-  const pending = items.filter(({ view }) => view.thread.id === conflict || attention(view) || stranded(view) || (phase === 'waiting' && view.task.state === 'ready'));
+  const pending = items.filter(({ view }) => view.thread.id === conflict || attention(view) || stranded(view) || (progress.phase === 'waiting' && view.task.state === 'ready'));
   const page = pageOf(request.focus ? pending : items, 3, request.page);
-  const counts = ['**Forum plan** · ' + done + '/' + items.length + ' done', conflict ? 'Needs integration' : phaseLabel[phase]];
-  if (deadline) counts.push((terminal ? 'Deadline ' : 'Ends ') + '<t:' + Math.floor(deadline / 1000) + (terminal ? ':f>' : ':R>'));
-  if (cancelled) counts.push(cancelled + ' cancelled');
-  if (pending.length) counts.push('Needs attention (' + pending.length + ')');
-  const lines = [counts.join(' · ')];
+  const lines = [planHeading(progress, pending.length, conflict)];
   if (!page.items.length) lines.push('Nothing needs attention.');
   const links = page.items.map(({ view, number }) => {
     const title = displayText(view.thread.name, 72).toWellFormed();

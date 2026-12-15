@@ -13,7 +13,7 @@ function status(view:RecordView, number:number, item?:QueueItem) {
   const {thread,task,waitingFor}=view;
   return {number,post:thread.id,title:thread.name,revision:task.revision,state:item?.state ?? task.state,
     assigned:task.assignee,holder:task.holder,reviewer:task.review?.reviewer ?? task.approved?.reviewer,
-    waitingFor,question:task.question?.slice(0,200),hold:task.hold?.reason.slice(0,200)};
+    waitingFor,...view.evidenceIssue && {evidenceIssue:view.evidenceIssue},question:task.question?.slice(0,200),hold:task.hold?.reason.slice(0,200)};
 }
 
 export function planConversation({request,source,result,plan,release,report}:Joined, me:string) {

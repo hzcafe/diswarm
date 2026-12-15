@@ -52,7 +52,8 @@ async function progressLabel(agent:ForumAgent, request:Request, audience:ReturnT
   const result = await readPlan(agent,plan,new Set([request.publisher]),{
     audience:{...audience,origin:plan},release,expected:request.plan
   });
-  const {done,total,phase} = planProgress(result);
+  const {done,total,phase,evidenceIssues} = planProgress(result);
+  if (evidenceIssues) return 'Check evidence · '+evidenceIssues;
   const receipt = reportReceipt(agent,request,result);
   if (receipt && 'invalid' in receipt) return 'Check report';
   const label = receipt?.conflict ? 'Needs integration' : checkLabel(receipt?.checks) ?? phaseLabel[phase];

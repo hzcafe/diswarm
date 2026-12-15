@@ -1552,6 +1552,150 @@
     },
     "coverage": "All 55 original Board rows and 69 msgboard rows remain indexed once. The final full suite ran all 122 linked test files. The index separately records limitations and historical provider integrations excluded by the Discord-only scope."
   },
+  "evidenceGate": {
+    "finding": "On bcb599f, edit a creator instruction after approval, then run a text worker with --ready on a dependent post. The worker claimed the task and announced success. A code checkout already refused the same patch.",
+    "decision": "Keep the recorded approval. Notify the creator and reviewer of lost and restored evidence through task activity. Recheck the instructions, prerequisite results and decisions covered by each submission from the history already read. Flag the affected branch through completed text tasks. Let unrelated workers and reviewers continue.",
+    "basis": "Board waits for completed prerequisites and supports changing them. msgboard checks current source access and preserves past answers across deletion. The swarm experiment separates peer approval from the checks before merge. Diswarm adds a check for changed evidence at pickup because Discord history can change after approval. The scripted pilot established independent review and byte verification at delivery.",
+    "references": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/tasks.test.ts#L469-L607",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L55-L79",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L210-L235",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt#L233-L247 (SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f)",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L20-L40",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L32"
+    ],
+    "operation": "Upgrade the bridge and each worker before resuming pickup. No new flag or storage. Open Needs attention or Work queue → Waiting, then Open N. Check the original post. Reject a pending patch for revision. Release a held dependency before changing its prerequisites. Restore access to the exact original evidence or start a fresh plan if an approved patch no longer verifies. Editing a message back may leave a different timestamp.",
+    "limits": "The history check covers only the fields recorded in that submission format. Attachment bytes are verified on download. A worker cannot prevent another client or a member from writing raw commands to Discord. The approval count is historical. A report that no longer verifies loses its action links.",
+    "rollback": "Pause pickup and stop workers on every host before reverting. Existing receipts remain readable. Keep dependent work paused on older workers until its evidence has been checked. They can act on a stale approval.",
+    "checks": {
+      "reproduction": {
+        "before": {
+          "before": "ready",
+          "ready": "ready",
+          "calls": 1,
+          "after": "done",
+          "parent": "done",
+          "writes": 2
+        },
+        "after": {
+          "before": "ready",
+          "ready": "waiting",
+          "calls": 0,
+          "after": "waiting",
+          "parent": "done",
+          "proof": {
+            "scope": "patch",
+            "reason": "instructions"
+          },
+          "child": {
+            "scope": "dependency",
+            "reason": "instructions"
+          },
+          "writes": 0
+        }
+      },
+      "bun test test/forum-evidence-gate.test.ts": "Six cases passed three times. Covered a completed text intermediary, lease release and redirect, review order and resubmission, private phone navigation, report withdrawal and recovery of its original link, and acknowledged activity after restart.",
+      "bun run verify forum brief": [
+        {
+          "discord": "simulated",
+          "author": "codex",
+          "reviewer": "claude",
+          "color": "blue",
+          "inputs": 2,
+          "processes": 9,
+          "interruptedWrites": 2,
+          "editedInstructionDenied": true,
+          "deletedInstructionDenied": true,
+          "textWaited": true,
+          "textResumed": true,
+          "replayWrites": 0,
+          "dependentMatched": true,
+          "unrelatedReads": 0
+        },
+        {
+          "discord": "simulated",
+          "author": "claude",
+          "reviewer": "codex",
+          "color": "black",
+          "inputs": 2,
+          "processes": 9,
+          "interruptedWrites": 2,
+          "editedInstructionDenied": true,
+          "deletedInstructionDenied": true,
+          "textWaited": true,
+          "textResumed": true,
+          "replayWrites": 0,
+          "dependentMatched": true,
+          "unrelatedReads": 0
+        }
+      ],
+      "bun run verify forum adoption": "Both native pairings repeated the checks after chat adoption. Each text worker waited through source loss, completed once on restoration and replayed without writes. Discord simulated.",
+      "bun run verify forum results": "Both native pairings rejected changed prerequisite content and recovered after restoring history.",
+      "bun run verify forum dependent-answers": "Both pairings read the exact archived Inbox answer and independently reviewed the dependent change.",
+      "bun run verify forum join": "Both pairings verified matching combined checkouts with no unrelated reads or replay writes.",
+      "activity": "After the creator acknowledged completion, the first implementation missed the evidence change. The final version reported loss and restoration once each on the original receipt, even to the approver. Healthy tasks retain the old checkpoint format.",
+      "rerun": "Overlapping local verification runs exhausted available memory. Some tests timed out and one native review returned no answer. Results here are from fresh runs with lower concurrency.",
+      "builtMethod": "Bun CLI builds from bcb599f and the update with forum-restart.ts. The older worker claimed while the updated CLI denied a claim, renewal and completion. The updated CLI released, reclaimed after restoration and completed. The old reader saw the completion.",
+      "built": {
+        "calls": 12,
+        "denied": 3,
+        "oldAcceptedClaim": true,
+        "deniedWrites": 0,
+        "restored": true,
+        "unchangedApproval": true,
+        "oldReadsCompletion": true
+      },
+      "references": "76 Board tests passed in tasks and edit-revision. 23 msgboard tests passed in test_tasks and test_edits.",
+      "bun run verify package linux-x64": "Build and executable smoke test passed. The packaged forum guide matched the source.",
+      "bun run verify forum": "916 passed in 77 files with simulated Discord.",
+      "bun run verify": "Types, rules, 1356 affected tests and three runs of each changed test file passed with VERIFY_BASE=HEAD on the isolated change.",
+      "bun run verify full": "Types, 1643 tests across 165 files and the build passed.",
+      "coverageIndex": {
+        "method": "Matched the original feature table rows with board-acceptance.json and checked the named test files against the full run. This measures index coverage only.",
+        "rows": {
+          "board": 55,
+          "msgboard": 69
+        },
+        "areas": 17,
+        "testFiles": 145,
+        "ran": 145,
+        "areasWithoutTests": [
+          "Slack, GitHub, Linear and Factory"
+        ]
+      }
+    },
+    "archiveScope": "Read-only checks of the earlier managed pilot, Inbox answer, hold, linked results, prerequisite edit and stopped plan. These receipts predate the new check. No second live bot was configured for the separate Discord-only handoff.",
+    "priorPilot": {
+      "checkedAt": "2026-12-15T16:14:25.512Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "post": "1581963958666010786",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "bytes": 170,
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      },
+      "download": {
+        "version": "2484cc2ed7494e6fa42f2183f08c823aa320514cc7b0fe867eb780be4de2725e",
+        "staleVersionDenied": true,
+        "wrongHashDenied": true,
+        "filesAfterDenials": 0,
+        "verifiedRetry": true
+      }
+    }
+  },
   "submissionInstructions": {
     "finding": "On 1b7633b a scripted author saw “Only write Aqua.” Editing the creator’s message before pickup gave the reviewer “Only write Red.” The scripted approval succeeded on the original patch. The new reader leaves it pending without calling a model.",
     "decision": "New automated and manual CLI submissions include Guidance SHA-256 v2. It covers the post, title, creator, holder, original reviewer, versions of messages selected for the author and pickup guidance. The version includes edits and stable attachment paths. File contents and prerequisite proofs retain their own checks. A manual submission records the discussion at submission time. It cannot attest to what the person read earlier.",

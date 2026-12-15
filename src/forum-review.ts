@@ -8,7 +8,7 @@ import { readSharedFile } from './artifacts.js';
 import { sha256Hex } from './digest.js';
 import { summary, type ForumAgent } from './forum-agent.js';
 import { checkClaim } from './forum-claims.js';
-import { checkEvidence, checkoutEvidence, downloadPatch, expandedResults, instructionsLine, resultsLine, verifyResult } from './forum-evidence.js';
+import { checkEvidence, checkoutEvidence, downloadPatch, expandedResults, instructionsLine, requireEvidence, resultsLine, verifyResult } from './forum-evidence.js';
 import { attachmentVersion } from './forum-api.js';
 import { compareIds, discordId, fileLimit } from './forum-task.js';
 import { pickupGuidance } from './forum-guidance.js';
@@ -31,6 +31,7 @@ async function submitted(view: View) {
 async function rootFor(view: View, repository = process.cwd()): Promise<Commit> {
   const revision = view.task.commit;
   if (!revision) throw Error('Use a task pinned to a Git commit.');
+  if (view.evidenceIssue?.scope === 'dependency') requireEvidence(view);
   if (view.waitingFor.length || view.task.state === 'cancelled') throw Error('This task is not ready.');
   return { repository: await realpath(repository), revision };
 }

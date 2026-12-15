@@ -14,7 +14,8 @@ const unavailable = 'Resume unavailable. Check the post and refresh Forum tasks.
 const states = { ready: 'Ready', claimed: 'Claimed', review: 'In review', done: 'Done', cancelled: 'Cancelled',
   failed: 'Failed', blocked: 'Question', discussion: 'Discussion' };
 
-export function taskStatus({ task, waitingFor }: RecordView) {
+export function taskStatus({ task, waitingFor, evidenceIssue }: RecordView) {
+  if (evidenceIssue) return 'Check evidence';
   if (task.hold) return 'Paused';
   if (task.state === 'ready' && waitingFor.length) return 'Waiting';
   if (task.state === 'ready' && task.pickup?.paused) return 'Pickup paused';
@@ -34,8 +35,17 @@ function prerequisites(waiting: string[], steps?: Map<string, number>) {
   return 'Waiting for ' + names.join(', ');
 }
 
-export function taskPeople({ task, waitingFor }: RecordView, steps?: Map<string, number>) {
-  const labels = [];
+const evidenceLabels = {instructions:'Instructions changed', results:'Prerequisite results changed', source:'Evidence unavailable'};
+
+function evidenceLabelsFor({ task, evidenceIssue }: RecordView) {
+  if (!evidenceIssue) return [];
+  if (evidenceIssue.scope === 'dependency') return ['Check prerequisite'];
+  return [evidenceLabels[evidenceIssue.reason], task.review ? 'Reject to request a new patch' : 'Restore evidence or replan'];
+}
+
+export function taskPeople(view: RecordView, steps?: Map<string, number>) {
+  const { task, waitingFor } = view;
+  const labels = evidenceLabelsFor(view);
   if (task.holder) labels.push('Worker <@' + task.holder + '>');
   if (task.lease) labels.push('Lease ends <t:' + Math.floor(task.lease.expiresAt / 1000) + ':R>');
   if (task.review) labels.push('Reviewer <@' + task.review.reviewer + '>');

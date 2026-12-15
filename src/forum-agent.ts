@@ -13,7 +13,7 @@ import { decisions } from './forum-question.js';
 import { readUpload, uploadFile } from './forum-upload.js';
 import { starterLine } from './forum-publication.js';
 import { graph, starterVersion, validNeeds } from './forum-graph.js';
-import { saveAttachment, verifyDelivery, type FileTarget, type PrerequisiteResult, type PrerequisiteDecisions } from './forum-evidence.js';
+import { saveAttachment, verifyDelivery, type EvidenceIssue, type FileTarget, type PrerequisiteResult, type PrerequisiteDecisions } from './forum-evidence.js';
 
 export { missing } from './forum-discussion.js';
 
@@ -25,6 +25,7 @@ export type RecordView = {
   accepted: Set<string>;
   waitingFor: string[];
   readyAfter: string | null;
+  evidenceIssue?: EvidenceIssue;
   prerequisiteVersion?: string;
   prerequisiteResults?: PrerequisiteResult[];
   prerequisiteDecisions?: PrerequisiteDecisions;
@@ -67,7 +68,7 @@ export function summary(view: RecordView) {
     id: thread.id, title: thread.name, owner: thread.owner_id, archived: thread.thread_metadata?.archived,
     url: `https://discord.com/channels/${thread.guild_id}/${thread.id}`, tags: thread.applied_tags,
     ...task, ...notesVersion(view), state: task.state === 'ready' && waitingFor.length ? 'waiting' : task.state,
-    waitingFor, last: messages.at(-1)?.id ?? thread.id
+    waitingFor, ...view.evidenceIssue && {evidenceIssue:view.evidenceIssue}, last: messages.at(-1)?.id ?? thread.id
   };
 }
 

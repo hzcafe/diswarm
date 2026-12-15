@@ -42,7 +42,8 @@ async function select(agent: ForumAgent, scope: ActiveQueue, signal?: AbortSigna
     if (scope.only && views.includes(undefined)) throw Error('The selected review is unavailable.');
     if (exhausted(scope, views)) return { result: 'limit' };
     if (closed) return { result: null };
-    const item = views.find(v => v && eligible(v, agent.me, scope));
+    const candidates = views.filter(v => v && eligible(v, agent.me, scope));
+    const item = candidates.find(v => !v?.evidenceIssue) ?? (scope.only || !scope.limit ? candidates[0] : undefined);
     return { result: item ? { post: item.thread.id, review: item.task.revision } : undefined };
   });
 }

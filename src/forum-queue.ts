@@ -5,7 +5,7 @@ import type { readPlan } from './forum-plan-scope.js';
 type Plan = Awaited<ReturnType<typeof readPlan>>;
 export const filters = ['all','ready','review','claimed','waiting'] as const;
 export type QueueFilter = typeof filters[number];
-type State = 'ready'|'review'|'claimed'|'question'|'held'|'failed'|'archived'|'prerequisite'|'stranded'|'paused';
+type State = 'evidence'|'ready'|'review'|'claimed'|'question'|'held'|'failed'|'archived'|'prerequisite'|'stranded'|'paused';
 type Position = { state:State; since?:number; actor?:string };
 export type QueueItem = Position & { post:string; number:number };
 
@@ -28,6 +28,7 @@ function available(view:RecordView, admitted:number, cancelled:Map<string,number
 
 function position(view:RecordView, admitted:number, cancelled:Map<string,number>):Position | undefined {
   const {task,thread} = view;
+  if (view.evidenceIssue) return {state:'evidence'};
   if (task.state==='done' || task.state==='cancelled') return undefined;
   if (thread.thread_metadata?.archived) return {state:'archived'};
   if (task.hold) return {state:'held',since:postedAt(task.hold.id)};

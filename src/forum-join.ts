@@ -86,7 +86,7 @@ function commands(site:Site & {me:string}, scope:Scope, request:Proposal, {kinds
 
 function member(view:RecordView) {
   const { task,thread,waitingFor } = view;
-  return { post:thread.id, url:'https://discord.com/channels/'+thread.guild_id+'/'+thread.id, kind:taskKind(task), state:task.state, waitingFor, assigned:task.assignee,
+  return { post:thread.id, url:'https://discord.com/channels/'+thread.guild_id+'/'+thread.id, kind:taskKind(task), state:task.state, waitingFor, ...view.evidenceIssue && {evidenceIssue:view.evidenceIssue}, assigned:task.assignee,
     holder:task.holder, reviewer:task.review?.reviewer, base:task.commit, archived:!!thread.thread_metadata?.archived };
 }
 
@@ -94,8 +94,8 @@ export function resultCommand(site:Site, request:ReturnType<typeof planRequest>)
   return 'diswarm agent listen HARNESS --join '+destination(site,request)+' --wait-seconds 300 --limit 4';
 }
 
-function available({task,thread,waitingFor}:RecordView) {
-  return task.state==='done' && !waitingFor.length && !thread.thread_metadata?.archived && !thread.thread_metadata?.locked;
+function available({task,thread,waitingFor,evidenceIssue}:RecordView) {
+  return task.state==='done' && !evidenceIssue && !waitingFor.length && !thread.thread_metadata?.archived && !thread.thread_metadata?.locked;
 }
 
 export function resultAnchor(view:RecordView, bot?:string) {
