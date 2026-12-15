@@ -72,6 +72,7 @@ async function replayPhone(plan: RecordView, tasks: RecordView[]) {
   await using ui = phone(d);
   for (const { thread } of [plan, ...tasks]) {
     const page = await ui.interact('plan', undefined, true, { channelId:thread.id });
+    assert(page.content.includes(plan.task.stopped ? 'Stopped' : 'Completed'));
     if (plan.task.stopped) {
       assert(page.content.includes('1/2 done') && page.content.includes('1 cancelled'));
       assert(page.buttons.some(b => b.url?.endsWith('/' + plan.thread.id + '/' + plan.task.stopped?.id)));
@@ -102,7 +103,8 @@ async function check(agent: ForumAgent, posts: string[], stopping = false) {
   assert(after.prerequisiteResults);
   assert.deepEqual(after.prerequisiteResults.map(p => p.message), [plan.task.revision, before.task.revision]);
   assert.equal(after.prerequisiteResults[1]?.result, 'First result.');
-  const status = z.object({ counts: z.record(z.string(),z.number()), tasks: z.array(z.object({ id:z.string() })) })
+  const status = z.object({ phase:z.enum(['completed','stopped']), terminal:z.literal(true),
+    counts: z.record(z.string(),z.number()), tasks: z.array(z.object({ id:z.string() })) })
     .parse(await forumCommand(agent,['plan',plan.thread.id]));
   if (stopping) {
     assert.equal(plan.task.operator, agent.me);
@@ -110,9 +112,10 @@ async function check(agent: ForumAgent, posts: string[], stopping = false) {
     assert.deepEqual(after.task.stopped, plan.task.stopped);
     assert(!after.task.lease && !after.task.holder);
   }
+  assert.equal(status.phase, stopping ? 'stopped' : 'completed');
   assert.deepEqual(status.counts, stopping ? { done:1, cancelled:1 } : { done:2 });
   assert.deepEqual(status.tasks.map(t => t.id), [after.thread.id, before.thread.id]);
-  return { posts, phone:await replayPhone(plan,[after,before]), counts:status.counts, release: plan.task.revision, parent: before.task.revision, child: after.task.revision, stopped:plan.task.stopped, messages: 12 };
+  return { posts, phase:status.phase, terminal:status.terminal, phone:await replayPhone(plan,[after,before]), counts:status.counts, release: plan.task.revision, parent: before.task.revision, child: after.task.revision, stopped:plan.task.stopped, messages: 12 };
 }
 
 async function stopActive(reconnect: () => Promise<ForumAgent>, plan: string, release: string, task: {id:string;lease:{id:string}}) {

@@ -14,10 +14,10 @@ function response(content: string, ...buttons: ButtonBuilder[]): InteractionEdit
 
 function progress(reader: Reader, request: Request) {
   const { result, confirmation, source, publisher } = request;
-  const url = result ? link(reader, { post:result.plan }, result.release) : link(reader, { post:source }, discordId(confirmation));
-  const jump = new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(result ? 'Open plan' : 'View request').setURL(url);
-  const status = result ? 'Published · Use **Forum plan** in the release post to track tasks or stop work.'
-    : 'Waiting for <@' + publisher + '> to publish. The release link will appear in this post.';
+  if (result) return { published:result, publisher, expected:request.plan, digest:request.digest, confirmation };
+  const url = link(reader, { post:source }, discordId(confirmation));
+  const jump = new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('View request').setURL(url);
+  const status = 'Waiting for <@' + publisher + '> to publish. The release link will appear in this post.';
   return response(status, jump, discordButton(reader.prefix + 'plan:' + source + ':0:0', 'Refresh'));
 }
 
@@ -78,4 +78,14 @@ export async function publishPanel(agent: ForumAgent, reader: Reader, view: Disc
   if (!planTitle(view.thread.name)) return response('Start the post title with `Plan` so the publisher can find it. Then reopen **Forum plan**.');
   if (!publish) return preview(reader, request, token);
   return deliveries.run(post, () => confirm(agent, reader, request, memberVersion));
+}
+
+type Published = Extract<Awaited<ReturnType<typeof publishPanel>>, { published:unknown }>;
+
+export async function checkSource(agent: ForumAgent, reader: Reader, prior: Published) {
+  const source = await agent.discussion(reader.channel);
+  const fresh = planRequest(source, { from:reader.owner, via:agent.me });
+  if (fresh.digest !== prior.digest || fresh.confirmation !== prior.confirmation ||
+      fresh.result?.receipt !== prior.published.receipt || fresh.result.plan !== prior.published.plan ||
+      fresh.result.release !== prior.published.release) throw Error();
 }

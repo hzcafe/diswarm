@@ -9,6 +9,8 @@ export const agentUsage = `diswarm agent · Discord forum
   create TITLE BRIEF [--request KEY] [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
   plan POST | plan --file PLAN.json --request KEY [--preview] [--operator MEMBER] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
   publish (--ready | --post POST) --from MEMBER --via BRIDGE_BOT [--wait-seconds N]
+  report (--ready | --post POST) --from MEMBER --via BRIDGE_BOT [--wait-seconds N]
+    Report final outcomes in phone proposals. Use the proposal post ID.
   stop-plan POST RELEASE (publisher). A named operator can reply !stop-plan to the release.
   adopt POST --version DIGEST [--for USER] [--needs POST ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
   notes POST [--history | --version MESSAGE_ID [--file NOTES.md]] (version 0 to start public notes)

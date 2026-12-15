@@ -21,7 +21,7 @@ const conflict = 'The plan changed or is incomplete. Check the original posts.';
 type Index = Awaited<ReturnType<typeof drafts>>;
 type Request = ReturnType<typeof requestFor>;
 type Item = { id: string; key?: string };
-type Plan = ReturnType<typeof prepare>;
+export type Plan = ReturnType<typeof prepare>;
 
 function parse(document: unknown) {
   const steps = rows.parse(document).map(row => ({
@@ -84,12 +84,22 @@ function member(plan: Plan, i: number, gate: string, items: Item[]) {
 function sameOpening(view: RecordView, request: Request, index: Index) {
   const entry = index.get(request.marker);
   if (!entry || entry.thread.id !== view.thread.id) throw Error(conflict);
+  verifyOpening(view, request);
+}
+
+export function verifyOpening(view: RecordView, request: Request) {
   const root = view.messages[0];
   if (!root) throw Error(conflict);
   const { version } = checkDraft(request, { thread: view.thread, root });
   const opening = view.task.adoption;
   if (!opening || opening.version !== version ||
       !view.messages.some(m => m.id === opening.message && m.content === request.header + starterLine(version))) throw Error(conflict);
+}
+
+export function verifyPublished(plan: Plan, gate: RecordView, views: RecordView[]) {
+  const tasks = views.map((view, i) => ({ key:plan.steps[i]?.key, id:view.thread.id }));
+  if (tasks.length !== plan.steps.length || gate.task.result !== publication(plan.digest, tasks).result) throw Error(conflict);
+  for (const [i, view] of views.entries()) verifyOpening(view, member(plan, i, gate.thread.id, tasks));
 }
 
 async function verifyMembers({ agent, plan, index }: Context, gate: string, released: boolean) {

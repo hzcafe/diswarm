@@ -65,6 +65,42 @@ function publish(d: Trial, source?: string, stop?: number) {
   return null;
 }
 
+function report(d: Trial, source: string, loseResponse = false) {
+  const cmd = [process.execPath,'--no-env-file','--preload',join(import.meta.dir,'../../test/fixtures/forum-plan.ts'),
+    join(import.meta.dir,'../../src/cli.ts'),'agent','report','--from',owner,'--via',publisher,'--post',source];
+  const env = { PATH:process.env.PATH, DISWARM_AGENT_TOKEN_FILE:join(d.dir,'fixture-token'),
+    DISWARM_AGENT_FORUM_ID:forum, DISWARM_AGENT_BOT_ID:inboxBot };
+  const log = join(d.dir,'posts.json');
+  const original = JSON.stringify([...d.posts.values()]);
+  writeFileSync(log,original);
+  const files = [...d.files].map(([id,bytes]) => [id,bytes.toString('base64')]);
+  writeFileSync(join(d.dir,'files.json'),JSON.stringify(Object.fromEntries(files)));
+  const child = Bun.spawnSync(cmd,{ cwd:d.dir,env,timeout:30000 });
+  assert.equal(child.exitCode,loseResponse ? 77 : 0,child.stderr.toString());
+  const state = readFileSync(log,'utf8');
+  if (!loseResponse) {
+    assert.equal(state,original);
+    return JSON.parse(child.stdout.toString());
+  }
+  for (const post of JSON.parse(state)) d.posts.set(post.thread.id,post);
+  return null;
+}
+
+async function reported(d: Trial, source: string) {
+  report(d,source,true);
+  const result = report(d,source);
+  const messages = d.posts.get(source)!.messages;
+  assert.equal(messages.length,4);
+  assert.equal(result.report,messages.at(-1)?.id);
+  assert.equal(result.phase,'completed');
+  assert.equal(result.approved,2);
+  assert(messages.at(-1)?.content.includes('Patch 1') && messages.at(-1)?.content.includes('Patch 2'));
+  await using ui = phone(d,{ bot:publisher, channelId:source, forumQuestionOwners:{ [inboxBot]:owner }, forumPlanPublishers:[inboxBot] });
+  const outcome = await ui.interact('plan');
+  assert(outcome.content.includes('Completed') && outcome.content.includes('2/2 done'));
+  assert.equal(outcome.buttons.filter(b => b.label.startsWith('Open ')).length,3);
+}
+
 async function reviewOnPhone(d: Trial, post: string, message: string) {
   await using ui = phone(d, { bot:inboxBot, channelId:post });
   const status = await ui.interact('plan');
@@ -161,20 +197,23 @@ async function verify() {
     if (!source) assert.deepEqual(receipt.tasks.map((t: { id:string }) => t.id),[copy,first]);
     await assert.rejects(d.run(alice,'claim',copy), /unavailable/);
     const budget = checkpoint ? { release:receipt.release, decisions:[] } : undefined;
+    if (source) assert.equal(report(d,source).phase,'ready');
     const parent = await pair(d, { post:first, path:'receipt.txt', related:scoped ? [gate, copy] : [gate], budget }, 'codex', 'claude');
+    if (source) assert.equal(report(d,source).terminal,false);
     if (budget) d.posts.get(first)!.thread.thread_metadata.archived = true;
     const child = await pair(d, { post:copy, path:'copy.txt', related:[gate, first], budget }, 'claude', 'codex');
     const before = JSON.stringify([...d.posts.values()]);
     assert.deepEqual(publish(d, source), receipt);
     assert.equal(JSON.stringify([...d.posts.values()]),before);
     d.advance(Date.now() - d.now() + 1000);
+    if (source) await reported(d,source);
     const checkout = await d.checkout(alice, await d.code(copy));
     assert.deepEqual(checkout.prerequisites.map(item => item.sha256), [parent, child]);
     for (const name of ['receipt.txt', 'copy.txt']) assert.equal(readFileSync(join(checkout.cwd, name), 'utf8'), code + '\n');
     assert(!d.reads.has(neighbor) && d.posts.get(neighbor)?.messages.length === 1);
     console.log(JSON.stringify({ discord:'simulated', scope: scoped ? 'plan' : 'post', creatorProcesses:5,
       ...(controlled || mobile) && { operator:owner },
-      ...mobile && { phonePublication:true, publicRequests:1, releaseLinks:1 },
+      ...mobile && { phonePublication:true, publicRequests:1, releaseLinks:1, outcomeReplies:1, verifiedDownloads:2, lostOutcomeReplies:1, earlyReports:0 },
       ...budget && { ...budget, reviewerProcesses:5, lostReviewReceipts:2, spentRestarts:3, archivedParent:true },
       ...malformed && { injectedPrefaces:2-nativePrefaces, nativePrefaces, truncatedNativeReplies:2, freshNativeReplies:4, duplicateControls:0 },
       ...scoped && { phoneReviews:2, phoneApprovals:2, phoneRestarts:2 }, interruptedWrites:[5,7,8], prematureClaimsDenied:3,

@@ -6,6 +6,18 @@ import { discord, inboxBot, other } from './forum.js';
 const d = discord();
 for (const post of JSON.parse(readFileSync('posts.json','utf8'))) d.posts.set(post.thread.id, post);
 const rest = d.api(inboxBot);
+const reporting = process.argv.includes('report');
+if (reporting) {
+  const files: Record<string,string> = JSON.parse(readFileSync('files.json','utf8'));
+  globalThis.fetch = Object.assign(async (input: string | Request | URL, options?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    assert.equal(url.origin,'https://cdn.discordapp.com');
+    assert.equal(options?.headers,undefined);
+    const file = files[url.pathname.split('/')[3] ?? ''];
+    assert(file);
+    return new Response(Buffer.from(file,'base64'));
+  },globalThis.fetch);
+}
 const makeRequest: typeof DefaultRestOptions.makeRequest = async (url, init) => {
   assert.equal(new Headers(init.headers as HeadersInit).get('authorization'), 'Bot fixture-worker');
   const target = new URL(url);
@@ -18,6 +30,7 @@ const makeRequest: typeof DefaultRestOptions.makeRequest = async (url, init) => 
   if (path !== Routes.threads(process.env.DISWARM_AGENT_FORUM_ID!)) assert(JSON.parse(init.body).message_reference);
   const result = await rest.post(path, { body: JSON.parse(init.body) });
   writeFileSync('posts.json', JSON.stringify([...d.posts.values()]));
+  if (reporting) return process.exit(77);
   const count = [...d.posts.values()].filter(p => p.thread.owner_id === inboxBot).reduce((n, p) => n + p.messages.length, 0);
   if (count === Number(process.env.PLAN_STOP_AFTER)) return process.exit(77);
   return Response.json(result) as unknown as ResponseLike;

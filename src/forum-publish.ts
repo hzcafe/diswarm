@@ -8,7 +8,7 @@ import { planStarter } from './session-post.js';
 import { prepare, releasePlan } from './forum-plan.js';
 import { controlText, discordId, references } from './forum-task.js';
 
-export type PublishOptions = { from: string; via: string; post?: string; seconds: number };
+export type PublishOptions = { report?: boolean; from: string; via: string; post?: string; seconds: number };
 type Route = Pick<PublishOptions, 'from' | 'via'>;
 const changed = 'Check the original plan post, its author and the confirmation from the bridge.';
 const released = '**Plan published** · ';
@@ -70,10 +70,11 @@ export function planRequest(view: Discussion, route: Route) {
   const reply = direct(view, via, thread.id);
   if (reply && reply.content !== content) throw Error(changed);
   const result = reply && published(view, publisher, reply.id);
-  return { source:thread.id, publisher, base, project, plan, digest, content, confirmation:reply?.id, result };
+  const report = () => direct(view, publisher, thread.id);
+  return { source:thread.id, publisher, base, project, plan, digest, content, confirmation:reply?.id, result, report };
 }
 
-type Confirmed = ReturnType<typeof planRequest> & { confirmation: string };
+export type Confirmed = ReturnType<typeof planRequest> & { confirmation: string };
 
 async function deliver(agent: ForumAgent, rest: Transport, route: Route, request: Confirmed) {
   const { source, confirmation, plan } = request;
@@ -126,20 +127,29 @@ function discoverable(thread: ForumThread) {
   return planTitle(thread.name) && thread.last_message_id !== thread.id;
 }
 
-async function pending(agent: ForumAgent, rest: Transport, options: PublishOptions) {
+export async function* proposals(agent: ForumAgent, rest: Transport, options: PublishOptions) {
   const threads = await agent.threads(false, options.post);
   for (const thread of threads) {
     if (thread.owner_id !== options.from || thread.thread_metadata?.locked) continue;
     if (!options.post && !discoverable(thread)) continue;
     const request = await candidate(agent, rest, thread.id, options);
-    if (request && (!request.result || options.post)) return request;
+    if (request) yield request;
   }
+}
+
+async function pending(agent: ForumAgent, rest: Transport, options: PublishOptions) {
+  for await (const request of proposals(agent, rest, options))
+    if (!request.result || options.post) return request;
   return undefined;
 }
 
 export async function publishRequest(agent: ForumAgent, rest: Transport, options: PublishOptions) {
   const { from, via, seconds } = options;
   if (new Set([agent.me, from, via]).size !== 3) throw Error('Use distinct publisher, member and bridge IDs.');
+  if (options.report) {
+    const { reportOutcome } = await import('./forum-report.js');
+    return reportOutcome(agent, rest, options);
+  }
   const end = Date.now() + seconds * 1000;
   for (;;) {
     const request = await pending(agent, rest, options);

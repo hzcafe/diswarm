@@ -211,6 +211,212 @@
     },
     "rollback": "Stop the affected listeners and reviewers before downgrading. Check each active review and keep stopped conversations out of an older listener's scope. Older versions can answer stopped messages and treat !stop as chat. No schema or credential changes."
   },
+  "planOutcomes": {
+    "date": "2026-12-15",
+    "feature": "Open Forum plan at the original phone proposal to see the private plan, including progress, evidence, questions and stop instructions. The CLI returns phase and terminal with the counts. A separate, optional report command sends a single final summary and links back to that proposal.",
+    "why": "The original run supervision design distinguishes quiescence from completion. Vercel Swarm can finish with unfinished counts once no tasks remain ready or claimed and no planner is pending. A Discord publisher can still reopen failed work, resume a hold or change a dependency. Diswarm keeps these plans open. The scaling report describes a controller that checked for notifications outside agent prompts. The publisher checks visible history independently of either harness. The destination, actor and replay checks follow the msgboard decision tests and the earlier pilot’s exact-task evidence checks.",
+    "sources": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md (Run supervision)",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/lib/run.ts#L128-L142",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/test/run.test.ts#L148-L165",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L80-L133",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L189-L254",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/ (Swarm control and the message board notification experiment)",
+      "phonePublication, planStop, planScope and managedBoard in this file"
+    ],
+    "states": "Completed means every member is done. Stopped means the stop actually cancelled unfinished work. Other settled combinations with cancellations show cancelled. A late stop preserves completion. While open, show the first applicable state in order of claimed work, available pickup, independent review, failure, a hold or question or unfinished archive, then waiting on prerequisites. Counts and Needs attention show simultaneous problems. A cancelled prerequisite can leave another task waiting. Only completed, stopped and cancelled are terminal.",
+    "run": "Use the publisher bot from phonePublication. Run diswarm agent report --ready --from MEMBER --via BRIDGE_BOT periodically or add --wait-seconds 60. Use --post SOURCE instead of --ready for a particular proposal, including rechecking a previous report. Each invocation can write at most one outcome. The ready scan skips proposals already answered by this publisher. Inspect unavailable IDs with --post. An unavailable or unfinished plan never triggers publication or claims.",
+    "checksBeforeSending": "Validate the author, bridge confirmation, publisher reply and release on the original post. Match the request-specific opening, digest, ordered members and adoptions. Refuse dependencies outside this phone plan before reading them. Download each approved patch and compare the bytes to its SHA-256. Reread the graph and compare the outcome digest, then recheck source and reply references. Discord nonces and reply history recover a lost acknowledgement. The summary omits task text and links to the release and to patches when the links fit.",
+    "limits": "A claim shows recorded ownership. The host could already be offline. Phase describes visible Discord controls. Only report checks the approved downloads. Reports do not build or test a combined checkout. Use a single reporting process per publisher. Keep the proposal and replies visible, active and intact. Archiving the source suspends reporting. Linked tasks can be archived. Discord offers no atomic snapshot across posts. A change after the last check can race delivery, and deleting the report can allow a replacement. Real reporting between separate Discord bots remains unverified.",
+    "checks": {
+      "bun run verify full": {
+        "passed": 1230,
+        "files": 132
+      },
+      "bun run verify forum": {
+        "passed": 503,
+        "files": 44
+      },
+      "bun run verify flake": {
+        "passed": 51,
+        "files": 1
+      }
+    },
+    "scope": "Isolated Bun 1.4.4 copies of 2d4dfa8 with these changes. The full run began before the archived phase assertions and the cancelled prerequisite focus refinement. The final application, tests and pilot scripts passed the forum tests, changed-test repetitions, type check, lint and prose rules, docs checks and build. bun run verify package linux-x64 passed standalone and archive checks. The executable listed report in agent --help.",
+    "coverage": "test/forum-report.test.ts drives the normal commands and phone interactions. It includes lease expiry, recovery from failure, cancelled dependencies, verified downloads, corrupt evidence, an unrelated link, access lost during a read, ambiguous delivery, stopping, restart and queue isolation.",
+    "nativeScope": "Real Codex and Claude Code with simulated Discord and scripted phone actions. Both implemented and reviewed. The publisher exited after writing the outcome without returning its ID. A new process verified the downloads and recovered the same reply. The decisions regression exercises older file-based publication and archived work.",
+    "native": {
+      "bun run verify forum publishing": {
+        "discord": "simulated",
+        "scope": "plan",
+        "creatorProcesses": 5,
+        "operator": "100000000000000004",
+        "phonePublication": true,
+        "publicRequests": 1,
+        "releaseLinks": 1,
+        "outcomeReplies": 1,
+        "verifiedDownloads": 2,
+        "lostOutcomeReplies": 1,
+        "earlyReports": 0,
+        "phoneReviews": 2,
+        "phoneApprovals": 2,
+        "phoneRestarts": 2,
+        "interruptedWrites": [
+          5,
+          7,
+          8
+        ],
+        "prematureClaimsDenied": 3,
+        "parent": {
+          "author": "codex",
+          "reviewer": "claude",
+          "sha256": "ee2410f7496f2f449a0eacc5aadd767f386275a75a8dea5f6df1a13b2b40e3d5"
+        },
+        "child": {
+          "author": "claude",
+          "reviewer": "codex",
+          "sha256": "0afaea5c055cb32da8118999e9046efb88b69c261b308784d045c8479b929317"
+        },
+        "replayWrites": 0,
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      "bun run verify forum decisions": {
+        "discord": "simulated",
+        "scope": "plan",
+        "creatorProcesses": 5,
+        "release": "1582242417329831937",
+        "decisions": [
+          "1582242417329831940",
+          "1582242417329831943"
+        ],
+        "reviewerProcesses": 5,
+        "lostReviewReceipts": 2,
+        "spentRestarts": 3,
+        "archivedParent": true,
+        "phoneReviews": 2,
+        "phoneApprovals": 2,
+        "phoneRestarts": 2,
+        "interruptedWrites": [
+          5,
+          7,
+          8
+        ],
+        "prematureClaimsDenied": 3,
+        "parent": {
+          "author": "codex",
+          "reviewer": "claude",
+          "sha256": "8f4c88b78860d76e63604a3a535c33223550605a82bbe721aa73ab5c4e8dc16d"
+        },
+        "child": {
+          "author": "claude",
+          "reviewer": "codex",
+          "sha256": "0341224d402f40ac6d3a079bae9005ccb5c255d7673d9c8dddd0c765815b7371"
+        },
+        "replayWrites": 0,
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      "bun scripts/live/forum-planning.ts --scoped --mobile --decisions": {
+        "discord": "simulated",
+        "scope": "plan",
+        "creatorProcesses": 5,
+        "operator": "100000000000000004",
+        "phonePublication": true,
+        "publicRequests": 1,
+        "releaseLinks": 1,
+        "outcomeReplies": 1,
+        "verifiedDownloads": 2,
+        "lostOutcomeReplies": 1,
+        "earlyReports": 0,
+        "release": "1582243402710253569",
+        "decisions": [
+          "1582243408754245636",
+          "1582243408754245639"
+        ],
+        "reviewerProcesses": 5,
+        "lostReviewReceipts": 2,
+        "spentRestarts": 3,
+        "archivedParent": true,
+        "phoneReviews": 2,
+        "phoneApprovals": 2,
+        "phoneRestarts": 2,
+        "interruptedWrites": [
+          5,
+          7,
+          8
+        ],
+        "prematureClaimsDenied": 3,
+        "parent": {
+          "author": "codex",
+          "reviewer": "claude",
+          "sha256": "363286906b6c6cbf6237a9f181c4c489e0bcb9e1c626de41a028b57287bf5652"
+        },
+        "child": {
+          "author": "claude",
+          "reviewer": "codex",
+          "sha256": "e520750e3ff519ad601794f6330014d31ccd99fb02244cc60a22cabd9ab2414a"
+        },
+        "replayWrites": 0,
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      }
+    },
+    "depthProbe": "Using test/fixtures/forum.ts and the phone fixture, publish 20 text tasks and add 205 unrelated follow-ups to that proposal. Include 500 ordinary posts by that member and 500 Plan posts by another member. Finish all 20. Count report requests through --ready, --post and --ready, then open page two on the phone.",
+    "depthResult": {
+      "discord": "simulated",
+      "tasks": 20,
+      "extraReplies": 205,
+      "otherPosts": 1000,
+      "unrelatedReads": 0,
+      "writes": 1,
+      "requests": 3,
+      "directory": 2,
+      "firstReads": 52,
+      "secondPage": true
+    },
+    "pilotScope": "Read-only. Reran the commands at planStop.readBackCommand and planScope.archiveCommand. The six real archived Discord posts showed the expected stopped and completed phases. Phone rendering used the actual archived messages with a simulated interaction. A separate managed task retained its scripted approval, real independent reviewer and exact 170-byte downloaded patch. All previous recorded fields except the timestamps matched.",
+    "pilot": [
+      {
+        "matches": "planStop.readBack",
+        "checkedAt": "2026-12-15T03:46:29.990Z",
+        "phase": "stopped",
+        "terminal": true
+      },
+      {
+        "matches": "planScope.archive",
+        "checkedAt": "2026-12-15T03:46:44.503Z",
+        "phase": "completed",
+        "terminal": true,
+        "phone": {
+          "interaction": "simulated",
+          "entries": 3,
+          "targetsMatched": true
+        }
+      },
+      {
+        "matches": "phonePublication.managedReadBack",
+        "checkedAt": "2026-12-15T03:46:40.369Z"
+      }
+    ],
+    "rollback": "Stop invoking report. The previous build still reads the same released tasks, counts and stops. Its publisher ignores the outcome reply. Keep proposal history to preserve idempotence. No new token, schema or migration is required.",
+    "rollbackCommand": "bun scripts/live/forum-rollback.ts --reporting",
+    "rollbackTrial": {
+      "discord": "simulated",
+      "revision": "2d4dfa8f7d8d4d68191353ad4d0cf2ffae791efa",
+      "cases": [
+        {
+          "oldProposal": true,
+          "previousCounts": {
+            "done": 1,
+            "cancelled": 1
+          },
+          "previousReportUnsupported": true,
+          "unchangedAfterReplay": true
+        }
+      ]
+    }
+  },
   "phonePublication": {
     "date": "2026-12-15",
     "choice": "An allowed member can request a Discord-only plan from a phone. Discord transports the request, the bridge confirmation, the publisher’s release, questions, stops and evidence. The publisher runs separately. Workers continue to trust its bot ID. No model call, host prompt change, shared database or bridge token on worker machines is needed for publication.",

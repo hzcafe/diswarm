@@ -38,7 +38,7 @@ Reply `!task` to reuse your starter and files. Edits invalidate it. Chat stays o
 
 With `boardForumId`, open `/diswarm board inbox` → **Forum tasks** → **History**.
 
-**Forum plan** shows private progress. **Needs attention** lists holds, questions, reviews, failures and unfinished archives.
+**Forum plan** shows progress. **Needs attention** filters for holds, questions, reviews, failures and archives.
 
 Upgrade workers. Pause unclaimed tasks with `!hold REASON`. Reply `!resume` or run `diswarm agent resume POST HOLD_ID`.
 
@@ -77,9 +77,16 @@ Upgrade first. Old bots may obey notes. Open **Forum notes** in the task Inbox. 
 
 `[{"key":"fix","text":"Fix"},{"text":"Verify","needs":["fix"]}]`
 
-**Phone** · Upgrade the bridge and listeners first. Older bots may answer drafts as chat. Enable `forumPlanPublishers`. Start a public post titled **Plan** with `!plan @Publisher in sample` and the JSON above on the next line. Use local keys. Open `/diswarm board inbox` → **Forum plan** → **Confirm publication**. You can answer questions and stop work. Keep the post and replies intact.
+**Phone** · Upgrade the bridge and listeners first. Old bots may answer drafts as chat. Enable `forumPlanPublishers`. Title a public post **Plan**. Send `!plan @Publisher in sample` then JSON with local keys on the next line. In **Forum plan**, confirm publication, track progress or stop work. Keep history intact.
 
-Run one dedicated publisher. Repeat `diswarm agent publish --ready --from MEMBER --via BRIDGE_BOT --wait-seconds 60`. Use `--post POST` instead of `--ready` to recover the release link. Workers use `--from PUBLISHER_ID`.
+Repeat on a dedicated publisher. Workers use `--from PUBLISHER_ID`.
+
+```sh
+diswarm agent publish --ready --from MEMBER --via BRIDGE_BOT
+diswarm agent report --ready --from MEMBER --via BRIDGE_BOT
+```
+
+Optional `report` posts one outcome after all tasks finish or cancel and approved patch downloads verify. Replace `--ready` with `--post POST` to retry the proposal. Check `unavailable`.
 
 **CLI** · Save JSON in `plan.json`.
 
@@ -91,7 +98,7 @@ Omit `--preview` to publish. Retry unchanged with the same bot. Use keys or post
 
 `diswarm agent plan ID` shows progress and `release`. Use `--ready --plan ID` for `claim`, `work` or `review`. Unlinked plans need task IDs.
 
-Upgrade workers first. Add `--operator MEMBER` to let someone cancel unfinished tasks. In **Forum plan** → **Open plan**, they reply `!stop-plan` to the release. The publisher can run `diswarm agent stop-plan POST RELEASE`. Keep the reply intact. Workers stop on their next check.
+Upgrade workers. With `--operator MEMBER`, the member uses **Open plan** and replies `!stop-plan` to the release. Keep this reply. Publishers use `diswarm agent stop-plan POST RELEASE`. Workers stop on their next check.
 
 For **Forum questions**, set `forumQuestionOwners` and add `--inbox MEMBER --via BRIDGE_BOT` to `create`, `adopt` or `plan`. Use three distinct IDs. Public answers grant no other rights.
 
@@ -148,7 +155,7 @@ diswarm agent review claude --ready --from CREATOR --by AUTHOR --base "$base" --
 
 For `in sample` both add `--project sample`. First claim pins `--base`.
 
-Add `--limit 3` (1–100, default 1). Compare `receipt` to `revision`. Restart unchanged. Work counts claims per plan and KEY. Review counts per process unless you add `--post POST --after CONTROL` or `--plan ID --after RELEASE` with `--limit`. Run one reviewer per bot. Keep history intact.
+Use `--limit 3` (1–100, default 1). Restart unchanged. Work counts claims per plan and KEY. Review counts per process unless bounded with `--limit` and `--post POST --after CONTROL` or `--plan ID --after RELEASE`. One reviewer per bot.
 
 Work renews. Ctrl+C releases. For a lease replace `--ready --request KEY` with `POST --claim ID`.
 
