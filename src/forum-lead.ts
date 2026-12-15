@@ -1,5 +1,6 @@
 import { attachmentVersion, type ForumMessage, type ForumThread } from './forum-api.js';
 import { taskHeader, requestDigest } from './forum-create.js';
+import { postedAt } from './forum-deadline.js';
 import { SessionPost } from './forum-discussion.js';
 import { draftBrief, starterLine } from './forum-publication.js';
 import { firstLine } from './forum-reference.js';
@@ -16,7 +17,9 @@ function header(thread:ForumThread, message:ForumMessage, lead:Lead) {
   if (!published(message,lead)) return undefined;
   const start = transition({state:'discussion',revision:thread.id,needs:[]},thread,message,thread.id);
   if (!start || start.plan || start.inboxFor!==lead.member || start.inboxBot!==lead.bridge) return undefined;
+  const minutes = start.deadline ? String((start.deadline-postedAt(message.id))/60000) : undefined;
   const expected = taskHeader({for:start.assignee,needs:start.needs,base:start.commit,project:start.project,
+    minutes,usage:start.usage,
     inbox:lead.member,via:lead.bridge,operator:start.operatorGrant && lead.member},lead.bot);
   return firstLine(message.content)===expected ? expected : undefined;
 }

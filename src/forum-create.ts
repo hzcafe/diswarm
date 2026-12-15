@@ -1,6 +1,7 @@
 import { MessageFlags, Routes } from 'discord.js';
 import { sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
+import { limitText, type TaskLimits } from './forum-deadline.js';
 import { attachmentVersion, getMessage, postReceipt, scanConcurrency, type ForumMessage, type ForumThread, type Transport } from './forum-api.js';
 import { draftBrief, starterLine } from './forum-publication.js';
 export { draftBrief } from './forum-publication.js';
@@ -15,7 +16,7 @@ function origin(commit?: string, project?: string) {
   return commit ? ' at ' + commit : '';
 }
 
-export type Opening = { governed?: boolean; operator?:string; inbox?: string; via?: string; for?: string; needs?: string[]; base?: string; project?: string };
+export type Opening = TaskLimits & { governed?: boolean; operator?:string; inbox?: string; via?: string; for?: string; needs?: string[]; base?: string; project?: string };
 
 function delegate({ inbox, via }: Opening, publisher: string) {
   if (inbox === undefined && via === undefined) return '';
@@ -37,7 +38,9 @@ export function taskHeader(options: Opening, publisher: string) {
   const target = assignee === undefined ? '' : ' <@' + discordId(assignee) + '>';
   const relation = options.governed ? ' under ' : ' after ';
   const prerequisites = needs.length ? relation + needs.map(id => '<#' + id + '>').join(' ') : '';
-  return '!task' + target + origin(base, project) + delegate(options, publisher) + controls(options,publisher) + prerequisites;
+  const limits = limitText(options);
+  if (limits && options.governed) throw Error('Set time and usage on the plan.');
+  return '!task' + target + origin(base, project) + delegate(options, publisher) + controls(options,publisher) + limits + prerequisites;
 }
 
 export type CreateOptions = Opening & { tag?: string[]; request?: string };

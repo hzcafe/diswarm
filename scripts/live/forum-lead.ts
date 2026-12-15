@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomInt } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { postedAt } from '../../src/forum-deadline.js';
 import { alice, bob, carol, inboxBot, other, owner, publisher } from '../../test/fixtures/forum.js';
 import { reply } from '../../test/fixtures/forum-discussion.js';
 import { forumLab, machine, once } from '../../test/fixtures/forum-lab.js';
@@ -16,7 +17,8 @@ const after = d.create('Earlier','!task');
 const neighbor = d.create('Other member','!task in sample',other);
 d.posts.get(neighbor)!.thread.applied_tags = [tag];
 await using lab = forumLab(d);
-const operator = process.argv.includes('--operator');
+const timed = process.argv.includes('--timed');
+const operator = timed || process.argv.includes('--operator');
 const approver = operator ? carol : bob;
 const limit = operator ? 3 : 2;
 const reverse = process.argv.includes('--reverse');
@@ -27,7 +29,8 @@ const brief = 'The release code needs an explicit decision. Until the creator cl
   JSON.stringify({question:'Which release code?',options})+
   '. Once clarified, replace receipt.txt with exactly the selected code followed by one LF.';
 const delegation = ['--tag',tag,'--inbox',owner,'--via',inboxBot];
-const create = ['create','Receipt',brief,...delegation,...operator ? ['--operator',owner,'--for',bob] : ['--for',alice],'--project','sample','--request','release'];
+const bounds = timed ? ['--minutes','30','--usage'] : [];
+const create = ['create','Receipt',brief,...delegation,...bounds,...operator ? ['--operator',owner,'--for',bob] : ['--for',alice],'--project','sample','--request','release'];
 const scope = ['--direct','--from-bot',publisher,...delegation,'--after',after,'--limit',String(limit),'--once'];
 const local = ['--project','sample','--base',d.base];
 const work = ['serve','work',author,...scope,...local,'--reviewer',bob,'--path','receipt.txt'];
@@ -120,8 +123,19 @@ assert.deepEqual(await once(clone('restarted',alice),listen),empty);
 const replay = await once(clone('retry',publisher),create);
 assert.equal(replay.id,post);
 assert.equal(replay.state,'done');
+if (timed) {
+  assert.equal(replay.deadline,postedAt(messages[1]!.id)+1_800_000);
+  assert.equal(replay.usageTotals.replies,3);
+  assert.equal(replay.usageTotals.missing,0);
+  assert.equal(replay.usageTotals.measured,3);
+  assert(replay.usageTotals.tokens>0);
+  await using ui = phone(d,settings);
+  const history = await ui.interact((await ui.interact('tasks')).press('History'));
+  assert(history.content.includes(replay.usageTotals.tokens.toLocaleString('en-US')+' tokens measured'));
+  assert(history.content.includes('Deadline <t:'));
+}
 assert.equal(lab.writes.length,operator ? 9 : 8);
 assert.deepEqual([...lab.reads],[post]);
 assert.deepEqual(lab.errors,[]);
 console.log(JSON.stringify({author,reviewer,discord:'simulated',...operator && {operatorReceipts:5,replacedReviewer:true,claimReleased:true},draftRecovered:true,inboxAnswers:1,
-  submissionRecovered:true,readBack:checkout.sha256,memberReplies:1,replayWrites:0,unrelatedReads:0}));
+  ...timed && {usage:replay.usageTotals,minutes:30},submissionRecovered:true,readBack:checkout.sha256,memberReplies:1,replayWrites:0,unrelatedReads:0}));

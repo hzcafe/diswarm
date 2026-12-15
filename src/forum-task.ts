@@ -1,5 +1,5 @@
 import { teamAllows, type Team } from './forum-team.js';
-import { actionable, elapsed, postedAt } from './forum-deadline.js';
+import { actionable, elapsed, postedAt, taskLimits, timeoutReason } from './forum-deadline.js';
 import { authorize, directReview } from './forum-management.js';
 import { completion, current, firstLine, replyTo } from './forum-reference.js';
 export { commandTarget, addressed, directReason, references, replyTo } from './forum-reference.js';
@@ -83,12 +83,13 @@ function assignment(args: string[], author: Command) {
 
 function opening(args: string[], id: string, author: Command) {
   const target = reviewTarget(assignment(args, author), args, id, author);
-  if (!target) return undefined;
+  const limits = target && taskLimits(args,author.receipt);
+  if (!limits) return undefined;
   const relation = args.shift();
   const governed = relation === 'under' && author.bot;
   if (relation && ((!governed && relation !== 'after') || !args.length)) return undefined;
   const needs = referencesBefore(args, id);
-  return needs && { ...target, needs, ...governed && { plan:needs[0] } };
+  return needs && { ...target, ...limits, needs, ...governed && { plan:needs[0] } };
 }
 
 function referencesBefore(args: string[], before?: string) {
@@ -145,8 +146,8 @@ export const free = (task: ForumTask) => ({
 });
 
 export function taskAt(task: ForumTask, now: number): ForumTask {
-  if (task.plan && elapsed(task,now) && task.state !== 'done' && task.state !== 'cancelled')
-    return { ...free(task), state:'cancelled', timedOut:true, result:'Plan time limit reached.' };
+  if (elapsed(task,now) && task.state !== 'done' && task.state !== 'cancelled')
+    return { ...free(task), state:'cancelled', timedOut:true, result:timeoutReason(task) };
   const { lease, holder } = task;
   if (!lease || !holder || now < lease.expiresAt) return task;
   return { ...free(task), state: 'ready', expired: { id: lease.id, holder, at: lease.expiresAt } };

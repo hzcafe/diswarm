@@ -178,6 +178,11 @@ function absent(error: unknown) {
   return undefined;
 }
 
+function asOf(frame:Frame,before?:string) {
+  if (!before || !frame.task.deadline) return frame;
+  return { ...frame,task:taskAt(frame.task,postedAt(before)) };
+}
+
 // A claim or a change of plan depends only on earlier controls. Even opposing edits in two
 // posts can therefore be replayed concurrently without waiting on each other's final state.
 function timeline(history: ReturnType<typeof journals>) {
@@ -197,7 +202,7 @@ function timeline(history: ReturnType<typeof journals>) {
       log.steps.set(m.id, state);
     }
     const frame = await state;
-    if (!frame.task.plan) return frame;
+    if (!frame.task.plan) return asOf(frame,before);
     const gate = await history(frame.task.plan).then(parent => at(parent, before)).catch(absent);
     if (!member(gate, log.thread,frame.task,before)) return { ...frame, unavailablePlan:true };
     return { ...frame, task:governed(frame.task, gate?.task) };

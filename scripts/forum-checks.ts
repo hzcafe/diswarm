@@ -53,6 +53,10 @@ const checks: Record<string, Check[]> = {
   'check-on-report': [step('a reviewer checks the combined result on publication', 'scripts/live/forum-machines.ts', '--check')],
   machines: [step('independent CLI processes with real agents and simulated Discord', 'scripts/live/forum-machines.ts')],
   'read-recovery': [step('continuous forum roles recover from Discord read outages', 'scripts/live/forum-service.ts', '--outage')],
+  limits: [
+    step('timed task with public author and reviewer token counts', 'scripts/live/forum-lead.ts', '--timed'),
+    step('timed task with reversed harnesses', 'scripts/live/forum-lead.ts', '--timed', '--reverse')
+  ],
   operator: [
     step('phone controls for a delegated bot task after worker and bridge interruptions', 'scripts/live/forum-lead.ts', '--operator'),
     step('operator handoff with reversed harnesses', 'scripts/live/forum-lead.ts', '--operator', '--reverse')

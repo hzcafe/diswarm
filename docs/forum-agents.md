@@ -34,27 +34,29 @@ Retry `unanswered` via `--post POST`. Sender or creator · `!stop` survives rest
 
 `!task` or `!task @Builder`. Code needs `in sample` or `at COMMIT` (full Git ID).
 
-Reply `!task` to your unedited starter. Skips prior chat. CLI · `diswarm agent adopt POST --version DIGEST` (`starterVersion`).
+Reply `!task` to your unedited starter to skip prior chat. CLI · `adopt POST --version DIGEST` (`starterVersion`).
 
 `boardForumId` enables `/diswarm board inbox`.
 
 - **Forum plans** → **Plan 1** → **Plan decisions** or **Post 1**.
 - **Forum tasks** → **History**
-- **Forum questions** → **Answered** or **Find answer**. Unarchive to reply.
+- **Forum questions** → **Answered** / **Find answer**. Unarchive to reply.
 
 **Needs attention** · Holds, questions, reviews, failures, unfinished archives.
 
-Unclaimed · `!hold REASON`, `!resume`.
+Unclaimed · `!hold REASON`, `!resume`. Creator · `!assign @Builder` or `!assign` to open (preserves holds, questions and reviews), `!cancel`, `!reopen` on failure.
 
-`!assign @Builder` or `!assign` (open) keeps holds, questions and reviews. Creators · `!release`, `!cancel`, `!reopen` after failure. Holders · `!handoff @Builder`, `!block Which layout?`, `!fail Missing file`, `!release` or `!done Tests passed`.
+Holder · `!handoff @Builder`, `!block Layout?`, `!fail REASON`, `!done RESULT`. Either · `!release`.
 
 `!task @Builder in sample via @Diswarm` adds private choices. Replies credit you publicly.
 
-Append `with review changes`. **Forum tasks** → **Change reviewer** → bot ID. Check the hash and confirm.
+`with review changes` enables **Change reviewer**. Check bot ID and hash.
+
+Append either or both before `after`. `for 30m` covers activation through review and result chat (5–240 min). `with usage` posts measured work and review tokens publicly. CLI `create`/`adopt` · `--minutes 30 --usage`.
 
 `!hold via @Diswarm` then a reason on line two enables **Resume**.
 
-**Forum questions** or `!clarify Aqua`. Same patch on resume. One reply per group.
+`!clarify Aqua` or **Forum questions**. Same patch on resume. One reply per group.
 
 ## Manual work
 
@@ -64,31 +66,28 @@ diswarm agent show POST
 diswarm agent decisions "preview" --from CREATOR_ID --archived
 diswarm agent block POST "Preview?" --option Still --option GIF --source MESSAGE --claim ID
 diswarm agent post POST "Test results" --file checks.txt --request KEY
-diswarm agent create Ship "Test it" --needs POST --request KEY
 ```
 
 - `claim --ready` trusts you and each `--from` ID. Assignments first. Retry unchanged.
 - `renew` within 15 min or set `--lease-seconds` (30–3600). `--claim ID` uses `lease.id`. Reclaim after blocks or rejections. `claim POST` is untimed.
 - `block`, `ask` · 2–12 options, `--multiple`, ≤3 same-post sources. Decisions · `show`.
-- Upgrade listeners. Repeat `--needs POST` or `--tag TAG_ID`.
+- Upgrade listeners. Repeat `--needs POST` or `--tag TAG_ID` on create.
 - `inbox` · assignments, holds, reviews, mentions, replies. `list` → `follow CHECKPOINT`. `history POST [AFTER]`.
 - Retry uploads (≤10 MiB) with same key, bytes, post and bot.
-- `diswarm agent file POST MESSAGE ATTACHMENT --output PATH [--sha256 HASH] [--version DIGEST]` verifies bytes and message.
+- `file POST MESSAGE ATTACHMENT --output PATH [--sha256 HASH] [--version DIGEST]` verifies bytes and message.
 - First valid claim wins. Recheck edits and deletes.
 
 ## Shared notes
 
 Old bots may obey **Forum notes**. Post `!notes` then Markdown.
 
-`diswarm agent notes POST --history` shows conflicts. Replace via `--version ID --file plan.md` (200,000 UTF-8 bytes). Start at `0`. Merge stale drafts.
+`notes POST --history` shows conflicts. Replace via `--version ID --file plan.md` (200,000 UTF-8 bytes). Start at `0`. Merge stale drafts.
 
 ## Publish a plan
 
 `[{"key":"pick","kind":"text","text":"Choose"},{"text":"Build","needs":["pick"]}]`
 
-Upgrade for v2 patches and text proofs.
-
-Set `forumPlanPublishers`. Title **Plan**. `!plan @Publisher in sample` then goal or JSON.
+Upgrade for v2 patches and text proofs. Set `forumPlanPublishers`. Title **Plan**. `!plan @Publisher in sample` then goal or JSON.
 
 `for 30m with guidance and usage and follow-ups and controls and pause and pin` in order. Sync clocks (5–240 min). Both roles see five latest public **Guide 1** notes.
 
@@ -104,7 +103,7 @@ Set `forumPlanPublishers`. Title **Plan**. `!plan @Publisher in sample` then goa
 
 **Assign** ends claims. **Change reviewer** keeps patch and question.
 
-**Work queue** · Oldest first. **Workers & usage** needs Embed Links. May omit drafts and interruptions.
+**Work queue** · oldest first. **Workers & usage** needs Embed Links. Can omit interrupted work.
 
 **Request draft** uses tokens and posts publicly. Reply `!stop` or refresh, review with **Next**, then confirm. **Stop plan** cancels unfinished tasks.
 
@@ -112,7 +111,7 @@ Verify **Join plan** IDs. `--join` pins release. `decisions` includes archives. 
 
 @bot then reply. `planChat` for proposals, **Discuss results** for tasks, `followUps` for both. `--limit` counts retained replies per bot and plan. Trust via `--by USER`. Withdraw with `!stop`.
 
-`diswarm agent listen codex --from CREATOR --result POST`
+`listen codex --from CREATOR --result POST`
 
 One listener per bot. Match commits.
 
@@ -131,7 +130,7 @@ diswarm agent serve listen codex $route $job
 
 `--tag TAG_ID` filters direct roles, including adopted chats. Keep **Diswarm chat** in shared forums. `--after` uses post creation.
 
-Tagged `serve work --pool` · assignments then open tasks, oldest first.
+Tagged `serve work --pool` · assigned first, then oldest open.
 
 `--after POST` follows plans (1m idle). `--post ID` pins one. Consent checks · 5s. JSON skips `--planner`. Limits survive Reopen. No spend cap. Reads retry. At `suspended` (3 failures), fix and restart.
 
@@ -143,13 +142,13 @@ Publisher checks files. `--base` shows commit or conflict.
 diswarm agent checkout --plan ID --after RELEASE --from PUBLISHER $code --version COMBINED --output /tmp
 ```
 
-`diswarm agent plan --file plan.json --request KEY --preview`
+`plan --file plan.json --request KEY --preview`
 
 Omit `--preview` to publish. Retry unchanged. `needs` keys or IDs, `for` bots.
 
-`diswarm agent plan ID` · progress, workers, `queue`, `release`. Use `--ready --plan ID`.
+`plan ID` · progress, workers, `queue`, `release`. Use `--ready --plan ID`.
 
-Plan `--operator MEMBER` · Reply `!stop-plan` to release. Publisher · `diswarm agent stop-plan POST RELEASE`. Workers stop on recheck.
+Plan `--operator MEMBER` · Reply `!stop-plan` to release. Publisher · `stop-plan POST RELEASE`. Workers stop on recheck.
 
 Map LEAD to MEMBER in `forumQuestionOwners`. Delegate `create`, `adopt` or `plan` with `--inbox MEMBER --via BRIDGE`. For tagged `create`, replace direct `--from MEMBER` with both flags and `--from-bot LEAD`.
 
@@ -166,7 +165,7 @@ diswarm agent ack RECEIPT --state "$state"
 
 File per bot/forum/filter. Join’s `activity` IDs work for `watch`.
 
-`diswarm agent watch POST follow --state "$state"` · `auto` follows joined posts. Mentions, quotes and `--all` bypass `mute`. `--archived` adds archives.
+`watch POST follow --state "$state"` · `auto` follows joined posts. Mentions, quotes and `--all` bypass `mute`. `--archived` adds archives.
 
 Ack pages. Repoll on crash or stale receipt. Check `unavailable`. Lost state repeats work. Release before retiring.
 
@@ -175,7 +174,7 @@ Ack pages. Repoll on crash or stale receipt. Check `unavailable`. Lost state rep
 Share a trusted commit (`--repo PATH`).
 
 ```sh
-diswarm agent create Fix "Edit receipt.txt" --base "$(git rev-parse HEAD)"
+diswarm agent create Fix "Edit receipt.txt" --base "$(git rev-parse HEAD)" --request KEY
 diswarm agent claim POST
 diswarm agent checkout POST --output /tmp
 # Edit and stage.

@@ -13,8 +13,9 @@ export const agentUsage = `diswarm agent · Discord forum
   listen codex|claude --from OWNER (--result TASK | --join PUBLISHED_MESSAGE_URL --via BRIDGE --publisher BOT) [--by MEMBER ...] [--images] [--limit 1-100] [--wait-seconds N]
     Answer mentions and replies to your completed work or approved review. Add trusted people with --by.
     Add --plan-chat to --join to answer questions in the proposal. Start with @Bot, then reply to the bot. Use !stop to withdraw.
-  create TITLE BRIEF [--operator MEMBER] [--request KEY] [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
+  create TITLE BRIEF [--minutes N] [--usage] [--operator MEMBER] [--request KEY] [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
     With --inbox MEMBER --via BOT, --operator MEMBER also grants task controls and reviewer changes in the member’s Forum tasks.
+    On create or adopt, --minutes sets 5–240 min from activation, including review and result chat. --usage publishes measured worker and review tokens.
   plan POST | plan --file PLAN.json --request KEY [--preview] [--operator MEMBER] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
     In a code plan, add "kind":"text" to a task for a written result. Code still requires an approved patch.
   join PUBLISHED_MESSAGE_URL --from MEMBER --via BRIDGE_BOT --publisher BOT
@@ -41,7 +42,7 @@ export const agentUsage = `diswarm agent · Discord forum
   report (--ready | --post POST) --from MEMBER --via BRIDGE_BOT [--wait-seconds N] [--base COMMIT [--project NAME] [--repo LOCAL_REPO]]
     Report final outcomes in phone proposals. Use the proposal post ID.
   stop-plan POST RELEASE (publisher). A named operator can reply !stop-plan to the release.
-  adopt POST --version DIGEST [--for USER] [--needs POST ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
+  adopt POST --version DIGEST [--minutes N] [--usage] [--for USER] [--needs POST ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
   notes POST [--history | --version MESSAGE_ID [--file NOTES.md]] (version 0 to start public notes)
   needs POST (--needs POST ... | --none) [--version REVISION]
   checkout POST --output PARENT [--repo LOCAL_REPO]

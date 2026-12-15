@@ -5,6 +5,7 @@ import { connectForum, observedTransport, forumThreads, scanConcurrency, getMess
 import { addressedStarter, taskCandidate, missing, MissingPost, readDiscussion, SessionPost } from './forum-discussion.js';
 import { compareIds, control, controlText, directReason, discordId, replyTo, type ForumTask } from './forum-task.js';
 import { changePayload, checkChange, confirmChange, matchesAdoption, matchesEdit, needsAttention, type ChangeProof } from './forum-claims.js';
+import { taskUsage } from './forum-workers.js';
 import { leadCandidate, type Lead } from './forum-lead.js';
 import { createTask, ordinaryStarter, taskHeader, type CreateOptions, type Opening } from './forum-create.js';
 import { notesVersion, isNote } from './forum-note-log.js';
@@ -16,7 +17,6 @@ import { starterLine } from './forum-publication.js';
 import { graph, starterVersion, validNeeds } from './forum-graph.js';
 import { saveAttachment, verifyDelivery, type EvidenceIssue, type FileTarget, type PrerequisiteResult, type PrerequisiteDecisions } from './forum-evidence.js';
 
-export { missing } from './forum-discussion.js';
 
 export type RecordView = {
   reviewSince?: string;
@@ -34,7 +34,7 @@ export type RecordView = {
   prerequisiteBase?: string | null;
   guidance?: import('./forum-guidance.js').Guidance[];
 };
-export { scanConcurrency };
+export { missing, scanConcurrency };
 
 // A post releases its slot before waiting on its parents. A full batch of children could otherwise deadlock.
 function boundedReader(load: ForumAgent['discussion']) {
@@ -68,7 +68,7 @@ export function summary(view: RecordView) {
   return {
     id: thread.id, title: thread.name, owner: thread.owner_id, archived: thread.thread_metadata?.archived,
     url: `https://discord.com/channels/${thread.guild_id}/${thread.id}`, tags: thread.applied_tags,
-    ...task, ...notesVersion(view), state: task.state === 'ready' && waitingFor.length ? 'waiting' : task.state,
+    ...task, ...taskUsage(view), ...notesVersion(view), state: task.state === 'ready' && waitingFor.length ? 'waiting' : task.state,
     waitingFor, ...view.evidenceIssue && {evidenceIssue:view.evidenceIssue}, last: messages.at(-1)?.id ?? thread.id
   };
 }
@@ -266,7 +266,7 @@ export class ForumAgent {
       if (!matchesEdit(view, expected, content)) throw Error('The task changed. Check its current prerequisites.');
       return summary(view);
     }
-    if (!control(view.task, view.thread, { actor: this.me, bot: true, content, ready: true }))
+    if (!control(view.task, view.thread, { actor: this.me, bot: true, content, now:this.now(), ready: true }))
       throw Error('Changing prerequisites is unavailable for this task.');
     if (!await validNeeds(post, needs, id => read(id))) throw Error('Use tasks that are not cancelled and do not form a cycle.');
     return this.change(post, content, { expected: view.task.revision, owner: this.me });

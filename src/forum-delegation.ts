@@ -29,7 +29,7 @@ function operatorGrant(target:Assignment, args:string[], id:string, author:{acto
 
 export function reviewTarget(target: Assignment | undefined, args: string[], id: string,
   author: { actor: string; bot?: boolean; receipt?: string; reply?:string }) {
-  if (!target || args[0] !== 'with') return target;
+  if (!target || args[0] !== 'with' || args[1]==='usage') return target;
   if (args[1]==='controls') return operatorGrant(target,args,id,author);
   if (!target.project && !target.commit) return undefined;
   if (!target.inboxBot || [author.actor,target.assignee].includes(target.inboxBot)) return undefined;

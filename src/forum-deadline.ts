@@ -10,12 +10,44 @@ export function nextDeadline(task:ForumTask) {
   return task.state === 'done' || task.state === 'cancelled' ? Infinity : task.deadline ?? Infinity;
 }
 
+function duration(value?:string) {
+  const minutes = Number(value);
+  return Number.isInteger(minutes) && String(minutes)===value && minutes>=5 && minutes<=240 ? minutes : undefined;
+}
+
 export function planMinutes(value?:string) {
   if (value === undefined) return undefined;
-  const minutes = Number(value);
-  if (!Number.isInteger(minutes) || String(minutes) !== value || minutes < 5 || minutes > 240)
-    throw Error('Choose 5–240 whole minutes for this plan.');
+  const minutes = duration(value);
+  if (!minutes) throw Error('Choose 5–240 whole minutes for this plan.');
   return minutes;
+}
+
+export type TaskLimits = { minutes?:string; usage?:boolean };
+
+export function limitText({ minutes, usage }:TaskLimits) {
+  if (minutes!==undefined && !duration(minutes)) throw Error('Choose 5–240 whole minutes for this task.');
+  return (minutes ? ' for '+minutes+'m' : '') + (usage ? ' with usage' : '');
+}
+
+export function taskLimits(args:string[], receipt?:string) {
+  const initial = args.length;
+  const limits:Pick<ForumTask,'deadline'|'usage'> = {};
+  if (args[0]==='for') {
+    const minutes = duration(args[1]?.match(/^([1-9]\d{0,2})m$/)?.[1]);
+    if (!minutes) return undefined;
+    if (receipt) limits.deadline = postedAt(receipt)+minutes*60000;
+    args.splice(0,2);
+  }
+  if (args[0]==='with' && args[1]==='usage') {
+    limits.usage = true;
+    args.splice(0,2);
+  }
+  if (args.length!==initial && args[0]==='under') return undefined;
+  return limits;
+}
+
+export function timeoutReason(task:ForumTask) {
+  return (task.plan || task.operator ? 'Plan' : 'Task')+' time limit reached.';
 }
 
 export function deadlineLine(minutes?:number) {
@@ -35,7 +67,7 @@ export function actionable(task:ForumTask, {receipt,now}:{receipt?:string; now?:
 export async function beforeDeadline<T>(task:ForumTask, now:()=>number, parent:AbortSignal, run:(signal:AbortSignal)=>Promise<T>) {
   if (task.deadline === undefined) return run(parent);
   const remaining = task.deadline - now();
-  const reason = Error('Plan time limit reached.');
+  const reason = Error(timeoutReason(task));
   if (remaining <= 0) throw reason;
   const timer = new AbortController();
   const signal = AbortSignal.any([parent,timer.signal]);

@@ -40,7 +40,7 @@ function direct(agent:ForumAgent, values:Options, owner:string) {
   const post = discordId(values.result);
   return async () => {
     const view = await memberTask(agent,post,owner);
-    return {views:[view], closed:['discussion','cancelled'].includes(view.task.state)};
+    return {views:[view], closed:elapsed(view.task,agent.now()) || ['discussion','cancelled'].includes(view.task.state)};
   };
 }
 
@@ -268,7 +268,7 @@ export function followDirect(agent:ForumAgent, values:Options, runner:Runner, ow
       const [thread] = await agent.threads(true,only);
       if (!thread || !visible(thread)) return {views:[],closed:true,replies:[]};
       const view = await agent.snapshot()(only,thread);
-      const closed = !eligible(view);
+      const closed = elapsed(view.task,agent.now()) || !eligible(view);
       return {views:[view],closed,replies:retained(view,agent.me,view.task.adoption?.message ?? only)};
     };
     const snapshot = await read();

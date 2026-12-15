@@ -71,3 +71,8 @@ export function workers(views:RecordView[]) {
   const participants = [...actors.values()].toSorted((a,b)=>compareIds(a.id,b.id));
   return { reporting:!!views[0]?.task.usage, participants, totals };
 }
+
+export function taskUsage(view:RecordView) {
+  const {usage,plan,operator} = view.task;
+  return usage && !plan && !operator ? {usageTotals:workers([view]).totals} : {};
+}

@@ -6893,6 +6893,138 @@
     },
     "rollback": "Stop the direct listeners with Ctrl+C. Continue with diswarm agent listen codex --from MEMBER --result TASK for one post. Existing task and approval controls remain valid. No migration is needed."
   },
+  "directLimits": {
+    "decision": "A member or a lead can request the same time window and usage receipts as a plan on a standalone task. Each is optional. The original pilot had no budget and existing tasks keep that behavior. A task can stay a draft across a crash, so the accepted !task message starts the clock. All hosts see its Discord timestamp. A worker finding the task late inherits the remaining time.",
+    "references": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L7-L15, docs/board-design.md#L59 and docs/board-feature-map.md#L103 describe opt-in mobile controls and time or measured budgets. See planDeadline and workerUsage for the plan checks.",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/lib/run.ts#L125-L137 and templates/swarm/test/run.test.ts lines 148–162 cover run-level cost and the exact time boundary. Applying a deadline to a single Discord task is a Diswarm extension.",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L391-L483 binds a decision to its owner and destination. The due_at in lines 521–560 schedules notices. Waiting for an Inbox answer consumes the task window here.",
+      "Scaling Swarms to Thousands of Agents, https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt lines 219–225, SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f. The authors used session logs to separate work, communication and compaction. Discord receipts give partial coverage, so the phone labels missing samples."
+    ],
+    "setup": [
+      "Upgrade the bridge and participants, sync clocks and grant Embed Links for public usage. Start a post or reply to your unedited starter with !task @Builder in sample via @Diswarm with review changes for 30m with usage after #Earlier. Use Discord mentions. Omit any optional clause you do not need. Put time and usage after any grant and before prerequisites.",
+      "For a lead use diswarm agent create or adopt with --minutes 30 and/or --usage. A request key binds both settings. A retry cannot extend the window. Plans retain their own settings. Forum tasks and History show deadline and usage. Agent show POST returns deadline in epoch milliseconds and usageTotals for measured tasks.",
+      "A duration of 5–240 whole minutes includes waiting, holds, claims, review and result replies. At the deadline the client stops unfinished work and rejects late receipts on replay. A completed patch or answer survives. An expired prerequisite still blocks pickup. A client can interrupt its own active model, with no guarantee of terminating another machine."
+    ],
+    "limits": "Only accepted worker and review outcomes with readable counts contribute tokens. Drafts, interruptions, result chat and missing or deleted receipts can leave gaps. Other attempts can use tokens. This is neither billing data nor a spend cap. Post readers can see the measurements.",
+    "rollback": "Stop serving or cancel unfinished timed work first. Retain the current reader for history, including completed results and dependencies. Omit the new options for future work before reverting all participants together. The 84d1d57 worker treated all three member variants and a keyed lead activation as discussions and made zero model calls in the compatibility check.",
+    "checks": {
+      "bun test test/forum-limits.test.ts": "Covers invalid input, adoption and retries, a stale phone confirmation, late claims and reviews, dependency blocking, continued access to an accepted patch, quiet result listeners and missing measurements.",
+      "upstream": "Pinned local sources above. Ran 30 selected Vercel Board task tests and 18 msgboard task tests. Inspected the separate swarm template and its deadline assertions.",
+      "bun run verify forum limits": [
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "discord": "simulated",
+          "operatorReceipts": 5,
+          "replacedReviewer": true,
+          "claimReleased": true,
+          "draftRecovered": true,
+          "inboxAnswers": 1,
+          "usage": {
+            "replies": 3,
+            "missing": 0,
+            "turns": 3,
+            "measured": 3,
+            "tokens": 13977,
+            "lastSample": "1582532322647867409"
+          },
+          "minutes": 30,
+          "submissionRecovered": true,
+          "readBack": "7536240ee506a12151128a3d87b4e7ab0f2cc0403464d1c0fa2bd003972451b9",
+          "memberReplies": 1,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "discord": "simulated",
+          "operatorReceipts": 5,
+          "replacedReviewer": true,
+          "claimReleased": true,
+          "draftRecovered": true,
+          "inboxAnswers": 1,
+          "usage": {
+            "replies": 3,
+            "missing": 0,
+            "turns": 3,
+            "measured": 3,
+            "tokens": 23999,
+            "lastSample": "1582532426406559761"
+          },
+          "minutes": 30,
+          "submissionRecovered": true,
+          "readBack": "32c5fc07a0ea11e8e1163fb55af56a66eb255802d3f58917079487d3080cf395",
+          "memberReplies": 1,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        }
+      ],
+      "bundle": [
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "discord": "simulated",
+          "operatorReceipts": 5,
+          "replacedReviewer": true,
+          "claimReleased": true,
+          "draftRecovered": true,
+          "inboxAnswers": 1,
+          "usage": {
+            "replies": 3,
+            "missing": 0,
+            "turns": 3,
+            "measured": 3,
+            "tokens": 14051,
+            "lastSample": "1582532070574391313"
+          },
+          "minutes": 30,
+          "submissionRecovered": true,
+          "readBack": "b965e81048cb0aedb292cd052630edadcd287852cdaebc8229bdc8b99c45e33b",
+          "memberReplies": 1,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "discord": "simulated",
+          "operatorReceipts": 5,
+          "replacedReviewer": true,
+          "claimReleased": true,
+          "draftRecovered": true,
+          "inboxAnswers": 1,
+          "usage": {
+            "replies": 3,
+            "missing": 0,
+            "turns": 3,
+            "measured": 3,
+            "tokens": 24116,
+            "lastSample": "1582532181538897937"
+          },
+          "minutes": 30,
+          "submissionRecovered": true,
+          "readBack": "f3897e85d46b93dcb2140ff8800334d72eeb4db02713fa71e4519e9f49b76301",
+          "memberReplies": 1,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        }
+      ],
+      "environment": "Bun 1.4.4. Source CLI and dist/cli.js used isolated Git clones and real Claude Code and Codex on one host with simulated Discord. The builder asked for an Inbox choice and sent the patch. A replacement reviewer downloaded and approved it. A fresh checkout matched the chosen line. History displayed the sum from the question, submission and review. ReadBack is a SHA-256 hash of the patch for that run. Each run chose fresh random fixture data.",
+      "deadline": "An additional disposable direct task pair used the native reply handler with 500 ms left on the simulated clock. The author and reviewer both aborted in each pairing. Retrying after expiry produced no writes or unrelated reads. The persistent test covers the exact boundary with a scripted clock. The existing bun run verify forum deadline and bun run verify forum operator checks also passed both pairings.",
+      "activity": "An additional local fixture confirmed a silent expiry to the claimant and a follower, one acknowledgement each and no events for the muted watcher. Replay refused a new dependency on an expired task. Three 100-character names and three 800-character questions fit a 1,280-character task list with all deadlines and missing-data indicators.",
+      "sessions": "bun run verify live pickup passed cold start and restart. bun run verify forum routing, bridge and approvals passed with simulated Discord. Both real harnesses retained context over two turns. Cross-replies and unrelated inputs stayed at zero. Scripted approvals rejected wrong members, wrong channels, stale requests and replay.",
+      "bun run verify package": "Linux x64 standalone and archive smoke checks passed. With no Bun on PATH the executable listed --minutes and --usage for both create and adopt.",
+      "pilot": "Read-only at 2026-12-15T22:57:26.557Z. Every field of managedBoard.receipt except checkedAt matched, including the independent review, patch from Discord and isolation. That earlier scripted approval used the managed Board. Direct timing and usage were exercised on simulated Discord only.",
+      "scan": "bun scripts/bench-forum.ts used 243 simulated posts, with identical digests and 247 reads in each run. Serial 2560 ms, concurrent 182 ms. The baseline compares scheduling modes within this build. In bun scripts/bench-service.ts all four roles reused their initial post reads across 12 idle directory polls.",
+      "cutover": "With only the pilot forum ID set, cutover-codex and handoff-claude both refused to start before contacting Discord. The live two-bot trials need DISWARM_PILOT_RESPONDER_ID and DISWARM_AGENT_TOKEN_FILE. No second bot was configured. No deployment or member sign-off is claimed.",
+      "bun run verify full": "1777 tests across 176 files passed along with types and the build.",
+      "bun run verify flake": "36 test executions across 2 files passed in three runs.",
+      "bun run verify forum": "1049 tests across 88 files passed offline.",
+      "coverage": "The acceptance index maps all 55 Board and 69 msgboard rows once across 17 areas. The full run reported passing cases in all 156 referenced test files. Per-feature limits and exclusions still apply."
+    }
+  },
   "leadControls": {
     "decision": "A bot owns the Discord post it creates. Granting a member the right to answer an agent question did not let the member recover a lost claim, switch a reviewer or cancel that task from a phone. Add a per-task operator grant to create. Keep prior question-only delegations and published plans separate. The worker replays public replies using the existing Discord protocol.",
     "sources": [

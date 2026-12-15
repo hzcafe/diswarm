@@ -8,6 +8,7 @@ import type { RecordView } from './forum-agent.js';
 import { interactReviewer, reviewerVersion } from './discord-forum-reviewer.js';
 import { readQuestion } from './forum-question.js';
 import { inboxResume, type ForumTask } from './forum-task.js';
+import { taskUsage } from './forum-workers.js';
 import { pageOf } from './pagination.js';
 
 export type ForumResume = ForumTarget & { kind: 'forumResume'; hold: string; revision: string; previewed: boolean };
@@ -16,6 +17,7 @@ const states = { ready: 'Ready', claimed: 'Claimed', review: 'In review', done: 
   failed: 'Failed', blocked: 'Question', discussion: 'Discussion' };
 
 export function taskStatus({ task, waitingFor, evidenceIssue }: RecordView) {
+  if (task.timedOut) return 'Timed out';
   if (evidenceIssue) return 'Check evidence';
   if (task.hold) return 'Paused';
   if (task.state === 'ready' && waitingFor.length) return 'Waiting';
@@ -97,12 +99,26 @@ function controls(view:RecordView,bot:string,history:boolean,operator:boolean) {
   return {manage,resume,reviewer:reviewerVersion(view,bot)};
 }
 
+function limits(view:RecordView) {
+  const {task} = view;
+  const labels:string[] = [];
+  if (task.deadline && !task.plan && !task.operator && task.state!=='cancelled')
+    labels.push('Deadline <t:'+Math.floor(task.deadline/1000)+':R>');
+  const {usageTotals} = taskUsage(view);
+  if (usageTotals) {
+    const {tokens,measured,turns,missing} = usageTotals;
+    labels.push(tokens ? tokens.toLocaleString('en-US')+' tokens measured' : 'No measurements');
+    if (missing || measured<turns) labels.push('Incomplete usage');
+  }
+  return labels;
+}
+
 function taskItem(view:RecordView,bot:string,history:boolean,reader:Reader) {
   const {thread,task} = view;
   const operator = operated(reader,view,bot);
   if (!listed(view,history,reader,operator)) return [];
   const buttons = controls(view,bot,history,operator);
-  const labels = taskPeople(view);
+  const labels = [...taskPeople(view), ...limits(view)];
   if (operator) labels.push('Lead <@'+thread.owner_id+'>');
   const hint = thread.thread_metadata?.archived ? 'Archived' : hintFor(task,!!buttons.resume);
   if (hint && (!operator || task.question || thread.thread_metadata?.archived)) labels.push(hint);
