@@ -25,6 +25,10 @@ export function chatTagged(tags: readonly string[], applied?: readonly string[])
   return tags.some(id => applied?.includes(id));
 }
 
+export function planStarter(text: string) {
+  return /^!plan(?:\s|$)/.test(text.trimStart());
+}
+
 export function taskStarter(text: string) {
-  return /^!task(?:\s|$)/.test(text.trimStart());
+  return planStarter(text) || /^!task(?:\s|$)/.test(text.trimStart());
 }

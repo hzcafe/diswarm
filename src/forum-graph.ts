@@ -1,3 +1,4 @@
+import { planStarter } from './session-post.js';
 import type { Discussion, RecordView } from './forum-agent.js';
 import { attachmentVersion, type ForumMessage, type ForumThread } from './forum-api.js';
 import { missing } from './forum-discussion.js';
@@ -47,6 +48,7 @@ export function starterVersion({ messages, thread }: Discussion) {
 }
 
 function adoption(log: Discussion, message: ForumMessage, task: ForumTask) {
+  if (planStarter(log.messages[0]?.content ?? '')) return undefined;
   if (!message.message_reference) return task;
   const version = starterVersion(log);
   if (!version || !references(message, log.thread, log.thread.id)) return undefined;

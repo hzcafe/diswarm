@@ -211,6 +211,271 @@
     },
     "rollback": "Stop the affected listeners and reviewers before downgrading. Check each active review and keep stopped conversations out of an older listener's scope. Older versions can answer stopped messages and treat !stop as chat. No schema or credential changes."
   },
+  "phonePublication": {
+    "date": "2026-12-15",
+    "choice": "An allowed member can request a Discord-only plan from a phone. Discord transports the request, the bridge confirmation, the publisher’s release, questions, stops and evidence. The publisher runs separately. Workers continue to trust its bot ID. No model call, host prompt change, shared database or bridge token on worker machines is needed for publication.",
+    "why": "Board batches preserve submission order, local keys and a retry ID. msgboard checks the source, owner and destination of a decision and reuses the answer receipt. The scaling report describes external notification checks after agents missed prompts to poll. The historical design separates claims from the member’s Inbox. The earlier pilot tied one authorization to a specific task. We apply those ideas with a private preview and an explicit public request that a dedicated publisher polls. The Discord title, buttons and two-bot protocol are Diswarm choices.",
+    "sources": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/conformance/index.ts#L1402-L1453",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L55-L109",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L189-L254",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/ (Swarm control and message board notifications)",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md",
+      "managedBoard, forumPlans, delegatedQuestions, phonePlan and planStop in this record"
+    ],
+    "enable": "Upgrade the bridge, pickup and listeners before proposing work. Use a dedicated publisher. Set boardForumId, forumQuestionOwners mapping the publisher bot ID to the allowed member, and forumPlanPublishers listing that bot ID. Restart. Question routing alone grants no publication right. Repeat diswarm agent publish --ready --from MEMBER --via BRIDGE_BOT --wait-seconds 60 on the publisher host. Each invocation publishes at most one request. Pass --from PUBLISHER_ID to workers. Treat this delegation as permission to spend worker capacity.",
+    "phone": "In a public post titled Plan or starting with that word, send !plan @Publisher in sample on its own line followed by a JSON task array. Mention the bot. Omit the project for general work or use at COMMIT. The author opens /diswarm board inbox → Forum plan. Confirm publication creates a public, attributed reply. The publisher replies to that exact message with a release link. Refresh or reopen Forum plan in the source post to recover the link. Questions and the stop right go to the author.",
+    "scope": "Unedited text only. One post and a preview fitting 2,000 characters, optional JSON fence, local dependencies by key. Existing task IDs, file input, tags and larger graphs stay on the CLI. Automatic discovery examines active titles beginning with Plan for the trusted author. It checks starters before reading the discussion. Request recovery scans the publisher’s own drafts, including archives. Keep the publisher separate from the session bot.",
+    "recovery": "The preview binds guild, forum, source ID and text, member, membership version, publisher, bridge and parsed plan. The bridge checks current write permission before confirming. The publisher checks the member starter and exact unedited bridge reply before each write. The source ID provides a stable request key. Lost replies recover via references and Discord nonces. Retry with --post SOURCE instead of --ready to return an existing release receipt. Discord can expose staged posts while publication is still in progress.",
+    "limits": "Confirmation gives the separate publisher a durable request. Removing a member or disabling the bridge later does not recall a confirmed request. Stop the publisher to freeze pending work. A permission or message change after a read can race an in-flight write. Keep the source, replies, index and task history intact. Changing or deleting them can prevent recovery. Use one publisher process per bot. The member role in the checks was scripted. Real cross-bot publication remains unverified.",
+    "checks": {
+      "bun run verify full": {
+        "passed": 1213,
+        "files": 131
+      },
+      "bun run verify forum": {
+        "passed": 486,
+        "files": 43
+      },
+      "bun run verify flake": {
+        "passed": 168,
+        "files": 2
+      }
+    },
+    "checkScope": "Isolated Bun 1.4.4 checkouts based on 2d800fa. Also type-checked and ran the rollback script added after the full run began. Flake runs the two changed test files three times.",
+    "regressions": "test/forum-publish.test.ts checks duplicate clicks, bridge restart, authorization, membership changes, forged and missing replies, invalid graphs, no ordinary-chat pickup, interrupted publication and exact replay. test/topic-pickup.test.ts checks that !plan bypasses session forks. bun run verify package linux-x64 checked the standalone executable and archive. The binary lists publish in agent --help.",
+    "nativeScope": "Real Codex and Claude Code with scripted member interactions and simulated Discord. Separate publisher processes exited after writes 5, 7 and 8. The publisher recovered with one public request and one release link. Each harness implemented one change and independently reviewed the other. A final checkout verified the dependent copy.",
+    "native": {
+      "bun run verify forum publishing": {
+        "discord": "simulated",
+        "scope": "plan",
+        "creatorProcesses": 5,
+        "operator": "100000000000000004",
+        "phonePublication": true,
+        "publicRequests": 1,
+        "releaseLinks": 1,
+        "phoneReviews": 2,
+        "phoneApprovals": 2,
+        "phoneRestarts": 2,
+        "interruptedWrites": [
+          5,
+          7,
+          8
+        ],
+        "prematureClaimsDenied": 3,
+        "parent": {
+          "author": "codex",
+          "reviewer": "claude",
+          "sha256": "2d9686d05a56ca7036e1b5f45d0c61fdde083084ec2f374021ea344738a27bb5"
+        },
+        "child": {
+          "author": "claude",
+          "reviewer": "codex",
+          "sha256": "5be4481c48fa9706b7fcfbaf083b0e470acf9fe35262116a65f8424625ddeb95"
+        },
+        "replayWrites": 0,
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      "bun run verify forum scoped": {
+        "discord": "simulated",
+        "scope": "plan",
+        "creatorProcesses": 5,
+        "phoneReviews": 2,
+        "phoneApprovals": 2,
+        "phoneRestarts": 2,
+        "interruptedWrites": [
+          5,
+          7,
+          8
+        ],
+        "prematureClaimsDenied": 3,
+        "parent": {
+          "author": "codex",
+          "reviewer": "claude",
+          "sha256": "3e698c6c2cfa12b707ec66dcf8a3ce95efdabc61dd1617c601d2494facdba1f2"
+        },
+        "child": {
+          "author": "claude",
+          "reviewer": "codex",
+          "sha256": "658da85e07370b74f05b10f9a18d56d0dcd12b3e6d00b5f54e4c95d3229e0abc"
+        },
+        "replayWrites": 0,
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      }
+    },
+    "regressionRuns": {
+      "bun run verify forum routing": {
+        "discord": "simulated",
+        "claudeTurns": 2,
+        "codexTurns": 2,
+        "unrelatedInputs": 0,
+        "crossReplies": 0,
+        "planStop": "cancelled",
+        "stopDeliveries": 2,
+        "beforeConnection": "skipped",
+        "replay": "idle",
+        "retaggedSession": "skipped",
+        "assignedTask": "claimed"
+      },
+      "bun run verify forum delegation": [
+        {
+          "discord": "simulated",
+          "author": "codex",
+          "reviewer": "claude",
+          "messages": 10,
+          "publisher": "100000000000000023",
+          "answerer": "100000000000000004",
+          "operatorDenied": true,
+          "removedMappingDenied": true,
+          "answerCredited": true,
+          "fromPlan": true,
+          "scriptedChoice": "teal",
+          "inboxRestarts": 2,
+          "lostResponses": 1,
+          "answerWrites": 1,
+          "rejected": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+          "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+          "dependentMatched": true,
+          "unrelatedReads": 0
+        },
+        {
+          "discord": "simulated",
+          "author": "claude",
+          "reviewer": "codex",
+          "messages": 10,
+          "publisher": "100000000000000023",
+          "answerer": "100000000000000004",
+          "operatorDenied": true,
+          "removedMappingDenied": true,
+          "answerCredited": true,
+          "fromPlan": true,
+          "scriptedChoice": "teal",
+          "inboxRestarts": 2,
+          "lostResponses": 1,
+          "answerWrites": 1,
+          "rejected": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+          "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+          "dependentMatched": true,
+          "unrelatedReads": 0
+        }
+      ]
+    },
+    "discoveryProbe": "Call forumCommand with publish --ready --from MEMBER --via BRIDGE_BOT 25 times against test/fixtures/forum.ts. Give the trusted author 500 active Session posts and another author 500 Plan posts, each with a follow-up. Count routes after connecting. This measures idle local filtering without network latency. Matching plan posts take additional reads.",
+    "discovery": {
+      "discord": "simulated",
+      "ordinaryOwnerPosts": 500,
+      "otherMemberPlanTitles": 500,
+      "scans": 25,
+      "directoryReads": 25,
+      "messageReads": 0,
+      "writes": 0,
+      "medianMs": 3.07
+    },
+    "archive": "Separate read-only checks against the real archived pilot. The plan stop state and the earlier managed task’s scripted approval, independent reviewer, downloaded patch and isolation matched. These checks do not exercise live phone publication.",
+    "planStopReadBack": {
+      "checkedAt": "2026-12-15T03:31:28.422Z",
+      "forum": "1575691560027422740",
+      "archived": true,
+      "posts": [
+        "1582232312492331119",
+        "1582232330809122896",
+        "1582232332172136458"
+      ],
+      "phone": {
+        "interaction": "simulated",
+        "entries": 3,
+        "targetsMatched": true
+      },
+      "counts": {
+        "cancelled": 1,
+        "done": 1
+      },
+      "release": "1582232432730575020",
+      "parent": "1582232481304944654",
+      "child": "1582232496685318209",
+      "stopped": {
+        "id": "1582232515429531879",
+        "by": "1571467342364545107"
+      },
+      "messages": 12,
+      "production": [
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        }
+      ]
+    },
+    "managedReadBack": {
+      "checkedAt": "2026-12-15T03:31:39.160Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "guild": "883062752736858153",
+      "forum": "1575691560027422740",
+      "post": "1581963958666010786",
+      "starter": "1581963958666010786",
+      "reply": "1581963966840578189",
+      "candidate": "1581963974386130954",
+      "attachment": "1581963974185062562",
+      "verdict": "1581964077247496196",
+      "bytes": 170,
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "receiptSha256": "7f2465a4677f08eeac3925232f00218041169f868490a87297175ad19a59355e",
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      },
+      "download": {
+        "version": "2484cc2ed7494e6fa42f2183f08c823aa320514cc7b0fe867eb780be4de2725e",
+        "staleVersionDenied": true,
+        "wrongHashDenied": true,
+        "filesAfterDenials": 0,
+        "verifiedRetry": true
+      }
+    },
+    "rollbackCommand": "bun scripts/live/forum-rollback.ts --publishing",
+    "rollbackTrial": {
+      "discord": "simulated",
+      "revision": "2d800fafce054027a4b7f77aa5fc247dd7e53c1d",
+      "cases": [
+        {
+          "legacyChatWouldAnswer": true,
+          "legacyPickupExclusion": false,
+          "releasedPlanReadable": true,
+          "stopPreserved": true,
+          "replayWrites": 0
+        }
+      ]
+    },
+    "rollback": "Stop publication polling and remove forumPlanPublishers, then restart the bridge. Check pending requests and finish or stop released work before rolling back. Keep older pickup and chat listeners away from the proposal posts until they are retired. The previous build can route !plan starters to chat. It reads the released tasks and still respects their stops. No schema migration."
+  },
   "planStop": {
     "date": "2026-12-15",
     "operator": "Preview and publish with the same --operator MEMBER. The chosen member opens Forum plan, taps Open plan and replies !stop-plan to the release. The publisher can use diswarm agent stop-plan POST RELEASE. Use the publisher bot ID as operator for a publisher-only pilot. Both the release and the stop are public. No change to plain plans or permission to answer questions.",

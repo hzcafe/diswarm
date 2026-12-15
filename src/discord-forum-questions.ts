@@ -115,7 +115,7 @@ async function inboxList(input: PanelInput, reader: Reader, page: { view?: strin
 }
 
 export async function interactInbox(input: PanelInput, board: BoardService | undefined,
-  config: Pick<Config, 'boardForumId' | 'forumQuestionOwners' | 'boardNotes'>, store: Store) {
+  config: Pick<Config, 'boardForumId' | 'forumPlanPublishers' | 'forumQuestionOwners' | 'boardNotes'>, store: Store) {
   const forum = config.boardForumId;
   const owner = input.user.id;
   const prefix = 'dx:inbox:' + forum + ':' + owner + ':';
@@ -132,7 +132,7 @@ export async function interactInbox(input: PanelInput, board: BoardService | und
   await deferPanel(input);
   let response: InteractionEditReplyOptions;
   try {
-    if (page.kind === 'plan') response = await planPanel(input, reader, page);
+    if (page.kind === 'plan') response = await planPanel(input, { ...reader, publishers: config.forumPlanPublishers, questionOwners: config.forumQuestionOwners }, page);
     else if (page.kind === 'notes') response = await notesPanel(input, reader, page.version, config.boardNotes);
     else response = await inboxList(input, reader, page, config.forumQuestionOwners);
   } catch {

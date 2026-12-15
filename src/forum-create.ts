@@ -46,11 +46,11 @@ export function requestKey(key: string) {
   return key;
 }
 
-function markerFor(agent: ForumAgent, key: string) {
+function markerFor(agent: Pick<ForumAgent, 'me' | 'forum'>, key: string) {
   return prefix + sha256Json(['create', agent.forum, agent.me, key]).slice(0, 24);
 }
 
-export function requestFor(agent: ForumAgent, creation: Creation, tags: string[], key: string) {
+export function requestFor(agent: Pick<ForumAgent, 'me' | 'forum'>, creation: Creation, tags: string[], key: string) {
   const { title, brief } = creation;
   const header = taskHeader(creation.options, agent.me);
   const marker = markerFor(agent, key);

@@ -171,6 +171,11 @@ const commands = new Map<string, Spec>([
     return agent.answer(id, arg, note, values.version);
   } }],
   ['create', { min: 2, options: ['inbox', 'via', 'for', 'needs', 'tag', 'base', 'project', 'request'], run: ({ agent, id, arg, values }) => agent.create(id, arg, values) }],
+  ['publish', { min: 0, options: ['ready', 'post', 'from', 'via', 'wait-seconds'], run: async ({ agent, values }) => {
+    if (values.from?.length !== 1 || !!values.ready === (values.post !== undefined)) throw Error(agentUsage);
+    return agent.publish({ from:discordId(values.from[0]), via:discordId(values.via),
+      post:expectedId(values.post), seconds:waitSeconds(values) });
+  } }],
   ['stop-plan', { min: 2, run: async ({ agent, id, arg }) => {
     const { stopPlan } = await import('./forum-plan-scope.js');
     return stopPlan(agent, discordId(id), discordId(arg));

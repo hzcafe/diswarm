@@ -13,6 +13,7 @@ import { temporaryDirectory } from '../../src/temporary-directory.js';
 import { alice, bob, discord, forum, inboxBot, other, owner, publisher } from '../../test/fixtures/forum.js';
 import { phone } from '../../test/fixtures/forum-phone.js';
 
+const publishing = process.argv.includes('--publishing');
 const stopping = process.argv.includes('--stopping');
 const decisions = process.argv.includes('--decisions');
 const format = process.argv.includes('--format');
@@ -25,7 +26,7 @@ const create = process.argv.includes('--create');
 const tasks = process.argv.includes('--tasks');
 const holds = process.argv.includes('--holds');
 const adoption = process.argv.includes('--adoption');
-const revision = stopping ? 'f1b91428663e2d6f64b58dec992179d5c95bf7e6' : decisions ? 'eef0b255aa7f7399fe0de6dcefd585116db78d03' : format ? 'b4ed3e3e37e590d24a786e2ab4a68b7aa6292813' : mobilePlan ? '680fc2a304d226fffc41872862c078474a9e7ef9' : scoped ? '25162400ed3756173c4a4228ece2ead673783964' : notes ? 'be7fffb4936de0de6e30f6cf80d43458aa4cff91' : delegate ? '14f762f556b9b166012210cddf7af92969ba035b' : plan ? 'aa7aee2fba8ca86f7749597b7dbf04bf988a023f' : create ? '41b00a986a2b6767d7522c2fbe1063b9a2a79303' : tasks ? '4302815cfeaf2ca274d4fab40dbe08503888c0c5' : adoption ? 'c5bf69b3cee217fbadb2092a62b8a533d3fc4b5f' : holds ? 'b72c9c43751291dc2522ea159727da7c04979c72' : '52771846895c01ffc205969f216859bee2d80e3c';
+const revision = publishing ? '2d800fafce054027a4b7f77aa5fc247dd7e53c1d' : stopping ? 'f1b91428663e2d6f64b58dec992179d5c95bf7e6' : decisions ? 'eef0b255aa7f7399fe0de6dcefd585116db78d03' : format ? 'b4ed3e3e37e590d24a786e2ab4a68b7aa6292813' : mobilePlan ? '680fc2a304d226fffc41872862c078474a9e7ef9' : scoped ? '25162400ed3756173c4a4228ece2ead673783964' : notes ? 'be7fffb4936de0de6e30f6cf80d43458aa4cff91' : delegate ? '14f762f556b9b166012210cddf7af92969ba035b' : plan ? 'aa7aee2fba8ca86f7749597b7dbf04bf988a023f' : create ? '41b00a986a2b6767d7522c2fbe1063b9a2a79303' : tasks ? '4302815cfeaf2ca274d4fab40dbe08503888c0c5' : adoption ? 'c5bf69b3cee217fbadb2092a62b8a533d3fc4b5f' : holds ? 'b72c9c43751291dc2522ea159727da7c04979c72' : '52771846895c01ffc205969f216859bee2d80e3c';
 const root = resolve(import.meta.dir, '../..');
 
 async function loadPrevious(dir: string) {
@@ -359,6 +360,44 @@ async function compareDecisions(legacy: Awaited<ReturnType<typeof loadPrevious>>
   } finally { d.cleanup(); }
 }
 
+async function comparePublication(legacy: Awaited<ReturnType<typeof loadPrevious>>, dir: string) {
+  const older: typeof import('../../src/forum-chat.js') = await import(join(dir, 'src/forum-chat.ts'));
+  const previous: typeof import('../../src/session-post.js') = await import(join(dir, 'src/session-post.ts'));
+  const current = await import('../../src/session-post.js');
+  const d = discord();
+  const body = '!plan <@' + publisher + '>\n[{"text":"Build"}]';
+  const source = d.create('Plan',body);
+  const old = await legacy.connect(d.api(alice),forum,d.now);
+  const audience = { actors:new Set([owner]), me:alice, bot:false };
+  const view = await old.discussion(source);
+  assert(older.context(view,audience));
+  assert.equal(context(view,audience),undefined);
+  assert(!previous.taskStarter(body));
+  assert(current.taskStarter(body));
+  await using ui = phone(d,{ channelId:source, bot:inboxBot, allowAnswers:true, forumQuestionOwners:{ [publisher]:owner }, forumPlanPublishers:[publisher] });
+  await ui.interact((await ui.interact('plan')).press('Confirm publication'));
+  const run = () => forumCommandForPublisher(d,source);
+  const result = await run();
+  const task = [...d.posts.values()].find(p => p.thread.name === 'Build')?.thread.id;
+  assert(task);
+  assert.equal((await old.inspect(task)).state,'ready');
+  d.send(result.plan,owner,'!stop-plan',{ message_reference:{ message_id:result.release } });
+  const stopped = JSON.stringify([...d.posts.values()]);
+  assert.equal((await old.inspect(task)).state,'cancelled');
+  assert.equal((await d.run(alice,'show',task)).state,'cancelled');
+  await assert.rejects(old.change(task,'!claim'),/unavailable/);
+  assert.deepEqual(await run(),result);
+  assert.equal(JSON.stringify([...d.posts.values()]),stopped);
+  return { legacyChatWouldAnswer:true, legacyPickupExclusion:false, releasedPlanReadable:true, stopPreserved:true, replayWrites:0 };
+}
+
+async function forumCommandForPublisher(d: ReturnType<typeof discord>, source: string) {
+  const actor = await d.open(publisher);
+  const result = await actor.publish({ from:owner, via:inboxBot, post:source, seconds:0 });
+  assert('plan' in result);
+  return result;
+}
+
 async function compareStops(legacy: Awaited<ReturnType<typeof loadPrevious>>, dir: string) {
   const old: typeof import('../../src/forum-cli.js') = await import(join(dir, 'src/forum-cli.ts'));
   const d = discord();
@@ -397,7 +436,7 @@ async function compareStops(legacy: Awaited<ReturnType<typeof loadPrevious>>, di
 
 await using dir = await temporaryDirectory(join(tmpdir(), 'forum-rollback-'));
 const legacy = await loadPrevious(dir.path);
-const cases = stopping ? [await compareStops(legacy,dir.path)] : decisions ? [await compareDecisions(legacy,dir.path)] : format ? [await compareFormat(legacy,dir.path)] : mobilePlan ? [await comparePhonePlan(legacy,dir.path)] : scoped ? [await compareScope(legacy)] : notes ? [await compareNotes(legacy, dir.path)] : delegate ? [await compareDelegation(legacy)] : plan ? [await comparePlan(legacy)] : create ? [await compareCreation(legacy, dir.path)] : tasks ? [await compareResume(legacy, false), await compareResume(legacy, true)] : adoption ? [await compareAdoption(legacy, dir.path)] : holds
+const cases = publishing ? [await comparePublication(legacy,dir.path)] : stopping ? [await compareStops(legacy,dir.path)] : decisions ? [await compareDecisions(legacy,dir.path)] : format ? [await compareFormat(legacy,dir.path)] : mobilePlan ? [await comparePhonePlan(legacy,dir.path)] : scoped ? [await compareScope(legacy)] : notes ? [await compareNotes(legacy, dir.path)] : delegate ? [await compareDelegation(legacy)] : plan ? [await comparePlan(legacy)] : create ? [await compareCreation(legacy, dir.path)] : tasks ? [await compareResume(legacy, false), await compareResume(legacy, true)] : adoption ? [await compareAdoption(legacy, dir.path)] : holds
   ? [await compareHold(legacy, 'hold'), await compareHold(legacy, 'assign')]
   : [await compare(legacy, owner), await compare(legacy, alice)];
 console.log(JSON.stringify({ discord: 'simulated', revision, cases }));

@@ -8,6 +8,7 @@ import { compareIds } from './forum-task.js';
 import { KeyedQueue } from './keyed-queue.js';
 
 export type Reader = {
+  publishers?: string[];
   questionOwners?: Record<string, string>;
   board: BoardService; owner: string; guild: string; channel: string; prefix: string; exclude: (id: string) => boolean;
 };
@@ -74,13 +75,13 @@ export function forumVersion(view: RecordView) {
   return sha256Json([thread.name, task, history, checkoutEvidence(view)]);
 }
 
-export function current({ board, owner, exclude }: Reader, draft: ForumTarget) {
+export function current({ board, owner, exclude }: Reader, draft: Pick<ForumTarget, 'post' | 'memberVersion'>) {
   const member = board.memberAccess.status(owner);
   if (member.suspended || member.version !== draft.memberVersion || board.transferred() || exclude(draft.post))
     throw Error(unavailable);
 }
 
-export async function access(reader: Reader, draft: ForumTarget, message: string) {
+export async function access(reader: Reader, draft: Pick<ForumTarget, 'post' | 'memberVersion'>, message: string) {
   current(reader, draft);
   if (!await reader.board.postAccess(reader.owner, draft.post, 'write', message)) throw Error(unavailable);
   current(reader, draft);

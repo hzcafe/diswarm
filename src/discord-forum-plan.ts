@@ -6,9 +6,14 @@ import { taskDestination, taskPeople, taskStatus } from './discord-forum-tasks.j
 import type { RecordView } from './forum-agent.js';
 import { originalPlan, readPlan } from './forum-plan-scope.js';
 import { discordId } from './forum-task.js';
+import { planStarter } from './session-post.js';
 import { pageOf } from './pagination.js';
 
-type Request = { kind: 'plan'; focus: boolean; page: number };
+type Request = { kind: 'plan'; publish?: string; focus: boolean; page: number };
+
+function privateButton(input: PanelInput) {
+  return input.isButton() && input.message.flags.has(MessageFlags.Ephemeral);
+}
 
 export function planPage(input: PanelInput, prefix: string): Request | null | undefined {
   if (input.isChatInputCommand()) {
@@ -17,9 +22,14 @@ export function planPage(input: PanelInput, prefix: string): Request | null | un
     return undefined;
   }
   if (!input.customId.startsWith(prefix)) return undefined;
+  const publish = /^publish:([a-f0-9]{32})$/.exec(input.customId.slice(prefix.length));
+  if (publish) {
+    if (!privateButton(input)) return null;
+    return { kind:'plan', focus:false, page:0, publish:publish[1] };
+  }
   const match = /^plan:(\d+):([01]):(\d{1,9})$/.exec(input.customId.slice(prefix.length));
   if (!match) return undefined;
-  if (!input.isButton() || !input.message.flags.has(MessageFlags.Ephemeral) || input.channelId !== match[1]) return null;
+  if (!privateButton(input) || input.channelId !== match[1]) return null;
   return { kind:'plan', focus:match[2] === '1', page:Number(match[3]) };
 }
 
@@ -102,6 +112,12 @@ export async function planPanel(input: PanelInput, reader: Reader, request: Requ
   await access.allow([post]);
   const agent = await connect(input, reader);
   const source = await agent.snapshot(id => id !== post || reader.exclude(id))(post);
+  if (planStarter(source.messages[0]?.content ?? '')) {
+    const { publishPanel } = await import('./discord-forum-publish.js');
+    await access.recheck();
+    return publishPanel(agent, reader, source, request.publish);
+  }
+  if (request.publish) throw Error();
   const plan = originalPlan(source) ?? post;
   if (plan !== post) await access.allow([plan]);
   const result = await readPlan(agent, plan, new Set([source.thread.owner_id]), { audience:access });

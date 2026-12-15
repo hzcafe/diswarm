@@ -8,6 +8,7 @@ export const agentUsage = `diswarm agent · Discord forum
   listen codex|claude (--from USER ... | --from-bot BOT) (--post POST | --after POST) [--mentioned] [--images] [--limit 1-100] [--wait-seconds N]
   create TITLE BRIEF [--request KEY] [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
   plan POST | plan --file PLAN.json --request KEY [--preview] [--operator MEMBER] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
+  publish (--ready | --post POST) --from MEMBER --via BRIDGE_BOT [--wait-seconds N]
   stop-plan POST RELEASE (publisher). A named operator can reply !stop-plan to the release.
   adopt POST --version DIGEST [--for USER] [--needs POST ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
   notes POST [--history | --version MESSAGE_ID [--file NOTES.md]] (version 0 to start public notes)

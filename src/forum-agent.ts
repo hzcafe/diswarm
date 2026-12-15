@@ -94,7 +94,7 @@ function messageBody(content: string) {
 }
 
 export type Discussion = Pick<RecordView, 'thread' | 'messages'>;
-type Check = string | ((view: Discussion) => void);
+type Check = string | ((view: Discussion) => void | Promise<void>);
 
 type Filter = { archived?: boolean; after?: string; search?: string; inbox?: boolean };
 
@@ -216,6 +216,11 @@ export class ForumAgent {
     return { me: this.me, checkpoint, items, unavailable };
   }
 
+  async publish(options: import('./forum-publish.js').PublishOptions) {
+    const { publishRequest } = await import('./forum-publish.js');
+    return publishRequest(this, this.rest, options);
+  }
+
   async plan(file: string, options: import('./forum-plan.js').PlanOptions) {
     const { importPlan } = await import('./forum-plan.js');
     return importPlan(this, this.rest, file, options);
@@ -287,7 +292,7 @@ export class ForumAgent {
     const read = async () => {
       if (typeof check !== 'function') return this.messages(await this.scopedThread(post), target);
       const view = await this.discussion(post);
-      check(view);
+      await check(view);
       return view.messages;
     };
     const { content, full } = prepareReply(text);

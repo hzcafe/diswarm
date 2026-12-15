@@ -6,21 +6,39 @@ import { forumCommand } from '../../src/forum-cli.js';
 import { afterPreface } from '../../src/forum-inference.js';
 import { nativeReply, type Harness } from '../../src/forum-native.js';
 import { phone } from '../../test/fixtures/forum-phone.js';
-import { alice, bob, forum, inboxBot, other, owner } from '../../test/fixtures/forum.js';
+import { alice, bob, forum, inboxBot, other, owner, publisher } from '../../test/fixtures/forum.js';
 import { reviewFixture } from '../../test/fixtures/forum-review.js';
 import { checkpointReview, forumProcess } from './forum-process.js';
 
 const scoped = process.argv.includes('--scoped');
+const mobile = process.argv.includes('--mobile');
 const controlled = process.argv.includes('--operator');
 const malformed = process.argv.includes('--malformed');
 const checkpoint = process.argv.includes('--decisions');
 let nativePrefaces = 0;
 type Trial = ReturnType<typeof reviewFixture>;
 
-function publish(d: Trial, stop?: number) {
+async function propose(d: Trial, body: string) {
+  const source = d.create('Plan', '!plan <@' + inboxBot + '> at ' + d.base + '\n' + body);
+  const opts = { bot:publisher, channelId:source, forumQuestionOwners:{ [inboxBot]:owner }, forumPlanPublishers:[inboxBot] };
+  await using start = phone(d,opts);
+  const preview = await start.interact('plan');
+  assert(preview.content.includes('3 forum posts'));
+  await using confirm = phone(d,{ ...opts, allowAnswers:true });
+  const request = await confirm.interact(preview.press('Confirm publication'));
+  assert(request.content.includes('Waiting'));
+  assert.equal(d.posts.get(source)?.messages.length,2);
+  return source;
+}
+
+function publish(d: Trial, source?: string, stop?: number) {
   const cmd = [process.execPath, '--no-env-file', '--preload', join(import.meta.dir, '../../test/fixtures/forum-plan.ts'),
-    join(import.meta.dir, '../../src/cli.ts'), 'agent', 'plan', '--request', 'release', '--file', 'plan.json', '--base', d.base];
-  if (controlled) cmd.push('--operator',owner);
+    join(import.meta.dir, '../../src/cli.ts'), 'agent'];
+  if (source) cmd.push('publish','--from',owner,'--via',publisher,...(stop ? ['--ready'] : ['--post',source]));
+  else {
+    cmd.push('plan','--request','release','--file','plan.json','--base',d.base);
+    if (controlled) cmd.push('--operator',owner);
+  }
   const env = { PATH: process.env.PATH, DISWARM_AGENT_TOKEN_FILE: join(d.dir, 'fixture-token'), DISWARM_AGENT_FORUM_ID: forum,
     DISWARM_AGENT_BOT_ID: inboxBot, PLAN_STOP_AFTER: String(stop) };
   const log = join(d.dir, 'posts.json');
@@ -29,13 +47,21 @@ function publish(d: Trial, stop?: number) {
   const child = Bun.spawnSync(cmd, { cwd: d.dir, env, timeout: 30000 });
   assert.equal(child.exitCode, stop ? 77 : 0, child.stderr.toString());
   const state = readFileSync(log, 'utf8');
+  if (source && !stop) {
+    for (const post of JSON.parse(state)) d.posts.set(post.thread.id, post);
+    const receipt = JSON.parse(child.stdout.toString());
+    assert.equal(receipt.source,source);
+    assert.equal(d.posts.get(source)?.messages.length,3);
+    assert(d.posts.get(source)?.messages.at(-1)?.content.endsWith('/' + receipt.plan + '/' + receipt.release));
+    return receipt;
+  }
   if (!stop) {
     assert.equal(state, original);
     return JSON.parse(child.stdout.toString());
   }
   for (const post of JSON.parse(state)) d.posts.set(post.thread.id, post);
   assert.equal(child.stdout.length, 0);
-  assert.equal([...d.posts.values()].reduce((n, p) => n + p.messages.length, 0), stop + 1);
+  assert.equal([...d.posts.values()].reduce((n, p) => n + p.messages.length, 0), stop + (source ? 3 : 1));
   return null;
 }
 
@@ -115,34 +141,40 @@ async function verify() {
     const neighbor = d.create('Other', '!task', other);
     const code = randomBytes(8).toString('hex');
     writeFileSync(join(d.dir, 'fixture-token'), 'fixture-worker', { mode: 0o600 });
-    writeFileSync(join(d.dir, 'plan.json'), JSON.stringify([
+    const body = JSON.stringify([
       { key: 'copy', title: 'Copy', text: 'Set copy.txt to the exact contents of receipt.txt from the approved prerequisite.', for: alice, needs: ['write'] },
       { key: 'write', title: 'Write', text: 'Replace all of receipt.txt with the literal code ' + code + ' and one trailing newline.', for: alice }
-    ]));
-    publish(d, 5);
-    const first = [...d.posts.keys()][2];
+    ]);
+    const source = mobile ? await propose(d,body) : undefined;
+    if (!mobile) writeFileSync(join(d.dir, 'plan.json'), body);
+    publish(d, source, 5);
+    const first = [...d.posts.values()].find(p => p.thread.name === 'Write')?.thread.id;
     assert(first);
     await assert.rejects(d.run(alice,'claim',first), /unavailable/);
-    publish(d, 7);
+    publish(d, source, 7);
     await assert.rejects(d.run(alice,'claim',first), /unavailable/);
-    publish(d, 8);
-    const receipt = publish(d);
+    publish(d, source, 8);
+    const receipt = publish(d, source);
     if (malformed) d.advance(Date.now() - d.now() + 1);
-    const gate = receipt.plan, copy = receipt.tasks[0].id;
-    assert.equal(first, receipt.tasks[1].id);
+    const gate = receipt.plan, copy = [...d.posts.values()].find(p => p.thread.name === 'Copy')?.thread.id;
+    assert(copy);
+    if (!source) assert.deepEqual(receipt.tasks.map((t: { id:string }) => t.id),[copy,first]);
     await assert.rejects(d.run(alice,'claim',copy), /unavailable/);
     const budget = checkpoint ? { release:receipt.release, decisions:[] } : undefined;
     const parent = await pair(d, { post:first, path:'receipt.txt', related:scoped ? [gate, copy] : [gate], budget }, 'codex', 'claude');
     if (budget) d.posts.get(first)!.thread.thread_metadata.archived = true;
     const child = await pair(d, { post:copy, path:'copy.txt', related:[gate, first], budget }, 'claude', 'codex');
-    assert.deepEqual(publish(d), receipt);
+    const before = JSON.stringify([...d.posts.values()]);
+    assert.deepEqual(publish(d, source), receipt);
+    assert.equal(JSON.stringify([...d.posts.values()]),before);
     d.advance(Date.now() - d.now() + 1000);
     const checkout = await d.checkout(alice, await d.code(copy));
     assert.deepEqual(checkout.prerequisites.map(item => item.sha256), [parent, child]);
     for (const name of ['receipt.txt', 'copy.txt']) assert.equal(readFileSync(join(checkout.cwd, name), 'utf8'), code + '\n');
     assert(!d.reads.has(neighbor) && d.posts.get(neighbor)?.messages.length === 1);
     console.log(JSON.stringify({ discord:'simulated', scope: scoped ? 'plan' : 'post', creatorProcesses:5,
-      ...controlled && { operator:owner },
+      ...(controlled || mobile) && { operator:owner },
+      ...mobile && { phonePublication:true, publicRequests:1, releaseLinks:1 },
       ...budget && { ...budget, reviewerProcesses:5, lostReviewReceipts:2, spentRestarts:3, archivedParent:true },
       ...malformed && { injectedPrefaces:2-nativePrefaces, nativePrefaces, truncatedNativeReplies:2, freshNativeReplies:4, duplicateControls:0 },
       ...scoped && { phoneReviews:2, phoneApprovals:2, phoneRestarts:2 }, interruptedWrites:[5,7,8], prematureClaimsDenied:3,

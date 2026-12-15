@@ -40,7 +40,7 @@ function parse(document: unknown) {
   return { steps, order, local, external };
 }
 
-function prepare(agent: ForumAgent, document: unknown, options: PlanOptions) {
+export function prepare(agent: Pick<ForumAgent, 'me' | 'forum'>, document: unknown, options: PlanOptions) {
   const { steps, order, local, external } = parse(document);
   const { base, project, inbox, via } = options;
   const operator = options.operator === undefined ? undefined : discordId(options.operator);
@@ -185,6 +185,10 @@ export async function importPlan(agent: ForumAgent, rest: Transport, file: strin
   const plan = prepare(agent, JSON.parse(bytes.toString('utf8')), options);
   await checkExternal(agent, plan);
   if (options.preview) return { digest: plan.digest, ...options.operator && { operator:options.operator }, order: plan.order.map(i => i + 1), tasks: plan.steps };
+  return releasePlan(agent, rest, plan);
+}
+
+export async function releasePlan(agent: ForumAgent, rest: Transport, plan: Plan) {
   const index = await drafts(agent, rest, plan.markers);
   const gate = await stage(agent, rest, plan, index);
   const finish = gate.state === 'done' ? replay : publish;

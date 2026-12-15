@@ -377,6 +377,7 @@ test('the Discord gateway preserves starter order during a slow fork, a redelive
     emit('501', '500', 'Additional context');
     emit('502', '500', 'Not my session', 'member');
     emit('600', '600', '!task\nFor the other worker');
+    emit('650', '650', '!plan <@123456789012345678>\n[{"text":"Publish"}]');
     emit('700', '700', 'For the independent listener');
     emit('101', '100', 'Unrelated parent conversation');
     await until(() => h.store.hasInput('101', h.base.threadId));
@@ -389,6 +390,7 @@ test('the Discord gateway preserves starter order during a slow fork, a redelive
     expect(h.store.inputs(child.threadId).map(i => i.id)).toEqual(['500', '501']);
     expect(h.store.inputs(h.base.threadId).map(i => i.id)).toEqual(['101']);
     expect(h.store.byChannel('600')).toBeUndefined();
+    expect(h.store.byChannel('650')).toBeUndefined();
     expect(h.store.byChannel('700')).toBeUndefined();
     expect(h.store.hasInput('700')).toBe(false);
     const sent = h.sdk.queries.find(q => q.options.resume === child.harness?.nativeId);

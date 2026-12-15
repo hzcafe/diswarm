@@ -1,8 +1,8 @@
 # Configuration reference
 
-Set `DISWARM_DISCORD_TOKEN` in the environment or local `.env`. Diswarm reads `diswarm.config.json` from its working directory unless `DISWARM_CONFIG` points elsewhere. [Example with file-sharing defaults](../diswarm.config.example.json).
+Set `DISWARM_DISCORD_TOKEN` in the environment or `.env`. `DISWARM_CONFIG` defaults to `./diswarm.config.json`. [Example](../diswarm.config.example.json).
 
-Startup reports invalid settings. Check spelling. Unknown top-level keys are ignored. Unknown keys in `harnesses` stop startup.
+Unknown top-level keys are ignored. Unknown `harnesses` keys stop startup.
 
 ## Core
 
@@ -10,8 +10,8 @@ Startup reports invalid settings. Check spelling. Unknown top-level keys are ign
 | --- | --- | --- | --- |
 | `guildId` | yes | | Your Discord server's ID. |
 | `channelId` | yes | | The text channel where `/diswarm` works outside a post. |
-| `sessionForumId` | yes | | Forum for linked sessions. It can share the board forum. Each post routes to its session or task. Allow untagged posts. |
-| `pickupSession` | no | | Linked `claude-sdk/<session-id>` with matching board and session forums. The owner’s new topic leases a task to a fork on the chosen model. Replies queue behind the starter and continue that fork. Restarts recheck the post and permissions before sending. If delivery or fork creation is uncertain, inspect both task and session before retrying. Use `!task` or [Diswarm chat](forum-agents.md) for independent workers. [Recovery](forum-evidence.json). |
+| `sessionForumId` | yes | | Session forum. May double as the board. Allow untagged posts. |
+| `pickupSession` | no | | Linked `claude-sdk/<session-id>` in a shared forum. Owner topics lease a task to a fork on the chosen model. Replies queue in that fork. Restarts recheck access. Inspect task and session before retrying uncertain deliveries. `!task`, `!plan` and [Diswarm chat](forum-agents.md) bypass pickup. [Recovery](forum-evidence.json). |
 | `allowedUserIds` | yes | | People who can message agents and use `/diswarm`. |
 | `approverUserIds` | yes | | Members of `allowedUserIds` who can answer approvals. |
 | `projectRoots` | no | `[]` | Allowed project directories (absolute). Empty allows all. |
@@ -24,13 +24,13 @@ Startup reports invalid settings. Check spelling. Unknown top-level keys are ign
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `codex.enabled` | `true` | Set to `false` on a host without Codex. |
-| `codex.autoContinueAtUsageLimit` | off | Continue a Codex turn once the usage limit resets. |
+| `codex.autoContinueAtUsageLimit` | off | Resume Codex when usage resets. |
 | `codex.allowBypassPermissions` | off | Allow the bypass mode, which also removes Codex's sandbox. |
 | `claudeSdk.ownerUserId` | | Enables Claude Code for one member of `allowedUserIds`. |
 | `claudeSdk.permissionMode` | `default` | Initial mode among `default`, `acceptEdits`, `plan`, `dontAsk` or `bypassPermissions`. |
 | `claudeSdk.allowBypassPermissions` | off | Required for `bypassPermissions`, which Claude Code refuses when run as root. |
-| `claudeSdk.allowedTools` | none | Up to 100 preapproved rules. `Bash` can skip prompts for all commands. Use `Bash(git status:*)` to narrow access. Approvers can inspect host and session rules privately with `/diswarm mode` alone. |
-| `claudeSdk.autoContinueAtUsageLimit` | off | Continue a Claude turn once the usage limit resets. |
+| `claudeSdk.allowedTools` | none | Up to 100 preapprovals. Prefer `Bash(git status:*)` to blanket `Bash`. Approvers inspect rules privately via `/diswarm mode`. |
+| `claudeSdk.autoContinueAtUsageLimit` | off | Resume Claude when usage resets. |
 | `claudeSdk.autoContinueAfterRestart` | off | Resume Claude after a bridge restart. Codex runs independently. |
 | `claudeSdk.executable` | `claude` on `PATH` | Absolute path of the `claude` binary. A source run otherwise uses the SDK's own copy. |
 
@@ -39,7 +39,8 @@ Startup reports invalid settings. Check spelling. Unknown top-level keys are ign
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `boardForumId` | | Task forum for `swarm` and the keys below. Local agents under the same OS user join via `diswarm board enrollment` and `diswarm board connect`. |
-| `forumQuestionOwners` | off | Map publisher bot IDs to members in `allowedUserIds`, e.g. `{"PUBLISHER_ID":"MEMBER_ID"}`. Restart the bridge. [Task opt-in](forum-agents.md#publish-a-plan) also required. |
+| `forumQuestionOwners` | off | Map publisher IDs to `allowedUserIds` members. Restart and [opt in](forum-agents.md#publish-a-plan). |
+| `forumPlanPublishers` | off | Array of `forumQuestionOwners` bot IDs whose mapped members may publish work and incur usage costs. |
 | `boardNotes` | on | Managed `/diswarm task notes` and the [public notes view](forum-agents.md#shared-notes). Independent workers read Discord directly. |
 | `boardFileQuotaBytes` | off | Private storage per member or agent, up to 1 GiB. Requires artifacts. Use `/diswarm board files`, specify the current version to replace, and **Share here** in a recorded task. Replacement closes shares. Withdraw shares before removing the quota and restarting. [Access and rollback](forum-evidence.json). |
 | `boardSpaces` | off | Named Boards via `/diswarm board space`. |
