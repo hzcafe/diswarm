@@ -13,6 +13,18 @@ function canSwitch({review,team,reviewChanges}:ForumTask) {
   return reviewChanges && review && (!team || team.reviewers.length>1);
 }
 
+export function directReview(task:ForumTask) {
+  return task.reviewChanges && !task.plan && !task.controlRelease ? task.review : undefined;
+}
+
+function taskReceipt(task:ForumTask, thread:ForumThread, command:string) {
+  const review = directReview(task);
+  if (!review || !task.inboxBot || assignment(task,thread,command)!=='reviewer') return undefined;
+  const digest = sha256Json([thread.id,thread.owner_id,task.inboxBot,task.revision,task.state,
+    task.holder,task.assignee,review,task.questionId,command]);
+  return '!task-control <@'+thread.owner_id+'> · '+command+'\n-# Patch '+review.message+' · SHA-256 '+digest;
+}
+
 function manageable(task:ForumTask) {
   return task.controlRelease && task.plan && !['discussion','cancelled','done'].includes(task.state);
 }
@@ -53,6 +65,7 @@ function parse(task:ForumTask, thread:ForumThread, command:string):Action | unde
 }
 
 export function managementReceipt(task:ForumTask, thread:ForumThread, command:string) {
+  if (!task.plan) return taskReceipt(task,thread,command);
   const action = parse(task,thread,command);
   if (!action || !actions(task).includes(action) || !task.inboxFor || !task.inboxBot) return undefined;
   const digest = sha256Json([thread.id,thread.owner_id,task.plan,task.controlRelease,task.inboxFor,task.inboxBot,
@@ -64,8 +77,8 @@ export function managementReceipt(task:ForumTask, thread:ForumThread, command:st
 type Sender = { actor:string; bot?:boolean; content:string };
 
 function managedCommand(task:ForumTask, thread:ForumThread, input:Sender) {
-  if (!input.bot || input.actor!==task.inboxBot || !input.content.startsWith('!plan-control ')) return undefined;
-  const command = /^!plan-control <@\d+> · (.+)\n/.exec(input.content)?.[1];
+  if (!input.bot || input.actor!==task.inboxBot) return undefined;
+  const command = /^!(?:plan|task)-control <@\d+> · (.+)\n/.exec(input.content)?.[1];
   return command && managementReceipt(task,thread,command)===input.content ? command : undefined;
 }
 

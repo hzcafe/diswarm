@@ -5,6 +5,7 @@ import {
   access, connect, current, deliveries, forumVersion, link, loadItems, replyOnce, type ForumItems, type ForumTarget, type Reader
 } from './discord-forum-inbox.js';
 import type { RecordView } from './forum-agent.js';
+import { interactReviewer, reviewerVersion } from './discord-forum-reviewer.js';
 import { readQuestion } from './forum-question.js';
 import { inboxResume, type ForumTask } from './forum-task.js';
 import { pageOf } from './pagination.js';
@@ -92,7 +93,7 @@ function taskItem(view: RecordView, bot: string, history: boolean) {
   if (hint) labels.push(hint);
   return [{
     id: task.revision, post: thread.id, name: thread.name, status: taskStatus(view), text: detail(view), labels,
-    message: taskDestination(task), resume
+    message: taskDestination(task), resume, reviewer:reviewerVersion(view,bot)
   }];
 }
 
@@ -102,34 +103,41 @@ function taskRows(reader: Reader, data: ForumItems<Item>, requested: number, his
   const page = pageOf(data.items, 3, requested);
   const lines = ['**Forum tasks** · ' + data.items.length + (history ? ' closed or archived' : ' active')];
   if (page.pages > 1) lines.push('-# Page ' + (page.index + 1) + ' of ' + page.pages);
-  const resumes: ButtonBuilder[] = [];
+  const actions: ButtonBuilder[] = [];
   const links = page.items.map((item, i) => {
     const number = i + 1;
     lines.push('', '**' + number + ' · ' + item.status + '** · ' + displayText(item.name, 68));
     if (item.text) lines.push(displayText(item.text, 180));
     if (item.labels.length) lines.push('-# ' + item.labels.join(' · '));
+    if (item.reviewer) {
+      const token = reader.board.browser.save(reader.owner,reader.channel,{
+        kind:'forumReviewer',post:item.post,version:item.reviewer,bot:data.bot,revision:item.id,
+        memberVersion:data.memberVersion,number,page:page.index
+      });
+      actions.push(discordButton(reader.prefix+'fSwitch:'+token,'Change reviewer '+number,ButtonStyle.Primary));
+    }
     if (item.resume) {
       const token = reader.board.browser.save(reader.owner, reader.channel, {
         kind: 'forumResume', post: item.post, hold: item.resume.hold, version: item.resume.version, bot: data.bot, revision: item.id, previewed: false,
         memberVersion: data.memberVersion, number, page: page.index
       });
-      resumes.push(discordButton(reader.prefix + 'fResume:' + token, 'Resume ' + number, ButtonStyle.Primary));
+      actions.push(discordButton(reader.prefix + 'fResume:' + token, 'Resume ' + number, ButtonStyle.Primary));
     }
     return new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Open ' + number).setURL(link(reader, item, item.message));
   });
   if (data.partial) lines.push('', 'Some posts could not be checked. Refresh to retry.');
-  return { lines, links, resumes, page };
+  return { lines, links, actions, page };
 }
 
 export async function tasksPanel(input: PanelInput, reader: Reader, requested: number, history: boolean): Promise<InteractionEditReplyOptions> {
   const data = await loadItems(input, reader, (view, bot) => taskItem(view, bot, history), history ? 'all' : 'active');
-  const { lines, links, resumes, page } = taskRows(reader, data, requested, history);
+  const { lines, links, actions, page } = taskRows(reader, data, requested, history);
   const { prefix } = reader;
   const navigate = (title: string, n: number) => discordButton(prefix + (history ? 'history:' : 'tasks:') + n, title);
   const buttons = pageButtons(page.index, page.more, navigate);
   buttons.push(navigate('Refresh', page.index), history ? discordButton(prefix + 'tasks:0', 'Active') : discordButton(prefix + 'history:0', 'History'));
   const views = [discordButton(prefix + 'forum:0', 'Forum questions'), discordButton(prefix + 'resume', 'Private Inbox')];
-  return { content: lines.join('\n'), embeds: [], components: buttonRows(links, resumes, buttons, views),
+  return { content: lines.join('\n'), embeds: [], components: buttonRows(links, actions, buttons, views),
     allowedMentions: { parse: [] }, flags: MessageFlags.SuppressEmbeds };
 }
 
@@ -174,12 +182,13 @@ async function respond(input: PanelInput, reader: Reader, draft: ForumResume) {
   return { content: '[Hold lifted](' + receipt + ') in <#' + draft.post + '>.', components: back(reader, draft) };
 }
 
-export function resumeControl(input: PanelInput, prefix: string) {
+export function taskControl(input: PanelInput, prefix: string) {
   if (input.isChatInputCommand() || !input.customId.startsWith(prefix)) return undefined;
-  return /^(fResume|fConfirm):([\da-f-]{36})$/.exec(input.customId.slice(prefix.length));
+  return /^(fResume|fConfirm|fSwitch|fCheck|fApply):([\da-f-]{36})$/.exec(input.customId.slice(prefix.length));
 }
 
-export async function interactResume(input: PanelInput, reader: Reader, match: RegExpExecArray) {
+export async function interactTask(input: PanelInput, reader: Reader, match: RegExpExecArray) {
+  if (match[1]!=='fResume' && match[1]!=='fConfirm') return interactReviewer(input,reader,match);
   let draft: ForumResume;
   try {
     const [, action, token] = match;

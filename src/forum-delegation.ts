@@ -17,6 +17,17 @@ export function inboxTarget(args: string[], author: { actor: string; bot?: boole
   return bot ? recipient(args, bot, author.bot ? author.actor : undefined) : undefined;
 }
 
+type Assignment = Pick<ForumTask, 'assignee' | 'project' | 'commit' | 'inboxBot' | 'inboxFor'>;
+
+export function reviewTarget(target: Assignment | undefined, args: string[], id: string,
+  author: { actor: string; bot?: boolean; receipt?: string }) {
+  if (!target || args[0] !== 'with') return target;
+  if (args.splice(0,3).join(' ') !== 'with review changes' || author.bot || author.receipt !== id) return undefined;
+  if (!target.project && !target.commit) return undefined;
+  if (!target.inboxBot || [author.actor,target.assignee].includes(target.inboxBot)) return undefined;
+  return { ...target, reviewChanges:true as const };
+}
+
 export function stopRelay(publisher: string, operator?: string, stopVia?: string) {
   if (!stopVia) return '';
   if (!operator || new Set([publisher, operator, stopVia]).size !== 3) throw Error('Choose a distinct publisher, operator and bridge.');

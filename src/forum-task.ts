@@ -1,9 +1,9 @@
 import { teamAllows, type Team } from './forum-team.js';
 import { actionable, elapsed, postedAt } from './forum-deadline.js';
-import { authorize } from './forum-management.js';
+import { authorize, directReview } from './forum-management.js';
 import { completion, current, firstLine } from './forum-reference.js';
 export { commandTarget, addressed, directReason, references, replyTo } from './forum-reference.js';
-import { inboxTarget, mention, planControl } from './forum-delegation.js';
+import { inboxTarget, mention, planControl, reviewTarget } from './forum-delegation.js';
 import type { ForumMessage, ForumThread } from './forum-api.js';
 
 export function discordId(value: string | undefined) {
@@ -15,7 +15,7 @@ export const compareIds = (a: string, b: string) => a.length - b.length || a.loc
 const channel = /^<#([1-9]\d{16,19})>$/;
 export function controlText(text: string) {
   const [word = ''] = firstLine(text).split(/\s+/);
-  return ['!task','!plan','!stop-plan','!plan-pickup','!plan-add','!plan-guide','!plan-control'].includes(word) || controls.has(word);
+  return ['!task','!plan','!stop-plan','!plan-pickup','!plan-add','!plan-guide','!plan-control','!task-control'].includes(word) || controls.has(word);
 }
 
 export const projectName = /^[a-z][a-z0-9_-]{0,47}$/;
@@ -81,7 +81,7 @@ function assignment(args: string[], author: Command) {
 }
 
 function opening(args: string[], id: string, author: Command) {
-  const target = assignment(args, author);
+  const target = reviewTarget(assignment(args, author), args, id, author);
   if (!target) return undefined;
   const relation = args.shift();
   const governed = relation === 'under' && author.bot;
@@ -97,7 +97,7 @@ function referencesBefore(args: string[], before?: string) {
 }
 
 function plainControl(content:string) {
-  return content.startsWith('!plan-pickup ') || content.startsWith('!plan-control ') || (firstLine(content)==='!stop-plan' && content.includes('\n-#'));
+  return /^!(?:plan-pickup|plan-control|task-control) /.test(content) || (firstLine(content)==='!stop-plan' && content.includes('\n-#'));
 }
 
 function invalidSubmission(m: ForumMessage) {
@@ -297,8 +297,8 @@ function assigneeId(args: string[]) {
   return args[0]?.match(mention)?.[1];
 }
 
-function allowed(task: ForumTask, command: string, input:Command) {
-  if (task.review?.originalReviewer && !input.bot) return false;
+function allowed(task: ForumTask, command: string, bot?:boolean, owner?:boolean) {
+  if (task.review?.originalReviewer && !bot) return !!owner && !!directReview(task);
   return task.state !== 'failed' || command === '!reopen' || command === '!cancel';
 }
 
@@ -316,7 +316,7 @@ export function control(task: ForumTask, thread: ForumThread, input: Command): F
   const [command = '', ...args] = firstLine(content).split(/\s+/);
   const target = assigneeId(args);
   if (!teamAllows(task.team,input,command,target)) return undefined;
-  if (!allowed(task, command,input)) return undefined;
+  if (!allowed(task, command,input.bot,owner)) return undefined;
   if (task.state === 'discussion') return begin(task,thread,input,{ owner,command,args });
   return controls.get(command)?.({ ...input, task, content, creator: thread.owner_id, owner, args,
     holder: task.holder === input.actor, target });

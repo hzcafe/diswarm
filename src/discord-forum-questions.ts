@@ -15,7 +15,7 @@ import { composeGuide } from './discord-forum-guidance.js';
 import { isSelection, plansPanel, selectedPlan } from './discord-forum-plans.js';
 import { planPage, planPanel } from './discord-forum-plan.js';
 import { notesPage, notesPanel } from './discord-forum-notes.js';
-import { interactResume, resumeControl, tasksPanel } from './discord-forum-tasks.js';
+import { interactTask, taskControl, tasksPanel } from './discord-forum-tasks.js';
 import { discordId } from './forum-task.js';
 import { pageOf } from './pagination.js';
 import type { Store } from './store.js';
@@ -98,8 +98,8 @@ function request(input: PanelInput, prefix: string) {
   if (find !== undefined) return find;
   const page = inboxPage(input, prefix);
   if (page !== undefined) return page && { kind: 'page' as const, ...page };
-  const resume = resumeControl(input, prefix);
-  if (resume) return { kind: 'resume' as const, resume };
+  const task = taskControl(input, prefix);
+  if (task) return { kind: 'task' as const, task };
   const answer = answerControl(input, prefix);
   return answer ? { kind: 'answer' as const, answer } : undefined;
 }
@@ -139,7 +139,7 @@ export async function interactInbox(input: PanelInput, board: BoardService | und
   const reader = { ...site, owner, prefix };
   if (page.kind === 'find') return findDialog(input, reader);
   if (page.kind === 'answer') return interactAnswer(input, { ...reader, questionOwners: config.forumQuestionOwners }, page.answer);
-  if (page.kind === 'resume') return interactResume(input, reader, page.resume);
+  if (page.kind === 'task') return interactTask(input, reader, page.task);
   return showInbox(input,reader,page,config);
 }
 
@@ -155,7 +155,7 @@ async function openSelected(input: PanelInput, reader: Reader|undefined, config:
   }
 }
 
-type Page = Exclude<NonNullable<ReturnType<typeof request>>,{ kind:'resume'|'answer'|'find' }>;
+type Page = Exclude<NonNullable<ReturnType<typeof request>>,{ kind:'task'|'answer'|'find' }>;
 
 function composePlan(input:PanelInput, plans:Reader, page:Extract<Page,{kind:'plan'}>) {
   if (page.manage?.action==='write') return composeControl(input,plans,page.manage.token);

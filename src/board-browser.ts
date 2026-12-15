@@ -29,6 +29,7 @@ type Control = import('./discord-files.js').FilePanel | import('./discord-profil
   | import('./discord-forum-add.js').AddDraft
   | import('./discord-forum-manage.js').ManageDraft
   | import('./discord-forum-tasks.js').ForumResume
+  | import('./discord-forum-reviewer.js').ForumReviewer
   | {kind:'search';query:SearchQuery;position:SearchPosition} | {kind:'directory';text:string;after:string};
 
 const unavailable = () => new Error('The displayed task is no longer available. Refresh the queue.');

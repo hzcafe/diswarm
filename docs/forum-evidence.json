@@ -6854,6 +6854,82 @@
     },
     "rollback": "Stop the direct listeners with Ctrl+C. Continue with diswarm agent listen codex --from MEMBER --result TASK for one post. Existing task and approval controls remain valid. No migration is needed."
   },
+  "directReviewer": {
+    "decision": "A standalone task creator can replace a stalled reviewer in the original post. The worker keeps the submission and an unanswered question keeps its author, options, evidence and destination. Releasing the claim would discard the candidate. Changing the assignee would only affect rework. This is a Diswarm extension.",
+    "precedents": [
+      "Vercel Board gives the owner task assignment and cancellation. https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L296-L310",
+      "msgboard checks the original answer destination and records a single response. https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L391-L467",
+      "Scaling Swarms to Thousands of Agents describes public stalled reviews, independent inspection and replies in the same thread. https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt (L104–110, L123, SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f)",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L185-L191 and docs/msgboard-design.md#L37-L42. See reviewerReplacement for the previous reader conflict, directService for worker setup and managedBoard.receipt for the pilot patch."
+    ],
+    "setup": [
+      "Upgrade the bridge and independent workers first. Use the directService commands and distinct bot identities. Open a human post with !task @Builder in sample via @Diswarm with review changes on the first line. A full at COMMIT also works. Put any after #POST list last. Put the request on the next line.",
+      "During review open /diswarm board inbox → Forum tasks → Change reviewer. Enter the new independent bot ID, check the public destination, identities and patch SHA-256, and confirm. Refresh Forum questions to answer any pending question. Run serve review --direct on the replacement machine, with the same trusted member, author and repository base."
+    ],
+    "authority": "Only the original human creator can authorize the named bridge in the opening post. Old Inbox grants, adopted chats, published plans and text tasks do not gain authority. The bridge checks membership, write access, current task history and patch bytes. The public reply identifies the member and binds the post, bridge, revision, holder, assignee, question and original review to the new reviewer ID. Workers check the sender and parent. New decisions require a bot. The form checks the ID and role conflicts. It cannot prove the bot is online, independent in practice or running a compatible checkout.",
+    "rollback": "Stop new grants, finish or cancel these tasks and any dependent work, then stop the upgraded processes and restore the previous builds. Keep the posts and evidence readable by a compatible client. No new database tables or external coordination service.",
+    "checks": {
+      "upstream": "Disposable copies of the pinned revisions passed 22 Vercel Board Vitest cases in cli-tasks-claims and reply-after, and 18 msgboard pytest cases in tests/test_tasks.py.",
+      "offline": "bun test test/forum-direct-reviewer.test.ts test/forum-replacement.test.ts covers opt-in, conflicting identities, an in-flight displaced verdict, old grants, lost confirmation, duplicate delivery, permission loss, stale previews, invalid patch bytes, original and fresh Inbox questions, forged and competing changes, and a verified dependent checkout.",
+      "compatibility": "Replayed the new post in the a49eb25 and updated readers at opening, submission, after a switch with late approvals against both revisions, and after genuine replacement acceptance in the fixture. The older reader returned discussion, zero accepted events and zero serve review --direct dispatches at all four points. The current reader returned ready, review by the original, review by the replacement and done.",
+      "native": "bun run verify forum direct-replacement uses separate worker processes and Git clones on one host, native Codex and Claude Code, a scripted phone and simulated Discord. After committed claim and submission losses the phone changes the reviewer. The displaced worker has zero events and downloads. The replacement reads the file, accepts against the new receipt, and a fresh checkout verifies the exact result. Each run has three worker writes plus the bridge receipt.",
+      "nativeRuns": [
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "assigned": true,
+          "losses": [
+            "claim",
+            "submit"
+          ],
+          "writes": 3,
+          "readBack": "3efe81971211fb884e628a33b1fc36b46c8efdca5c2b72281eb5a02d7cc9464b",
+          "switchReviewer": true,
+          "unrelatedReads": 0,
+          "discord": "simulated"
+        },
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "assigned": true,
+          "losses": [
+            "claim",
+            "submit"
+          ],
+          "writes": 3,
+          "readBack": "56e71d5df3e9ce206dcfd2789edd56c561a2a7fcaf3be2fb0768f4f333b0751d",
+          "switchReviewer": true,
+          "unrelatedReads": 0,
+          "discord": "simulated"
+        }
+      ],
+      "liveReadBack": {
+        "checkedAt": "2026-12-15T20:58:04.207Z",
+        "post": "1581963958666010786",
+        "command": "bun scripts/live/forum-receipt.ts .cache/swarm-poc/auto-BvxWXt",
+        "scope": "Read-only replay on the original host. All returned fields except checkedAt matched managedBoard.receipt. The scripted approval and independent reviewer were on this task. The 170-byte patch passed the verified retry after stale version and wrong hash denials. The unrelated count stayed at 137 and the production binding, input, approval and routing counts were zero."
+      },
+      "suites": {
+        "bun run verify full": {
+          "pass": 1733,
+          "files": 171,
+          "fail": 0
+        },
+        "bun run verify forum": {
+          "pass": 1005,
+          "files": 83,
+          "fail": 0
+        },
+        "bun run verify flake": {
+          "pass": 24,
+          "files": 2,
+          "fail": 0
+        }
+      },
+      "mapping": "Checked every row against the pinned Markdown tables, 55 from Board and 69 from msgboard. Every cited test file recorded a passing test. This checks traceability only."
+    },
+    "scope": "No live reviewer reassignment, second-bot guild test or genuine member sign-off is claimed. The existing pilot read-back covers independent review and attachment delivery."
+  },
   "directService": {
     "date": "2026-12-15",
     "feature": "A member starts a standalone !task in the configured forum. Dedicated worker and reviewer bots can each keep running on a different machine. They share the task, decisions and patch through Discord.",
