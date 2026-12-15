@@ -3,7 +3,7 @@ import { basename, relative, isAbsolute } from 'node:path';
 import type { Config } from './config.js';
 import { CodexSessions } from './codex-sessions.js';
 import { ClaudeSdkSessions, claudeSdkPort } from './claude-sdk.js';
-import { capability, sessionKey, SessionHarnesses } from './session-harness.js';
+import { capability, sessionKey, SessionHarnesses, type ApprovalResponse } from './session-harness.js';
 import { InactiveBoardPost, invalidDelivery, MissingMessageError, MissingThreadError } from './chat.js';
 import { Artifacts } from './artifacts.js';
 import { Store, type Approval, type InputState, type SteerStatus } from './store.js';
@@ -171,7 +171,7 @@ export class Bridge {
     const binding = this.requireBinding(channelId);
     return capability(this.runtimes.require(binding, userId), 'permissionMode').permissionMode(binding, mode);
   }
-  async decide(token: string, action: string, channelId: string, userId: string, answers?: Record<string, string>, interactionId?: string, privateReview?: string): Promise<void> {
+  async decide(token: string, action: string, channelId: string, userId: string, answers?: ApprovalResponse['answers'], interactionId?: string, privateReview?: string): Promise<void> {
     if (!this.config.approverUserIds.includes(userId)) throw new Error('You are not configured as an approver');
     const a = this.store.approval(token);
     if (!a || a.channel !== channelId || a.state !== 'pending') throw new Error('This prompt is no longer active');

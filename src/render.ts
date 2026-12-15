@@ -1,10 +1,11 @@
-import { sha256Hex } from './digest.js';
+import { z } from 'zod';
+import { sha256Hex, sha256Json } from './digest.js';
 import type { Approval } from './store.js';
-import { approvalMenu, terminalInputReview } from './approvals.js';
+import { approvalMenu, hasMenu, terminalInputReview, type ReviewOption } from './approvals.js';
 import { basename } from 'node:path';
 import { fileReferences } from './file-references.js';
 import { fenced, previewNote, toolRequestDetails } from './tool-request.js';
-import { responseStates, storedApproval, type Binding, type Button, type Delivery, type Item, type SessionResponse, type TurnState } from './types.js';
+import { responseStates, storedApproval, type ApprovalQuestion, type Binding, type Button, type Delivery, type Item, type SessionResponse, type Turn, type TurnState } from './types.js';
 
 export function deliveryNonce(key: string): string {
   return sha256Hex(key).slice(0, 24);
@@ -114,6 +115,26 @@ export function progressText(said: string | undefined, doing: string | undefined
   return said ? compact(said, 1100) + '\n\n-# ' + doing : doing;
 }
 
+const asyncQuestions = z.array(z.object({
+  title: z.string().trim().min(1), options: z.array(z.string()).nullable()
+})).min(1).max(5);
+
+// Codex delivers request_user_input_async as an agent message. A reply starts a normal chat turn.
+export function chatQuestions(turn: Turn): { key: string; questions: ApprovalQuestion[] } | undefined {
+  if (turn.status !== 'completed') return undefined;
+  const messages = (turn.items ?? []).filter(visibleMessage).filter(item => item.phase !== 'commentary');
+  if (messages.at(-1)?.delivery !== 'async') return undefined;
+  const questions: ApprovalQuestion[] = [];
+  for (const item of messages.filter(m => m.delivery === 'async')) {
+    const parsed = asyncQuestions.safeParse(item.questions);
+    if (!parsed.success || questions.length + parsed.data.length > 5) return undefined;
+    for (const q of parsed.data) questions.push({
+      id: String(questions.length), question: q.title, options: q.options?.map(label => ({ label }))
+    });
+  }
+  return { key: sha256Json([turn.id, messages.map(m => [m.id, m.text]), questions]).slice(0, 24), questions };
+}
+
 export function turnResponse(state: TurnState, waiting = false): SessionResponse {
   const { turn, lastItemId } = state;
   const completed = new Set(state.completedItemIds);
@@ -124,7 +145,9 @@ export function turnResponse(state: TurnState, waiting = false): SessionResponse
       text: waiting ? 'Waiting for your response…' : progressText(said?.text, activity(item, Boolean(item && completed.has(item.id)))) };
   }
   const text = (turn.items ?? []).filter(i => completed.has(i.id) && ((visibleMessage(i) && i.phase !== 'commentary') || proposedPlan(i))).map(i => i.text).join('\n\n');
-  return { status: turn.status === 'completed' ? 'complete' : turn.status, text, model: state.model, error: turn.error?.message };
+  const prompt = !state.questionsClosed && chatQuestions(turn);
+  return { status: turn.status === 'completed' ? 'complete' : turn.status, text, model: state.model, error: turn.error?.message,
+    ...prompt && { questionKey: prompt.key } };
 }
 
 /** A note about one Discord message, shown as a reply to it so the message is one click away. */
@@ -142,6 +165,8 @@ export function responseDelivery(binding: Binding, response: SessionResponse): D
   const provider = response.agent ? compact(response.agent, 40) : binding.parentThreadId ? compact(binding.label, 40) : binding.harness?.name ?? 'Codex';
   const delivery = card(content, { title: binding.label, hideHeader: true, tone,
     footer: [provider, model && compact(model.name, 70), model?.effort, status].filter(Boolean).join(' · ') });
+  if (response.questionKey && !binding.parentThreadId && (!binding.harness || binding.harness.id === 'codex'))
+    delivery.buttons = [{ id: 'dx:chat-answer:' + response.questionKey, label: 'Reply to Codex', style: 'primary' }];
   if (response.cancelContinuation)
     delivery.buttons = [{ id: 'dx:cancel-continue:' + response.cancelContinuation, label: 'Cancel', style: 'secondary' }];
   if (phase === 'ended') {
@@ -159,6 +184,19 @@ const resolvedApproval = {
   expired: { title: 'Prompt expired', harness: 'This request is closed.', codex: 'Connection changed. Use the new card if Codex replays this request.' },
   resolved: { title: 'Prompt resolved', harness: 'This request is closed.', codex: 'This request is closed.' },
 } satisfies Record<Exclude<Approval['state'], 'pending'>, { title: string; harness: string; codex: string }>;
+
+function promptButtons(token: string, {action,label}: ReviewOption, questions?: ApprovalQuestion[] | null): Button[] {
+  const id = 'dx:' + token + ':' + action;
+  if (action === 'answer') {
+    if (questions && hasMenu(questions)) return [
+      { id: 'dx:choose:' + token, label: 'Choose', style: 'primary' },
+      { id, label: 'Type answer', style: 'secondary' }
+    ];
+    return [{ id, label: 'Answer', style: 'primary' }];
+  }
+  const style = action === 'accept' ? 'success' : action === 'cancel' ? 'secondary' : action === 'decline' ? 'danger' : 'primary';
+  return [{ id, label, style }];
+}
 
 export function approvalDelivery(approval: Approval, binding?: Binding): Delivery {
   const packet = storedApproval(approval);
@@ -184,13 +222,12 @@ export function approvalDelivery(approval: Approval, binding?: Binding): Deliver
   }
   if (packet.method === 'item/fileChange/requestApproval') details.push(p.discordexDiff ? fenced('diff', p.discordexDiff) : 'Waiting for the proposed diff.');
   if (p.grantRoot) details.push('**Requested write root**\n' + p.grantRoot);
-  if (p.questions && !p.questions.some(q => q.isSecret)) for (const q of p.questions) details.push(`**${q.question}**\n${(q.options ?? []).map(o => `- **${o.label}** — ${o.description}`).join('\n')}`);
+  if (p.questions && !p.questions.some(q => q.isSecret)) for (const q of p.questions) details.push(`**${q.question}**\n${(q.options ?? []).map(o => '- **' + o.label + '**' + (o.description ? ' — ' + o.description : '')).join('\n')}`);
   if (packet.method === 'mcpServer/elicitation/request') details.push('Input requested by ' + inline(p.serverName || 'MCP server') + '. Open the private review for details.');
   const review = approvalMenu(packet);
   const closed = approval.state === 'pending' ? undefined : resolvedApproval[approval.state];
   const actions = closed ? [] : review.card;
-  const buttons: Button[] = actions.map(({ action, label }) => ({ id: `dx:${approval.token}:${action}`, label: action === 'answer' ? 'Answer' : label,
-    style: action === 'accept' ? 'success' : action === 'cancel' ? 'secondary' : action === 'decline' ? 'danger' : 'primary' }));
+  const buttons = actions.flatMap(o => promptButtons(approval.token, o, p.questions));
   if (closed) details.push(binding?.harness || !review.needsReceipt ? closed.harness : closed.codex);
   else if (!actions.length) details.push(review.state === 'loading'
     ? 'Waiting for the review details from Codex. Controls will appear when the details are available.'

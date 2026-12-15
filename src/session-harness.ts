@@ -12,7 +12,7 @@ export const noActiveTurn = 'This session has no active turn.';
 export interface ApprovalResponse {
   action: string;
   actor: string;
-  answers?: Record<string, string>;
+  answers?: Record<string, string | number[]>;
   receipt?: DiscordDecision;
   privateReview?: string;
 }

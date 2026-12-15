@@ -7,7 +7,7 @@
 //   bun run verify live [NAME]  drive the real Claude SDK or Codex daemon with Discord faked (needs their logins)
 //   bun run verify forum        offline checks for session posts, conversations and the task board
 //   bun run verify forum MODE   rehearsals with simulated Discord, including real agents where applicable
-//     Chat       bridge, routing, directed, images, listener, long, restart, stop, approvals
+//     Chat       bridge, routing, directed, images, listener, long, restart, stop, approvals, picker
 //     Tasks      work, review, rounds, handoff, contention, results, project, brief, creation, adoption,
 //                note-history, writing-rehearsal, holds, delegation, decision, discussion
 //     Plans      planning, scoped, assembly, publishing, drafting, mixed, service, machines, decisions, format,
@@ -78,6 +78,8 @@ export const tiers = {
     ? [{ name: 'native forum listener', command: ['bun', 'scripts/live/forum-listener.ts'] }]
     : mode === 'restart'
     ? [{ name: 'native forum conversations across CLI restarts', command: ['bun', 'scripts/live/forum-restart.ts'] }]
+    : mode === 'picker'
+    ? [{ name: 'session questions with real harnesses', command: ['bun','scripts/live/forum-picker.ts'] }]
     : mode === 'approvals'
     ? [{ name: 'forum approval buttons with real harnesses', command: ['bun', 'scripts/live/forum-approvals.ts'] }]
     : mode === 'routing'

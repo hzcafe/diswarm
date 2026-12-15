@@ -1,4 +1,5 @@
 import { ComponentType } from 'discord.js';
+import { press as pressPrompt } from './fixtures/forum-session.js';
 import { modelKey, modelPickerPayload, parseModelControl, type ModelAction, type ModelPicker } from '../src/models.js';
 import { afterEach, expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
@@ -472,6 +473,33 @@ test('a replayed permission ID keeps one live review and a replacement closes th
   expect(await replacement).toEqual({ behavior: 'allow', toolUseID: 'write' });
 });
 
+test('a phone picker sends exact Claude labels even with option numbers and commas', async () => {
+  const h = await host();
+  const binding = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  await h.submit(binding.channelId, '642', 'Pick the preview');
+  const query = h.sdk.queries[0]!;
+  const can = query.options.canUseTool as CanUseTool;
+  const questions = [
+    {question:'Which number?', options:[{label:'2'},{label:'1'}], multiSelect:false},
+    {question:'Which previews?', options:[{label:'Small, wide'},{label:'Narrow'},{label:'3D'}], multiSelect:true}
+  ];
+  const result = can('AskUserQuestion', { questions },
+    {signal:new AbortController().signal,toolUseID:'choose',requestId:'req'});
+  await until(() => h.store.pendingApprovals()[0]?.reviewDelivery === 'ready');
+  const approval = h.store.pendingApprovals()[0]!;
+  const picker = h.payload('approval:' + approval.token)!.buttons!.find(b => b.label === 'Choose')!;
+  const adapter = new DiscordAdapter(h.bridge.config, h.store);
+  adapter.connect(h.bridge);
+  cleanup.push(() => adapter.close());
+  const caller = {actor:'owner',channel:binding.channelId,guildId:h.bridge.config.guildId};
+  const tap = pressPrompt(adapter, picker.id, caller);
+  await until(() => !!tap.modal);
+  pressPrompt(adapter, tap.modal, {...caller,fields:[['0'],['0','2']]});
+  await until(() => h.store.approval(approval.token)?.state === 'resolved');
+  expect(await result).toEqual({ behavior:'allow',toolUseID:'choose',updatedInput:{questions,
+    answers:{'Which number?':'2','Which previews?':'Small, wide, 3D'}} });
+});
+
 test('Claude questions use the answer form, plans get a plan review, and suggested rules stay in the session', async () => {
   const h = await host();
   const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
@@ -493,7 +521,7 @@ test('Claude questions use the answer form, plans get a plan review, and suggest
   expect(h.payload('harness-reply:651')?.content).toBe('Waiting for your response…');
   await h.bridge.flush();
   await until(() => h.store.approval(question.token)?.reviewDelivery === 'ready');
-  expect(h.payload('approval:' + question.token)?.buttons?.map(x => x.label)).toContain('Answer');
+  expect(h.payload('approval:' + question.token)?.buttons?.map(x => x.label)).toContain('Type answer');
   await expect(h.bridge.decide(question.token, 'answer', b.channelId, 'owner', { 0: 'blue' }, 'i0')).rejects.toThrow('Every question needs an answer.');
   expect(h.store.approval(question.token)?.state).toBe('pending');
   await expect(h.bridge.decide(question.token, 'answer', b.channelId, 'other', { 0: '1', 1: 'S' }, 'i1')).rejects.toThrow();

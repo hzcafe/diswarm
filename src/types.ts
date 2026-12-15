@@ -72,6 +72,7 @@ export interface Page<T> {
 }
 export interface TurnState {
   turn: Turn;
+  questionsClosed?: boolean;
   completedItemIds: string[];
   lastItemId: string | null;
   // A selected model is a snapshot of session settings, not execution telemetry.
@@ -92,6 +93,7 @@ export type SessionResponse = (
   | { status: PausedStatus; cancelContinuation?: string }
   | { status: Exclude<ResponseStatus, PausedStatus>; cancelContinuation?: never }
 ) & {
+  questionKey?: string;
   agent?: string;
   text: string;
   error?: string;

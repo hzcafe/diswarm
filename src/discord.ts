@@ -52,6 +52,7 @@ import { BoardInbox } from './board-inbox.js';
 import { Swarm } from './swarm.js';
 import { card, compact, compactError, deliveryNonce, inline, replyReceipts } from './render.js';
 import { approvalMenu } from './approvals.js';
+import { chooseAnswers, replyToCodex } from './discord-questions.js';
 import { DiscordApprovalReviews } from './discord-approval-review.js';
 import { textModal, actionRow, textInput, renderedFooter, discordPayload, discordEditPayload, prepareDiscordPayload, asDiscordEdit } from './components.js';
 import { goalCard, parseGoalControl } from './goals.js';
@@ -581,11 +582,15 @@ export class DiscordAdapter implements ChatPort {
       }
       if (sub === 'model' || component === 'dx:model') return await this.interactModel(interaction);
       if (sub === 'goal' || component === 'dx:goal') return await this.interactGoal(interaction);
+      if (component === 'dx:chat-answer' && (interaction.isButton() || interaction.isModalSubmit()))
+        return await replyToCodex(this.activeBridge(), interaction);
       if (interaction.isStringSelectMenu?.()) return;
       if (!slash && !this.config.approverUserIds.includes(interaction.user.id)) {
         await interaction.reply({ content: 'You are not configured as an approver', flags: MessageFlags.Ephemeral });
         return;
       }
+      if (component === 'dx:choose' && (interaction.isButton() || interaction.isModalSubmit()))
+        return await chooseAnswers(this.activeBridge(), interaction);
       if (interaction.isButton() && interaction.customId.endsWith(':answer')) {
         const token = interaction.customId.split(':')[1]!;
         const approval = this.bridge!.reviewApproval(token, channelId, interaction.user.id);

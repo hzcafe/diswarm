@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { Events, MessageFlags, type ClientEvents } from 'discord.js';
+import { Events, MessageFlags, type ClientEvents, type ModalBuilder } from 'discord.js';
 import { withDeadline } from '../../src/deadline.js';
 import type { discordEditPayload } from '../../src/components.js';
 import type { DiscordAdapter } from '../../src/discord.js';
@@ -72,21 +72,32 @@ export async function privateMode(adapter: DiscordAdapter, actor: string, mode?:
   return { body: JSON.stringify(payload.components), files: payload.files };
 }
 
-type Options = { actor?: string; channel?: string; id?: string; fields?: string[]; privateSource?: boolean };
+type Options = { message?: string; actor?: string; channel?: string; id?: string; fields?: (string | string[])[]; privateSource?: boolean; guildId?: string };
 type Response = { flags?: number; content?: string; components?: unknown[] };
 
 export function press(adapter: DiscordAdapter, customId: string, options: Options = {}) {
-  const response = { id: options.id ?? String(++sequence), messages: [] as Response[], modal: '', deferred: false };
+  const response = { id: options.id ?? String(++sequence), messages: [] as Response[], modal: '', form: undefined as ReturnType<ModalBuilder['toJSON']> | undefined, deferred: false };
   const record = async (payload: Response) => { response.messages.push(payload); };
   const interaction = {
-    id: response.id, customId, channelId: options.channel ?? post, guildId: guild, user: { id: options.actor ?? owner },
-    message: { flags: { has: (f: MessageFlags) => f === MessageFlags.Ephemeral && !!options.privateSource } },
+    id: response.id, customId, channelId: options.channel ?? post, guildId: options.guildId ?? guild, user: { id: options.actor ?? owner, username: 'Tester' },
+    message: { id: options.message, flags: { has: (f: MessageFlags) => f === MessageFlags.Ephemeral && !!options.privateSource } },
     isChatInputCommand: () => false, isButton: () => !options.fields, isModalSubmit: () => !!options.fields, isFromMessage: () => true,
     get deferred() { return response.deferred; },
     deferUpdate: async () => { response.deferred = true; },
     reply: record, followUp: record, editReply: record, update: record,
-    showModal: async (modal: { toJSON(): { custom_id: string } }) => { response.modal = modal.toJSON().custom_id; },
-    fields: { getTextInputValue: (i: string) => options.fields?.[Number(i)] }
+    showModal: async (modal: ModalBuilder) => { response.form = modal.toJSON(); response.modal = response.form.custom_id; },
+    fields: {
+      getTextInputValue: (i: string) => {
+        const value = options.fields?.[Number(i)];
+        assert(typeof value === 'string');
+        return value;
+      },
+      getStringSelectValues: (i: string) => {
+        const value = options.fields?.[Number(i)];
+        assert(Array.isArray(value));
+        return value;
+      }
+    }
   };
   adapter.client.emit(Events.InteractionCreate, interaction as unknown as ClientEvents[Events.InteractionCreate][0]);
   return response;

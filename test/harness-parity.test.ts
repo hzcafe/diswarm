@@ -531,7 +531,7 @@ test('a command, an edit and a question are asked the same way on both harnesses
   const questions = [{ header: 'Color', question: 'Which color?', options: [{ label: 'Red', description: 'Warm' }, { label: 'Blue', description: 'Cool' }] }];
   const codexQuestion = await codexAsks(3, 'item/tool/requestUserInput', { questions: questions.map((q, i) => ({ id: 'q' + i, ...q })) });
   const claudeQuestion = await claudeAsks('AskUserQuestion', { questions: questions.map(q => ({ ...q, multiSelect: false })) }, 'q1');
-  expect(card(codexQuestion.token)).toEqual({ title: 'Your input is needed', buttons: ['Answer', 'Review privately'], content: '**Which color?**\n- **Red** — Warm\n- **Blue** — Cool' });
+  expect(card(codexQuestion.token)).toEqual({ title: 'Your input is needed', buttons: ['Choose', 'Type answer', 'Review privately'], content: '**Which color?**\n- **Red** — Warm\n- **Blue** — Cool' });
   expect(card(claudeQuestion.approval.token)).toEqual(card(codexQuestion.token));
   (h.bridge.codexSessions as unknown as { expireApprovals(): void }).expireApprovals();
   q.fail(Error('process exited'));

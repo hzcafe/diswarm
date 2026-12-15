@@ -7,8 +7,8 @@ import { codexPermissions, type CodexPermissions } from './session-permissions.j
 import { codexInput, loadedThreadIds, threadQueue, readThread, readTurns, readSessionUsage, reconciliationTurns, RpcError } from './codex.js';
 import { Store, type Approval, type ApprovalChange, type SteerStatus } from './store.js';
 import { enrichApproval, offeredChoice, reviewedResponse } from './approvals.js';
-import { approvalDelivery, message } from './render.js';
-import { fullTurnItems, TurnCards } from './turns.js';
+import { approvalDelivery, chatQuestions, message } from './render.js';
+import { closeChatQuestions, fullTurnItems, TurnCards } from './turns.js';
 import { tokenUsageSnapshot, usageCard } from './usage.js';
 import { CodexPlanReviews } from './codex-plan-review.js';
 import { codexGoals, Goals } from './goals.js';
@@ -74,6 +74,21 @@ export class CodexSessions implements SessionHarness {
     current: (_binding: Binding, a: Approval) => connectedAt(this.codex, a.epoch),
     decide: (_binding: Binding, a: Approval, response: ApprovalResponse) => this.decide(a, response),
   };
+  private async acceptsReply(binding: Binding) {
+    if (!this.inProject(binding) || binding.parentThreadId || !this.codex.connected) return false;
+    const thread = await readThread(this.codex, binding.threadId);
+    return thread.id === binding.threadId && thread.cwd === binding.cwd && thread.status.type === 'idle' &&
+      thread.canAcceptDirectInput !== false && !isSwarmWorker(thread);
+  }
+  async currentQuestion(binding: Binding, key: string) {
+    const { threadId } = binding;
+    const epoch = this.codex.epoch;
+    if (!await this.acceptsReply(binding)) return false;
+    if ((await threadQueue(this.codex, threadId).entries()).length) return false;
+    const [latest] = (await readTurns(this.codex, threadId, { limit: 1, itemsView: 'full', sortDirection: 'desc' })).data;
+    return connectedAt(this.codex, epoch) && !!latest && latest.id === binding.checkpoint &&
+      !!fullTurnItems(latest) && chatQuestions(latest)?.key === key;
+  }
   private checkInspection(binding: Binding, thread: Thread) {
     if (thread.id !== binding.threadId || thread.cwd !== binding.cwd || !this.host.eligible(thread))
       throw Error('The linked project changed. Check the session before inspecting permissions.');
@@ -315,6 +330,7 @@ export class CodexSessions implements SessionHarness {
       turns.push(turn);
       if (turn.id === binding.initialTurnId) { done = true; break; }
     }
+    if (turns.length || !done) closeChatQuestions(this.store, binding);
     const reanchored = !done && Boolean(binding.checkpoint || binding.initialTurnId);
     if (reanchored) {
       // thread/revert can remove both anchors while retaining pre-attachment history.
@@ -334,6 +350,8 @@ export class CodexSessions implements SessionHarness {
       }
       this.refreshApprovals(binding);
       this.turns.reconcile(binding, turn);
+      if (turn !== turns.at(-1) && snapshot?.some(i => i.delivery === 'async'))
+        closeChatQuestions(this.store, { ...binding, checkpoint: turn.id });
       if (turn.status !== 'inProgress') {
         this.resolveTurnApprovals(binding, turn.id);
         if (!snapshot) canAdvanceCheckpoint = false;
@@ -394,6 +412,7 @@ export class CodexSessions implements SessionHarness {
         this.log(`Cannot read model settings for ${binding.threadId}: ${error}`);
       }
       this.turns.reconcile(binding, p.turn, 'started');
+      if (p.turn.id !== binding.checkpoint) closeChatQuestions(this.store, binding);
       this.plans.supersede(binding);
       // Someone started other work in this session, here or in another client. The continuation no longer applies.
       const wait = this.waits.get(binding.threadId);

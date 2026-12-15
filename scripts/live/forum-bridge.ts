@@ -75,7 +75,9 @@ export async function withSession(harness: Harness, approvals: boolean, check: (
   const store = new Store(join(dir, 'store.sqlite')), adapter = new DiscordAdapter(config, store);
   const bridge = new Bridge(config, codex, store, adapter, message => {
     if (message === 'Error: You are not configured as an approver') return;
-    if (!approvals || message !== 'Error: This prompt is no longer active') console.error(message);
+    if (approvals && ['Error: This prompt is no longer active', 'Error: This prompt is no longer active.',
+      'Error: This question is no longer current. Check the latest session reply.'].includes(message)) return;
+    console.error(message);
   });
   const chat = gateway(adapter);
   let created: string | undefined;

@@ -1,5 +1,5 @@
 import { Store } from './store.js';
-import { turnResponse } from './render.js';
+import { chatQuestions, turnResponse } from './render.js';
 import type { Binding, Item, Turn, TurnState } from './types.js';
 
 export function fullTurnItems(turn: Turn): Item[] | undefined {
@@ -26,6 +26,14 @@ function mergeLiveSnapshot(state: TurnState, snapshot: Item[]): Item[] {
     }
   }
   return items;
+}
+
+export function closeChatQuestions(store: Store, binding: Binding) {
+  if (!binding.checkpoint || binding.parentThreadId) return;
+  const state = store.turnState(binding.threadId, binding.checkpoint);
+  if (!state || state.questionsClosed || !chatQuestions(state.turn)) return;
+  state.questionsClosed = true;
+  store.publishTurn(binding, state, turnResponse(state));
 }
 
 /** One durable presentation per agent turn. */

@@ -15,7 +15,7 @@
 4. Turn on Developer Mode in Discord, then copy the server, channel and user IDs you need.
 5. Create a forum for `sessionForumId` without required tags. Grant the same permissions there, including Send Messages in Posts. For a shared task board, add Manage Threads and create tags `Waiting`, `Ready`, `Claimed`, `Blocked`, `Completed`, `Failed` and `Canceled`.
 
-Everyone with read access sees commands, diffs and files. Limit `allowedUserIds` and `approverUserIds`. Every allowed member’s message in a linked Codex post goes to Codex. Test approvals and attachments on desktop and mobile before inviting others.
+Readers see commands, diffs and files. Limit `allowedUserIds` and `approverUserIds`. Test approvals and attachments on desktop and mobile before inviting others.
 
 ## Host
 
@@ -67,17 +67,19 @@ On macOS, use a terminal or launchd.
 
 1. Run `diswarm doctor` to check Codex, Claude Code and the token locally.
 2. Run `diswarm start` to register `/diswarm`. It starts Codex if needed at the default socket.
-3. Run `codex --remote unix://` inside a project root. With `autoDiscover` on, a new session gets a post automatically. Otherwise use `/diswarm sessions`. Send a message. A reaction confirms receipt. The agent may still be busy.
+3. Run `codex --remote unix://` in a project root. Use `/diswarm sessions` unless `autoDiscover` links the post. A reaction confirms receipt.
+
+Codex receives each allowed member’s messages. **Reply to Codex** sends a chat answer under your name. On approval cards, approvers can **Choose** or **Type answer**.
 
 If the post stays quiet, check the daemon, token, Message Content Intent, invite scopes, channel permissions and service log.
 
 ## Claude Code
 
-Diswarm runs a linked Claude Code session itself, through the Claude Agent SDK, so no terminal has to stay open.
+Diswarm runs Claude Code through the Agent SDK.
 
 1. Sign in to Claude Code (`claude`) as the OS user that runs Diswarm.
-2. Add your Discord user ID as `harnesses.claudeSdk.ownerUserId`. The owner must be in `allowedUserIds`, and in `approverUserIds` to answer approvals. Restart Diswarm.
-3. Start a session with `claude` inside a project root and exit it. With `autoDiscover`, new sessions are linked once no terminal has them open. Otherwise run `/diswarm sessions` and link `claude-sdk/<session-id>`. While a post uses a session, do not reopen it in a terminal.
+2. Set `harnesses.claudeSdk.ownerUserId` to your Discord ID. Add it to `allowedUserIds` and, for approvals, `approverUserIds`. Restart Diswarm.
+3. Start `claude` in a project root and exit. Let `autoDiscover` link the closed session or link `claude-sdk/<session-id>` via `/diswarm sessions`. Keep the terminal session closed while linked.
 
 ```json
 {

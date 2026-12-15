@@ -17,7 +17,7 @@ import { noActiveTurn, type ApprovalResponse, type SessionHarness, type TurnCont
 import type { Bridge } from './bridge.js';
 import type { Approval, SteerStatus, Store } from './store.js';
 import type { Binding, SessionResponse, ThreadGoal } from './types.js';
-import { elicitationForm } from './approvals.js';
+import { elicitationForm, selectedLabels } from './approvals.js';
 import { requestedMode, sessionMode, type ClaudeSdkConfig, type SessionMode } from './harness-config.js';
 import { claudePermissions, grantNotice } from './session-permissions.js';
 export type { ClaudeSdkConfig };
@@ -193,7 +193,8 @@ type AskedQuestion = z.infer<typeof questionsSchema>[number];
  * One typed answer as Claude expects it: an option number or label becomes that option's label,
  * anything else is the user's own answer. Multi-select answers are comma-separated.
  */
-function chosen(q: AskedQuestion, typed: string | undefined): string {
+function chosen(q: AskedQuestion, typed: string | number[] | undefined): string {
+  if (Array.isArray(typed)) return selectedLabels(q, typed).join(', ');
   const text = typed?.trim();
   if (!text) throw Error('Every question needs an answer.');
   const pick = (part: string) => {
@@ -824,7 +825,7 @@ export class ClaudeSdkSessions implements SessionHarness {
       if (questions) return {
         id: toolUseID, method: 'item/tool/requestUserInput', params: { questions: questions.map((q, i) => ({ id: String(i),
           header: compact(q.header || 'Question ' + (i + 1), 45), question: compact(q.question, 1000), multiSelect: q.multiSelect,
-          options: q.options.map(o => ({ label: compact(o.label, 100), description: compact(o.description, 300) })) })) },
+          options: q.options.map(o => ({ label: o.label, description: compact(o.description, 300) })) })) },
         actions: {
           skip: submit => submit({ behavior: 'deny', message: 'The user skipped these questions from Discord.', toolUseID }),
           answer: (submit, answers) => submit({ behavior: 'allow', toolUseID, updatedInput: {

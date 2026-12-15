@@ -1,7 +1,7 @@
 import type { ElicitResult } from '@modelcontextprotocol/sdk/types.js';
 import type { Approval } from './store.js';
 import type { ApprovalResponse } from './session-harness.js';
-import type { ApprovalRequest, Delivery, Item } from './types.js';
+import type { ApprovalQuestion, ApprovalRequest, Delivery, Item } from './types.js';
 
 const cardActions = ['accept', 'acceptForSession', 'acceptEdits', 'decline', 'cancel', 'answer'] as const;
 
@@ -156,21 +156,46 @@ export function offeredChoice(approval: Approval, packet: ApprovalRequest, { act
   return choice;
 }
 
-export async function reviewedResponse(packet: ApprovalRequest, choice: ReviewOption, answers: Record<string, string> = {}): Promise<unknown> {
+export function menuOptions({ options }: ApprovalQuestion) {
+  if (!options?.length || options.length > 25) return undefined;
+  const labels = options.map(o => o.label.trim());
+  if (labels.includes('') || options.some(o => o.label.length > 100 || !o.label.isWellFormed()) || new Set(labels).size !== labels.length) return undefined;
+  return options;
+}
+
+export function hasMenu(questions: ApprovalQuestion[]) {
+  return new Set(questions.map(q => q.id)).size === questions.length && questions.some(menuOptions);
+}
+
+// Typed numbers and commas are shortcuts in Claude Code. A menu selection identifies an exact option.
+export function selectedLabels(q: Pick<ApprovalQuestion, 'options' | 'multiSelect'>, indexes: number[]) {
+  const options = q.options;
+  if (!options || !indexes.length || (!q.multiSelect && indexes.length > 1) || new Set(indexes).size !== indexes.length)
+    throw Error('Choose the requested number of distinct options.');
+  return indexes.map(index => {
+    const selected = options[index];
+    if (!Number.isInteger(index) || !selected?.label.trim()) throw Error('Choose an option from this question.');
+    return selected.label;
+  });
+}
+
+export async function reviewedResponse(packet: ApprovalRequest, choice: ReviewOption, answers: ApprovalResponse['answers'] = {}): Promise<unknown> {
   if (choice.result !== undefined) return choice.result;
   if (choice.action === 'answer') {
     const fields = packet.params.questions!.map(q => {
-      if (!Object.hasOwn(answers, q.id) || !answers[q.id]?.trim()) throw Error('Every question needs an answer.');
-      return [q.id, { answers: [answers[q.id]] }];
+      const value = Object.hasOwn(answers, q.id) ? answers[q.id] : undefined;
+      if (Array.isArray(value)) return [q.id, { answers: selectedLabels(q, value) }];
+      if (!value?.trim()) throw Error('Every question needs an answer.');
+      return [q.id, { answers: [value] }];
     });
     return { answers: Object.fromEntries(fields) };
   }
   return { action: 'accept', content: await elicitationForm(packet.params.requestedSchema, answers.form), _meta: null };
 }
 
-export async function elicitationForm(schema: Record<string, unknown>, text?: string) {
+export async function elicitationForm(schema: Record<string, unknown>, text?: string | number[]) {
   let content: unknown;
-  try { content = JSON.parse(text ?? ''); } catch { throw Error('Enter a JSON object for the form.'); }
+  try { content = JSON.parse(typeof text === 'string' ? text : ''); } catch { throw Error('Enter a JSON object for the form.'); }
   if (!content || typeof content !== 'object' || Array.isArray(content)) throw Error('Enter a JSON object for the form.');
   const { AjvJsonSchemaValidator } = await import('@modelcontextprotocol/sdk/validation/ajv');
   const valid = new AjvJsonSchemaValidator().getValidator<NonNullable<ElicitResult['content']>>(schema)(content);

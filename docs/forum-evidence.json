@@ -1552,6 +1552,30 @@
     },
     "coverage": "All 55 original Board rows and 69 msgboard rows remain indexed once. The final full suite ran all 122 linked test files. The index separately records limitations and historical provider integrations excluded by the Discord-only scope."
   },
+  "sessionQuestionPicker": {
+    "decision": "Keep the reply on the question. A completed linked Codex turn can offer Reply to Codex when its last visible answer carries structured asynchronous questions. An allowed member replies as themselves through the chat queue. A pending synchronous question instead offers Choose and Type answer to an eligible approver. Neither action grants tool access or creates a Board decision.",
+    "why": "The original design binds a private picker to its actor, item, version and board. Board tests protect an exact reply target across retries. msgboard tests check the reader, audience and option identity. The scaling experiment uses channels and notifications to route questions. Those sources inform the access and replay checks. The native session button and its routing are Diswarm design choices. The managed pilot demonstrates a separate approval and review path.",
+    "sources": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L27-L30",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L69",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/reply-after.test.ts#L28-L66",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L55-L106",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt#L199-L215",
+      "https://docs.discord.com/developers/components/reference#string-select",
+      "codex app-server generate-ts --experimental --out <scratch> with Codex 0.172.0, v2/ThreadItem.ts, AsyncUserInputQuestion.ts and ToolRequestUserInputAnswer.ts"
+    ],
+    "verification": {
+      "upstream": "16 Board tests in reply-after and grant-change and 18 msgboard tests in test_tasks.py passed.",
+      "suite": "Bun 1.4.4 on an isolated copy of fa4342e with this change. bun run verify passed types, 42 rule checks, 1,635 affected tests and 88 changed-file tests three times each. Running the remaining seven files added 18 passes, covering 1,653 tests across all 165 files. bun run build bundled both entry points.",
+      "bun run verify forum approvals": "On each native harness with simulated Discord, an approved command created its disposable marker and a refused command left no marker. Each recorded two decisions and rejected the wrong actor, wrong post, stale control and replay.",
+      "restartProbe": "A separate disposable three-process probe used the questionSession fixture, a file-backed Store and the Discord.js ModalSubmitInteraction component transformer and ModalSubmitFields parser. Open a mixed select and text form, restart with the same store and submit it, then restart again and replay it. The single attributed input was delivered and the stored question stayed closed. This diagnostic used a simulated gateway and daemon. The checked-in reconnect test also loses the queue receipt.",
+      "bun run verify forum picker": "Real Codex and Claude Code in disposable linked sessions with a simulated Discord gateway. Codex emitted an async agentMessage with questions, also present in thread/turns/list. One attributed chat input answered it without an approval. Claude AskUserQuestion consumed one answer decision without another chat message. Both returned the chosen random label and rejected a copied form or unauthorized tap and replay. In a separate trial Codex received a teammate’s real fixture ID and chose to wait for the original sender. Delivery does not decide who the model will accept an answer from.",
+      "offline": "test/forum-approvals.test.ts covers synchronous Codex callbacks, mixed choices and text, moderation, oversized or secret prompts, missing review attachments, stale sessions, competing replies, reconnection and a lost queue receipt. test/claude-sdk.test.ts covers literal numbers and commas. test/harness-parity.test.ts compares controls. test/forum-verify.test.ts checks the command mapping.",
+      "readBack": "The managedBoard.readBack check on 2026-12-15T17:28:14.379Z matched every returned receipt field except the check time. It retrieved the existing 170-byte patch for the same scripted task and independent reviewer. No new Discord messages were sent."
+    },
+    "limits": "Discord was simulated for the picker. A synchronous Codex question used a scripted packet. The native Codex trial used request_user_input_async. Session chat and private review remain available where applicable. A picker accepts up to five fields and up to 25 distinct options per menu. Plain prose, a superseding answer and child sessions get no chat button. A later turn or queued message can invalidate an open form. Another Codex client can still start work between the final history check and queue submission.",
+    "operation": "Use existing sessionForumId, allowedUserIds and approverUserIds. No new configuration, system instructions, service or database migration. To roll back, stop Diswarm and restore the preceding bridge build. Use chat or the existing text and private review controls on older cards. A saved chat input stays in the regular queue."
+  },
   "evidenceGate": {
     "finding": "On bcb599f, edit a creator instruction after approval, then run a text worker with --ready on a dependent post. The worker claimed the task and announced success. A code checkout already refused the same patch.",
     "decision": "Keep the recorded approval. Notify the creator and reviewer of lost and restored evidence through task activity. Recheck the instructions, prerequisite results and decisions covered by each submission from the history already read. Flag the affected branch through completed text tasks. Let unrelated workers and reviewers continue.",

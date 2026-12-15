@@ -12,6 +12,7 @@ test('the documented task hold pilot stays separate from the plan pause rehearsa
 });
 
 test('forum rehearsal names select their own local scripts',()=>{
+  expect(tiers.forum('picker')[0]?.command).toEqual(['bun','scripts/live/forum-picker.ts']);
   expect(tiers.forum('work')[0]?.command).toEqual(['bun','scripts/live/forum-work.ts']);
   expect(tiers.forum('scoped')[0]?.command).toEqual(['bun','scripts/live/forum-planning.ts','--scoped']);
   expect(tiers.forum('withdrawal')[0]?.command).toEqual(['bun','scripts/live/forum-withdrawal.ts']);
