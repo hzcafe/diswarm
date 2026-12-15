@@ -2,9 +2,11 @@ import type { Discussion, RecordView } from './forum-agent.js';
 import { attachmentVersion, type ForumMessage, type ForumThread } from './forum-api.js';
 import { missing } from './forum-discussion.js';
 import { prerequisiteEvidence } from './forum-evidence.js';
-import { compareIds, controlText, initialTask, references, taskAt, transition, type ForumTask } from './forum-task.js';
+import { governedRelease, starterLine } from './forum-publication.js';
+export { starterLine } from './forum-publication.js';
+import { compareIds, controlText, initialTask, references, stoppedTask, taskAt, transition, type ForumTask } from './forum-task.js';
 
-type Frame = { task: ForumTask; prerequisiteBase?: string | null };
+type Frame = { task: ForumTask; members?: Set<string>; unavailablePlan?: boolean; prerequisiteBase?: string | null };
 type Read = (id: string) => Promise<Frame | undefined>;
 
 function prerequisiteBase(parents: (Frame | undefined)[]) {
@@ -44,8 +46,6 @@ export function starterVersion({ messages, thread }: Discussion) {
   return attachmentVersion(root);
 }
 
-export const starterLine = (version: string) => '\n-# Starter SHA-256 `' + version + '`';
-
 function adoption(log: Discussion, message: ForumMessage, task: ForumTask) {
   if (!message.message_reference) return task;
   const version = starterVersion(log);
@@ -54,17 +54,35 @@ function adoption(log: Discussion, message: ForumMessage, task: ForumTask) {
   return { ...task, adoption: { message: message.id, version } };
 }
 
+function member(gate: Frame | undefined, thread: ForumThread) {
+  return gate?.task.holder === thread.owner_id && gate.members?.has(thread.id);
+}
+
+async function enabled(task: ForumTask, thread: ForumThread, read: Read) {
+  if (!task.plan) return true;
+  const gate = await read(task.plan);
+  return member(gate, thread) && !gate?.task.stopped;
+}
+
 async function advance(prior: Frame, log: Discussion, message: ForumMessage, read: Read): Promise<Frame | undefined> {
   const { thread } = log;
   const task = transition(prior.task, thread, message, thread.id);
-  if (!task) return undefined;
-  const command = message.content.trimStart().split(/\s+/, 1)[0];
+  if (!task || !await enabled(prior.task, thread, read)) return undefined;
+  const [command] = message.content.trimStart().split(/\s+/, 1);
   if (message.id !== thread.id && (command === '!needs' || command === '!task')) {
     const updated = command === '!task' ? adoption(log, message, task) : task;
     if (!updated || !await validNeeds(thread.id, task.needs, read, command === '!task')) return undefined;
     return { task: updated };
   }
-  return command === '!claim' ? claimFrame(task, read) : { ...prior, task };
+  if (command === '!claim') return claimFrame(task, read);
+  return settle({ ...prior, task }, log, command);
+}
+
+function settle(frame: Frame, log: Discussion, command?: string) {
+  if (command !== '!done') return frame;
+  const released = governedRelease(log, frame.task);
+  if (!released) return frame;
+  return { ...frame, task:{ ...frame.task, operator:released.operator }, members:released.members };
 }
 
 async function claimFrame(task: ForumTask, read: Read): Promise<Frame | undefined> {
@@ -97,7 +115,7 @@ function absent(error: unknown) {
 // A claim or a change of plan depends only on earlier controls. Even opposing edits in two
 // posts can therefore be replayed concurrently without waiting on each other's final state.
 function timeline(history: ReturnType<typeof journals>) {
-  async function at(log: History, before?: string) {
+  async function at(log: History, before?: string): Promise<Frame> {
     let state = Promise.resolve<Frame>({ task: initialTask(log.thread) });
     for (const m of log.messages) {
       if (before && compareIds(m.id, before) >= 0) break;
@@ -112,7 +130,11 @@ function timeline(history: ReturnType<typeof journals>) {
       });
       log.steps.set(m.id, state);
     }
-    return state;
+    const frame = await state;
+    if (!frame.task.plan) return frame;
+    const gate = await history(frame.task.plan).then(parent => at(parent, before)).catch(absent);
+    if (!member(gate, log.thread)) return { ...frame, unavailablePlan:true };
+    return { ...frame, task:stoppedTask(frame.task, gate?.task.stopped) };
   }
   return at;
 }
@@ -142,8 +164,9 @@ export function graph(load: Load, now: () => number) {
   };
   async function resolve(id: string, known?: ForumThread): Promise<RecordView> {
     const log = await history(id, known);
-    const { task } = await at(log);
-    const parents = await Promise.all(task.needs.map(need => read(need).catch(absent)));
+    const { task, unavailablePlan } = await at(log);
+    const parents = await Promise.all(task.needs.map(need =>
+      unavailablePlan && need === task.plan ? Promise.resolve(undefined) : read(need).catch(absent)));
     return { thread: log.thread, messages: log.messages, task: taskAt(task, now()), accepted: log.accepted,
       ...dependencies(id, task.needs, parents) };
   }

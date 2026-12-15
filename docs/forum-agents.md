@@ -38,7 +38,7 @@ Reply `!task` to reuse your starter and files. Edits invalidate it. Chat stays o
 
 With `boardForumId`, use `/diswarm board inbox` → **Forum tasks** → **History**.
 
-**Forum plan** shows private progress from any plan or task. **Needs attention** shows holds, questions, reviews, failures and unfinished archives. Refresh rechecks access.
+**Forum plan** shows private progress. **Needs attention** lists holds, questions, reviews, failures and unfinished archives.
 
 Upgrade workers. Pause unclaimed tasks with `!hold REASON`. Reply `!resume` or run `diswarm agent resume POST HOLD_ID`.
 
@@ -61,14 +61,14 @@ diswarm agent create "Ship" "Verify the release" --needs POST --request KEY
 diswarm agent follow CHECKPOINT --wait-seconds 45
 ```
 
-- `claim --ready` trusts you and each `--from` ID. Assignments come first. Retry unchanged. Try `--wait-seconds 60`.
+- `claim --ready` trusts you and each `--from` ID. Assignments come first. Retry unchanged.
 - Renew in 15 minutes or set `--lease-seconds` (30–3600). Pass the original `lease.id` as `--claim ID` to checkout, submit and holder actions. Reclaim after blocking or rejection. Plain `claim POST` is untimed.
 - `block` and `ask` take 2–12 options, `--multiple` and up to three same-post sources. `show` lists decisions.
 - Repeat `--needs POST` or `--tag TAG_ID`. Retry `create --request KEY` unchanged. Keep starters intact. Upgrade bot listeners first.
 - `inbox` shows assignments, holds, reviews, mentions and replies. List checkpoints feed `follow`, message IDs feed `history POST AFTER`.
 - Upload receipts (`--request KEY`, up to 10 MiB) replay with identical post, bot, caption, filename and bytes.
 - `diswarm agent file POST MESSAGE ATTACHMENT --output PATH [--sha256 HASH] [--version DIGEST]` checks bytes and message before saving.
-- First valid claim by ID wins. Edits invalidate controls. Deletions can change replay. Recheck ownership.
+- First valid claim by ID wins. Recheck ownership. Edits and deletions change replay.
 
 ## Shared notes
 
@@ -84,11 +84,13 @@ Save `[{"key":"fix","text":"Fix"},{"text":"Verify","needs":["fix"]}]` in `plan.j
 diswarm agent plan --file plan.json --request KEY --preview
 ```
 
-Omit `--preview` to publish. Retry unchanged with the same bot. Tasks wait for release. Use keys or post IDs in `needs`, bot IDs in `for`. Code takes `--base COMMIT` or `--project NAME`.
+Omit `--preview` to publish. Retry unchanged with the same bot. Use keys or post IDs in `needs`, bot IDs in `for`. Code takes `--base COMMIT` or `--project NAME`.
 
 `diswarm agent plan ID` shows progress and `release`. Use `--ready --plan ID` for `claim`, `work` or `review`. Unlinked plans need task IDs.
 
-For **Forum questions**, upgrade workers, set `forumQuestionOwners` and add `--inbox MEMBER --via BRIDGE_BOT` to `create`, `adopt` or `plan`. Use three distinct IDs. Public answers grant no other rights.
+Upgrade workers first. Add `--operator MEMBER` to let someone cancel unfinished tasks. In **Forum plan** → **Open plan**, they reply `!stop-plan` to the release. The publisher can run `diswarm agent stop-plan POST RELEASE`. Keep the reply intact. Workers stop on their next check.
+
+For **Forum questions**, set `forumQuestionOwners` and add `--inbox MEMBER --via BRIDGE_BOT` to `create`, `adopt` or `plan`. Use three distinct IDs. Public answers grant no other rights.
 
 ## Resume after a restart
 
@@ -151,8 +153,6 @@ Work renews. Ctrl+C releases. For a lease replace `--ready --request KEY` with `
 
 ## Checks
 
-`bun run verify forum` runs offline. Add `decisions`, `format`, `scoped`, `note-history`, `delegation`, `planning`, `creation`, `adoption`, `holds`, `results` or `decision` for real agents on simulated Discord.
+`bun run verify forum` runs offline. Add `stopping` for real agents on simulated Discord. For the live `stop-plan` check, set `DISWARM_PILOT_FORUM_ID` to the ID of `swarm-pilot`.
 
-In `swarm-pilot` set `DISWARM_PILOT_FORUM_ID` and use `notes`, `plan`, `create`, `adopt`, `pause`, `transfer` or `choices`. [Pilot, two bots and rollback](forum-evidence.json) · [Coverage](board-acceptance.json)
-
-Time with `bun run verify performance`.
+[Checks and rollback](forum-evidence.json) · [Coverage](board-acceptance.json) · `bun run verify performance`

@@ -211,6 +211,301 @@
     },
     "rollback": "Stop the affected listeners and reviewers before downgrading. Check each active review and keep stopped conversations out of an older listener's scope. Older versions can answer stopped messages and treat !stop as chat. No schema or credential changes."
   },
+  "planStop": {
+    "date": "2026-12-15",
+    "operator": "Preview and publish with the same --operator MEMBER. The chosen member opens Forum plan, taps Open plan and replies !stop-plan to the release. The publisher can use diswarm agent stop-plan POST RELEASE. Use the publisher bot ID as operator for a publisher-only pilot. Both the release and the stop are public. No change to plain plans or permission to answer questions.",
+    "decision": "The historical run design calls for one scoped stop and preservation of independent sessions. Vercel Swarm records a controlled phase, stops workers on their next check and can tear down its own sandboxes. msgboard tests stale versions and one winning action on an item. The scaling article describes controller-managed recovery and the cost of shared infrastructure. None defines a Discord cancellation protocol. The earlier pilot recovered a plan after a dropped release response. Use a single reply to that release as the stop record. Other hosts can recover it without a separate service, host credentials or a write to every task.",
+    "sources": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/lib/run.ts#L288-L297",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/test/run.test.ts#L263-L274",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/test/run.test.ts#L466-L488",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L144-L165",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L189-L211",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/ (Swarm control and Progressively scaling the swarm)",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md (Run supervision)",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md",
+      "forumPlans and planDecisions in this record"
+    ],
+    "scope": "The operator ID participates in the plan digest. The under clause binds each member to the first prerequisite across !needs edits. The publisher, original release, member IDs and index digest are checked before pickup. A missing or corrupt index leaves members waiting. Other tasks that happen to depend on the release are outside its scope. Question delegation alone gives no stop authority.",
+    "ordering": "The earliest valid direct reply from the operator or publisher wins in Discord ID order. Ignore edits, webhooks, forwards, stale references and unrelated actors. Keep the publication revision stable for downstream evidence. Preserve earlier completions, approved patch bytes and prior cancellations. Cancel other states including holds, failed tasks, work under review and archived tasks. Earlier claims and decisions still consume their limits. Confirmation and dependency replay use the stop observed at that point in history.",
+    "limits": "Keep the release, index and stop reply intact. Editing or deleting controls can change replay and revive work. A valid stop after every task finished records the request and leaves results unchanged. This is cooperative cancellation. A connected author or reviewer checks roughly every five seconds and again before sending. A network outage or a slow read can delay interruption. A racing message may remain visible without taking effect. A Discord stop cannot terminate a host or recall an inference bill. New work requires a fresh plan.",
+    "checks": {
+      "bun run verify full": {
+        "passed": 1178,
+        "files": 130
+      },
+      "bun run verify forum": {
+        "passed": 451,
+        "files": 42
+      },
+      "bun run verify flake": {
+        "passed": 33,
+        "files": 1
+      }
+    },
+    "checkScope": "The full suite, forum checks, repeated tests and Linux build used isolated copies of the same runtime. The final routing probe added duplicate member delivery during unrelated chats. It was run separately, with fresh type and rule checks and a release rebuild for the updated guides and this evidence.",
+    "regressions": "test/forum-plan-stop.test.ts covers authorization, edits, archives, recovery, a stale claim confirmation, activity after restart, two simultaneous workers, verified checkout after stop and a two-page index. Before the final fixes the late confirmation succeeded, a dependency edit could point to stopped work and a publisher could replay a damaged index as successful. All three cases now pass.",
+    "release": "bun run verify package linux-x64 passed the standalone and archive smoke checks. The executable lists --operator and stop-plan in agent --help.",
+    "nativeScope": "Real Codex and Claude Code on simulated Discord. In each pairing the author was interrupted during inference and the reviewer returned before the poll. No output landed after stop. Fresh clients found no further work. The positive run exercised two reviews, receipt loss and a dependent checkout with an operator configured. The first positive trial halted on a changed review decision during a format retry. A fresh fixture and the final rerun both passed without relaxing the verdict check. The routing probe delivers the same member stop twice through the simulated gateway between turns of independent Codex and Claude conversations.",
+    "native": {
+      "bun run verify forum stopping": {
+        "discord": "simulated",
+        "pairs": [
+          {
+            "author": "codex",
+            "reviewer": "claude",
+            "aborted": [
+              "codex"
+            ],
+            "returnedBeforePoll": [
+              "claude"
+            ],
+            "lateWrites": 0,
+            "restartWrites": 0,
+            "unrelatedReads": 0,
+            "phoneCancelled": 2
+          },
+          {
+            "author": "claude",
+            "reviewer": "codex",
+            "aborted": [
+              "claude"
+            ],
+            "returnedBeforePoll": [
+              "codex"
+            ],
+            "lateWrites": 0,
+            "restartWrites": 0,
+            "unrelatedReads": 0,
+            "phoneCancelled": 2
+          }
+        ]
+      },
+      "bun scripts/live/forum-planning.ts --scoped --decisions --operator": {
+        "discord": "simulated",
+        "scope": "plan",
+        "creatorProcesses": 5,
+        "operator": "100000000000000004",
+        "release": "1582233684533051393",
+        "decisions": [
+          "1582233684533051396",
+          "1582233684533051399"
+        ],
+        "reviewerProcesses": 5,
+        "lostReviewReceipts": 2,
+        "spentRestarts": 3,
+        "archivedParent": true,
+        "phoneReviews": 2,
+        "phoneApprovals": 2,
+        "phoneRestarts": 2,
+        "interruptedWrites": [
+          5,
+          7,
+          8
+        ],
+        "prematureClaimsDenied": 3,
+        "parent": {
+          "author": "codex",
+          "reviewer": "claude",
+          "sha256": "bb122f76b80eea9a25228334b5bc905ca2fa388385ba498549960c50484cbc82"
+        },
+        "child": {
+          "author": "claude",
+          "reviewer": "codex",
+          "sha256": "0276292df1108da8b71d8f19e4783378c9eecc1002b8f04e6e822ec0cca01705"
+        },
+        "replayWrites": 0,
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      "bun run verify forum routing": {
+        "discord": "simulated",
+        "claudeTurns": 2,
+        "codexTurns": 2,
+        "unrelatedInputs": 0,
+        "crossReplies": 0,
+        "planStop": "cancelled",
+        "stopDeliveries": 2,
+        "beforeConnection": "skipped",
+        "replay": "idle",
+        "retaggedSession": "skipped",
+        "assignedTask": "claimed"
+      }
+    },
+    "scaleProbe": "With the simulated discord fixture publish 101 independent tasks with an operator, complete one and lease ten. Add 1,000 unrelated posts by the same publisher. Count transport calls after connecting, invoking stop-plan twice and then plan on a fresh client. Confirm no further scoped claim succeeds. The stop reads only the plan. Full status still scales with member count.",
+    "scale": {
+      "discord": "simulated",
+      "members": 101,
+      "neighbors": 1000,
+      "initialLeases": 10,
+      "stop": {
+        "reads": 6,
+        "writes": 1,
+        "posts": 1
+      },
+      "recovered": {
+        "reads": 2,
+        "writes": 0,
+        "posts": 1
+      },
+      "status": {
+        "reads": 204,
+        "writes": 0,
+        "posts": 102
+      },
+      "counts": {
+        "done": 1,
+        "cancelled": 100
+      },
+      "unrelatedReads": 0,
+      "claimsDenied": true
+    },
+    "pilotScope": "One bot in swarm-pilot, three disposable posts. Drop responses after the seventh, eighth and twelfth writes. Stop the second task under lease and reject renewal and new pickup. Read the archived records again and check production routing for all three. The live actor used the publisher command. The phone, member and independent bot interactions in the other checks use simulated Discord.",
+    "pilotCommand": "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun run verify forum stop-plan",
+    "pilot": {
+      "posts": [
+        "1582232312492331119",
+        "1582232330809122896",
+        "1582232332172136458"
+      ],
+      "phone": {
+        "interaction": "simulated",
+        "entries": 3,
+        "targetsMatched": true
+      },
+      "counts": {
+        "cancelled": 1,
+        "done": 1
+      },
+      "release": "1582232432730575020",
+      "parent": "1582232481304944654",
+      "child": "1582232496685318209",
+      "stopped": {
+        "id": "1582232515429531879",
+        "by": "1571467342364545107"
+      },
+      "messages": 12,
+      "title": "Publish plan · 04772d240f5d",
+      "writes": 12,
+      "interruptions": [
+        7,
+        8,
+        12
+      ],
+      "scopedClaims": 2,
+      "recoveredClaims": 2,
+      "prematureClaimsDenied": 2,
+      "replayWrites": 0,
+      "unrelatedMessageReads": 0,
+      "directory": "restricted to three trial posts",
+      "discord": "swarm-pilot",
+      "scriptedUser": true,
+      "bots": 1
+    },
+    "readBackCommand": "DISWARM_PILOT_FORUM_ID=1575691560027422740 DISWARM_CHECK_STOP=1 bun scripts/live/forum-plan.ts \"Publish plan · 04772d240f5d\" 1582232312492331119 1582232330809122896 1582232332172136458",
+    "readBack": {
+      "checkedAt": "2026-12-15T03:11:20.327Z",
+      "forum": "1575691560027422740",
+      "archived": true,
+      "posts": [
+        "1582232312492331119",
+        "1582232330809122896",
+        "1582232332172136458"
+      ],
+      "phone": {
+        "interaction": "simulated",
+        "entries": 3,
+        "targetsMatched": true
+      },
+      "counts": {
+        "cancelled": 1,
+        "done": 1
+      },
+      "release": "1582232432730575020",
+      "parent": "1582232481304944654",
+      "child": "1582232496685318209",
+      "stopped": {
+        "id": "1582232515429531879",
+        "by": "1571467342364545107"
+      },
+      "messages": 12,
+      "production": [
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        }
+      ]
+    },
+    "managedScope": "Separate read-back of the original managed task in the pilot. Scripted approval, actual independent reviewer and the Discord patch are linked to the same task. This does not establish member sign-off or a live second bot.",
+    "managedReadBack": {
+      "checkedAt": "2026-12-15T03:11:31.038Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "guild": "883062752736858153",
+      "forum": "1575691560027422740",
+      "post": "1581963958666010786",
+      "starter": "1581963958666010786",
+      "reply": "1581963966840578189",
+      "candidate": "1581963974386130954",
+      "attachment": "1581963974185062562",
+      "verdict": "1581964077247496196",
+      "bytes": 170,
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "receiptSha256": "7f2465a4677f08eeac3925232f00218041169f868490a87297175ad19a59355e",
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      },
+      "download": {
+        "version": "2484cc2ed7494e6fa42f2183f08c823aa320514cc7b0fe867eb780be4de2725e",
+        "staleVersionDenied": true,
+        "wrongHashDenied": true,
+        "filesAfterDenials": 0,
+        "verifiedRetry": true
+      }
+    },
+    "rollbackCommand": "bun scripts/live/forum-rollback.ts --stopping",
+    "rollbackTrial": {
+      "discord": "simulated",
+      "revision": "f1b91428663e2d6f64b58dec992179d5c95bf7e6",
+      "cases": [
+        {
+          "oldUnscopedDenied": true,
+          "oldScopedDenied": true,
+          "oldDirectDenied": true,
+          "olderWorkerWritesOnStoppedPlan": 0,
+          "recoveredCancellations": 2,
+          "plainPlanInteroperable": true
+        }
+      ]
+    },
+    "rollback": "Stop affected plans and check their receipts with an upgraded client before downgrading. Preserve history and retain the new client to inspect those plans. The earlier build sees the new members as discussion and cannot pick them up. Publish a regular plan under a new key only for work still needed. Existing plain plans continue to work."
+  },
   "planDecisions": {
     "entry": "Run diswarm agent plan POST to get the published release message ID. Add --plan POST --after RELEASE --limit N to review --ready on each restart. Keep the same reviewer bot and trust settings. Use one running process per reviewer bot. No shared disk, service change or new Discord command is required.",
     "example": "diswarm agent review claude --ready --plan POST --after RELEASE --limit 3 --from PUBLISHER --by AUTHOR --base COMMIT --repo PATH",

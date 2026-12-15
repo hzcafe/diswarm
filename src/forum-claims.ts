@@ -58,6 +58,10 @@ function unconfirmed(fresh: RecordView, actor: string, proof: ChangeProof, sent:
   throw Error('The post changed or the command was unconfirmed. Read the current task before acting.');
 }
 
+function lastControl(task: ForumTask) {
+  return task.stopped?.id ?? task.revision;
+}
+
 // The next worker can act before Discord returns our write.
 export function confirmChange(fresh: RecordView, actor: string, { prior, content, proof }: Change, sent: Sent) {
   const message = fresh.messages.find(m => m.author.id === actor && m.content === content &&
@@ -65,7 +69,7 @@ export function confirmChange(fresh: RecordView, actor: string, { prior, content
   if (!message) unconfirmed(fresh, actor, proof, sent);
   if ('id' in sent && message.id !== sent.id) throw Error('Discord returned a different command receipt.');
   if (proof.evidence) checkEvidence(fresh, proof.evidence);
-  if (fresh.task.revision === message.id) {
+  if (lastControl(fresh.task) === message.id) {
     if (fresh.task.expired) throw Error('The claim expired before confirmation. Read the current task.');
     if (!proof.patch) return {};
   }

@@ -2,7 +2,8 @@ import { MessageFlags, Routes } from 'discord.js';
 import { sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import { attachmentVersion, getMessage, postReceipt, scanConcurrency, type ForumMessage, type ForumThread, type Transport } from './forum-api.js';
-import { starterLine } from './forum-graph.js';
+import { draftBrief, starterLine } from './forum-publication.js';
+export { draftBrief } from './forum-publication.js';
 import { discordId, gitCommit, projectName } from './forum-task.js';
 
 function origin(commit?: string, project?: string) {
@@ -14,7 +15,7 @@ function origin(commit?: string, project?: string) {
   return commit ? ' at ' + commit : '';
 }
 
-export type Opening = { inbox?: string; via?: string; for?: string; needs?: string[]; base?: string; project?: string };
+export type Opening = { governed?: boolean; inbox?: string; via?: string; for?: string; needs?: string[]; base?: string; project?: string };
 
 function delegate({ inbox, via }: Opening, publisher: string) {
   if (inbox === undefined && via === undefined) return '';
@@ -26,7 +27,8 @@ function delegate({ inbox, via }: Opening, publisher: string) {
 export function taskHeader(options: Opening, publisher: string) {
   const { for: assignee, needs = [], base, project } = options;
   const target = assignee === undefined ? '' : ' <@' + discordId(assignee) + '>';
-  const prerequisites = needs.length ? ' after ' + needs.map(id => '<#' + id + '>').join(' ') : '';
+  const relation = options.governed ? ' under ' : ' after ';
+  const prerequisites = needs.length ? relation + needs.map(id => '<#' + id + '>').join(' ') : '';
   return '!task' + target + origin(base, project) + delegate(options, publisher) + prerequisites;
 }
 
@@ -35,11 +37,6 @@ type Creation = { title: string; brief: string; options: CreateOptions };
 
 const conflict = 'Conflicting task request. Check the original post before creating work.';
 const prefix = '-# Task request · ';
-export function draftBrief(message: ForumMessage) {
-  if (!message.author.bot || message.id !== message.channel_id) return undefined;
-  return /^-# Task request · [a-f0-9]{24} · [a-f0-9]{64}\n([\s\S]+)$/.exec(message.content)?.[1];
-}
-
 export function ordinaryStarter(view: RecordView) {
   if (view.messages[0] && draftBrief(view.messages[0]) !== undefined) throw Error('Retry create with the original request key.');
 }

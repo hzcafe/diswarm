@@ -1,3 +1,5 @@
+import { references } from './forum-reference.js';
+export { addressed, directReason, references, replyTo } from './forum-reference.js';
 import { inboxTarget, mention } from './forum-delegation.js';
 import type { ForumMessage, ForumThread } from './forum-api.js';
 
@@ -12,7 +14,7 @@ const channel = /^<#([1-9]\d{16,19})>$/;
 const firstLine = (text: string) => (text.split('\n', 1)[0] ?? '').trim();
 export function controlText(text: string) {
   const [word = ''] = firstLine(text).split(/\s+/);
-  return word === '!task' || controls.has(word);
+  return word === '!task' || word === '!stop-plan' || controls.has(word);
 }
 
 export const projectName = /^[a-z][a-z0-9_-]{0,47}$/;
@@ -25,6 +27,9 @@ type Lease = { id: string; seconds: number; expiresAt: number };
 type Status = 'discussion' | 'ready' | 'claimed' | 'blocked' | 'review' | 'done' | 'cancelled' | 'failed';
 export type ForumTask = {
   state: Status;
+  plan?: string;
+  operator?: string;
+  stopped?: { id: string; by: string };
   assignee?: string;
   inboxBot?: string;
   inboxFor?: string;
@@ -64,39 +69,17 @@ function assignment(args: string[], author: Command) {
 function opening(args: string[], id: string, author: Command) {
   const target = assignment(args, author);
   if (!target) return undefined;
-  if (args.length && (args.shift() !== 'after' || !args.length)) return undefined;
+  const relation = args.shift();
+  const governed = relation === 'under' && author.bot;
+  if (relation && ((!governed && relation !== 'after') || !args.length)) return undefined;
   const needs = referencesBefore(args, id);
-  return needs && { ...target, needs };
+  return needs && { ...target, needs, ...governed && { plan:needs[0] } };
 }
 
 function referencesBefore(args: string[], before?: string) {
   const needs = args.map(value => value.match(channel)?.[1]);
   if (!needs.every((need): need is string => !!need && (!before || compareIds(need, before) < 0))) return undefined;
   return [...new Set(needs)];
-}
-
-type Destination = Pick<ForumThread, 'id' | 'guild_id'>;
-
-export function replyTo(message: Pick<ForumMessage, 'message_reference'>, thread: Destination) {
-  const parent = message.message_reference;
-  if (!parent || (parent.type ?? 0) !== 0 || (parent.channel_id ?? thread.id) !== thread.id ||
-      (parent.guild_id ?? thread.guild_id) !== thread.guild_id) return undefined;
-  return parent.message_id;
-}
-
-export function references(message: ForumMessage, thread: Destination, revision: string) {
-  return replyTo(message, thread) === revision;
-}
-
-export function addressed(message: ForumMessage, me: string) {
-  return message.mentions.some(user => user.id === me) || message.content.includes('<@' + me + '>') || message.content.includes('<@!' + me + '>');
-}
-
-export function directReason(message: ForumMessage, thread: Destination, me: string, own: Set<string>) {
-  if (message.webhook_id) return undefined;
-  if (addressed(message, me)) return 'mention';
-  const parent = replyTo(message, thread);
-  return parent && own.has(parent) ? 'reply' : undefined;
 }
 
 export function commandTarget(task: ForumTask, content: string) {
@@ -114,24 +97,25 @@ function resumeReply(task: ForumTask, thread: ForumThread, message: ForumMessage
 // Bot commands reply to the transition they observed. Two competing claims can share a parent.
 function current(task: ForumTask, thread: ForumThread, message: ForumMessage) {
   if (firstLine(message.content) === '!resume') return resumeReply(task, thread, message);
-  const directed = /^!(ask|clarify)(?:\s|$)/.test(message.content.trimStart());
+  const directed = /^!(ask|clarify|stop-plan)(?:\s|$)/.test(message.content.trimStart());
   if (message.id === thread.id || (!directed && !message.author.bot && (!task.lease || task.holder !== message.author.id))) return true;
   return references(message, thread, commandTarget(task, message.content));
 }
 
-function submissionFile(m: ForumMessage) {
+function invalidSubmission(m: ForumMessage) {
+  if (!/^!submit(?:\s|$)/.test(m.content.trimStart())) return false;
   const [file] = m.attachments;
-  return m.attachments.length === 1 && file?.filename === patchName && file.size > 0 && file.size <= fileLimit;
+  return m.attachments.length !== 1 || file?.filename !== patchName || file.size < 1 || file.size > fileLimit;
 }
 
 export function transition(task: ForumTask, thread: ForumThread, message: ForumMessage, readyAfter: string | null) {
   if (message.webhook_id || message.edited_timestamp || !controlText(message.content)) return undefined;
   const active = task.lease ? taskAt(task, postedAt(message.id)) : task;
   if (!current(active, thread, message)) return undefined;
-  if (/^!submit(?:\s|$)/.test(message.content.trimStart()) && !submissionFile(message)) return undefined;
+  if (invalidSubmission(message)) return undefined;
   const ready = readyAfter !== null && compareIds(message.id, readyAfter) > 0;
   const next = control(active, thread, { actor: message.author.id, bot: message.author.bot, content: message.content, ready, receipt: message.id });
-  return next && { ...next, revision: message.id };
+  return next && { ...next, revision: next.stopped ? task.revision : message.id };
 }
 
 type Command = { actor: string; bot?: boolean; content: string; ready: boolean; receipt?: string };
@@ -221,7 +205,7 @@ const controls = new Map<string, (input: Context) => ForumTask | undefined>([
   ['!needs', ({ task, owner, args, content, receipt }) => {
     if (!owner || task.holder || !args.length || content.trim().includes('\n')) return undefined;
     const needs = args.length === 1 && args[0] === 'none' ? [] : referencesBefore(args, receipt);
-    return needs && { ...task, needs, expired: undefined };
+    return needs && { ...task, needs: task.plan ? [...new Set([task.plan, ...needs])] : needs, expired: undefined };
   }],
   ['!renew', ({ task, holder, args, receipt }) => {
     if (!holder || !task.lease || args.length > 1) return undefined;
@@ -312,12 +296,28 @@ function assigneeId(args: string[]) {
   return args[0]?.match(mention)?.[1];
 }
 
+function allowed(state: Status, command: string) {
+  return state !== 'failed' || command === '!reopen' || command === '!cancel';
+}
+
+function stopPlan(task: ForumTask, publisher: string, input: Command) {
+  if (!task.operator || task.stopped || input.content.trim() !== '!stop-plan') return undefined;
+  if (input.bot ? input.actor !== publisher : input.actor !== task.operator) return undefined;
+  return input.receipt ? { ...task, stopped: { id:input.receipt, by:input.actor } } : task;
+}
+
+export function stoppedTask(task: ForumTask, stopped: ForumTask['stopped']): ForumTask {
+  if (!stopped || task.state === 'done' || task.state === 'cancelled') return task;
+  return { ...free(task), state:'cancelled', stopped, result:'Plan stopped.' };
+}
+
 export function control(task: ForumTask, thread: ForumThread, input: Command): ForumTask | undefined {
-  if (['done', 'cancelled'].includes(task.state)) return undefined;
+  if (task.state === 'done') return stopPlan(task, thread.owner_id, input);
+  if (task.state === 'cancelled') return undefined;
   const owner = input.actor === thread.owner_id;
   const content = input.content.trimStart();
   const [command = '', ...args] = firstLine(content).split(/\s+/);
-  if (task.state === 'failed' && !['!reopen', '!cancel'].includes(command)) return undefined;
+  if (!allowed(task.state, command)) return undefined;
   if (task.state === 'discussion') {
     if (!owner || command !== '!task') return undefined;
     const start = opening(args, thread.id, input);

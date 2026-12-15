@@ -40,6 +40,7 @@ function deliveryReason(m: ForumMessage, reader: Audience, thread: ForumThread):
 
 function taskPosition(view: RecordView) {
   const { task, readyAfter } = view;
+  if (task.stopped) return task.stopped.id;
   return readyAfter && compareIds(readyAfter, task.revision) > 0 ? readyAfter : task.revision;
 }
 
@@ -58,14 +59,19 @@ function taskVersion(view: RecordView, reader: Audience, previous: ReturnType<Se
   return version;
 }
 
+function localSource({ task }: RecordView) {
+  return task.stopped && !task.plan ? task.stopped.id : task.revision;
+}
+
 function taskUpdate(view: RecordView, reader: Audience, previous: ReturnType<Seen['get']>): Event | undefined {
   const { thread, task, messages } = view;
   const version = taskVersion(view, reader, previous);
   if (version === undefined) return undefined;
-  const source = messages.find(m => m.id === task.revision);
-  const ownAction = !task.expired && source?.author.id === reader.me && taskPosition(view) === task.revision;
-  if (ownAction && previous?.id !== task.revision) return undefined;
-  return { reason: 'task', post: thread.id, id: task.revision, version, task: summary(view),
+  const id = localSource(view);
+  const source = messages.find(m => m.id === id);
+  const ownAction = !task.expired && source?.author.id === reader.me && taskPosition(view) === id;
+  if (ownAction && previous?.id !== id) return undefined;
+  return { reason: 'task', post: thread.id, id, version, task: summary(view),
     message: source && entry(source, view.thread, view.accepted) };
 }
 

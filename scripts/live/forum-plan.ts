@@ -16,7 +16,7 @@ const first = 'Scripted plan · first task', last = 'Scripted plan · dependent 
 const fixture = 'Testing plan recovery. No action needed.';
 const receipt = z.object({ plan: z.string(), release: z.string(), tasks: z.array(z.object({ id: z.string() })) });
 
-function scoped(rest: Transport, site: ForumAgent, created: (post: string) => void) {
+function scoped(rest: Transport, site: ForumAgent, created: (post: string) => void, stopping: boolean) {
   const posts: string[] = [];
   const allowed = new Set<string>([Routes.user('@me'), Routes.currentApplication(), Routes.channel(site.forum)]);
   let writes = 0, disconnected = false;
@@ -47,7 +47,7 @@ function scoped(rest: Transport, site: ForumAgent, created: (post: string) => vo
         allowed.add(Routes.channelMessage(post, post));
         allowed.add(Routes.channelMessages(post));
       }
-      if (writes === 7 || writes === 8) {
+      if (writes === 7 || writes === 8 || (stopping && writes === 12)) {
         disconnected = true;
         throw Error('Scripted disconnect');
       }
@@ -72,7 +72,10 @@ async function replayPhone(plan: RecordView, tasks: RecordView[]) {
   await using ui = phone(d);
   for (const { thread } of [plan, ...tasks]) {
     const page = await ui.interact('plan', undefined, true, { channelId:thread.id });
-    assert(page.content.includes('2/2 done'));
+    if (plan.task.stopped) {
+      assert(page.content.includes('1/2 done') && page.content.includes('1 cancelled'));
+      assert(page.buttons.some(b => b.url?.endsWith('/' + plan.thread.id + '/' + plan.task.stopped?.id)));
+    } else assert(page.content.includes('2/2 done'));
     assert(page.buttons.some(b => b.url?.endsWith('/' + plan.thread.id + '/' + plan.task.revision)));
     for (const [i,item] of tasks.entries()) {
       const button = page.buttons.find(b => b.label === 'Open ' + (i + 1));
@@ -82,16 +85,17 @@ async function replayPhone(plan: RecordView, tasks: RecordView[]) {
   return { interaction:'simulated', entries:3, targetsMatched:true };
 }
 
-async function check(agent: ForumAgent, posts: string[]) {
+async function check(agent: ForumAgent, posts: string[], stopping = false) {
   const read = agent.snapshot();
   const [plan, before, after] = await Promise.all(posts.map(id => read(id)));
   assert(plan && before && after);
   assert(before.thread.name === first && after.thread.name === last && plan.thread.name.startsWith('Publish plan · '));
   for (const item of [plan, before, after]) {
-    assert.equal(item.messages.length, 4);
-    assert.equal(item.accepted.size, 3);
+    const count: number = stopping ? (item === plan ? 5 : item === after ? 3 : 4) : 4;
+    assert.equal(item.messages.length, count);
+    assert.equal(item.accepted.size, count - 1);
     assert(item.messages.every(m => m.author.id === agent.me && m.author.bot && !m.webhook_id && !m.edited_timestamp));
-    assert.equal(item.task.state, 'done');
+    assert.equal(item.task.state, stopping && item === after ? 'cancelled' : 'done');
   }
   assert.deepEqual(before.task.needs, [plan.thread.id]);
   assert.deepEqual(after.task.needs, [plan.thread.id, before.thread.id]);
@@ -100,15 +104,36 @@ async function check(agent: ForumAgent, posts: string[]) {
   assert.equal(after.prerequisiteResults[1]?.result, 'First result.');
   const status = z.object({ counts: z.record(z.string(),z.number()), tasks: z.array(z.object({ id:z.string() })) })
     .parse(await forumCommand(agent,['plan',plan.thread.id]));
-  assert.deepEqual(status.counts, { done:2 });
+  if (stopping) {
+    assert.equal(plan.task.operator, agent.me);
+    assert.deepEqual(plan.task.stopped, { id:plan.messages[4]?.id, by:agent.me });
+    assert.deepEqual(after.task.stopped, plan.task.stopped);
+    assert(!after.task.lease && !after.task.holder);
+  }
+  assert.deepEqual(status.counts, stopping ? { done:1, cancelled:1 } : { done:2 });
   assert.deepEqual(status.tasks.map(t => t.id), [after.thread.id, before.thread.id]);
-  return { posts, phone:await replayPhone(plan,[after,before]), counts:status.counts, release: plan.task.revision, parent: before.task.revision, child: after.task.revision, messages: 12 };
+  return { posts, phone:await replayPhone(plan,[after,before]), counts:status.counts, release: plan.task.revision, parent: before.task.revision, child: after.task.revision, stopped:plan.task.stopped, messages: 12 };
 }
 
-export async function planTrial(rest: Transport, forum: string, actor: string, created: (post: string) => void) {
+async function stopActive(reconnect: () => Promise<ForumAgent>, plan: string, release: string, task: {id:string;lease:{id:string}}) {
+  const args = ['stop-plan',plan,release];
+  await assert.rejects(forumCommand(await reconnect(),args), /Scripted disconnect/);
+  const stopped = await forumCommand(await reconnect(),args);
+  assert.deepEqual(await forumCommand(await reconnect(),args), stopped);
+  await assert.rejects(forumCommand(await reconnect(), ['renew',task.id,'--claim',task.lease.id]), /stale/);
+  await assert.rejects(forumCommand(await reconnect(), ['claim','--ready','--plan',plan]), /No ready/);
+}
+
+type Trial = { rest: Transport; forum: string; actor: string; created: (post: string) => void };
+export const planTrial = (rest:Transport,forum:string,actor:string,created:Trial['created']) =>
+  exercise({rest,forum,actor,created}, false);
+export const stopPlanTrial = (rest:Transport,forum:string,actor:string,created:Trial['created']) =>
+  exercise({rest,forum,actor,created}, true);
+
+async function exercise({ rest, forum, actor, created }: Trial, stopping: boolean) {
   const site = await ForumAgent.connect(rest, forum);
   assert.equal(site.me, actor);
-  const trial = scoped(rest, site, created);
+  const trial = scoped(rest, site, created, stopping);
   await using dir = await temporaryDirectory(join(process.cwd(), 'diswarm-plan-'));
   const file = join(dir.path, 'plan.json');
   await Bun.write(file, JSON.stringify([
@@ -116,6 +141,7 @@ export async function planTrial(rest: Transport, forum: string, actor: string, c
     { key: 'prepare', title: first, text: fixture, for: actor }
   ]));
   const args = ['plan', '--file', file, '--request', randomUUID()];
+  if (stopping) args.push('--operator',actor);
   const reconnect = async () => {
     const agent = await trial.reconnect();
     assert.equal(agent.me, actor);
@@ -141,13 +167,14 @@ export async function planTrial(rest: Transport, forum: string, actor: string, c
     const held = pickup.parse(await forumCommand(await reconnect(), claim));
     assert.equal(held.id, id);
     assert.deepEqual(pickup.parse(await forumCommand(await reconnect(), claim)), held);
-    await forumCommand(agent, ['done', id, text, '--claim', held.lease.id]);
+    if (stopping && id === child) await stopActive(reconnect,gate,result.release,held);
+    else await forumCommand(agent, ['done', id, text, '--claim', held.lease.id]);
   }
   assert.deepEqual(receipt.parse(await forumCommand(await reconnect(), args)), result);
-  const verified = await check(agent, trial.posts);
+  const verified = await check(agent, trial.posts, stopping);
   assert.equal(verified.release, result.release);
   return { ...verified, title: 'Publish plan · ' + preview.digest.slice(0, 12), writes: trial.writes,
-    interruptions:[7,8], scopedClaims:2, recoveredClaims:2, prematureClaimsDenied:2, replayWrites:0, unrelatedMessageReads:0, directory:'restricted to three trial posts' };
+    interruptions:stopping ? [7,8,12] : [7,8], scopedClaims:2, recoveredClaims:2, prematureClaimsDenied:2, replayWrites:0, unrelatedMessageReads:0, directory:'restricted to three trial posts' };
 }
 
 if (import.meta.main) {
@@ -157,5 +184,5 @@ if (import.meta.main) {
   const { agent, forum, production: gate } = await archivedTrial(discordId(posts[0]), title);
   const production = [gate];
   for (const [i, name] of [first, last].entries()) production.push((await archivedTrial(discordId(posts[i + 1]), name)).production);
-  console.log(JSON.stringify({ checkedAt: new Date(), forum, archived: true, ...await check(agent, posts), production }));
+  console.log(JSON.stringify({ checkedAt: new Date(), forum, archived: true, ...await check(agent, posts, process.env.DISWARM_CHECK_STOP === '1'), production }));
 }

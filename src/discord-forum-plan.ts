@@ -86,7 +86,11 @@ function panel(reader: Reader, result: Plan, request: Request): InteractionEditR
   const navigate = (label: string, target: number) => discordButton(id + Number(request.focus) + ':' + target, label);
   const buttons = pageButtons(page.index, page.more, navigate);
   buttons.push(navigate('Refresh', page.index), discordButton(id + Number(!request.focus) + ':0', request.focus ? 'All tasks' : 'Needs attention'));
+  if (result.stopped) lines.splice(1,0,'Stopped by <@' + result.stopped.by + '> · Unfinished tasks cancelled.');
+  else if (reader.owner === result.operator && result.views.some(v => !['done','cancelled'].includes(v.task.state)))
+    lines.splice(1,0,'To cancel all unfinished tasks, open the plan and reply `!stop-plan` to the release.');
   const actions = [jump(reader, 'Open plan', result.post, result.release), discordButton(reader.prefix + 'forum:0', 'Forum questions')];
+  if (result.stopped) actions.push(jump(reader, 'Stop receipt', result.post, result.stopped.id));
   return { content:lines.join('\n'), components:buttonRows(links, buttons, actions), embeds:[],
     flags:MessageFlags.SuppressEmbeds, allowedMentions:{ parse:[] } };
 }

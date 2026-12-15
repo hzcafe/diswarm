@@ -8,11 +8,12 @@ import { Bridge } from '../../src/bridge.js';
 import { CodexClient } from '../../src/codex.js';
 import { defaultSocket, type Config } from '../../src/config.js';
 import { DiscordAdapter } from '../../src/discord.js';
+import { ForumAgent } from '../../src/forum-agent.js';
 import { forumCommand } from '../../src/forum-cli.js';
 import { nativeReply } from '../../src/forum-native.js';
 import { Store } from '../../src/store.js';
 import { temporaryDirectory } from '../../src/temporary-directory.js';
-import { alice, bob, discord, forum, guild, owner } from '../../test/fixtures/forum.js';
+import { alice, bob, discord, forum, guild, owner, publisher } from '../../test/fixtures/forum.js';
 import { openClaude, until } from './forum-bridge.js';
 
 const chat = { id: '700000000000000001', name: 'Diswarm chat' };
@@ -58,6 +59,25 @@ function gateway(adapter: DiscordAdapter, d: ReturnType<typeof discord>) {
       attachments: new Map(), webhookId: null, react: async () => {}, reply: async () => {} };
     for (let i = 0; i < 2; i++) adapter.client.emit(Events.MessageCreate, msg as unknown as ClientEvents[Events.MessageCreate][0]);
   };
+}
+
+async function stopPlan(d: ReturnType<typeof discord>, emit: ReturnType<typeof gateway>) {
+  await using dir = await temporaryDirectory(join(process.cwd(), 'routing-plan-'));
+  const path = join(dir.path,'plan.json');
+  await Bun.write(path, JSON.stringify([{text:'Independent build'}]));
+  const reads = new Set<string>();
+  const creator = await ForumAgent.connect(d.api(publisher,undefined,reads),forum,d.now);
+  const worker = await ForumAgent.connect(d.api(alice,undefined,reads),forum,d.now);
+  const result = await creator.plan(path,{ request:'plan',operator:owner });
+  assert('plan' in result);
+  const { plan, release, tasks } = result;
+  const post = tasks[0]!.id;
+  await forumCommand(worker,['claim',post,'--lease-seconds','300']);
+  const reply = d.send(plan,owner,'!stop-plan',{message_reference:{message_id:release,channel_id:plan}});
+  emit(plan, reply.id);
+  assert.equal((await worker.inspect(post)).state,'cancelled');
+  assert.deepEqual(reads,new Set([post,plan]));
+  return { plan, post, reply:reply.id };
 }
 
 async function run() {
@@ -111,6 +131,7 @@ async function run() {
     assert.equal(d.reads.size, 0);
     emit(task);
     await turn(1, personal, conversation);
+    const stopped = await stopPlan(d,emit);
     const followup = 'Which code did I ask you to remember? Reply with only the code.';
     await turn(2, d.send(personal, owner, followup).id, d.send(conversation, owner, followup).id);
     assert.deepEqual(await ask(), idle);
@@ -119,13 +140,15 @@ async function run() {
     assert.equal(store.inputs().length, 2);
     assert.equal(store.inputs(base.threadId).length, 0);
     assert(!store.byChannel(conversation) && !store.byChannel(task));
+    assert(!store.byChannel(stopped.plan) && !store.byChannel(stopped.post) && !store.inputPreparation(stopped.reply));
+    assert.equal(d.posts.get(stopped.plan)?.messages.at(-1)?.id,stopped.reply);
     assert.equal(shared.length, 4);
     assert.equal(cards.filter(m => m.author.id === alice).length, 0);
     assert.equal((await d.run(alice, 'claim', '--ready', '--from', owner)).id, task);
     d.posts.get(personal)!.thread.applied_tags = [chat.id];
     await assert.rejects(d.run(alice, 'show', personal), /outside the worker board/);
     console.log(JSON.stringify({ discord: 'simulated', claudeTurns: 2, codexTurns: 2, unrelatedInputs: 0, crossReplies: 0,
-      beforeConnection: 'skipped', replay: 'idle', retaggedSession: 'skipped', assignedTask: 'claimed' }));
+      planStop:'cancelled', stopDeliveries:2, beforeConnection: 'skipped', replay: 'idle', retaggedSession: 'skipped', assignedTask: 'claimed' }));
   } finally {
     try { await adapter.close(); await bridge.stop(); }
     finally { codex.stop(); store.close(); }

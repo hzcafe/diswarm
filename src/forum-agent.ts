@@ -12,7 +12,8 @@ import { answer } from './forum-answer.js';
 import { prepareReply } from './forum-reply.js';
 import { decisions } from './forum-question.js';
 import { readUpload, uploadFile } from './forum-upload.js';
-import { graph, starterLine, starterVersion, validNeeds } from './forum-graph.js';
+import { starterLine } from './forum-publication.js';
+import { graph, starterVersion, validNeeds } from './forum-graph.js';
 import { saveAttachment, type FileTarget, type PrerequisiteResult } from './forum-evidence.js';
 
 export { missing } from './forum-discussion.js';

@@ -5,12 +5,11 @@ import { sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import type { Transport } from './forum-api.js';
 import { checkDraft, drafts, planEntry, publishDraft, requestFor, requestKey } from './forum-create.js';
-import { checkPages, publication, stagePages } from './forum-plan-scope.js';
-import { starterLine } from './forum-graph.js';
+import { checkPages, publication, stagePages, starterLine } from './forum-publication.js';
 import { discordId } from './forum-task.js';
 import { dependencyOrder } from './task-dependencies.js';
 
-export type PlanOptions = { inbox?: string; via?: string; request: string; tag?: string[]; project?: string; base?: string; preview?: boolean };
+export type PlanOptions = { operator?: string; inbox?: string; via?: string; request: string; tag?: string[]; project?: string; base?: string; preview?: boolean };
 const rows = z.array(z.strictObject({
   key: z.string().regex(/^[a-zA-Z_][\w.-]{0,99}$/).optional(),
   title: z.string().trim().min(1).max(100).optional(),
@@ -44,25 +43,27 @@ function parse(document: unknown) {
 function prepare(agent: ForumAgent, document: unknown, options: PlanOptions) {
   const { steps, order, local, external } = parse(document);
   const { base, project, inbox, via } = options;
+  const operator = options.operator === undefined ? undefined : discordId(options.operator);
+  const access = operator ? '\n-# Stop access · <@' + operator + '>' : '';
   const tags = [...new Set((options.tag ?? []).map(discordId))].toSorted();
   if (tags.length > 5) throw Error('Choose up to five tags.');
-  const digest = sha256Json([steps, base, project, tags, ...inbox ? [inbox, via] : []]);
+  const digest = sha256Json([steps, base, project, tags, ...inbox ? [inbox, via] : [], ...operator ? [{operator}] : []]);
   const name = 'plan/' + requestKey(options.request) + '/';
   const gate = requestFor(agent, {
     title: 'Publish plan · ' + digest.slice(0, 12),
-    brief: 'Preparing ' + steps.length + ' tasks. Publication releases them together.\n-# Plan SHA-256 ' + digest,
+    brief: 'Preparing ' + steps.length + ' tasks. Publication releases them together.\n-# Plan SHA-256 ' + digest + access,
     options: { for: agent.me }
   }, tags, name + 'release');
   const markers = new Map([[gate.marker, gate.title]]);
   const request = (i: number, needs: string[]) => {
     const row = steps[i];
     if (!row) throw Error(conflict);
-    return requestFor(agent, { title: row.title, brief: row.text, options: { for: row.for, base, project, needs, inbox, via } }, tags, name + i);
+    return requestFor(agent, { title: row.title, brief: row.text, options: { for: row.for, base, project, needs, inbox, via, governed:!!operator } }, tags, name + i);
   };
   for (const [i, row] of steps.entries()) {
     markers.set(request(i, []).marker, row.title);
   }
-  return { steps, order, local, external, digest, gate, markers, request };
+  return { steps, order, local, external, digest, gate, markers, request, operator };
 }
 
 async function checkExternal(agent: ForumAgent, plan: Plan) {
@@ -139,6 +140,11 @@ async function reserve({ agent, rest, plan, index }: Context, gate: string) {
   return tasks;
 }
 
+function receipt(plan: Plan, gate: string, tasks: Item[], task: Pick<RecordView['task'], 'operator' | 'revision' | 'stopped'>) {
+  if (task.operator !== plan.operator) throw Error(conflict);
+  return { plan:gate, release:task.revision, tasks, ...task.stopped && { stopped:task.stopped } };
+}
+
 async function publish(context: Context, gate: string, revision: string) {
   const { agent, rest, plan } = context;
   const tasks = await reserve(context, gate);
@@ -162,7 +168,7 @@ async function publish(context: Context, gate: string, revision: string) {
   const done = await agent.change(gate, '!done ' + result, {
     expected: revision, owner: agent.me, check: view => { sameOpening(view, plan.gate, fresh); checkPages(view, pages); }
   });
-  return { plan: gate, release: done.revision, tasks };
+  return receipt(plan, gate, tasks, done);
 }
 
 async function replay(context: Context, gate: string, revision: string) {
@@ -170,7 +176,7 @@ async function replay(context: Context, gate: string, revision: string) {
   const view = await context.agent.snapshot()(gate);
   sameOpening(view, context.plan.gate, context.index);
   if (view.task.revision !== revision || view.task.result !== publication(context.plan.digest, tasks).result) throw Error(conflict);
-  return { plan: gate, release: revision, tasks };
+  return receipt(context.plan, gate, tasks, view.task);
 }
 
 // One shared prerequisite lets older workers wait for the entire graph without a separate coordinator.
@@ -178,7 +184,7 @@ export async function importPlan(agent: ForumAgent, rest: Transport, file: strin
   const { bytes } = await readSharedFile(resolve(file), [process.cwd()], 2 * 1024 * 1024, new Set(['.json']));
   const plan = prepare(agent, JSON.parse(bytes.toString('utf8')), options);
   await checkExternal(agent, plan);
-  if (options.preview) return { digest: plan.digest, order: plan.order.map(i => i + 1), tasks: plan.steps };
+  if (options.preview) return { digest: plan.digest, ...options.operator && { operator:options.operator }, order: plan.order.map(i => i + 1), tasks: plan.steps };
   const index = await drafts(agent, rest, plan.markers);
   const gate = await stage(agent, rest, plan, index);
   const finish = gate.state === 'done' ? replay : publish;

@@ -14,7 +14,7 @@ const many = { ...text, multiple: true } as const;
 function parse(args: string[]) {
   return parseArgs({ args, allowPositionals: true, options: {
     history: { type: 'boolean' }, archived: { type: 'boolean' }, ready: { type: 'boolean' }, for: text, needs: many, none: { type: 'boolean' }, tag: many,
-    preview: { type: 'boolean' }, inbox: text, via: text, option: many, source: many, multiple: { type: 'boolean' },
+    preview: { type: 'boolean' }, operator: text, inbox: text, via: text, option: many, source: many, multiple: { type: 'boolean' },
     file: text, output: text, base: text, project: text, repo: text, reviewer: text, path: many, 'wait-seconds': text,
     state: text, all: { type: 'boolean' }, limit: text, version: text, sha256: text, images: { type: 'boolean' }, 'retry-format': { type: 'boolean' }, mentioned: { type: 'boolean' },
     from: many, by: many, 'from-bot': text, post: text, plan: text, after: text, 'lease-seconds': text, claim: text, request: text
@@ -171,7 +171,11 @@ const commands = new Map<string, Spec>([
     return agent.answer(id, arg, note, values.version);
   } }],
   ['create', { min: 2, options: ['inbox', 'via', 'for', 'needs', 'tag', 'base', 'project', 'request'], run: ({ agent, id, arg, values }) => agent.create(id, arg, values) }],
-  ['plan', { min: 0, max: 1, options: ['inbox', 'via', 'file', 'request', 'preview', 'tag', 'base', 'project'], run: async ({ agent, id, values }) => {
+  ['stop-plan', { min: 2, run: async ({ agent, id, arg }) => {
+    const { stopPlan } = await import('./forum-plan-scope.js');
+    return stopPlan(agent, discordId(id), discordId(arg));
+  } }],
+  ['plan', { min: 0, max: 1, options: ['operator', 'inbox', 'via', 'file', 'request', 'preview', 'tag', 'base', 'project'], run: async ({ agent, id, values }) => {
     if (id) {
       if (Object.keys(values).length) throw Error(agentUsage);
       const { planStatus } = await import('./forum-plan-scope.js');

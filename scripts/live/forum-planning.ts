@@ -6,11 +6,12 @@ import { forumCommand } from '../../src/forum-cli.js';
 import { afterPreface } from '../../src/forum-inference.js';
 import { nativeReply, type Harness } from '../../src/forum-native.js';
 import { phone } from '../../test/fixtures/forum-phone.js';
-import { alice, bob, forum, inboxBot, other } from '../../test/fixtures/forum.js';
+import { alice, bob, forum, inboxBot, other, owner } from '../../test/fixtures/forum.js';
 import { reviewFixture } from '../../test/fixtures/forum-review.js';
 import { checkpointReview, forumProcess } from './forum-process.js';
 
 const scoped = process.argv.includes('--scoped');
+const controlled = process.argv.includes('--operator');
 const malformed = process.argv.includes('--malformed');
 const checkpoint = process.argv.includes('--decisions');
 let nativePrefaces = 0;
@@ -19,6 +20,7 @@ type Trial = ReturnType<typeof reviewFixture>;
 function publish(d: Trial, stop?: number) {
   const cmd = [process.execPath, '--no-env-file', '--preload', join(import.meta.dir, '../../test/fixtures/forum-plan.ts'),
     join(import.meta.dir, '../../src/cli.ts'), 'agent', 'plan', '--request', 'release', '--file', 'plan.json', '--base', d.base];
+  if (controlled) cmd.push('--operator',owner);
   const env = { PATH: process.env.PATH, DISWARM_AGENT_TOKEN_FILE: join(d.dir, 'fixture-token'), DISWARM_AGENT_FORUM_ID: forum,
     DISWARM_AGENT_BOT_ID: inboxBot, PLAN_STOP_AFTER: String(stop) };
   const log = join(d.dir, 'posts.json');
@@ -140,6 +142,7 @@ async function verify() {
     for (const name of ['receipt.txt', 'copy.txt']) assert.equal(readFileSync(join(checkout.cwd, name), 'utf8'), code + '\n');
     assert(!d.reads.has(neighbor) && d.posts.get(neighbor)?.messages.length === 1);
     console.log(JSON.stringify({ discord:'simulated', scope: scoped ? 'plan' : 'post', creatorProcesses:5,
+      ...controlled && { operator:owner },
       ...budget && { ...budget, reviewerProcesses:5, lostReviewReceipts:2, spentRestarts:3, archivedParent:true },
       ...malformed && { injectedPrefaces:2-nativePrefaces, nativePrefaces, truncatedNativeReplies:2, freshNativeReplies:4, duplicateControls:0 },
       ...scoped && { phoneReviews:2, phoneApprovals:2, phoneRestarts:2 }, interruptedWrites:[5,7,8], prematureClaimsDenied:3,
