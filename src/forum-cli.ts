@@ -154,7 +154,7 @@ const commands = new Map<string, Spec>([
   ['list', { min: 0, options: ['archived'], run: ({ agent, values }) => agent.scan({ archived: values.archived }) }],
   ['inbox', { min: 0, options: ['archived'], run: ({ agent, values }) => agent.scan({ archived: values.archived, inbox: true }) }],
   ['search', { min: 1, options: ['archived'], run: ({ agent, values, id }) => agent.scan({ archived: values.archived, search: id }) }],
-  ['decisions', { min: 1, options: ['archived', 'post', 'from', 'by', 'limit', 'before'], run: async ({ agent, id, values }) => {
+  ['decisions', { min: 1, options: ['archived', 'post', 'from', 'by', 'limit', 'before', 'join', 'via', 'publisher'], run: async ({ agent, id, values }) => {
     const { findDecisions } = await import('./forum-decisions.js');
     return findDecisions(agent, id, values);
   } }],

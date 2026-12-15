@@ -141,6 +141,7 @@ export async function inspectJoin(agent:ForumAgent, url:string, values:Options) 
   if (result.pending) kinds.add(result.pending.kind);
   return { readOnly:true, bot:agent.me, guild:agent.guild, forum:agent.forum, ...scope, plan, release, progress, queue:planQueue(result), ...team && {team},
     report, checkPlan:checkCommand(agent,joined),
+    decisions:'diswarm agent decisions QUERY --join '+destination(agent,request),
     activity:'diswarm agent activity --join '+destination(agent,request)+' --state PATH',
     ...!result.stopped && !elapsed(result.gate.task,agent.now()) && {planChat:resultCommand(agent,request)+' --plan-chat'},
     ...canDiscuss(result,agent.now(),agent.me) && { discussion:resultCommand(agent,request) },

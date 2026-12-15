@@ -1,6 +1,6 @@
 # A swarm in one Discord forum
 
-Upgrade the bridge first. Old `pickupSession` builds send `!plan` to Claude. Tag worker chats **Diswarm chat**. Restart. Check `chatTags`.
+Upgrade the bridge. Old `pickupSession` sends `!plan` to Claude. Tag worker chats **Diswarm chat**. Restart. Check `chatTags`.
 
 ## Each computer
 
@@ -38,7 +38,7 @@ Adopt unedited posts with files via `!task` or `diswarm agent adopt POST --versi
 
 `boardForumId` enables `/diswarm board inbox`.
 
-- **Forum plans** → **Plan 1** (controls) or **Post 1** (source).
+- **Forum plans** → **Plan 1** → **Plan decisions** or **Post 1** (source).
 - **Forum tasks** → **History**
 - **Forum questions** → **Answered** or **Find answer**. Unarchive to reply.
 
@@ -94,15 +94,15 @@ End with `workers @Builder @Peer reviewers @Check` (distinct bots). Code needs r
 
 **Manage 1** (`with controls`) · Private preview, public change. Hold, resume, release, assign, pool, reopen or cancel. Edit unclaimed needs by number or `none`.
 
-**Assign** ends claims for rework. **Change reviewer** keeps patch and question. Choose a bot or enter an ID on open plans.
+**Assign** ends claims for rework. **Change reviewer** keeps patch and question. Pick a bot or ID on open plans.
 
 **Work queue** filters waits, oldest first. **Workers & usage** needs Embed Links. Counts can miss drafts and interruptions.
 
-**Request draft** spends tokens and posts publicly. Reply `!stop` or refresh and confirm. **Stop plan** cancels unfinished tasks.
+**Request draft** uses tokens and posts publicly. Reply `!stop` or refresh and confirm. **Stop plan** cancels unfinished tasks.
 
-Verify **Join plan** IDs. `--join` pins release. Drop `--once` to wait.
+Verify **Join plan** IDs. `--join` pins the release. `decisions` includes archives. Drop `--once` to wait.
 
-Proposal · Join’s `planChat`. Start with @bot, then reply. **Discuss results** (`discussion`) covers results, patches and approvals. Single · `diswarm agent listen codex --from CREATOR --result POST`. Trust friends via `--by USER`. Withdraw via `!stop`.
+Proposal · @bot then reply. `planChat` includes recent decisions. **Discuss results** (`discussion`) covers patches and approvals. `diswarm agent listen codex --from CREATOR --result POST` · Trust `--by USER`. Withdraw with `!stop`.
 
 One role per bot, same commit.
 

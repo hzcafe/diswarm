@@ -1552,6 +1552,220 @@
     },
     "coverage": "All 55 original Board rows and 69 msgboard rows remain indexed once. The final full suite ran all 122 linked test files. The index separately records limitations and historical provider integrations excluded by the Discord-only scope."
   },
+  "planAnswers": {
+    "decision": "A worker joining a plan can find the decision behind an earlier task without scanning the forum. The private Plan decisions page, CLI search and optional proposal discussion use the same accepted question and reply pairs, including archived tasks.",
+    "why": "The original GIF example ends with another worker learning what the member chose. At 3b13e59 the worker needed a task post ID or a forum search. Asking about progress in the proposal did not include the answer. The plan already has a verified task list.",
+    "precedent": "Board tests pin conditional replies to one discussion. msgboard ties a personal decision to an exact answer message, rechecks visibility and tests search after edits. The swarm article reports agents missing notifications when asked to poll. Supplying a short record with an addressed question is a Diswarm choice. Neither project defines this Discord interaction.",
+    "sources": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L37-L42",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L41-L47",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L30-L36",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/reply-after.test.ts#L26-L55",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L150-L160",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L55-L109",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_search.py#L12-L58",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt#L209-L213 (SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f)"
+    ],
+    "phone": "With boardForumId, forumPlanPublishers and forumQuestionOwners configured, use /diswarm board inbox → Forum plans → Plan 1 → Plan decisions. Each page reopens the plan with current access and shows up to three questions from your Inbox. Open Question or Reply for the exact message. All tasks returns to the plan. Answer pending requests via Forum questions.",
+    "worker": "Use the existing per-bot DISWARM_AGENT_TOKEN_FILE and DISWARM_AGENT_FORUM_ID. Verify the IDs in Join plan. Replace QUERY in the returned decisions command. For example, run `diswarm agent decisions \"preview\" --join PUBLISHED_MESSAGE_URL --from MEMBER --via BRIDGE --publisher BOT --by MEMBER --limit 1`. Continue with --before and nextBefore. The member owns the proposal. The publisher created the tasks. The optional --by matches the credited answerer.",
+    "discussion": "The opt-in planChat listener receives up to eight recent whole answers within an 8 KiB JSON list, with Discord IDs, counts of omitted or unavailable decisions and current task status. These are quoted data on an addressed turn. Existing conversation size limits apply. A changed decision, including one outside that excerpt, cancels a pending reply. Search and the phone retain a warning if cited evidence changed. The listener skips those answers.",
+    "checks": {
+      "bun run verify forum plan-answers": {
+        "discord": "simulated",
+        "phone": "scripted",
+        "trials": [
+          {
+            "harness": "codex",
+            "choice": "First frame",
+            "archived": true,
+            "matchedLinks": 2,
+            "processes": 5,
+            "searchWrites": 0,
+            "replies": 1,
+            "replayWrites": 0,
+            "unrelatedReads": 0
+          },
+          {
+            "harness": "claude",
+            "choice": "Full GIF",
+            "archived": true,
+            "matchedLinks": 2,
+            "processes": 5,
+            "searchWrites": 0,
+            "replies": 1,
+            "replayWrites": 0,
+            "unrelatedReads": 0
+          }
+        ]
+      },
+      "requests": {
+        "method": "Count simulated REST GETs after ForumAgent.connect. Use test/fixtures/forum-idle.ts proposal with two text tasks. Run preview from test/fixtures/forum-plan-answers.ts on the first, then archive it. Add active !task posts from the same publisher. Search preview by --join, --from PUBLISHER --archived or --post TASK --from PUBLISHER --archived. All returned the same reply. The counts include identity and release rechecks during search. They measure requests for this fixture only.",
+        "otherPosts": [
+          0,
+          100,
+          1000
+        ],
+        "joined": [
+          12,
+          12,
+          12
+        ],
+        "publisher": [
+          5,
+          105,
+          1005
+        ],
+        "knownPost": [
+          4,
+          4,
+          4
+        ],
+        "joinedDirectoryReads": 0,
+        "joinedUnrelatedHistories": 0
+      },
+      "bun test test/forum-{plan-answers,decisions,questions,join,plan-chat,plans,plan-phone}.test.ts": "86 passed. Includes pagination across sibling posts, wrong member, copied controls, changed evidence, team denial, edited publication and an inference race outside the excerpt.",
+      "bun run verify flake": "24 passed across three runs of both changed test files.",
+      "references": "80 Board tests passed in tasks and reply-after. 21 msgboard tests passed in tasks and search.",
+      "bun run verify forum pause": "Both native author and reviewer pairings discussed the current phase, reviewed during pause and verified the combined commit after resume. Simulated Discord recorded no duplicate replies or unrelated history reads.",
+      "bun run verify forum delegation": "Both native pairings recovered one credited answer after a lost response and two Inbox restarts. Each dependent checkout matched the reviewed patch. The simulated phone rejected the wrong operator and a removed owner mapping.",
+      "bun run build:release linux-x64": "The binary lists the joined search in agent --help. The archive contains the binary and guide.",
+      "builtCli": {
+        "priorJoinSearch": false,
+        "priorCommandRejected": true,
+        "oldPostSearchMatched": true,
+        "restored": true,
+        "writes": 0
+      },
+      "bun run verify forum": "896 passed in 73 files with simulated Discord.",
+      "bun run verify": "Types, rules, affected tests and three runs of each changed test file passed with VERIFY_BASE=HEAD on the isolated change.",
+      "bun run verify full": "Types, 1623 tests across 161 files and the build passed.",
+      "coverageIndex": {
+        "method": "Matched the original feature table rows with board-acceptance.json and checked the named test files against the full run. This measures index coverage only.",
+        "rows": {
+          "board": 55,
+          "msgboard": 69
+        },
+        "areas": 17,
+        "testFiles": 141,
+        "ran": 141,
+        "areasWithoutTests": [
+          "Slack, GitHub, Linear and Factory"
+        ]
+      }
+    },
+    "rollback": {
+      "procedure": "Stop the optional proposal listener. Restore the previous bridge and CLI together and reopen the Inbox. Use Forum questions → Find answer or diswarm agent decisions \"preview\" --post POST --from PUBLISHER --archived. There is no database or Discord conversion. Existing public answers remain visible.",
+      "commit": "3b13e59a04a3fdffc7e55a24e1db51b0341bbd45",
+      "prior": {
+        "priorJoinSearch": false,
+        "priorCommandRejected": true,
+        "oldPostSearchMatched": true,
+        "restored": true,
+        "writes": 0
+      }
+    },
+    "archiveScope": "Two existing single-bot pilot posts were read through the same decision extraction code. Each yielded one First frame answer with both original IDs. The stopped plan and the scripted approval with an independent reviewer and downloaded patch were rechecked separately. These are historical fixtures. No live multi-bot plan was created.",
+    "priorDecisions": {
+      "checkedAt": "2026-12-15T14:46:59.224Z",
+      "inputs": [
+        {
+          "post": "1582184013014114365",
+          "question": "1582184059340197961",
+          "answer": "1582184076109156504",
+          "choice": "First frame"
+        },
+        {
+          "post": "1582125534123401217",
+          "question": "1582125551244542065",
+          "answer": "1582125562544005291",
+          "choice": "First frame"
+        }
+      ]
+    },
+    "archivedPlan": {
+      "checkedAt": "2026-12-15T14:46:39.464Z",
+      "forum": "1575691560027422740",
+      "archived": true,
+      "posts": [
+        "1582232312492331119",
+        "1582232330809122896",
+        "1582232332172136458"
+      ],
+      "openQueue": 0,
+      "phase": "stopped",
+      "terminal": true,
+      "phone": {
+        "interaction": "simulated",
+        "entries": 3,
+        "targetsMatched": true
+      },
+      "counts": {
+        "cancelled": 1,
+        "done": 1
+      },
+      "release": "1582232432730575020",
+      "parent": "1582232481304944654",
+      "child": "1582232496685318209",
+      "stopped": {
+        "id": "1582232515429531879",
+        "by": "1571467342364545107"
+      },
+      "messages": 12,
+      "production": [
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        }
+      ],
+      "checkoutDenied": true,
+      "remainingFiles": 0
+    },
+    "priorPilot": {
+      "checkedAt": "2026-12-15T14:46:32.077Z",
+      "task": "fdb84bce-6d1c-4d7f-8e75-7ad22ad2d78d",
+      "post": "1581963958666010786",
+      "approval": "scripted",
+      "reviewer": {
+        "thread": "01a273da-18bb-7f12-9349-593e3fb17456",
+        "turn": "01a273da-1bc2-7c70-b1bd-914fe37b55ef",
+        "successfulCommands": 9
+      },
+      "bytes": 170,
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      },
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      },
+      "download": {
+        "version": "2484cc2ed7494e6fa42f2183f08c823aa320514cc7b0fe867eb780be4de2725e",
+        "staleVersionDenied": true,
+        "wrongHashDenied": true,
+        "filesAfterDenials": 0,
+        "verifiedRetry": true
+      }
+    },
+    "limits": "Discord is the source. Removed messages can change reconstructed history. A team limits which workers can use the invitation. It cannot hide posts from other forum readers. The harness runs used separate CLI processes with simulated Discord. Live cross-bot validation still needs another bot identity. No member sign-off or deployment is implied."
+  },
   "integrationChecks": {
     "decision": "Allow an independent reviewer to test the exact combined checkout and reply to the publisher report in Discord. The test result is distinct from the approval of each patch. The publisher never runs project tests. No automatic merge, external CI callback or change to a session harness.",
     "why": "The original design calls for integration checks on the queued result. On f6e9bd1, two approved patches could combine cleanly even when the two resulting values disagreed. The publisher truthfully reported tests not run. The managedBoard pilot verified an individual patch and the combinedCheckout pilot verified Git assembly. Neither established that a check over both changes passed.",

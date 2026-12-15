@@ -3,7 +3,7 @@ import { buttonRows, discordButton, displayText, pageButtons, textInput, textMod
 import type { PanelInput } from './discord-board-interaction.js';
 import { link, loadItems, questionOwner, type Reader } from './discord-forum-inbox.js';
 import type { RecordView } from './forum-agent.js';
-import { decisionQuery, matchesDecision, plainText, questionRows } from './forum-decisions.js';
+import { decisionQuery, matchesDecision, plainText, planDecisions, questionRows } from './forum-decisions.js';
 import { pageOf } from './pagination.js';
 
 type Tab = 'forum' | 'fAnswered' | 'fArchived';
@@ -64,7 +64,7 @@ function excerpt(text: string, size: number, query?: string) {
   return '…' + displayText(plain.slice(start), size - 1);
 }
 
-function entry(reader: Reader, item: Question, n: number, query?: string) {
+function entry(reader: Reader, item: Question, n: number | string, query?: string) {
   const lines = ['**' + n + ' · ' + excerpt(item.title, 60, query) + '**' + (item.answer && item.archived ? ' · Archived' : ''),
     '<@' + item.asker + '> · ' + excerpt(item.text ?? 'Evidence changed or unavailable.', 140, query)];
   const buttons = [destination(reader, item.post, item.question, 'Question ' + n)];
@@ -76,6 +76,26 @@ function entry(reader: Reader, item: Question, n: number, query?: string) {
     buttons.push(destination(reader, item.post, answer.id, 'Reply ' + n));
   }
   return { lines, buttons };
+}
+
+export function planHistory(reader: Reader, views: RecordView[], bot: string, index: number): InteractionEditReplyOptions {
+  const answers = planDecisions(views, view => questionOwner(reader, view, bot));
+  const page = pageOf(answers, 3, index);
+  const lines = ['**Plan decisions** · ' + answers.length + ' answered · Newest first'];
+  if (!answers.length) lines.push('No answers in your Inbox for this plan.');
+  if (page.pages > 1) lines.push('-# Page ' + (page.index + 1) + ' of ' + page.pages);
+  const links = page.items.map((item, i) => {
+    const row = entry(reader, item, (i + 1) + ' · Task ' + item.number);
+    lines.push('', ...row.lines);
+    return row.buttons;
+  });
+  const id = reader.prefix + 'plan:' + reader.channel + ':';
+  const go = (label: string, target: number) => discordButton(id + '5:' + target, label);
+  const actions = pageButtons(page.index, page.more, go);
+  actions.push(go('Refresh', page.index), discordButton(id + '0:0', 'All tasks'),
+    discordButton((reader.selection?.inbox ?? reader.prefix) + 'forum:0', 'Forum questions'));
+  return { content: lines.join('\n').toWellFormed(), embeds: [], components: buttonRows(...links, actions),
+    allowedMentions: { parse: [] }, flags: MessageFlags.SuppressEmbeds };
 }
 
 function search(reader: Reader, request: History) {

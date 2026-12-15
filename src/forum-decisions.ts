@@ -16,6 +16,12 @@ export function questionRows(view: RecordView) {
 
 type Row = ReturnType<typeof questionRows>[number];
 
+export function planDecisions(views: RecordView[], visible = (_view: RecordView) => true) {
+  return views.flatMap((view, index) => visible(view) ? questionRows(view).flatMap(row =>
+    row.answer ? [{ ...row, number: index + 1, answer: row.answer }] : []) : [])
+    .toSorted((a, b) => compareIds(b.id, a.id));
+}
+
 export function plainText(text: string) {
   return text.normalize().replace(/\s+/g, ' ').trim();
 }
@@ -41,9 +47,26 @@ function answerFilter(values: Options, query: string) {
   };
 }
 
+function links<T extends Row>(guild: string, rows: T[], limit: number) {
+  const page = cursorPage(rows, limit, item => item.id);
+  const items = page.items.map(row => {
+    const url = 'https://discord.com/channels/' + guild + '/' + row.post + '/';
+    return { ...row, questionUrl: url + row.question, answerUrl: url + row.id };
+  });
+  return { items, nextBefore: page.next };
+}
+
 export async function findDecisions(agent: ForumAgent, text: string, values: Options) {
   const limit = pageSize(values);
   const matches = answerFilter(values, decisionQuery(text));
+  if (values.join !== undefined) {
+    const { joinScope, readJoined } = await import('./forum-join.js');
+    const { result, plan, release } = await readJoined(agent, joinScope(agent, values.join, values));
+    const rows = planDecisions(result.views).filter(matches);
+    return { plan, release, ...links(agent.guild, rows, limit), unavailable: [] };
+  }
+  if (values.via !== undefined || values.publisher !== undefined)
+    throw Error('Supply --join with --from, --via and --publisher for plan decisions.');
   const creators = values.from?.map(discordId);
   const post = values.post === undefined ? undefined : discordId(values.post);
   const candidates = await agent.threads(!!values.archived, post);
@@ -51,10 +74,5 @@ export async function findDecisions(agent: ForumAgent, text: string, values: Opt
   const { views } = await agent.collect(threads);
   const unavailable = threads.filter((_, i) => views[i] === undefined).map(t => t.id);
   const rows = views.flatMap(view => view ? questionRows(view).filter(matches) : []);
-  const page = cursorPage(rows.toSorted((a, b) => compareIds(b.id, a.id)), limit, item => item.id);
-  const items = page.items.map(row => {
-    const url = 'https://discord.com/channels/' + agent.guild + '/' + row.post + '/';
-    return { ...row, questionUrl: url + row.question, answerUrl: url + row.id };
-  });
-  return { items, nextBefore: page.next, unavailable };
+  return { ...links(agent.guild, rows.toSorted((a, b) => compareIds(b.id, a.id)), limit), unavailable };
 }

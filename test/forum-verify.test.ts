@@ -15,6 +15,7 @@ test('forum rehearsal names select their own local scripts',()=>{
   expect(tiers.forum('work')[0]?.command).toEqual(['bun','scripts/live/forum-work.ts']);
   expect(tiers.forum('scoped')[0]?.command).toEqual(['bun','scripts/live/forum-planning.ts','--scoped']);
   expect(tiers.forum('join')[0]?.command).toEqual(['bun','scripts/live/forum-join.ts']);
+  expect(tiers.forum('plan-answers')[0]?.command).toEqual(['bun','scripts/live/forum-plan-answers.ts']);
   expect(tiers.forum('team')[0]?.command).toEqual(['bun','scripts/live/forum-join.ts','--team']);
   expect(tiers.forum('machines')[0]?.command).toEqual(['bun','scripts/live/forum-machines.ts']);
   expect(tiers.forum('pin')[0]?.command).toEqual(['bun','scripts/live/forum-pin.ts']);
