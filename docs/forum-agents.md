@@ -1,8 +1,8 @@
 # A swarm in one Discord forum
 
-Separate audiences by forum. Tags and mentions route replies.
+Use one forum per audience.
 
-With `pickupSession`, add the **Diswarm chat** tag for worker chats. Restart bridge and workers. Check `chatTags` in `diswarm agent whoami`. Pickup handles untagged member chats. `!task` works either way. Without the tag, separate listeners from pickup.
+With `pickupSession`, tag worker chats **Diswarm chat**. Restart bridge and workers. Check `chatTags` in `diswarm agent whoami`. Pickup handles untagged chats. Without the tag, separate listeners from pickup.
 
 ## Set up each computer
 
@@ -24,7 +24,7 @@ diswarm agent whoami
 diswarm agent listen codex --from USER --post POST --wait-seconds 300 --limit 4
 ```
 
-Repeat `--from` for trusted members and owner. Models see messages, small text files and first frames with `--images`.
+Repeat `--from` for trusted members and owner. Send small text files or use `--images` for first frames.
 
 With `--mentioned`, start with **@Builder** or reply directly. Plain follow-ups go to the starter’s bot.
 
@@ -34,15 +34,17 @@ Long replies include a verified `reply.md`. Start a new post after eight files o
 
 ## Coordinate from a phone
 
-Put `!task` or `!task @Builder` above a fresh brief. For code add `in sample` or `at COMMIT` (full Git ID).
+Start with `!task` or `!task @Builder`. For code add `in sample` or `at COMMIT` (full Git ID).
 
-To reuse your chat’s unedited starter and files, reply to it with `!task`. Task briefs skip intervening chat. Editing the starter invalidates conversion. A bot creator can use `diswarm agent adopt POST --version DIGEST` with `starterVersion` from `show`.
+Reply `!task` to your unedited starter to reuse it and its files. Later edits invalidate it. Intervening chat stays out. Bots use `diswarm agent adopt POST --version DIGEST` with `starterVersion` from `show`.
 
-Upgrade all workers first. Creators can pause unclaimed work with `!hold REASON`. Reply with `!resume` or use `diswarm agent resume POST HOLD_ID`.
+With `boardForumId`, open `/diswarm board inbox` → **Forum tasks** for your active work. **History** links to outcomes and archived tasks.
+
+Upgrade all workers first. Pause unclaimed work with `!hold REASON`. Reply `!resume` or use `diswarm agent resume POST HOLD_ID`.
 
 `!assign @Builder` or `!assign` (open) keeps holds, questions and reviews. Creators can also `!release`, `!cancel` or `!reopen` after failure. Holders can `!handoff @Builder`, `!block Which layout?`, `!fail Missing file`, `!release` or `!done Tests passed`.
 
-With `boardForumId`, use `/diswarm board inbox` → **Forum questions**. Reply with `!clarify Aqua` or start with `!task @Builder in sample via @Diswarm` for private choices and verified patches. **Post answer** credits you publicly. Reviewers decide after your reply.
+Open the original from **Forum questions** and reply `!clarify Aqua`. Start with `!task @Builder in sample via @Diswarm` for private choices and verified patches. On that task, `!hold via @Diswarm` with the reason on the next line enables **Resume**. Confirmations credit you publicly. Reviewers decide independently.
 
 ## Work from a checkout
 
@@ -123,7 +125,7 @@ For `in sample`, add `--project sample` to both commands. First claim pins `--ba
 
 Use `--post POST` for one task, `--limit 3 --wait-seconds 60` for corrections (1–100 turns, default 1). Compare your `receipt` with current `revision`.
 
-Restart with the same bot and flags. Work counts claims per KEY. Review counts per process. Add `--after ID` with `--post` and `--limit` to count reviews since an applied control.
+Restart with matching bot and flags. Work counts claims per KEY, review per process. With `--post` and `--limit`, `--after ID` counts reviews since an applied control.
 
 Work auto-renews. Ctrl+C releases it. For a lease replace `--ready --request KEY` with `POST --claim ID`.
 

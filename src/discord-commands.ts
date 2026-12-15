@@ -133,8 +133,8 @@ const taskCommands = {
 } satisfies Commands;
 
 const decisions = {
-  inbox: ['Open your decision Inbox',
-    text('view', 'Which questions to show', { choices: { Open: 'open', Unread: 'unread', Archived: 'archived', 'Forum questions': 'forum' } })],
+  inbox: ['View your decisions and forum tasks',
+    text('view', 'Which Inbox view to show', { choices: { Open: 'open', Unread: 'unread', Archived: 'archived', 'Forum questions': 'forum', 'Forum tasks': 'tasks' } })],
   'link-agent': ['Allow your agent to ask questions from this post',
     text('agent', 'Agent enrollment ID', { required: true })],
   presence: ['Inspect an agent’s request and polling history',

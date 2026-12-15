@@ -1,0 +1,95 @@
+import type { BoardService } from './board-service.js';
+import { sha256Json } from './digest.js';
+import type { PanelInput } from './discord-board-interaction.js';
+import type { ForumAgent, RecordView } from './forum-agent.js';
+import { attachmentVersion } from './forum-api.js';
+import { checkoutEvidence } from './forum-evidence.js';
+import { compareIds } from './forum-task.js';
+import { KeyedQueue } from './keyed-queue.js';
+
+export type Reader = {
+  board: BoardService; owner: string; guild: string; channel: string; prefix: string; exclude: (id: string) => boolean;
+};
+export type ForumTarget = { post: string; version: string; memberVersion: number; bot: string; page: number; number: number };
+export type ForumItems<T> = { items: T[]; bot: string; memberVersion: number; partial: boolean };
+const unavailable = 'Forum post unavailable.';
+export const deliveries = new KeyedQueue();
+
+async function readable<T extends { post: string }>({ board, owner }: Reader, items: T[]) {
+  const ids = items.map(item => item.post);
+  if (board.postAccess.readPosts && ids.length) {
+    const allowed = await board.postAccess.readPosts(owner, ids);
+    if (!allowed) throw Error(unavailable);
+    return items.filter(item => allowed.has(item.post));
+  }
+  const result = [];
+  for (const item of items) if (await board.postAccess(owner, item.post, 'read')) result.push(item);
+  if (!await board.postAccess(owner, board.tasks.forum, 'read')) throw Error(unavailable);
+  return result;
+}
+
+export async function connect(input: PanelInput, reader: Reader, bot?: string) {
+  const { ForumAgent } = await import('./forum-agent.js');
+  const agent = await ForumAgent.connect(input.client.rest, reader.board.tasks.forum);
+  if (agent.guild !== reader.guild || (bot && agent.me !== bot)) throw Error(unavailable);
+  return agent;
+}
+
+export async function loadItems<T extends { post: string; id: string }>(input: PanelInput, reader: Reader,
+  select: (view: RecordView, bot: string) => T[], archived = false): Promise<ForumItems<T>> {
+  const { board, owner, exclude } = reader;
+  const before = board.memberAccess.status(owner);
+  if (before.suspended || board.transferred() || !await board.postAccess(owner, board.tasks.forum, 'read')) throw Error(unavailable);
+  const agent = await connect(input, reader);
+  const own = (await agent.threads(archived)).filter(t => t.owner_id === owner && (archived || !t.thread_metadata?.archived));
+  const { views } = await agent.collect(own, undefined, exclude);
+  const pending = views.flatMap(view => view ? select(view, agent.me) : []);
+  const visible = await readable(reader, pending);
+  if (board.memberAccess.status(owner).version !== before.version || board.transferred()) throw Error(unavailable);
+  const items = visible.filter(item => !exclude(item.post)).toSorted((a, b) => compareIds(b.id, a.id));
+  return { items, bot: agent.me, memberVersion: before.version, partial: views.includes(undefined) || items.length !== pending.length };
+}
+
+export function forumVersion(view: RecordView) {
+  const { thread, messages, accepted, task } = view;
+  const history = messages.filter(m => m.id === thread.id || accepted.has(m.id)).map(attachmentVersion);
+  return sha256Json([thread.name, task, history, checkoutEvidence(view)]);
+}
+
+export function current({ board, owner, exclude }: Reader, draft: ForumTarget) {
+  const member = board.memberAccess.status(owner);
+  if (member.suspended || member.version !== draft.memberVersion || board.transferred() || exclude(draft.post))
+    throw Error(unavailable);
+}
+
+export async function access(reader: Reader, draft: ForumTarget, message: string) {
+  current(reader, draft);
+  if (!await reader.board.postAccess(reader.owner, draft.post, 'write', message)) throw Error(unavailable);
+  current(reader, draft);
+}
+
+export function link(reader: Reader, draft: { post: string }, message: string) {
+  return 'https://discord.com/channels/' + reader.guild + '/' + draft.post + '/' + message;
+}
+
+type Reply = { draft: ForumTarget; expected: string; content: string; validate: (fresh: RecordView) => void; prepare?: () => Promise<unknown> };
+
+export async function replyOnce(agent: ForumAgent, reader: Reader, view: RecordView, reply: Reply) {
+  const { draft, expected, content, validate } = reply;
+  const previous = view.messages.find(m => view.accepted.has(m.id) && m.author.id === agent.me &&
+    m.content === content && m.message_reference?.message_id === expected);
+  let receipt = previous?.id;
+  if (!receipt) {
+    await reply.prepare?.();
+    const result = await agent.change(draft.post, content, {
+      owner: reader.owner, expected, exclude: reader.exclude,
+      check: async fresh => {
+        validate(fresh);
+        await access(reader, draft, expected);
+      }
+    });
+    receipt = result.receipt?.revision ?? result.revision;
+  }
+  await access(reader, draft, receipt);
+  return link(reader, draft, receipt);
+}

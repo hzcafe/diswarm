@@ -1,60 +1,27 @@
 import { ButtonStyle, MessageFlags, TextInputStyle, codeBlock, escapeMarkdown, type InteractionEditReplyOptions } from 'discord.js';
-import type { BoardService } from './board-service.js';
 import { buttonRows, discordButton, displayText, selectRow, textInput, textModal, type ControlRows } from './components.js';
 import { citedPatch, type CitedPatch } from './discord-forum-evidence.js';
-import { sha256Json } from './digest.js';
 import { deferPanel, type PanelInput } from './discord-board-interaction.js';
 import type { RecordView } from './forum-agent.js';
-import { attachmentVersion } from './forum-api.js';
-import { checkoutEvidence } from './forum-evidence.js';
 import { pickAnswer, readQuestion, type Question } from './forum-question.js';
 import { inboxReply } from './forum-task.js';
-import { KeyedQueue } from './keyed-queue.js';
+import { access, connect, current, deliveries, forumVersion, link, replyOnce, type ForumTarget, type Reader } from './discord-forum-inbox.js';
 
-export type Reader = {
-  board: BoardService; owner: string; guild: string; channel: string; prefix: string; exclude: (id: string) => boolean;
-};
-export type ForumAnswer = {
-  kind: 'forumAnswer'; post: string; question: string; version: string; memberVersion: number;
-  bot: string; page: number; number: number; text?: string;
-};
-const deliveries = new KeyedQueue();
+export type ForumAnswer = ForumTarget & { kind: 'forumAnswer'; question: string; text?: string };
 const unavailable = 'Answer unavailable. Check the original post and refresh Forum questions.';
 const maxLength = 1400;
-
-export function answerVersion(view: RecordView) {
-  const { thread, messages, accepted, task } = view;
-  const history = messages.filter(m => m.id === thread.id || accepted.has(m.id)).map(attachmentVersion);
-  return sha256Json([thread.name, task, history, checkoutEvidence(view)]);
-}
 
 export function answerButton(reader: Reader, draft: ForumAnswer, detailed = false) {
   const token = reader.board.browser.save(reader.owner, reader.channel, draft);
   return discordButton(reader.prefix + (detailed ? 'fOpen:' : 'fDraft:') + token, 'Answer ' + draft.number, ButtonStyle.Primary);
 }
 
-function current({ board, owner, exclude }: Reader, draft: ForumAnswer) {
-  const member = board.memberAccess.status(owner);
-  if (member.suspended || member.version !== draft.memberVersion || board.transferred() || exclude(draft.post))
-    throw Error(unavailable);
-}
-
-async function access(reader: Reader, draft: ForumAnswer, message = draft.question) {
-  current(reader, draft);
-  if (!await reader.board.postAccess(reader.owner, draft.post, 'write', message)) throw Error(unavailable);
-  current(reader, draft);
-}
-
 function validate(view: RecordView, reader: Reader, draft: ForumAnswer) {
   const { thread, task, messages } = view;
   if (thread.owner_id !== reader.owner || thread.thread_metadata?.archived || messages[0]?.webhook_id ||
       task.inboxBot !== draft.bot || task.questionId !== draft.question ||
-      !task.question || answerVersion(view) !== draft.version) throw Error(unavailable);
+      !task.question || forumVersion(view) !== draft.version) throw Error(unavailable);
   return readQuestion(view);
-}
-
-function link(reader: Reader, draft: ForumAnswer, message: string) {
-  return 'https://discord.com/channels/' + reader.guild + '/' + draft.post + '/' + message;
 }
 
 function evidence(reader: Reader, draft: ForumAnswer, info: Question, patch: CitedPatch) {
@@ -116,37 +83,23 @@ function preview(reader: Reader, draft: ForumAnswer, input: PanelInput, detail: 
 }
 
 async function respond(input: PanelInput, reader: Reader, draft: ForumAnswer, action: string) {
-  await access(reader, draft);
-  const { ForumAgent } = await import('./forum-agent.js');
-  const agent = await ForumAgent.connect(input.client.rest, reader.board.tasks.forum);
-  if (agent.guild !== reader.guild || agent.me !== draft.bot) throw Error(unavailable);
+  await access(reader, draft, draft.question);
+  const agent = await connect(input, reader, draft.bot);
   const read = () => agent.snapshot(reader.exclude)(draft.post);
   const view = await read();
   if (action !== 'fPost') {
     const patch = await citedPatch(view, validate(view, reader, draft));
     const fresh = patch ? await read() : view;
-    await access(reader, draft);
+    await access(reader, draft, draft.question);
     return preview(reader, draft, input, { view: fresh, info: validate(fresh, reader, draft), patch });
   }
   if (!draft.text) throw Error(unavailable);
-  const content = inboxReply(reader.owner, draft.text);
-  const previous = view.messages.find(m => view.accepted.has(m.id) && m.author.id === agent.me &&
-    m.content === content && m.message_reference?.message_id === draft.question);
-  let receipt = previous?.id;
-  if (!receipt) {
-    await citedPatch(view, validate(view, reader, draft));
-    const result = await agent.change(draft.post, content, {
-      owner: reader.owner, expected: draft.question, exclude: reader.exclude,
-      check: async fresh => {
-        validate(fresh, reader, draft);
-        await access(reader, draft);
-      }
-    });
-    receipt = result.receipt?.revision ?? result.revision;
-  }
-  await access(reader, draft, receipt);
+  const receipt = await replyOnce(agent, reader, view, {
+    draft, expected: draft.question, content: inboxReply(reader.owner, draft.text),
+    prepare: () => citedPatch(view, validate(view, reader, draft)), validate: fresh => validate(fresh, reader, draft)
+  });
   return {
-    content: '[Answer posted](' + link(reader, draft, receipt) + ') in <#' + draft.post + '>.',
+    content: '[Answer posted](' + receipt + ') in <#' + draft.post + '>.',
     components: buttonRows([discordButton(reader.prefix + 'forum:' + draft.page, 'Forum questions')])
   };
 }

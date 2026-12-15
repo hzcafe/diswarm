@@ -171,7 +171,7 @@ async function listing(decisions: BoardDecisions, owner: string, prefix: string,
     ({ label: sortNames[sort][i]!, value: locationKey({ ...location, sort, direction, page: 0, afterId: 0 }) })))));
   const filters = inboxFilters.filter(f => f !== location.filter).map(filter => button(prefix + 'browse:' + locationKey({ ...location, filter, page: 0, afterId: 0 }), filter[0]!.toUpperCase() + filter.slice(1)));
   if (items.some(i => !i.seen)) filters.push(button(prefix + 'read:' + key, 'Mark page read'));
-  filters.push(button(prefix + 'forum:0', 'Forum questions'));
+  filters.push(button(prefix + 'forum:0', 'Forum questions'), button(prefix + 'tasks:0', 'Forum tasks'));
   controls.push(row(...filters));
   const navigation = pageButtons(location.page, location.page + 1 < pages,
     (label, page) => button(prefix + 'browse:' + locationKey({ ...location, page }), label));

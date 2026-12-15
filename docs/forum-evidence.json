@@ -735,6 +735,170 @@
     },
     "rollback": "Stop automatic review. Resolve pending questions and resumed reviews with the current client before downgrading. Keep a compatible reader and the original Discord attachments for historic tasks. Older clients ignore the clarification controls and can interpret their history differently."
   },
+  "forumTasks": {
+    "entry": "Set boardForumId and use /diswarm board inbox view:Forum tasks, or choose Forum tasks from either Inbox. Active shows unfinished tasks in your active posts, including failures you can reopen. History adds archived posts and shows closed tasks. Open jumps to the hold, question, candidate or last applied command. A reviewed outcome links to the submitted patch and shows the first twelve digits of its SHA-256 digest.",
+    "decision": "The creator can track handoffs without keeping a question open or publishing status updates. Vercel Board filters tasks by permission and state and has separate block and unblock transitions. msgboard filters personal items before counting or sorting. The scaling study describes agents missing notifications and the cost of repeated status posts. The original design calls for private navigation, lease visibility and a fresh check on each action. The pilot pause and reassignment both survived replay, but the question view alone could not show the paused or finished task.",
+    "authorization": "The two explicit mentions and confirmation are Diswarm choices. On a task started with via @Diswarm, put !hold via @Diswarm on its own first line with a reason below. Resume opens a private preview. Confirm resume posts an attributed public reply to that exact hold, bound to the observed revision. The bot needs both grants. A plain hold still takes a native creator reply. Resume cannot answer a worker question, accept a patch or approve a tool.",
+    "scope": "The bridge reads Discord on demand. It excludes linked sessions and managed Board tasks, rechecks access before displaying results, and keeps archived scans behind History. Explicit prerequisites may require reading other posts. Unavailable posts can make a page incomplete. Confirmation uses a scoped, expiring local control and checks membership, permissions, bot identity, task, accepted messages and prerequisite evidence again. A conflicting assignment can leave a visible reply that workers ignore. Retry finds an accepted receipt by its reference, content and author.",
+    "sources": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/server/tasks.ts#L389-L474",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/server/tasks.ts#L731-L758",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L165-L195",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/ (Communication and message boards)",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L45-L55",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L75",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L135-L140",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L28-L32"
+    ],
+    "checks": "Bun 1.4.4 on isolated copies. bun run verify full passed types, 1060 tests across 121 files and the build. bun run verify forum passed 333 tests. bun run verify flake passed 21 executions of the seven new tests. bun run verify package linux-x64 passed standalone and archived smoke tests. Only evidence metadata changed after those snapshots.",
+    "regression": "The first full run caught a lookup of the Inbox view on the notices command. The corrected router checks the subcommand first. The affected private digest test passed in the 32-test focused run and the complete rerun.",
+    "gateway": "bun test test/forum-tasks.test.ts exercises navigation, exact message links, ordinary and delegated holds, expired permissions, public or forged controls, suspension and restoration, changes during delivery, double taps, restart, lost acknowledgement and stale links. An additional local fixture used 96 active holds with long Unicode names and escaped reasons, 96 archived cancellations, 96 linked sessions and 96 other creators’ posts. It checked active pages one and two, a preview, History and return to Active.",
+    "fixture": {
+      "discord": "simulated",
+      "posts": 384,
+      "active": 96,
+      "archived": 96,
+      "excluded": 192,
+      "unrelatedReads": 0,
+      "maxRows": 4,
+      "maxButtons": 4,
+      "maxId": 92,
+      "maxText": 1173
+    },
+    "nativeChecks": "bun run verify forum holds exercises the phone control before pickup, two Inbox restarts, a reviewer question, reassignment during review, rejection, replacement, verified dependent checkout and the History link. bun run verify forum decision checks the direct acceptance path. Both commands run the two native author and reviewer pairings with simulated Discord. bun run verify forum routing checks isolation.",
+    "reassigned": [
+      {
+        "discord": "simulated",
+        "author": "codex",
+        "reviewer": "claude",
+        "messages": 12,
+        "heldBeforePickup": true,
+        "resumeWrites": 1,
+        "replacementWriter": "100000000000000008",
+        "preventedPickups": 3,
+        "scriptedChoice": "teal",
+        "historyMatched": true,
+        "inboxRestarts": 2,
+        "lostResponses": 1,
+        "answerWrites": 1,
+        "rejected": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      {
+        "discord": "simulated",
+        "author": "claude",
+        "reviewer": "codex",
+        "messages": 12,
+        "heldBeforePickup": true,
+        "resumeWrites": 1,
+        "replacementWriter": "100000000000000008",
+        "preventedPickups": 3,
+        "scriptedChoice": "teal",
+        "historyMatched": true,
+        "inboxRestarts": 2,
+        "lostResponses": 1,
+        "answerWrites": 1,
+        "rejected": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      }
+    ],
+    "direct": [
+      {
+        "discord": "simulated",
+        "author": "codex",
+        "reviewer": "claude",
+        "messages": 6,
+        "scriptedChoice": "aqua",
+        "historyMatched": true,
+        "inboxRestarts": 1,
+        "lostResponses": 1,
+        "answerWrites": 1,
+        "sha256": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      {
+        "discord": "simulated",
+        "author": "claude",
+        "reviewer": "codex",
+        "messages": 6,
+        "scriptedChoice": "aqua",
+        "historyMatched": true,
+        "inboxRestarts": 1,
+        "lostResponses": 1,
+        "answerWrites": 1,
+        "sha256": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      }
+    ],
+    "routing": {
+      "discord": "simulated",
+      "claudeTurns": 2,
+      "codexTurns": 2,
+      "unrelatedInputs": 0,
+      "crossReplies": 0,
+      "beforeConnection": "skipped",
+      "replay": "idle",
+      "retaggedSession": "skipped",
+      "assignedTask": "claimed"
+    },
+    "sessionRegression": "bun run verify live pickup with the real Claude SDK passed normal and interrupted pickup with the same claim and fork and exactly one starter. bun run verify forum bridge retained a two-turn code word with both native harnesses. bun run verify forum approvals passed scripted acceptance, Codex cancellation, Claude denial and wrong actor, wrong channel, replay and stale click refusal. All three use simulated Discord.",
+    "archiveCheck": "Read the three archived one-bot posts using scripts/live/forum-holds.ts, forum-choices.ts and forum-adopt.ts with DISWARM_PILOT_FORUM_ID=1575691560027422740 and the post IDs in these links. A disposable History rendering replayed those records with simulated access scoped to those three posts and matched every link to its final !done message.",
+    "history": {
+      "checkedAt": "2026-12-15T00:30:28.984Z",
+      "scope": "real archived records, simulated History panel and access",
+      "links": [
+        "https://discord.com/channels/883062752736858153/1582187668224081990/1582187697294803005",
+        "https://discord.com/channels/883062752736858153/1582184013014114365/1582184108363358230",
+        "https://discord.com/channels/883062752736858153/1582125534123401217/1582125572824236034"
+      ],
+      "writes": 0,
+      "otherPosts": 0
+    },
+    "managedReadBack": {
+      "command": "bun scripts/live/forum-receipt.ts .cache/swarm-poc/auto-BvxWXt",
+      "checkedAt": "2026-12-15T00:27:15.330Z",
+      "post": "1581963958666010786",
+      "approval": "scripted",
+      "reviewerCommands": 9,
+      "bytes": 170,
+      "sha256": "129d3269df42e6343bf63f722b01a344722f8e537d991ece40394f6f96ae0297",
+      "unrelatedDuringPilot": {
+        "before": 137,
+        "after": 137
+      },
+      "production": {
+        "bindings": 0,
+        "inputs": 0,
+        "approvals": 0,
+        "routedMessages": 0
+      }
+    },
+    "rollback": "Upgrade the bridge and all workers together. Before downgrading, stop pickup and compare the same posts in both versions. The previous client sees the hold but ignores the bot’s resume. With no intervening work, the creator can reply !resume directly to the original hold. If a worker already claimed the task, stop it, preserve its evidence and retire the task with !cancel before reissuing any unfinished work. Check both views before restarting. Keep completed evidence and avoid replaying completed work on an old worker.",
+    "rollbackCommand": "bun scripts/live/forum-rollback.ts --tasks",
+    "rollbackTrial": {
+      "discord": "simulated",
+      "revision": "4302815cfeaf2ca274d4fab40dbe08503888c0c5",
+      "cases": [
+        {
+          "previous": "blocked",
+          "current": "ready",
+          "recovered": "ready"
+        },
+        {
+          "previous": "blocked",
+          "current": "claimed",
+          "recovered": "cancelled"
+        }
+      ]
+    },
+    "limits": "No live member clicked these controls. Distinct live worker bots remain unverified. The existing managed task had a scripted approval and an independent reviewer. The archived phone evidence used a simulated interaction. A visible Discord history is necessary for replay. Deleted controls or a changed grant can alter the result."
+  },
   "chatAdoption": {
     "entry": "In a worker chat you created, reply directly to the unedited starter with !task @Builder in sample. The post keeps its ID and author. Work and review include the starter and files, the conversion and eligible later messages. A standalone !task starts a fresh brief instead. Linked sessions stay outside the worker board.",
     "cli": "A bot creator can inspect its own chat with diswarm agent show POST. Check the starter and use its starterVersion with diswarm agent adopt POST --version DIGEST [--for USER] [--project NAME | --base COMMIT] [--needs OLDER_POST ...]. Retry identical arguments after a lost response. Use adoption.message for the reviewer’s --after cursor. Only the original creator can convert the post. The conversion and claim are separate Discord messages.",

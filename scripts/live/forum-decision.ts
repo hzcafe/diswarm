@@ -62,6 +62,40 @@ function workerFixture() {
   return { ...d, [Symbol.dispose]: d.cleanup };
 }
 
+async function release(d: Fixture, post: string, args: string[]) {
+  const hold = d.send(post, owner, '!hold via <@' + inboxBot + '>\nWaiting for release');
+  await idle(d, alice, args);
+  const settings = { bot: inboxBot, allowAnswers: true, path: join(d.dir, 'phone.sqlite') };
+  let confirm;
+  {
+    await using ui = phone(d, settings);
+    const page = await ui.interact('tasks');
+    assert(page.content.includes('Paused') && page.buttons[0]?.url?.endsWith('/' + hold.id));
+    const preview = await ui.interact(page.press('Resume 1'));
+    assert(preview.content.includes('Waiting for release') && preview.content.includes('public'));
+    confirm = preview.press('Confirm resume');
+  }
+  await using ui = phone(d, settings);
+  const receipt = await ui.interact(confirm);
+  assert(receipt.content.includes('Hold lifted'));
+  assert.equal((await ui.interact(confirm)).content, receipt.content);
+  const resumed = await d.run(alice, 'show', post);
+  assert.equal(resumed.messages.length, 3);
+  assert.equal(resumed.messages.at(-1)?.replyTo, hold.id);
+  assert.equal(resumed.messages.at(-1)?.author, inboxBot);
+  assert.equal(resumed.state, 'ready');
+}
+
+async function verifyHistory(d: Fixture, message: string, hash: string) {
+  await using ui = phone(d, { bot: inboxBot });
+  const active = await ui.interact('tasks');
+  assert(active.content.includes('0 active'));
+  const page = await ui.interact(active.press('History'));
+  assert(page.content.includes('Done') && page.content.includes(hash.slice(0, 12)));
+  assert(page.content.includes('Approved by <@' + bob + '>'));
+  assert(page.buttons[0]?.url?.endsWith('/' + message));
+}
+
 async function exercise(author: Harness, reviewer: Harness) {
   using d = workerFixture();
   const neighbor = d.create('Unrelated', '!task in sample', other);
@@ -75,9 +109,7 @@ async function exercise(author: Harness, reviewer: Harness) {
   const args = [author, ...scope, '--reviewer', bob, '--path', 'receipt.txt'];
   const review = [reviewer, ...scope, '--by', alice, '--repo', d.second];
   if (reassign) {
-    const hold = d.send(post, owner, '!hold Waiting for release');
-    await idle(d, alice, args);
-    d.send(post, owner, '!resume', { message_reference: { message_id: hold.id } });
+    await release(d, post, args);
     review.push('--by', replacement);
   }
   const candidate = await forumProcess(d, post, 'work', [...args, '--request', 'draft', ...d.repo]);
@@ -113,10 +145,11 @@ async function exercise(author: Harness, reviewer: Harness) {
   const result = await d.checkout(alice, await d.code(post));
   assert.deepEqual(result.prerequisites, [{ task: post, message: approved.message, sha256: approved.hash }]);
   assert.equal(readFileSync(join(result.cwd, 'receipt.txt'), 'utf8'), color + '\n');
+  await verifyHistory(d, approved.message, approved.hash);
   assert(!d.reads.has(neighbor) && d.posts.get(neighbor)?.messages.length === 1);
   console.log(JSON.stringify({ discord: 'simulated', author, reviewer, messages: done.messages.length,
-    ...reassign && { heldBeforePickup: true, replacementWriter: final.holder, preventedPickups: 3 },
-    scriptedChoice: color, inboxRestarts: 1, lostResponses: 1, answerWrites: 1,
+    ...reassign && { heldBeforePickup: true, resumeWrites: 1, replacementWriter: final.holder, preventedPickups: 3 },
+    scriptedChoice: color, historyMatched: true, inboxRestarts: reassign ? 2 : 1, lostResponses: 1, answerWrites: 1,
     rejected: correction ? hash : undefined, sha256: approved.hash, dependentMatched: true, unrelatedReads: 0 }));
 }
 

@@ -40,7 +40,7 @@ export type ForumTask = {
   result?: string;
   question?: string;
   questionId?: string;
-  hold?: { id: string; reason: string };
+  hold?: { id: string; reason: string; viaInbox?: true };
 };
 
 function source(args: string[]) {
@@ -142,6 +142,13 @@ type Context = Command & {
 };
 
 export const inboxReply = (owner: string, text: string) => '!clarify <@' + owner + '> via Inbox\n' + text;
+
+export const inboxResume = (owner: string, revision: string) => '!resume\n-# Resumed by <@' + owner + '> via Inbox · ' + revision;
+
+function canResume({ task, owner, holder, creator, actor, bot, content }: Context) {
+  if (owner || holder) return true;
+  return bot && task.hold?.viaInbox && actor === task.inboxBot && content === inboxResume(creator, task.revision);
+}
 
 function canClarify({ task, owner, creator, actor, bot, content }: Context) {
   if (owner) return !!content.slice(8).trim();
@@ -248,15 +255,20 @@ const controls = new Map<string, (input: Context) => ForumTask | undefined>([
   ['!hold', ({ task, owner, content, receipt }) => {
     const reason = content.slice(5).trim();
     if (!owner || task.state !== 'ready' || !reason) return undefined;
-    return { ...free(task), state: 'blocked', hold: { id: receipt ?? task.revision, reason } };
+    const id = receipt ?? task.revision;
+    const via = /^!hold via <@!?([1-9]\d{16,19})>\r?\n([\s\S]+)$/.exec(content.trimEnd());
+    if (via?.[2] && via[1] === task.inboxBot)
+      return { ...free(task), state: 'blocked', hold: { id, reason: via[2].trim(), viaInbox: true } };
+    return { ...free(task), state: 'blocked', hold: { id, reason } };
   }],
   ['!block', ({ task, holder, content, receipt }) => {
     const question = content.slice(6).trim();
     if (!holder || task.state !== 'claimed' || !question) return undefined;
     return { ...(task.lease ? free(task) : task), state: 'blocked', question, questionId: receipt };
   }],
-  ['!resume', ({ task, holder, owner, args }) => {
-    if (args.length || task.review || !(holder || owner) || task.state !== 'blocked') return undefined;
+  ['!resume', context => {
+    const { task, args } = context;
+    if (args.length || task.review || task.state !== 'blocked' || !canResume(context)) return undefined;
     return resume(task);
   }],
   ['!submit', ({ task, holder, actor, target, args, receipt }) => {
