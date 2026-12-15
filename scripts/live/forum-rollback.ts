@@ -6,7 +6,8 @@ import { join, resolve } from 'node:path';
 import { temporaryDirectory } from '../../src/temporary-directory.js';
 import { alice, bob, discord, forum, other, owner } from '../../test/fixtures/forum.js';
 
-const revision = '52771846895c01ffc205969f216859bee2d80e3c';
+const holds = process.argv.includes('--holds');
+const revision = holds ? 'b72c9c43751291dc2522ea159727da7c04979c72' : '52771846895c01ffc205969f216859bee2d80e3c';
 const root = resolve(import.meta.dir, '../..');
 
 async function loadPrevious(dir: string) {
@@ -48,7 +49,35 @@ async function compare(legacy: Awaited<ReturnType<typeof loadPrevious>>, creator
   return { creator: member ? 'member' : 'bot', current, previous, oldAfterCancel, bothCancelled: true };
 }
 
+async function compareHold(legacy: Awaited<ReturnType<typeof loadPrevious>>, kind: 'hold' | 'assign') {
+  const d = discord();
+  const post = d.create('Release', '!task');
+  if (kind === 'hold') d.send(post, owner, '!hold Wait for a build');
+  else {
+    await d.run(alice, 'claim', post);
+    await d.run(alice, 'block', post, 'Which preview?');
+    d.send(post, owner, '!assign <@' + bob + '>');
+  }
+  const old = await legacy.connect(d.api(bob), forum, d.now);
+  const read = () => d.run(bob, 'show', post);
+  const current = (await read()).state;
+  const previous = (await old.inspect(post)).state;
+  assert.equal(current, 'blocked');
+  assert.equal(previous, 'ready');
+  const legacyClaim = (await old.change(post, '!claim')).state;
+  assert.equal(legacyClaim, 'claimed');
+  const observed = await read();
+  assert.equal(observed.state, 'blocked');
+  assert.equal(observed.messages.at(-1)?.applied, false);
+  d.send(post, owner, '!cancel Retiring this post');
+  assert.equal((await read()).state, 'cancelled');
+  assert.equal((await old.inspect(post)).state, 'cancelled');
+  return { kind, current, previous, legacyClaim, bothCancelled: true };
+}
+
 await using dir = await temporaryDirectory(join(tmpdir(), 'forum-rollback-'));
 const legacy = await loadPrevious(dir.path);
-const cases = [await compare(legacy, owner), await compare(legacy, alice)];
+const cases = holds
+  ? [await compareHold(legacy, 'hold'), await compareHold(legacy, 'assign')]
+  : [await compare(legacy, owner), await compare(legacy, alice)];
 console.log(JSON.stringify({ discord: 'simulated', revision, cases }));

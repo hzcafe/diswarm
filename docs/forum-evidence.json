@@ -735,6 +735,185 @@
     },
     "rollback": "Stop automatic review. Resolve pending questions and resumed reviews with the current client before downgrading. Keep a compatible reader and the original Discord attachments for historic tasks. Older clients ignore the clarification controls and can interpret their history differently."
   },
+  "taskHolds": {
+    "entry": "The creator can post !hold REASON on unclaimed work, even while waiting for prerequisites. Reply directly to that hold with !resume to lift it. The worker reevaluates prerequisites on the next read. A pause is visible on the task and in worker activity without putting a question in the personal Inbox. Use !cancel to retire work.",
+    "cli": "Use diswarm agent hold POST \"Wait for a build\" --version REVISION and diswarm agent resume POST HOLD_ID. Get revision and hold.id from show. The version guard is optional for hold and assign. A creator pause always requires its original ID to resume. For an ordinary worker question, resume POST still works. To record a decision, use clarify POST QUESTION_ID ANSWER.",
+    "decision": "Vercel Board separates assignment, owner blocks and worker claims. Its assignment preserves a claim. Discordex preserves its existing behavior for active work, where reassignment stops the former author. A submitted candidate keeps its author, reviewer and patch. Reassignment sets the target for any correction after rejection. Explicit release can still withdraw a submission. A worker question survives assignment, handoff and release. The creator can answer, resume the worker question or cancel the task. The original design calls for an explicit unblock and a single attributed answer to a preview question. The earlier prerequisite pilot confirmed that later controls can keep the same post.",
+    "why": "msgboard checks the decision version and the original destination. The scaling article found that agents often missed messages when asked to poll. Here the worker reads Discord history before pickup, independent of model prompts. Assignment can change the task revision without changing the question. An old Inbox preview expires, while a fresh confirmation replies to the original question. The pause command, message references and review policy are Discordex choices.",
+    "references": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/server/tasks.ts#L731-L781",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/src/contract/folds.ts#L254-L261",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L391-L451",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L94-L126",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/ (Communication and message boards)",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L135-L140",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L28-L32"
+    ],
+    "checks": "Bun 1.4.4 on isolated snapshots. bun run verify full passed types, 1043 tests in 119 files and build. bun run verify forum passed 316 tests in 31 files. bun run verify flake repeated ten new tests three times. bun run verify package linux-x64 passed for both release forms. Both executables had identical bytes and agent help. An unconfigured hold failed before connecting. Only the evidence record changed after those checks.",
+    "regressions": "Seven first tests failed before the change. Two more checks caught a multiline resume bypass and a bot creator unable to resume a question after reassignment. The final cases cover stale and foreign replies, lease expiry, denial before pickup, cancellation, question routing after three kinds of transfer, retry from a phone preview and the one-post pilot.",
+    "nativeCheck": "bun run verify forum holds used both real harness pairings with simulated Discord. The creator reassigned work during the reviewer question. After an Inbox restart, the scripted choice of teal reached the original question exactly once despite a lost response. The reviewer rejected aqua, the replacement used a fresh clone, and a dependent used the approved teal patch. Also passed forum decision, work, review, routing and bun scripts/live/forum-decision.ts --correction.",
+    "native": [
+      {
+        "discord": "simulated",
+        "author": "codex",
+        "reviewer": "claude",
+        "messages": 12,
+        "heldBeforePickup": true,
+        "replacementWriter": "100000000000000008",
+        "preventedPickups": 3,
+        "scriptedChoice": "teal",
+        "inboxRestarts": 1,
+        "lostResponses": 1,
+        "answerWrites": 1,
+        "rejected": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      },
+      {
+        "discord": "simulated",
+        "author": "claude",
+        "reviewer": "codex",
+        "messages": 12,
+        "heldBeforePickup": true,
+        "replacementWriter": "100000000000000008",
+        "preventedPickups": 3,
+        "scriptedChoice": "teal",
+        "inboxRestarts": 1,
+        "lostResponses": 1,
+        "answerWrites": 1,
+        "rejected": "d1d46b6f55cd7af50881bf8129feb5927435603ab28b007caf58934a191628d6",
+        "sha256": "effcd1e83498aa4d03cd6e74eb83b47ac54476a1ebd59390030c9d1e5cf6f123",
+        "dependentMatched": true,
+        "unrelatedReads": 0
+      }
+    ],
+    "spotCheck": "Using the activity fixture, a fresh read returned the same unacknowledged hold. Acknowledging it emptied the page. The creator resumed the task and the assignee received ready. In a review without an open question, reassignment invalidated a stale accept while a fresh acceptance retained the original submission ID and hash.",
+    "routing": {
+      "discord": "simulated",
+      "claudeTurns": 2,
+      "codexTurns": 2,
+      "unrelatedInputs": 0,
+      "crossReplies": 0,
+      "beforeConnection": "skipped",
+      "replay": "idle",
+      "retaggedSession": "skipped",
+      "assignedTask": "claimed"
+    },
+    "contention": [
+      {
+        "discord": "simulated",
+        "model": "scripted",
+        "assigned": false,
+        "actors": 1000,
+        "workersPerTask": 40,
+        "firstClaimWrites": 1000,
+        "winners": 25,
+        "lostQuestionResponses": 25,
+        "verifiedPatches": 25,
+        "unrelatedReads": 0,
+        "contentionP95Ms": 2503,
+        "totalMs": 11041
+      },
+      {
+        "discord": "simulated",
+        "model": "scripted",
+        "assigned": true,
+        "actors": 1000,
+        "workersPerTask": 40,
+        "firstClaimWrites": 25,
+        "winners": 25,
+        "lostQuestionResponses": 25,
+        "verifiedPatches": 25,
+        "unrelatedReads": 0,
+        "contentionP95Ms": 670,
+        "totalMs": 6125
+      }
+    ],
+    "performance": {
+      "command": "bun run verify performance passed all 12 comparisons during the suite. The 243-post simulated scan below measures serial and concurrent reads on the same build. It excludes model inference.",
+      "serialMs": 2551.74,
+      "concurrentMs": 183.4,
+      "readsEach": 247,
+      "peakConcurrent": 16,
+      "sameDigest": true,
+      "ratio": 13.91
+    },
+    "pilot": "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun run verify forum pause creates and archives a single scripted post in swarm-pilot. It permits only identity, parent and new-post reads, plus nine writes to create and complete that post. Reassignment names the same bot. Separate worker identities, real review and the phone UI are exercised in the simulated transport checks.",
+    "live": {
+      "post": "1582184013014114365",
+      "hold": "1582184018823221278",
+      "resume": "1582184029124300954",
+      "question": "1582184059340197961",
+      "reassigned": "1582184067032416257",
+      "answer": "1582184076109156504",
+      "selected": "First frame",
+      "completed": "1582184108363358230",
+      "messages": 9,
+      "lostResponses": 2,
+      "preventedPickups": 2,
+      "conflictingAnswerDenied": true,
+      "unrelatedReads": 0,
+      "writes": 9,
+      "discord": "swarm-pilot",
+      "scriptedUser": true,
+      "bots": 1
+    },
+    "readOnly": "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun scripts/live/forum-holds.ts 1582184013014114365",
+    "archive": {
+      "checkedAt": "2026-12-14T23:55:25.199Z",
+      "forum": "1575691560027422740",
+      "archived": true,
+      "post": "1582184013014114365",
+      "hold": "1582184018823221278",
+      "resume": "1582184029124300954",
+      "question": "1582184059340197961",
+      "reassigned": "1582184067032416257",
+      "answer": "1582184076109156504",
+      "selected": "First frame",
+      "completed": "1582184108363358230",
+      "messages": 9,
+      "production": {
+        "bindings": 0,
+        "approvals": 0,
+        "deliveries": 0,
+        "inputs": 0
+      }
+    },
+    "otherEvidence": {
+      "comparison": "All fields apart from checkedAt matched dependencyEdits.archive before and after, forumChoices.archive, uploadRecovery and managedBoard.receipt. The separate managed task still yielded the same scripted approval, independent reviewer turn with nine successful commands and 170-byte Discord patch. The 137 unrelated sessions count belongs to that original pilot.",
+      "utc": {
+        "pre-archive": "2026-12-14T23:54:02.939Z",
+        "final-link": "2026-12-14T23:55:28.070Z",
+        "final-choices": "2026-12-14T23:55:29.899Z",
+        "final-transfer": "2026-12-14T23:55:33.008Z",
+        "final-receipt": "2026-12-14T23:55:41.532Z"
+      }
+    },
+    "rollback": "Stop automatic workers before upgrading or downgrading. Inspect existing posts that contain !hold or reassignment during questions and reviews. Older clients can claim paused work or forget an open question during replay. Keep affected posts on compatible clients. For downgrade, isolate pending work in a clean forum with the final decisions recorded. Otherwise check that each affected post is terminal from both versions before restarting. A member cancellation reached both readers here. See dependencyEdits for the separate bot cancellation case. No schema change.",
+    "rollbackCommand": "bun scripts/live/forum-rollback.ts --holds from a checkout containing b72c9c4. Omit --holds to rerun the earlier prerequisite downgrade check.",
+    "rollbackTrial": {
+      "discord": "simulated",
+      "revision": "b72c9c43751291dc2522ea159727da7c04979c72",
+      "cases": [
+        {
+          "kind": "hold",
+          "current": "blocked",
+          "previous": "ready",
+          "legacyClaim": "claimed",
+          "bothCancelled": true
+        },
+        {
+          "kind": "assign",
+          "current": "blocked",
+          "previous": "ready",
+          "legacyClaim": "claimed",
+          "bothCancelled": true
+        }
+      ]
+    },
+    "limits": "The live pause post used one bot and scripted decisions. Distinct live bots, genuine member sign-off and deployment remain separate. Deleted or edited Discord history can change replay."
+  },
   "dependencyEdits": {
     "entry": "In a Discord task you created, post !needs #First #Second using actual post mentions. This replaces the full list. Use !needs none to clear it. Both commands keep assignments and outstanding questions. When a worker holds the task, wait for release or expiry. Reopen failed work before changing it.",
     "cli": "diswarm agent needs POST --needs FIRST --needs SECOND --version REVISION. For no prerequisites use diswarm agent needs POST --none --version REVISION. Get revision from show. The CLI also accepts an unversioned edit against the revision it reads. Repeating the same versioned change while it is still current returns the same result. If a later control applied, refresh show. An accepted control has applied set to true.",

@@ -4,11 +4,14 @@ import { join } from 'node:path';
 import type { Harness } from '../../src/forum-native.js';
 import { alice, bob, inboxBot, other, owner } from '../../test/fixtures/forum.js';
 import { phone } from '../../test/fixtures/forum-phone.js';
-import { reviewFixture } from '../../test/fixtures/forum-review.js';
+import { git, reviewFixture } from '../../test/fixtures/forum-review.js';
+import { forumCommand } from '../../src/forum-cli.js';
 import { forumProcess } from './forum-process.js';
 
 type Fixture = ReturnType<typeof reviewFixture>;
-const correction = process.argv.includes('--correction');
+const reassign = process.argv.includes('--reassign');
+const replacement = '100000000000000008';
+const correction = reassign || process.argv.includes('--correction');
 const color = correction ? 'teal' : 'aqua';
 
 async function choose(d: Fixture, sent: string, question: string) {
@@ -39,52 +42,82 @@ async function choose(d: Fixture, sent: string, question: string) {
   assert((await ui.interact()).content.includes('0 waiting'));
 }
 
-async function exercise(author: Harness, reviewer: Harness) {
+async function idle(d: Fixture, actor: string, args: string[]) {
+  const work = ['work', ...args, '--request', 'check', '--limit', '1', ...d.repo];
+  const result = await forumCommand(await d.open(actor), work, async () => { throw Error('Unexpected model call'); });
+  assert.deepEqual(result, { reason: 'idle', receipts: [], used: 0 });
+}
+
+async function repair(d: Fixture, post: string, args: string[]) {
+  const actor = reassign ? replacement : alice;
+  const repo = reassign ? join(d.dir, 'replacement') : d.seed;
+  if (reassign) git(d.dir, 'clone', '-q', '--no-local', '--', d.seed, repo);
+  const result = await forumProcess(d, post, 'work', { actor, args: [...args, '--request', 'repair', '--repo', repo] });
+  assert.equal(result.holder, actor);
+  return result;
+}
+
+function workerFixture() {
   const d = reviewFixture();
-  try {
-    const neighbor = d.create('Unrelated', '!task in sample', other);
-    const post = d.create('Receipt color', [
-      '!task <@' + alice + '> in sample via <@' + inboxBot + '>',
-      'Author, prepare a candidate now with exactly aqua in lowercase and one trailing newline in receipt.txt.',
-      'Reviewer, before deciding, ask me to pick the final color from the two options aqua and teal.',
-      'Once I have answered, check the patch against my chosen color. Author, use the final chosen color for any correction.'
-    ].join('\n'));
-    const scope = ['--ready', '--from', owner, '--post', post, '--project', 'sample', '--base', d.base];
-    const work = (key: string) => forumProcess(d, post, 'work', [author, ...scope, '--request', key, '--reviewer', bob, '--path', 'receipt.txt', ...d.repo]);
-    const review = [reviewer, ...scope, '--by', alice, '--repo', d.second];
-    const candidate = await work('draft');
-    assert(candidate.review && candidate.state === 'review');
-    const { message, hash } = candidate.review;
-    const pending = await forumProcess(d, post, 'review', review);
-    assert(pending.state === 'blocked' && pending.decisions?.[0]?.sources?.[0]?.id === message);
-    await choose(d, message, pending.revision);
-    const answer = await d.run(alice, 'show', post);
-    assert(answer.state === 'review' && answer.review?.hash === hash && !answer.approved);
-    assert.equal(answer.messages.at(-1)?.replyTo, pending.revision);
-    assert.equal(answer.messages.at(-1)?.author, inboxBot);
-    let final = answer;
-    if (correction) {
-      const rejected = await forumProcess(d, post, 'review', review);
-      assert.equal(rejected.state, 'ready');
-      assert(rejected.messages.at(-1)?.text.startsWith('!reject ' + answer.revision));
-      final = await work('repair');
-      assert(final.review && final.review.hash !== hash);
-    }
-    const approved = final.review;
-    assert(approved);
-    const done = await forumProcess(d, post, 'review', review);
-    assert.equal(done.messages.length, correction ? 9 : 6);
-    assert.equal(done.messages.at(-1)?.replyTo, final.revision);
-    assert.equal(done.state, 'done');
-    assert.deepEqual(done.approved, { message: approved.message, hash: approved.hash, base: approved.base, reviewer: bob });
-    const result = await d.checkout(alice, await d.code(post));
-    assert.deepEqual(result.prerequisites, [{ task: post, message: approved.message, sha256: approved.hash }]);
-    assert.equal(readFileSync(join(result.cwd, 'receipt.txt'), 'utf8'), color + '\n');
-    assert(!d.reads.has(neighbor) && d.posts.get(neighbor)?.messages.length === 1);
-    console.log(JSON.stringify({ discord: 'simulated', author, reviewer, messages: done.messages.length,
-      scriptedChoice: color, inboxRestarts: 1, lostResponses: 1, answerWrites: 1,
-      rejected: correction ? hash : undefined, sha256: approved.hash, dependentMatched: true, unrelatedReads: 0 }));
-  } finally { d.cleanup(); }
+  return { ...d, [Symbol.dispose]: d.cleanup };
+}
+
+async function exercise(author: Harness, reviewer: Harness) {
+  using d = workerFixture();
+  const neighbor = d.create('Unrelated', '!task in sample', other);
+  const post = d.create('Receipt color', [
+    '!task <@' + alice + '> in sample via <@' + inboxBot + '>',
+    'Author, prepare a candidate now with exactly aqua in lowercase and one trailing newline in receipt.txt.',
+    'Reviewer, before deciding, ask me to pick the final color from the two options aqua and teal.',
+    'Once I have answered, check the patch against my chosen color. Author, use the final chosen color for any correction.'
+  ].join('\n'));
+  const scope = ['--ready', '--from', owner, '--post', post, '--project', 'sample', '--base', d.base];
+  const args = [author, ...scope, '--reviewer', bob, '--path', 'receipt.txt'];
+  const review = [reviewer, ...scope, '--by', alice, '--repo', d.second];
+  if (reassign) {
+    const hold = d.send(post, owner, '!hold Waiting for release');
+    await idle(d, alice, args);
+    d.send(post, owner, '!resume', { message_reference: { message_id: hold.id } });
+    review.push('--by', replacement);
+  }
+  const candidate = await forumProcess(d, post, 'work', [...args, '--request', 'draft', ...d.repo]);
+  assert(candidate.review && candidate.state === 'review');
+  const { message, hash } = candidate.review;
+  const pending = await forumProcess(d, post, 'review', review);
+  assert(pending.state === 'blocked' && pending.decisions?.[0]?.sources?.[0]?.id === message);
+  if (reassign) {
+    d.send(post, owner, '!assign <@' + replacement + '>');
+    await idle(d, replacement, args);
+  }
+  await choose(d, message, pending.revision);
+  const answer = await d.run(alice, 'show', post);
+  assert(answer.state === 'review' && answer.review?.hash === hash && !answer.approved);
+  assert.equal(answer.messages.at(-1)?.replyTo, pending.revision);
+  assert.equal(answer.messages.at(-1)?.author, inboxBot);
+  let final = answer;
+  if (correction) {
+    const rejected = await forumProcess(d, post, 'review', review);
+    assert.equal(rejected.state, 'ready');
+    assert(rejected.messages.at(-1)?.text.startsWith('!reject ' + answer.revision));
+    if (reassign) await idle(d, alice, args);
+    final = await repair(d, post, args);
+    assert(final.review && final.review.hash !== hash);
+  }
+  const approved = final.review;
+  assert(approved);
+  const done = await forumProcess(d, post, 'review', review);
+  assert.equal(done.messages.length, reassign ? 12 : correction ? 9 : 6);
+  assert.equal(done.messages.at(-1)?.replyTo, final.revision);
+  assert.equal(done.state, 'done');
+  assert.deepEqual(done.approved, { message: approved.message, hash: approved.hash, base: approved.base, reviewer: bob });
+  const result = await d.checkout(alice, await d.code(post));
+  assert.deepEqual(result.prerequisites, [{ task: post, message: approved.message, sha256: approved.hash }]);
+  assert.equal(readFileSync(join(result.cwd, 'receipt.txt'), 'utf8'), color + '\n');
+  assert(!d.reads.has(neighbor) && d.posts.get(neighbor)?.messages.length === 1);
+  console.log(JSON.stringify({ discord: 'simulated', author, reviewer, messages: done.messages.length,
+    ...reassign && { heldBeforePickup: true, replacementWriter: final.holder, preventedPickups: 3 },
+    scriptedChoice: color, inboxRestarts: 1, lostResponses: 1, answerWrites: 1,
+    rejected: correction ? hash : undefined, sha256: approved.hash, dependentMatched: true, unrelatedReads: 0 }));
 }
 
 await exercise('codex', 'claude');

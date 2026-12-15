@@ -39,6 +39,7 @@ export type ForumTask = {
   result?: string;
   question?: string;
   questionId?: string;
+  hold?: { id: string; reason: string };
 };
 
 function source(args: string[]) {
@@ -100,12 +101,20 @@ export function directReason(message: ForumMessage, thread: Destination, me: str
 }
 
 export function commandTarget(task: ForumTask, content: string) {
+  if (firstLine(content) === '!resume' && task.hold) return task.hold.id;
   if (/^!clarify(?:\s|$)/.test(content.trimStart()) && task.questionId) return task.questionId;
   return task.revision;
 }
 
+function resumeReply(task: ForumTask, thread: ForumThread, message: ForumMessage) {
+  if (task.hold) return references(message, thread, task.hold.id);
+  if (!message.message_reference) return !message.author.bot;
+  return references(message, thread, task.revision) || (!!task.questionId && references(message, thread, task.questionId));
+}
+
 // Bot commands reply to the transition they observed. Two competing claims can share a parent.
 function current(task: ForumTask, thread: ForumThread, message: ForumMessage) {
+  if (firstLine(message.content) === '!resume') return resumeReply(task, thread, message);
   const directed = /^!(ask|clarify)(?:\s|$)/.test(message.content.trimStart());
   if (message.id === thread.id || (!directed && !message.author.bot && (!task.lease || task.holder !== message.author.id))) return true;
   return references(message, thread, commandTarget(task, message.content));
@@ -141,7 +150,7 @@ function canClarify({ task, owner, creator, actor, bot, content }: Context) {
 const validBase = (value?: string): value is string => !!value && gitCommit.test(value);
 const validDigest = (value?: string): value is string => !!value && /^[a-f0-9]{64}$/.test(value);
 const free = (task: ForumTask) => ({
-  ...task, holder: undefined, lease: undefined, expired: undefined, question: undefined, questionId: undefined, review: undefined
+  ...task, holder: undefined, lease: undefined, expired: undefined, hold: undefined, question: undefined, questionId: undefined, review: undefined
 });
 
 export function taskAt(task: ForumTask, now: number): ForumTask {
@@ -191,8 +200,14 @@ function submit(task: ForumTask, review: Review): ForumTask {
   return { ...task, lease: undefined, state: 'review', review };
 }
 
+function relinquish(task: ForumTask): ForumTask {
+  if (task.state === 'blocked' && !task.review)
+    return { ...task, holder: undefined, lease: undefined, expired: undefined };
+  return { ...free(task), state: 'ready' };
+}
+
 function resume(task: ForumTask): ForumTask {
-  return { ...task, state: task.holder ? 'claimed' : 'ready', question: undefined, questionId: undefined };
+  return { ...task, state: task.holder ? 'claimed' : 'ready', hold: undefined, question: undefined, questionId: undefined };
 }
 
 const controls = new Map<string, (input: Context) => ForumTask | undefined>([
@@ -218,15 +233,21 @@ const controls = new Map<string, (input: Context) => ForumTask | undefined>([
   }],
   ['!handoff', ({ task, holder, args, target }) => {
     if (task.review || !holder || !target || args.length !== 1) return undefined;
-    return { ...free(task), state: 'ready', assignee: target };
+    return { ...relinquish(task), assignee: target };
   }],
   ['!assign', ({ task, owner, args, target }) => {
     if (!owner || args.length > 1 || (args.length && !target)) return undefined;
-    return { ...free(task), state: 'ready', assignee: target };
+    if (task.review) return { ...task, assignee: target, review: { ...task.review, requeue: true } };
+    return { ...relinquish(task), assignee: target };
   }],
   ['!release', ({ task, args, holder, owner }) => {
     if (args.length || !(holder || owner) || !task.holder) return undefined;
-    return { ...free(task), state: 'ready' };
+    return relinquish(task);
+  }],
+  ['!hold', ({ task, owner, content, receipt }) => {
+    const reason = content.slice(5).trim();
+    if (!owner || task.state !== 'ready' || !reason) return undefined;
+    return { ...free(task), state: 'blocked', hold: { id: receipt ?? task.revision, reason } };
   }],
   ['!block', ({ task, holder, content, receipt }) => {
     const question = content.slice(6).trim();
@@ -251,7 +272,7 @@ const controls = new Map<string, (input: Context) => ForumTask | undefined>([
   }],
   ['!clarify', context => {
     const { task } = context;
-    if (task.state !== 'blocked' || !canClarify(context)) return undefined;
+    if (!task.question || task.state !== 'blocked' || !canClarify(context)) return undefined;
     return task.review ? { ...task, state: 'review', question: undefined, questionId: undefined } : resume(task);
   }],
   ['!accept', ({ task, actor, args, content }) => {

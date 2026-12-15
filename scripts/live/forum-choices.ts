@@ -32,9 +32,10 @@ export function checkChoice(view: Awaited<ReturnType<ForumAgent['inspect']>>, ac
     sources: decision.sources, messages: view.messages.length };
 }
 
-export async function choiceTrial(rest: Transport, forum: string, actor: string, created: (post: string) => void) {
+export function limitedTrial(rest: Transport, forum: string, created: (post: string) => void, scope: { limit: number; losses: number[] }) {
   const allowed = new Set<string>([Routes.user('@me'), Routes.currentApplication(), Routes.channel(forum)]);
-  let post = '', writes = 0, lost = '';
+  let post = '', writes = 0;
+  const lost = new Map<number, string>();
   const transport: Transport = {
     get(path, options) {
       assert(allowed.has(path), 'Unexpected read outside the pilot post');
@@ -42,7 +43,7 @@ export async function choiceTrial(rest: Transport, forum: string, actor: string,
     },
     async post(path, options) {
       assert.equal(path, post ? Routes.channelMessages(post) : Routes.threads(forum));
-      assert(++writes <= 6);
+      assert(++writes <= scope.limit);
       const response = await rest.post(path, options);
       if (!post) {
         post = discordId(postReceipt.parse(response).id);
@@ -51,16 +52,23 @@ export async function choiceTrial(rest: Transport, forum: string, actor: string,
         allowed.add(Routes.channelMessages(post));
         allowed.add(Routes.channelMessage(post, post));
       }
-      if (writes === 5) {
-        lost = postReceipt.parse(response).id;
-        throw Error('Scripted response loss after Discord accepted the answer');
+      if (scope.losses.includes(writes)) {
+        lost.set(writes, postReceipt.parse(response).id);
+        throw Error('Scripted response loss after Discord accepted the message');
       }
       return response;
     }
   };
+  return { transport, lost, get post() { return post; }, get writes() { return writes; } };
+}
+
+export async function choiceTrial(rest: Transport, forum: string, actor: string, created: (post: string) => void) {
+  const trial = limitedTrial(rest, forum, created, { limit: 6, losses: [5] });
+  const { transport } = trial;
   const builder = await ForumAgent.connect(transport, forum);
   assert.equal(builder.me, actor);
   await forumCommand(builder, ['create', title, brief, '--for', actor]);
+  const { post } = trial;
   await forumCommand(builder, ['claim', post]);
   await forumCommand(builder, ['post', post, caption]);
   const source = (await builder.inspect(post)).messages.at(-1);
@@ -76,8 +84,8 @@ export async function choiceTrial(rest: Transport, forum: string, actor: string,
   await assert.rejects(forumCommand(reader, ['clarify', post, pending.task.revision, 'Full GIF']), /task changed/);
   await forumCommand(reader, ['done', post, 'Scripted answer recovered.']);
   const result = checkChoice(await reader.inspect(post), actor);
-  assert.equal(result.answer, lost);
-  return { ...result, lostResponse: true, conflictingAnswerDenied: true, unrelatedReads: 0, writes };
+  assert.equal(result.answer, trial.lost.get(5));
+  return { ...result, lostResponse: true, conflictingAnswerDenied: true, unrelatedReads: 0, writes: trial.writes };
 }
 
 if (import.meta.main) {

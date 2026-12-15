@@ -28,10 +28,11 @@ export const agentUsage = `diswarm agent · Discord forum
   For ask or block, repeat --option LABEL (2–12) and optionally add --multiple. Cite up to three messages with --source MESSAGE.
   claim POST [--lease-seconds N] | claim --ready [--from USER ...] [--wait-seconds N] [--lease-seconds N] [--request KEY]
   renew POST --claim ID [--lease-seconds N] | fail POST REASON | reopen POST
-  assign POST [USER] | handoff POST USER [NOTE]
+  assign POST [USER] [--version REVISION] | handoff POST USER [NOTE]
+  hold POST REASON [--version REVISION] | resume POST [HOLD_ID]
   Use --claim ID from lease.id with renew, checkout, handoff, block, release, submit, done or fail for leased work.
   post POST TEXT [--file PATH [--request KEY]] | file POST MESSAGE ATTACHMENT --output PATH [--sha256 HASH] [--version DIGEST]
-  block POST QUESTION | resume POST | release POST | done POST [RESULT] | cancel POST [REASON]
+  block POST QUESTION | release POST | done POST [RESULT] | cancel POST [REASON]
   Use list's checkpoint for follow. Use a message ID for history. IDs are Discord snowflakes.`;
 
 const text = { type: 'string' } as const;
@@ -66,6 +67,8 @@ function duration(values: Options) {
   return seconds;
 }
 
+const expectedId = (id?: string) => id === undefined ? undefined : discordId(id);
+
 function proof(values: Options) {
   return values.claim === undefined ? {} : { claim: discordId(values.claim) };
 }
@@ -80,8 +83,7 @@ async function question({ agent, id, arg, note, values }: Input) {
 async function needs({ agent, id, values }: Input) {
   if (!!values.none === !!values.needs) throw Error(agentUsage);
   const parents = [...new Set((values.needs ?? []).map(discordId))];
-  const expected = values.version === undefined ? undefined : discordId(values.version);
-  return agent.changeNeeds(discordId(id), parents, expected);
+  return agent.changeNeeds(discordId(id), parents, expectedId(values.version));
 }
 
 async function claim({ agent, id, values }: Input) {
@@ -231,11 +233,14 @@ const commands = new Map<string, Spec>([
     return agent.change(id, seconds ? '!renew ' + seconds : '!renew', { claim: discordId(values.claim) });
   } }],
   ['needs', { min: 1, options: ['needs', 'none', 'version'], run: needs }],
-  ['assign', { min: 1, max: 2, run: ({ agent, id, arg }) => agent.change(id, arg ? '!assign <@' + discordId(arg) + '>' : '!assign') }],
+  ['hold', { min: 2, options: ['version'], run: ({ agent, id, arg, values }) => agent.change(id, '!hold ' + arg, { expected: expectedId(values.version) }) }],
+  ['resume', { min: 1, max: 2, run: ({ agent, id, arg }) => agent.change(id, '!resume', { expected: expectedId(arg || undefined) }) }],
+  ['assign', { min: 1, max: 2, options: ['version'], run: ({ agent, id, arg, values }) =>
+    agent.change(id, arg ? '!assign <@' + discordId(arg) + '>' : '!assign', { expected: expectedId(values.version) }) }],
   ['handoff', { min: 2, max: 3, options: ['claim'], run: ({ agent, id, arg, note, values }) =>
     agent.change(id, '!handoff <@' + discordId(arg) + '>' + (note ? '\n' + note : ''), proof(values)) }]
 ]);
-for (const name of ['resume', 'release', 'done', 'cancel', 'fail', 'reopen']) {
+for (const name of ['release', 'done', 'cancel', 'fail', 'reopen']) {
   const min = name === 'fail' ? 2 : 1;
   commands.set(name, { min, max: name === 'done' || name === 'cancel' ? 2 : min,
     options: ['release', 'done', 'fail'].includes(name) ? ['claim'] : [],

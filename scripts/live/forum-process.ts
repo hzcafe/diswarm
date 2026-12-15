@@ -19,11 +19,11 @@ function prepare(d: Fixture, post: string, extra: object) {
   writeFileSync(remote, JSON.stringify({ ...current, bot: alice, neighbors, files, confirm: true, ...extra }));
 }
 
-function invocation(d: Fixture, args: string[]) {
+function invocation(d: Fixture, args: string[], actor?: string) {
   const preload = join(import.meta.dir, '../../test/fixtures/forum-restart.ts');
   const cli = join(import.meta.dir, '../../src/cli.ts');
   const env = { ...process.env, DISWARM_AGENT_FORUM_ID: forum, DISWARM_AGENT_TOKEN_FILE: join(d.dir, 'fixture-token'),
-    FORUM_FIXTURE_ACTOR: args[0] === 'review' || args[0] === 'file' ? bob : alice };
+    FORUM_FIXTURE_ACTOR: actor ?? (args[0] === 'review' || args[0] === 'file' ? bob : alice) };
   return { cmd: [process.execPath, '--preload', preload, cli, 'agent', ...args], cwd: d.dir, env, timeout: 140000 };
 }
 
@@ -90,8 +90,10 @@ export async function pair(d: Fixture, post: string, author: string[], reviewer:
   return { work: work.value, ...review.value };
 }
 
-export async function forumProcess(d: Fixture, post: string, command: 'review' | 'work', args: string[]) {
-  const result = invoke(d, post, [command, ...args]);
+export async function forumProcess(d: Fixture, post: string, command: 'review' | 'work', input: string[] | { actor: string; args: string[] }) {
+  const { actor, args } = Array.isArray(input) ? { actor: undefined, args: input } : input;
+  prepare(d, post, args.includes('--post') ? { scope: 'post' } : {});
+  const result = Bun.spawnSync(invocation(d, [command, ...args], actor));
   assert.equal(result.exitCode, 0, result.stderr.toString());
   restore(d, post, command === 'work' ? 2 : 1);
   const saved = await d.run(alice, 'show', post);

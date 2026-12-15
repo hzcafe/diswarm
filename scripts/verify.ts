@@ -19,6 +19,7 @@
 //   bun run verify forum project    a phone task routed by project through two real harnesses with simulated Discord
 //   bun run verify forum brief      recover an attached task on real harnesses with simulated Discord
 //   bun run verify forum results    completed prerequisites across author and reviewer restarts
+//   bun run verify forum holds      owner pause and reassignment during independent review
 //   bun run verify forum decision   reviewer choices through the personal Inbox with simulated Discord
 //   bun run verify forum long       read an attached reply after a worker crash with both harnesses
 //   bun run verify forum restart    a fresh CLI per turn, real harnesses and simulated Discord
@@ -64,6 +65,8 @@ export const tiers = {
     ? [{ name: 'concurrent pickup and recovery', command: ['bun', 'scripts/stress-forum.ts'] }]
     : mode === 'results'
     ? [{ name: 'forum prerequisite results with real harnesses', command: ['bun', 'scripts/live/forum-results.ts'] }]
+    : mode === 'holds'
+    ? [{ name: 'owner hold and reassignment through the Inbox', command: ['bun', 'scripts/live/forum-decision.ts', '--reassign'] }]
     : mode === 'decision'
     ? [{ name: 'reviewer choices through the personal Inbox', command: ['bun', 'scripts/live/forum-decision.ts'] }]
     : mode === 'review'
@@ -93,7 +96,7 @@ export const tiers = {
     : mode
     ? [{ name: 'live forum conversation', command: ['bun', 'scripts/live/forum.ts', mode] }]
     : [{ name: 'forum conversations', command: ['bun', 'test', 'test/forum-agent.test.ts', 'test/forum-approvals.test.ts', 'test/session-permissions.test.ts', 'test/forum-routing.test.ts', 'test/forum-directed.test.ts', 'test/forum-long.test.ts', 'test/forum-brief.test.ts', 'test/forum-project.test.ts', 'test/forum-claims.test.ts', 'test/forum-listen.test.ts', 'test/forum-activity.test.ts', 'test/forum-review.test.ts', 'test/forum-verdict.test.ts', 'test/forum-work.test.ts', 'test/forum-lease.test.ts', 'test/forum-interrupt.test.ts', 'test/forum-conversation.test.ts',
-        'test/forum-rounds.test.ts', 'test/forum-handoff.test.ts', 'test/forum-questions.test.ts', 'test/forum-answers.test.ts', 'test/forum-choices.test.ts', 'test/forum-review-decision.test.ts', 'test/forum-images.test.ts', 'test/forum-evidence.test.ts', 'test/forum-results.test.ts', 'test/forum-needs.test.ts', 'test/forum-download.test.ts', 'test/forum-upload.test.ts', 'test/inbound-discord.test.ts', timeout] }],
+        'test/forum-rounds.test.ts', 'test/forum-handoff.test.ts', 'test/forum-questions.test.ts', 'test/forum-answers.test.ts', 'test/forum-choices.test.ts', 'test/forum-review-decision.test.ts', 'test/forum-images.test.ts', 'test/forum-evidence.test.ts', 'test/forum-results.test.ts', 'test/forum-needs.test.ts', 'test/forum-holds.test.ts', 'test/forum-download.test.ts', 'test/forum-upload.test.ts', 'test/inbound-discord.test.ts', timeout] }],
   live: (name?: string) => [{ name: 'live checks', command: ['bun', 'scripts/live/run.ts', ...(name ? [name] : [])] }],
 } satisfies Record<string, (argument?: string) => Step[]>;
 

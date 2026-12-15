@@ -40,6 +40,7 @@ function checkTarget(view: RecordView, actor: string, proof: ChangeProof, target
 }
 
 export function checkChange(view: RecordView, actor: string, content: string, proof: ChangeProof) {
+  if (view.task.hold && /^!resume(?:\s|$)/.test(content.trimStart()) && !proof.expected) throw Error('Supply the current hold.id to resume.');
   checkTarget(view, actor, proof, commandTarget(view.task, content));
   if (proof.evidence) checkEvidence(view, proof.evidence);
   if (proof.claim || /^!(renew|submit|release|fail|block|handoff|done)(?:\s|$)/.test(content))
