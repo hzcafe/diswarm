@@ -4,6 +4,7 @@ import type { Source } from './forum-assembly.js';
 import { getMessage, type ForumThread, type Transport } from './forum-api.js';
 import { draftPlan, type Planner } from './forum-draft.js';
 import { missing } from './forum-discussion.js';
+import { compareIds } from './forum-task.js';
 import { planStarter } from './session-post.js';
 import { releasePlan } from './forum-plan.js';
 import { changed, planRequest, proposal, released, type Route } from './forum-proposal.js';
@@ -46,13 +47,14 @@ function confirmed(view: Discussion, route: Route, bot: string) {
   return undefined;
 }
 
-async function candidate(agent: ForumAgent, rest: Transport, id: string, route: Route) {
+async function candidate(agent: ForumAgent, rest: Transport, id: string, route: Discovery) {
   try {
     const root = await getMessage(rest, id, id);
     if (!planStarter(root.content)) return undefined;
-    return confirmed(await agent.discussion(id), route, agent.me);
+    return confirmed(await agent.discussion(id), route, route.publisher ?? agent.me);
   } catch (error) {
     if (missing(error)) return undefined;
+    if (route.unavailable) { route.unavailable(id); return undefined; }
     throw error;
   }
 }
@@ -61,16 +63,21 @@ export function planTitle(title: string) {
   return /^plan\b/i.test(title.trimStart());
 }
 
-function discoverable(thread: ForumThread) {
-  return planTitle(thread.name) && thread.last_message_id !== thread.id;
+function discoverable(thread: ForumThread, options: Discovery) {
+  if (thread.owner_id !== options.from || thread.thread_metadata?.locked) return false;
+  if (options.after && compareIds(thread.id, options.after) <= 0) return false;
+  if (options.skip?.(thread)) return false;
+  return !!options.post || (planTitle(thread.name) && thread.last_message_id !== thread.id);
 }
 
-async function* requests(agent: ForumAgent, rest: Transport, options: PublishOptions) {
+export type Discovery = Route & { publisher?: string; post?: string; after?: string; signal?: AbortSignal; skip?: (thread: ForumThread) => boolean; unavailable?: (id:string) => void };
+export type Request = NonNullable<ReturnType<typeof confirmed>>;
+
+export async function* requests(agent: ForumAgent, rest: Transport, options: Discovery) {
   const threads = await agent.threads(false, options.post);
   for (const thread of threads) {
     options.signal?.throwIfAborted();
-    if (thread.owner_id !== options.from || thread.thread_metadata?.locked) continue;
-    if (!options.post && !discoverable(thread)) continue;
+    if (!discoverable(thread,options)) continue;
     const request = await candidate(agent, rest, thread.id, options);
     if (request) yield request;
   }

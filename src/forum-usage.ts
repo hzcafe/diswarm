@@ -9,6 +9,11 @@ export const agentUsage = `diswarm agent · Discord forum
   create TITLE BRIEF [--request KEY] [--for USER] [--needs POST ...] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
   plan POST | plan --file PLAN.json --request KEY [--preview] [--operator MEMBER] [--tag TAG ...] [--base COMMIT | --project NAME] [--inbox MEMBER --via BOT]
     In a code plan, add "kind":"text" to a task for a written result. Code still requires an approved patch.
+  serve publish [--planner codex|claude] [--base COMMIT [--project NAME] [--repo PATH]]
+  serve work codex|claude --publisher BOT --limit 1-100 (--text | --base COMMIT --path FILE ... --reviewer ID [--project NAME] [--repo PATH])
+  serve review codex|claude --publisher BOT --limit 1-100 --by AUTHOR ... --base COMMIT [--project NAME] [--repo PATH]
+    Each role needs --from MEMBER --via BRIDGE_BOT (--post PROPOSAL | --after POST). Add --once for one scan.
+    Follow active Plan proposals. Limits count claims or decisions per bot and plan across restarts. Work uses request key serve.
   publish (--ready | --post POST) --from MEMBER --via BRIDGE_BOT [--wait-seconds N] [--planner codex|claude]
     Draft plain-language goals on request. Run again after confirmation to publish.
   report (--ready | --post POST) --from MEMBER --via BRIDGE_BOT [--wait-seconds N] [--base COMMIT [--project NAME] [--repo LOCAL_REPO]]

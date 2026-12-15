@@ -217,6 +217,10 @@ export class ForumAgent {
     return { me: this.me, checkpoint, items, unavailable };
   }
 
+  async *requests(options: import('./forum-publish.js').Discovery) {
+    yield* (await import('./forum-publish.js')).requests(this, this.rest, options);
+  }
+
   async publish(options: import('./forum-publish.js').PublishOptions) {
     const { publishRequest } = await import('./forum-publish.js');
     return publishRequest(this, this.rest, options);

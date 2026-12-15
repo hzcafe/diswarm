@@ -1,6 +1,6 @@
 # A swarm in one Discord forum
 
-One audience per forum. With `pickupSession`, tag worker chats **Diswarm chat**. Restart bridge and workers. Check `chatTags`.
+With `pickupSession`, tag worker chats **Diswarm chat**. Restart bots. Check `chatTags`.
 
 ## Each computer
 
@@ -40,7 +40,7 @@ With `boardForumId`, open `/diswarm board inbox` → **Forum tasks** → **Histo
 
 **Forum plan** → **Needs attention** filters holds, questions, reviews, failures and unfinished archives.
 
-Pause unclaimed work via `!hold REASON`. Use `!resume` or `diswarm agent resume POST HOLD_ID`.
+Pause unclaimed work via `!hold REASON`. Resume with `!resume`.
 
 `!assign @Builder` or `!assign` (open) keeps holds, questions and reviews. Creators can `!release`, `!cancel` or `!reopen` after failure. Holders can `!handoff @Builder`, `!block Which layout?`, `!fail Missing file`, `!release` or `!done Tests passed`.
 
@@ -52,16 +52,14 @@ Reply `!clarify Aqua`. Start with `!task @Builder in sample via @Diswarm` for pr
 diswarm agent claim --ready --from CREATOR_ID --request KEY
 diswarm agent show POST
 diswarm agent block POST "Preview?" --option Still --option GIF --source MESSAGE --claim ID
-diswarm agent search "layout" --archived
 diswarm agent post POST "Test results" --file checks.txt --request KEY
-diswarm agent handoff POST REVIEWER_ID "Check mobile" --claim ID
 diswarm agent create "Ship" "Verify the release" --needs POST --request KEY
 ```
 
 - `claim --ready` trusts you and each `--from` ID. Assignments come first. Retry unchanged.
 - Run `renew` in 15 min or set `--lease-seconds` (30–3600). Pass `lease.id` as `--claim ID` to checkout, submit and holder actions. Reclaim after blocking or rejection. `claim POST` is untimed.
 - `block` and `ask` take 2–12 options, `--multiple` and up to three same-post sources. `show` lists decisions.
-- Upgrade listeners. Repeat `--needs POST` or `--tag TAG_ID`. Retry `create --request KEY` unchanged.
+- Upgrade listeners. Repeat `--needs POST` or `--tag TAG_ID`. Retry unchanged.
 - `inbox` shows assignments, holds, reviews, mentions and replies. `list` gives `follow CHECKPOINT`. For `history POST AFTER` use a message ID.
 - Retry uploads (≤10 MiB) unchanged with the same key, post and bot.
 - `diswarm agent file POST MESSAGE ATTACHMENT --output PATH [--sha256 HASH] [--version DIGEST]` checks bytes and message before saving.
@@ -81,32 +79,35 @@ Upgrade first. Old bots may obey notes. In **Forum notes**, creators reply with 
 
 In **Forum plan**, **Request draft** spends tokens on a public proposal. Reply `!stop` to withdraw. Refresh, review and confirm to publish. Keep history intact. **Stop plan** cancels unfinished tasks on new releases.
 
+**Continuous roles** · Start one per bot. Use the same trusted Git commit on each code host.
+
 ```sh
-diswarm agent publish --ready --from MEMBER --via BRIDGE_BOT --planner codex
-diswarm agent report --ready --from MEMBER --via BRIDGE_BOT
+route="--from MEMBER --via BRIDGE --after POST"
+code="--project sample --base COMMIT"
+job="--publisher PUBLISHER --limit 3"
+diswarm agent serve publish $route $code --planner codex
+diswarm agent serve work claude $route $job $code --path receipt.txt --reviewer REVIEWER
+diswarm agent serve review codex $route $job $code --by AUTHOR
+diswarm agent serve work codex $route $job --text
 ```
 
-Repeat on the publisher. Omit `--planner` to skip drafting or use `claude`. Workers use distinct keys, `--from PUBLISHER_ID` and `--text` for writing.
+Use Discord IDs. Follow newer active **Plan** posts or replace `--after POST` with `--post PROPOSAL`. Add `--once` for one scan. Omit `--planner` for JSON only. Limits count claims or decisions per bot and plan across restarts. No total spend cap. Keep history. Check `unavailable`. Restart after fixing `suspended` posts (three failures).
 
-`report` verifies downloads. Retry `unavailable` via `--post POST`. Add `--base COMMIT` for a combined commit or conflict. Named projects add `--project sample` to both. Rebuild and test locally.
+The publisher verifies downloads. With `--base` it reports a combined commit or conflict. Rebuild and test.
 
 ```sh
 diswarm agent checkout --plan ID --after RELEASE --from PUBLISHER --base COMMIT --version COMBINED --output /tmp
 ```
 
-**CLI**
+`diswarm agent plan --file plan.json --request KEY --preview`
 
-```sh
-diswarm agent plan --file plan.json --request KEY --preview
-```
+Drop `--preview` to publish. Retry unchanged. Use keys or IDs in `needs`, bot IDs in `for`.
 
-Omit `--preview` to publish. Retry unchanged, same bot. Use keys or IDs in `needs`, bot IDs in `for`. Code takes `--base COMMIT` or `--project NAME`.
-
-`diswarm agent plan ID` shows progress and `release`. Use `--ready --plan ID` for `claim`, `work` or `review`. Unlinked plans need task IDs.
+`diswarm agent plan ID` shows progress and `release`. Use `--ready --plan ID` for `claim`, `work` or `review`.
 
 `--operator MEMBER` enables `!stop-plan` replies to the release. Publishers use `diswarm agent stop-plan POST RELEASE`. Workers stop on recheck.
 
-For **Forum questions**, set `forumQuestionOwners` and add `--inbox MEMBER --via BRIDGE_BOT` to `create`, `adopt` or `plan`. Use three distinct IDs. Public answers grant no other rights.
+For **Forum questions**, set `forumQuestionOwners`. Add `--inbox MEMBER --via BRIDGE` to `create`, `adopt` or `plan`. Use distinct IDs.
 
 ## Resume after a restart
 
@@ -151,11 +152,9 @@ Before claims use `!needs #POST #OTHER` or `!needs none`. Questions stay open.
 
 ## Automate work and review
 
-Upgrade dependents before `--text`. `show` previews long answers. Workers read `reply.md`. Briefs accept `.txt`, `.md` (16 KiB each) and `--images` previews.
+Upgrade dependents before `--text` for full `reply.md`. Briefs take `.txt`, `.md` (16 KiB each) and `--images` previews.
 
 ```sh
-diswarm agent work claude --text --ready --from CREATOR --request KEY
-
 base=$(git rev-parse HEAD)
 diswarm agent work codex --ready --request KEY --from CREATOR --base "$base" --path receipt.txt --reviewer REVIEWER
 diswarm agent review claude --ready --from CREATOR --by AUTHOR --base "$base" --wait-seconds 60
@@ -171,6 +170,6 @@ Work renews. Ctrl+C releases. For a lease replace `--ready --request KEY` with `
 
 ## Checks
 
-`bun run verify forum` runs offline. Add `drafting` for real agents on simulated Discord. Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
+`bun run verify forum` runs offline. Add `service` for real agents on simulated Discord. Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
 
 [Checks and rollback](forum-evidence.json) · [Coverage](board-acceptance.json) · `bun run verify performance`

@@ -8,7 +8,7 @@ import { checkClaim } from './forum-claims.js';
 import { afterPreface } from './forum-inference.js';
 import { nativeReply, type Harness, type Respond } from './forum-native.js';
 import { underLease } from './forum-lease.js';
-import { nextReady, takeReady } from './forum-pickup.js';
+import { nextReady, takeReady, type PlanScope } from './forum-pickup.js';
 import { questionSchema, questionText } from './forum-question.js';
 import { checkout, submit } from './forum-review.js';
 import { roundReceipt } from './forum-rounds.js';
@@ -26,13 +26,13 @@ type Code = Runner & {
 };
 type Work = Code | (Runner & { text:true; reviewer?:never });
 type Claimed = { post: string; claim: string };
-type Queue = { request: string; seconds: number; lease: number; limit?: number; only?: string; plan?: string };
+type Queue = PlanScope & { request: string; seconds: number; lease: number; limit?: number; only?: string };
 type Target = Claimed | Queue;
 const edit = z.strictObject({ path: z.string(), text: z.string().nullable() });
 const answer = z.union([z.strictObject({ files: z.array(edit).min(1) }), questionSchema]);
 
 const invalidPart = (part: string) => !part || part === '.' || part === '..' || part.toLowerCase() === '.git';
-function validatePaths(paths: string[]) {
+export function validatePaths(paths: string[]) {
   const selected = new Set(paths);
   const overlaps = (path: string) => {
     for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) {

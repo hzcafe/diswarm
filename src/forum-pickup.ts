@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { sha256Json } from './digest.js';
 import { summary, type ForumAgent, type RecordView } from './forum-agent.js';
+import type { Plan } from './forum-plan.js';
 import { readPlan } from './forum-plan-scope.js';
 import { finished, nextClaim, requestKeys, type Rounds } from './forum-rounds.js';
 import { canPick } from './forum-project.js';
@@ -40,12 +41,13 @@ async function acquire(agent: ForumAgent, visible: RecordView[], options: Pickup
   return { result: undefined, deadline };
 }
 
-type Wait = { seconds: number; archived?: boolean; signal?: AbortSignal; only?: string; plan?: string; release?: string };
+export type PlanScope = { plan?: string; release?: string; expected?: Plan };
+type Wait = PlanScope & { seconds: number; archived?: boolean; signal?: AbortSignal; only?: string };
 type Attempt<T> = (views: (RecordView | null | undefined)[]) => Promise<{ result?: T; deadline?: number }>;
 
 async function poll(agent: ForumAgent, options: Wait, trusted: Set<string>, previous?: string) {
   if (options.plan) {
-    const { views } = await readPlan(agent, options.plan, trusted, { release:options.release });
+    const { views } = await readPlan(agent, options.plan, trusted, { release:options.release, expected:options.expected });
     return { views };
   }
   const threads = await agent.threads(!!options.archived, options.only);

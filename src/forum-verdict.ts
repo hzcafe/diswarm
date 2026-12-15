@@ -6,7 +6,7 @@ import type { ForumAgent, RecordView } from './forum-agent.js';
 import { attachmentVersion } from './forum-api.js';
 import { afterPreface, whileCurrent } from './forum-inference.js';
 import { nativeReply, type Harness, type Respond } from './forum-native.js';
-import { waitForReady } from './forum-pickup.js';
+import { waitForReady, type PlanScope } from './forum-pickup.js';
 import { readPlan } from './forum-plan-scope.js';
 import { finished, reviewWindow, roundReceipt } from './forum-rounds.js';
 import { verifyReview } from './forum-review.js';
@@ -15,7 +15,7 @@ import { questionSchema, questionText } from './forum-question.js';
 import { controlText } from './forum-task.js';
 
 type Selection = { post: string; review: string };
-type Queue = { creators: string[]; authors: string[]; commit: string; project?: string; seconds: number; limit?: number; only?: string; plan?: string; after?: string };
+type Queue = PlanScope & { creators: string[]; authors: string[]; commit: string; project?: string; seconds: number; limit?: number; only?: string; after?: string };
 type ActiveQueue = Queue & { history?: ReturnType<typeof reviewWindow> };
 type Runner = { harness: Harness; images?: boolean; retryFormat?: boolean; respond?: Respond; repo?: string; signal?: AbortSignal };
 
@@ -152,7 +152,7 @@ async function reviewQueue(agent: ForumAgent, runner: Runner, scope: ActiveQueue
 
 async function checkPlan(agent: ForumAgent, target: ActiveQueue | undefined, post: string, check: (view: RecordView) => void) {
   if (!target?.plan || !target.history) return;
-  const { views } = await readPlan(agent, target.plan, new Set(target.creators), { release:target.after });
+  const { views } = await readPlan(agent, target.plan, new Set(target.creators), { release:target.after, expected:target.expected });
   target.history.plan(views);
   const current = views.find(view => view.thread.id === post);
   if (!current) throw Error('The candidate left the selected plan.');

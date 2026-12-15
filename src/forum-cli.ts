@@ -1,40 +1,20 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { parseArgs } from 'node:util';
+import { parse, duration, pageSize, type Options } from './forum-options.js';
 import type { ForumAgent } from './forum-agent.js';
 import type { Respond } from './forum-native.js';
-import { discordId, leaseLength } from './forum-task.js';
+import { discordId } from './forum-task.js';
 import { agentUsage } from './forum-usage.js';
 
 export { agentUsage };
 
-const text = { type: 'string' } as const;
-const many = { ...text, multiple: true } as const;
-function parse(args: string[]) {
-  return parseArgs({ args, allowPositionals: true, options: {
-    text: { type: 'boolean' }, history: { type: 'boolean' }, archived: { type: 'boolean' }, ready: { type: 'boolean' }, for: text, needs: many, none: { type: 'boolean' }, tag: many,
-    planner: text, preview: { type: 'boolean' }, operator: text, inbox: text, via: text, option: many, source: many, multiple: { type: 'boolean' },
-    file: text, output: text, base: text, project: text, repo: text, reviewer: text, path: many, 'wait-seconds': text,
-    state: text, all: { type: 'boolean' }, limit: text, version: text, sha256: text, images: { type: 'boolean' }, 'retry-format': { type: 'boolean' }, mentioned: { type: 'boolean' },
-    from: many, by: many, 'from-bot': text, post: text, plan: text, after: text, 'lease-seconds': text, claim: text, request: text
-  } });
-}
-type Options = ReturnType<typeof parse>['values'];
 type Input = { agent: ForumAgent; id: string; arg: string; note: string; values: Options; respond?: Respond; signal?: AbortSignal };
 type Spec = { min: number; max?: number; options?: (keyof Options)[]; run: (input: Input) => Promise<unknown> };
 
 function waitSeconds(values: Options) {
   const seconds = Number(values['wait-seconds'] ?? 0);
   if (!Number.isSafeInteger(seconds) || seconds < 0) throw Error(agentUsage);
-  return seconds;
-}
-
-function duration(values: Options) {
-  const value = values['lease-seconds'];
-  if (value === undefined) return undefined;
-  const seconds = leaseLength(value);
-  if (!seconds) throw Error('Choose a lease of 30 to 3600 seconds.');
   return seconds;
 }
 
@@ -94,12 +74,6 @@ async function follow({ agent, id, values }: Input) {
 function stateFile(values: Options) {
   if (!values.state?.trim()) throw Error(agentUsage);
   return values.state;
-}
-
-function pageSize(values: Options) {
-  const limit = Number(values.limit ?? 25);
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw Error(agentUsage);
-  return limit;
 }
 
 async function listen({ agent, id, values, respond, signal }: Input) {
@@ -191,6 +165,8 @@ const commands = new Map<string, Spec>([
     return agent.answer(id, arg, note, values.version);
   } }],
   ['create', { min: 2, options: ['inbox', 'via', 'for', 'needs', 'tag', 'base', 'project', 'request'], run: ({ agent, id, arg, values }) => agent.create(id, arg, values) }],
+  ['serve', { min:1, max:2, options: ['once','from','via','post','after','base','project','repo','planner','publisher','limit','images',
+    'text','path','reviewer','lease-seconds','retry-format','by'], run: async input => (await import('./forum-service.js')).serve(input) }],
   ['publish', publication(false)],
   ['report', publication(true)],
   ['stop-plan', { min: 2, run: async ({ agent, id, arg }) => {
@@ -278,7 +254,7 @@ async function workerToken(path: string) {
 }
 
 async function runCommand(agent: ForumAgent, args: string[]) {
-  if (!['work','review','listen','publish'].includes(args[0] ?? '')) return forumCommand(agent, args);
+  if (!['work','review','listen','publish','serve'].includes(args[0] ?? '')) return forumCommand(agent, args);
   const stop = new AbortController();
   const interrupt = () => stop.abort(Error('SIGINT'));
   const terminate = () => stop.abort(Error('SIGTERM'));

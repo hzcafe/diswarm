@@ -211,6 +211,132 @@
     },
     "rollback": "Stop the affected listeners and reviewers before downgrading. Check each active review and keep stopped conversations out of an older listener's scope. Older versions can answer stopped messages and treat !stop as chat. No schema or credential changes."
   },
+  "roleService": {
+    "date": "2026-12-15",
+    "feature": "Keep the publisher, text worker, patch author and independent reviewer running on their respective machines. Start each role once. A member can then request a draft, confirm publication, answer questions and stop a plan from Discord. Jobs, approvals and outcomes use existing forum messages. The service needs no coordinator, shared disk or new model instructions.",
+    "decision": "The original design calls for a lead, independent workers and a visible stop control. Vercel Board scopes ready work to an owner, renews claims and stops after repeated failures. The msgboard tests separate allowed respondents from readers and check replay of versioned decisions. The scaling article reports that models missed notifications when instructed to poll. Diswarm therefore polls in the host process. The explicit proposal boundary, confirmation chain, five-second idle interval and suspension per proposal are local choices. An unavailable plan should not block later work.",
+    "references": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L11-L21",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L55-L59",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/sandbox/runner.ts#L548-L637",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L41-L107",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt (communication L199-L217, SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f)",
+      "goalDrafts, phoneStop, planDecisions, mixedPlans and combinedCheckout in this file"
+    ],
+    "setup": [
+      "Follow docs/forum-agents.md for credentials and example commands. Set boardForumId, forumPlanPublishers and forumQuestionOwners on the bridge. Pin DISWARM_AGENT_BOT_ID and assign a separate token and process to each worker. Keep one audience per forum.",
+      "Choose --from MEMBER --via BRIDGE and either --post PROPOSAL or --after POST on each host. The latter scans newer active posts titled Plan or Plan followed by a description. Unarchive or unlock the original post to resume. Use --once for a single pass.",
+      "Run diswarm agent serve publish on the publisher. Add --planner codex or --planner claude to service draft requests. A goal spends model tokens only after Request draft. Publishing needs separate confirmation. The publisher verifies evidence for terminal outcomes. A local --base with optional --project restricts code plans to that source and enables combined checkout verification. Plain text plans remain eligible.",
+      "Use serve work codex|claude with --publisher BOT and --limit N. Choose --text for writing, including text steps in mixed plans. For code set --base, --path for each permitted file and --reviewer. On the reviewer use serve review codex|claude with --publisher BOT, --by AUTHOR, --base and --limit N. Set matching --project on code hosts for a named project. Use --repo for a separate clone."
+    ],
+    "authorization": "Check the proposal owner, bridge receipt and publisher before following a release. Bind the pickup and review reads to the exact release and verified original task definitions. Recheck the proposal before and after inference. Keep using the normal lease, candidate, stop and outcome checks. Keep all posts and receipts intact. Discord does not provide atomic cross-post writes or immutable history.",
+    "recovery": "Use unchanged identities and options after restarting. Work counts accepted claims with the plan-scoped request key serve. Review counts applied decisions after the release. The limit is per bot and plan. There is no aggregate spend cap. A failed inference can retry on a held claim. Three failures on one proposal suspend it in that process. Inspect unavailable and suspended IDs with the individual commands and restart after correcting the problem. Three consecutive scan failures terminate the service. A fresh --once invocation has no in-memory failure history.",
+    "unit": "test/forum-service.test.ts covers separate draft and publication consent, a scripted member Inbox answer, a redirected receipt, a failed read alongside valid work, author and reviewer restarts after rejection, changed confirmation during inference, operator stop, configuration rejection, per-proposal suspension and active interruption.",
+    "bun run verify forum service": {
+      "discord": "simulated",
+      "phone": "scripted",
+      "continuousRoles": 3,
+      "planner": "codex",
+      "author": "claude",
+      "reviewer": "codex",
+      "publicationConfirmed": true,
+      "planIdsProvidedToWorkers": 0,
+      "operatorShellActionsAfterStart": 0,
+      "combined": "2334ba20bbd034749d20a5da643d2351efd2523a",
+      "patch": "284faa93520fe75ec7c0e82db7e135dd3031fd6559fa776fac7a7e270805f3ca",
+      "cleanSecondCheckout": true,
+      "replayWrites": 0,
+      "unrelatedReads": 0
+    },
+    "nativeScope": "Three concurrent command handlers, separate bot identities and two local clones, real native Codex and Claude Code on one host, simulated Discord and scripted phone interaction. The second checkout reproduced the reported Git commit, exact file and approved attachment hash. Restarting all roles in single-pass mode wrote nothing. No live bot or cross-host claim for this service.",
+    "additionalNativeChecks": [
+      "bun run verify forum drafting",
+      "bun run verify forum stop-panel",
+      "bun run verify forum mixed",
+      "bun run verify forum assembly"
+    ],
+    "cli": "In a disposable directory with the forum-restart transport and an unconfirmed proposal, invoked src/cli.ts agent serve publish --post PROPOSAL --from MEMBER --via BRIDGE. The single pass returned no events. Signalled separate idle processes after their first proposal read.",
+    "cliResult": {
+      "once": {
+        "events": [],
+        "unavailable": [],
+        "suspended": []
+      },
+      "SIGTERM": 143,
+      "SIGINT": 130,
+      "writes": 0
+    },
+    "idleProbe": "Supplementary local probe using serviceScan and the forum fixtures. Add 500 ordinary conversations from the permitted member and 500 Plan posts by another author after the boundary. Confirm three new single-step text proposals through the phone fixture. Scan as publisher, then text worker with limit 1, then publisher again. Check message reads by bot separately from the phone fixture. Scan both bots five more times without changing the directory. This measures request counts for a warm process on simulated data. Cold discovery, unfinished plans and live Discord have different costs.",
+    "idleResult": {
+      "discord": "simulated",
+      "unrelatedPosts": 1000,
+      "unrelatedReads": 0,
+      "confirmedPlans": 3,
+      "modelStubs": 3,
+      "idlePasses": 10,
+      "listingRequests": 10,
+      "idleMessageReads": 0,
+      "idleWrites": 0
+    },
+    "package": "bun run verify package linux-x64 passed. The standalone agent --help lists all three serve commands.",
+    "liveScope": "Read-only recheck of the archived stop and the separate swarm-pilot task with scripted approval, independent review and Discord attachment read-back. The new continuous service still needs separate live bot identities for a cutover test. Genuine member sign-off and deployment remain separate.",
+    "readBack": [
+      {
+        "matches": "planStop.readBack",
+        "checkedAt": "2026-12-15T05:35:49.639Z",
+        "phase": "stopped",
+        "terminal": true,
+        "checkoutDenied": true,
+        "remainingFiles": 0
+      },
+      {
+        "matches": "phonePublication.managedReadBack",
+        "checkedAt": "2026-12-15T05:35:58.721Z"
+      }
+    ],
+    "rollback": "Stop the services. The previous release understands the same posts. Use manual publish and report with --post PROPOSAL. Restore work with --ready --plan ID --request serve --limit N. Restore review with --ready --plan ID --after RELEASE --limit N. Preserve the worker identities, Git source, file selection, lease length and trust options. Avoid running two processes with the same token.",
+    "bun --no-env-file scripts/live/forum-rollback.ts --service": {
+      "discord": "simulated",
+      "revision": "5715277263c9194c2b7d5841a3d3266ec245b9e1",
+      "cases": [
+        {
+          "previousServiceRejected": true,
+          "previousPublicationRecovered": true,
+          "previousClaims": 1,
+          "previousStopAndReport": true,
+          "counts": {
+            "done": 1,
+            "cancelled": 1
+          },
+          "replayWrites": 0
+        }
+      ]
+    },
+    "additionalRollbackModes": [
+      "--drafting",
+      "--panel-stop",
+      "--stopping",
+      "--publishing",
+      "--reporting",
+      "--assembly",
+      "--mixed"
+    ],
+    "acceptanceIndex": "The mapping covers all 55 Board and 69 msgboard inventory rows from the pinned commit once each. The full run included all 118 named test files. The historical external providers stay open in the inventory under the Discord-only scope.",
+    "checks": {
+      "bun run verify forum": {
+        "passed": 602,
+        "files": 50
+      },
+      "bun run verify flake": {
+        "passed": 21,
+        "files": 1
+      },
+      "bun run verify full": {
+        "passed": 1329,
+        "files": 138
+      }
+    }
+  },
   "goalDrafts": {
     "date": "2026-12-15",
     "feature": "Start a Discord-only plan from a plain-language goal. A private Request draft action authorizes one planning request. The named publisher replies publicly with a draft. Refresh Forum plan to inspect each complete brief, its kind and its prerequisites. A separate Confirm publication action authorizes task creation. The original post collects the release link and the verified result.",
