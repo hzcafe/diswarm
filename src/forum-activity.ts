@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { deadlineCursor, nextDeadline } from './forum-deadline.js';
 import { sha256Json } from './digest.js';
 import { entry, summary, type ForumAgent, type RecordView } from './forum-agent.js';
 import { messageVersion, type ForumMessage, type ForumThread } from './forum-api.js';
@@ -41,6 +42,7 @@ function deliveryReason(m: ForumMessage, reader: Audience, thread: ForumThread):
 function taskPosition(view: RecordView) {
   const { task, readyAfter } = view;
   if (task.stopped) return task.stopped.id;
+  if (task.timedOut && task.deadline) return deadlineCursor(task.deadline);
   return readyAfter && compareIds(readyAfter, task.revision) > 0 ? readyAfter : task.revision;
 }
 
@@ -69,7 +71,7 @@ function taskUpdate(view: RecordView, reader: Audience, previous: ReturnType<See
   if (version === undefined) return undefined;
   const id = localSource(view);
   const source = messages.find(m => m.id === id);
-  const ownAction = !task.expired && source?.author.id === reader.me && taskPosition(view) === id;
+  const ownAction = !task.timedOut && !task.expired && source?.author.id === reader.me && taskPosition(view) === id;
   if (ownAction && previous?.id !== id) return undefined;
   return { reason: 'task', post: thread.id, id, version, task: summary(view),
     message: source && entry(source, view.thread, view.accepted) };
@@ -120,7 +122,7 @@ async function readEvents(agent: ForumAgent, state: ForumCheckpoint, threads: Fo
     const view = views[i];
     if (view === null) continue;
     if (!view) { unavailable.push(thread.id); continue; }
-    if (view.task.lease) deadline = Math.min(deadline, view.task.lease.expiresAt);
+    deadline = Math.min(deadline, nextDeadline(view.task), view.task.lease?.expiresAt ?? Infinity);
     const reader = audience(view, agent.me, all, state.watch(thread.id));
     for (const event of changes(view, reader, state.seen(thread.id))) events.push(event);
   }

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { readSharedFile } from './artifacts.js';
 import { sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
+import { deadlineLine } from './forum-deadline.js';
 import { stopRelay } from './forum-delegation.js';
 import type { Transport } from './forum-api.js';
 import { checkDraft, drafts, planEntry, publishDraft, requestFor, requestKey } from './forum-create.js';
@@ -51,13 +52,13 @@ function planKinds(steps: ReturnType<typeof parse>['steps'], { base, project }: 
   return { kinds, mixed, kindsLine };
 }
 
-type Preparation = PlanOptions & { stopVia?:string; guidance?:boolean };
+type Preparation = PlanOptions & { stopVia?:string; guidance?:boolean; minutes?:number };
 
-function relayLine(publisher: string, operator: string | undefined, { inbox, via, stopVia, guidance }: Preparation) {
+function relayLine(publisher: string, operator: string | undefined, { inbox, via, stopVia, guidance, minutes }: Preparation) {
   if (stopVia && (inbox !== operator || via !== stopVia)) throw Error('Use the same operator and bridge for questions.');
-  if (guidance && !stopVia) throw Error('Guidance needs a confirmed operator and bridge.');
+  if ((guidance || minutes !== undefined) && !stopVia) throw Error('Choose a confirmed operator and bridge.');
   const relay = stopRelay(publisher, operator, stopVia && discordId(stopVia));
-  return guidance ? relay + '\n-# Guidance · next pickup' : relay;
+  return relay + (guidance ? '\n-# Guidance · next pickup' : '') + deadlineLine(minutes);
 }
 
 export function prepare(agent: Pick<ForumAgent, 'me' | 'forum'>, document: unknown, options: Preparation) {
@@ -66,11 +67,11 @@ export function prepare(agent: Pick<ForumAgent, 'me' | 'forum'>, document: unkno
   const { kinds, mixed, kindsLine } = planKinds(steps, options);
   const operator = options.operator === undefined ? undefined : discordId(options.operator);
   const access = operator ? '\n-# Stop access · <@' + operator + '>' : '';
-  const { stopVia } = options;
+  const { stopVia, minutes } = options;
   const relay = relayLine(agent.me, operator, options);
   const tags = [...new Set((options.tag ?? []).map(discordId))].toSorted();
   if (tags.length > 5) throw Error('Choose up to five tags.');
-  const digest = sha256Json([steps, base, project, tags, ...inbox ? [inbox, via] : [], ...operator ? [{operator,stopVia,...options.guidance && { guidance:true }}] : []]);
+  const digest = sha256Json([steps, base, project, tags, ...inbox ? [inbox, via] : [], ...operator ? [{operator,stopVia,...options.guidance && { guidance:true },...minutes && { minutes }}] : []]);
   const name = 'plan/' + requestKey(options.request) + '/';
   const gate = requestFor(agent, {
     title: 'Publish plan · ' + digest.slice(0, 12),
@@ -175,9 +176,9 @@ async function reserve({ agent, rest, plan, index }: Context, gate: string) {
   return tasks;
 }
 
-function receipt(plan: Plan, gate: string, tasks: Item[], task: Pick<RecordView['task'], 'operator' | 'revision' | 'stopped'>) {
+function receipt(plan: Plan, gate: string, tasks: Item[], task: Pick<RecordView['task'], 'operator' | 'revision' | 'stopped' | 'deadline'>) {
   if (task.operator !== plan.operator) throw Error(conflict);
-  return { plan:gate, release:task.revision, tasks, ...task.stopped && { stopped:task.stopped } };
+  return { plan:gate, release:task.revision, tasks, ...task.deadline && { deadline:task.deadline }, ...task.stopped && { stopped:task.stopped } };
 }
 
 async function publish(context: Context, gate: string, revision: string) {

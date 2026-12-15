@@ -1,3 +1,4 @@
+import { deadlineLine, planMinutes } from './forum-deadline.js';
 import { sha256Json } from './digest.js';
 import type { Discussion } from './forum-agent.js';
 import type { ForumMessage } from './forum-api.js';
@@ -9,7 +10,7 @@ export type Route = { from: string; via: string };
 export const changed = 'Check the original plan post, its author and the confirmation from the bridge.';
 export const released = '**Plan published** · ';
 const publicationHeading = '**Plan requested** · ';
-const header = /^!plan\s+(\S+)(?:\s+(in|at)\s+(\S+))?(\s+with guidance)?$/;
+const header = /^!plan\s+(\S+)(?:\s+(in|at)\s+(\S+))?(?:\s+for ([1-9]\d{0,2})m)?(\s+with guidance)?$/;
 const fence = '```';
 const heading = '**Plan draft** · Review in **Forum plan** before publishing.\n' + fence + 'json\n';
 export const declined = '**Draft unavailable** · No tasks created. Start a new plan with a smaller goal or a JSON task list.';
@@ -33,7 +34,7 @@ function document(root: ForumMessage) {
   const publisher = discordId(mention.exec(match[1] ?? '')?.[1]);
   const body = lines.join('\n').trim();
   if (!body) throw Error(changed);
-  return { publisher, guidance:!!match[4], ...scope(match[2], match[3]), body };
+  return { publisher, minutes:planMinutes(match[4]), guidance:!!match[5], ...scope(match[2], match[3]), body };
 }
 
 function direct(view: Discussion, bot: string, target: string) {
@@ -64,17 +65,17 @@ function starter(view: Discussion, from: string) {
 function context(view: Discussion, { from, via }: Route) {
   const { thread } = view;
   const root = starter(view, from);
-  const { publisher, project, base, body, guidance } = document(root);
+  const { publisher, project, base, body, guidance, minutes } = document(root);
   const forum = discordId(thread.parent_id ?? undefined);
   const identity = [thread.guild_id, forum, thread.id, root.content, publisher, via, from];
-  return { publisher, project, base, body, guidance, forum, identity, source:thread.id, from, via };
+  return { publisher, project, base, body, guidance, minutes, forum, identity, source:thread.id, from, via };
 }
 
 type Context = ReturnType<typeof context>;
 
 function preparePlan(ctx: Context, rows: unknown, stopVia?: string) {
   const { publisher, forum, from, via, project, base, source } = ctx;
-  const plan = prepare({ me:publisher, forum }, rows, { stopVia, guidance:ctx.guidance, via, inbox:from, operator:from, project, base, request:'discord-' + source });
+  const plan = prepare({ me:publisher, forum }, rows, { stopVia, minutes:ctx.minutes, guidance:ctx.guidance, via, inbox:from, operator:from, project, base, request:'discord-' + source });
   if (plan.external.size) throw Error('Use keys in this plan for prerequisites.');
   return plan;
 }
@@ -97,7 +98,7 @@ function publication(view: Discussion, ctx: Context, rows: unknown, draft?: Foru
   if (draft && formatDraft(plan, rows) !== draft.content) throw Error(changed);
   const digest = sha256Json([...identity, ...draftIdentity(draft), plan.digest]);
   const grant = ctx.guidance ? '\n-# Guidance for the next pickup via <@' + via + '>' : '';
-  const content = publicationHeading + '<@' + from + '> confirmed ' + plan.steps.length + ' tasks for <@' + publisher + '>.' + relay + grant + '\n-# SHA-256 ' + digest;
+  const content = publicationHeading + '<@' + from + '> confirmed ' + plan.steps.length + ' tasks for <@' + publisher + '>.' + relay + grant + deadlineLine(ctx.minutes) + '\n-# SHA-256 ' + digest;
   if (reply && reply.content !== content) throw Error(changed);
   const result = reply && published(view, publisher, reply.id);
   const report = () => direct(view, publisher, source);

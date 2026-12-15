@@ -1,6 +1,7 @@
 import { checkoutEvidence } from './forum-evidence.js';
 import { taskBrief, type Brief } from './forum-brief.js';
 import { discussion, stagedDiff, textLimit } from './forum-text.js';
+import { beforeDeadline } from './forum-deadline.js';
 import { sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import { attachmentVersion } from './forum-api.js';
@@ -179,7 +180,8 @@ async function decide(agent: ForumAgent, runner: Runner, { post, review }: Selec
     await checkPlan(agent, target, post, check);
     await refresh();
     return whileCurrent(runner.signal, refresh, signal =>
-      (runner.respond ?? nativeReply)(runner.harness, prompt, signal, brief.pngs));
+      beforeDeadline(view.task,agent.now,signal,active =>
+        (runner.respond ?? nativeReply)(runner.harness, prompt, active, brief.pngs)));
   };
   const recheck = async () => {
     await brief.recheck(agent, check);

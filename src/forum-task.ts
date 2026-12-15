@@ -1,3 +1,4 @@
+import { actionable, elapsed, postedAt } from './forum-deadline.js';
 import { references } from './forum-reference.js';
 export { addressed, directReason, references, replyTo } from './forum-reference.js';
 import { inboxTarget, mention, stopPlan } from './forum-delegation.js';
@@ -9,7 +10,6 @@ export function discordId(value: string | undefined) {
 }
 
 export const compareIds = (a: string, b: string) => a.length - b.length || a.localeCompare(b);
-const postedAt = (id: string) => 1420070400000 + Number(BigInt(id) >> 22n);
 const channel = /^<#([1-9]\d{16,19})>$/;
 const firstLine = (text: string) => (text.split('\n', 1)[0] ?? '').trim();
 export function controlText(text: string) {
@@ -32,6 +32,8 @@ export type ForumTask = {
   operator?: string;
   stopVia?: string;
   guidance?: true;
+  deadline?: number;
+  timedOut?: true;
   stopped?: { id: string; by: string; via?: string };
   assignee?: string;
   inboxBot?: string;
@@ -122,7 +124,7 @@ export function transition(task: ForumTask, thread: ForumThread, message: ForumM
   return next && { ...next, revision: next.stopped ? task.revision : message.id };
 }
 
-type Command = { actor: string; bot?: boolean; content: string; ready: boolean; receipt?: string };
+type Command = { now?: number; actor: string; bot?: boolean; content: string; ready: boolean; receipt?: string };
 type Context = Command & {
   task: ForumTask; creator: string; owner: boolean; holder: boolean; args: string[]; target?: string;
 };
@@ -143,11 +145,13 @@ function canClarify({ task, owner, creator, actor, bot, content }: Context) {
 }
 const validBase = (value?: string): value is string => !!value && gitCommit.test(value);
 const validDigest = (value?: string): value is string => !!value && /^[a-f0-9]{64}$/.test(value);
-const free = (task: ForumTask) => ({
+export const free = (task: ForumTask) => ({
   ...task, holder: undefined, lease: undefined, expired: undefined, hold: undefined, question: undefined, questionId: undefined, review: undefined
 });
 
 export function taskAt(task: ForumTask, now: number): ForumTask {
+  if (task.plan && elapsed(task,now) && task.state !== 'done' && task.state !== 'cancelled')
+    return { ...free(task), state:'cancelled', timedOut:true, result:'Plan time limit reached.' };
   const { lease, holder } = task;
   if (!lease || !holder || now < lease.expiresAt) return task;
   return { ...free(task), state: 'ready', expired: { id: lease.id, holder, at: lease.expiresAt } };
@@ -304,14 +308,9 @@ function allowed(state: Status, command: string) {
   return state !== 'failed' || command === '!reopen' || command === '!cancel';
 }
 
-export function stoppedTask(task: ForumTask, stopped: ForumTask['stopped']): ForumTask {
-  if (!stopped || task.state === 'done' || task.state === 'cancelled') return task;
-  return { ...free(task), state:'cancelled', stopped, result:'Plan stopped.' };
-}
-
 export function control(task: ForumTask, thread: ForumThread, input: Command): ForumTask | undefined {
+  if (!actionable(task,input)) return undefined;
   if (task.state === 'done') return stopPlan(task, thread.owner_id, input);
-  if (task.state === 'cancelled') return undefined;
   const owner = input.actor === thread.owner_id;
   const content = input.content.trimStart();
   const [command = '', ...args] = firstLine(content).split(/\s+/);

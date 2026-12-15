@@ -1,6 +1,7 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { beforeDeadline } from './forum-deadline.js';
 import { sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import { attachmentVersion } from './forum-api.js';
@@ -159,7 +160,8 @@ async function implement(agent: ForumAgent, scope: Work, { post, claim }: Claime
   return underLease(agent, view, { claim, check: unchanged, signal: scope.signal }, async ({ signal, check, finish }) => {
     const infer = async (prompt: string, brief: Brief) => {
       check(await agent.snapshot()(post));
-      const text = await (scope.respond ?? nativeReply)(scope.harness, prompt, signal, brief.pngs);
+      const text = await beforeDeadline(view.task,agent.now,signal,active =>
+        (scope.respond ?? nativeReply)(scope.harness, prompt, active, brief.pngs));
       signal.throwIfAborted();
       return text;
     };

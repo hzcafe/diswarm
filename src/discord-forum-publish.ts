@@ -3,6 +3,7 @@ import { buttonRows, discordButton, displayText } from './components.js';
 import { sha256Json } from './digest.js';
 import { access, canPublish, deliveries, link, type Reader } from './discord-forum-inbox.js';
 import type { Discussion, ForumAgent } from './forum-agent.js';
+import { deadlineLine } from './forum-deadline.js';
 import { planTitle } from './forum-publish.js';
 import { declined, draftPreview, planRequest, proposal, type DraftRequest } from './forum-proposal.js';
 import { discordId } from './forum-task.js';
@@ -32,7 +33,7 @@ function stepLabel(plan: ReturnType<typeof planRequest>['plan'], i: number) {
 
 function draftPanel(reader: Reader, request: DraftRequest, token: string) {
   const scope = request.project ?? request.base ?? 'Written tasks';
-  const details = ['**Request a plan** · ' + scope, displayText(request.body, 950).toWellFormed(), '',
+  const details = ['**Request a plan** · ' + scope + deadlineLine(request.minutes), displayText(request.body, 950).toWellFormed(), '',
     'Ask <@' + request.publisher + '> to draft tasks from the full opening message. This uses model tokens. ' +
     'Your request and the draft will be public. Review the draft before starting work.'];
   return response(details.join('\n'), discordButton(reader.prefix + 'publish:' + token, 'Request draft', ButtonStyle.Primary));
@@ -54,7 +55,7 @@ function preview(reader: Reader, request: Request, token: string, bridge: string
   if (!('plan' in request)) return draftPanel(reader, request, token);
   const { plan, publisher, project, base } = request;
   const scope = project ?? base ?? 'No checkout';
-  const lines = ['**Publish a forum plan** · ' + scope, 'Release order by dependency'];
+  const lines = ['**Publish a forum plan** · ' + scope + deadlineLine(request.minutes), 'Release order by dependency'];
   if (request.generated) lines.push(draftPreview(plan));
   else lines.push(...summary(plan));
   lines.push('', 'Confirm publicly as <@' + reader.owner + '>. <@' + publisher + '> will create ' + (plan.steps.length + 1) +
@@ -91,7 +92,7 @@ export async function publishPanel(agent: ForumAgent, reader: Reader, view: Disc
   try {
     request = proposal(view, { from:owner, via:agent.me });
   } catch {
-    return response('Use a new, unedited post with `!plan @Publisher` and a goal or JSON task list on the next line. Use unique keys and local dependencies.');
+    return response('Use a new, unedited post with `!plan @Publisher` and a goal or JSON task list on the next line. Use local dependencies. Optional time limit on line one, e.g. `for 30m` (5–240 minutes).');
   }
   if (!canPublish(reader, request.publisher)) throw Error();
   const token = sha256Json([request.digest, memberVersion]).slice(0, 32);

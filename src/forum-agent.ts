@@ -324,7 +324,7 @@ export class ForumAgent {
     const file = proof.patch ? { name:patchName, data:proof.patch } : proof.full;
     const files = file ? [{ name:file.name, data:file.data }] : undefined;
     const message_reference = { message_id: commandTarget(task, content), channel_id: id, fail_if_not_exists: true };
-    if (!control(task, thread, { actor: this.me, bot: true, content, ready: readyAfter !== null }))
+    if (!control(task, thread, { actor: this.me, bot: true, content, now:this.now(), ready: readyAfter !== null }))
       throw Error('Task control unavailable for this agent or task state.');
     const nonce = sha256Hex(JSON.stringify([id, task.revision, content])).slice(0,24);
     const body = { ...messageBody(content), message_reference, enforce_nonce:true, nonce };

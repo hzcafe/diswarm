@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { nextDeadline } from './forum-deadline.js';
 import { sha256Json } from './digest.js';
 import { summary, type ForumAgent, type RecordView } from './forum-agent.js';
 import type { Plan } from './forum-plan.js';
@@ -68,7 +69,8 @@ export async function waitForReady<T>(agent: ForumAgent, options: Wait, trusted:
       const { result, deadline = Infinity } = await attempt(page.views);
       if (result !== undefined) return result;
       heads = page.version;
-      recheck = Math.min(end, Date.now() + Math.min(30000, deadline - agent.now()));
+      const wake = page.views.reduce((at,v) => v ? Math.min(at,nextDeadline(v.task)) : at, deadline);
+      recheck = Math.min(end, Date.now() + Math.min(30000, wake - agent.now()));
     }
     if (Date.now() >= end) return undefined;
     await sleep(Math.min(recheck - Date.now(), 5000, options.seconds * 500), undefined, { signal: options.signal });

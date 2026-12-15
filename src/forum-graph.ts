@@ -1,3 +1,4 @@
+import { elapsed, postedAt } from './forum-deadline.js';
 import { readGuidance } from './forum-guidance.js';
 import { planStarter } from './session-post.js';
 import type { Discussion, RecordView } from './forum-agent.js';
@@ -6,7 +7,7 @@ import { missing } from './forum-discussion.js';
 import { prerequisiteEvidence } from './forum-evidence.js';
 import { governedRelease, starterLine } from './forum-publication.js';
 export { starterLine } from './forum-publication.js';
-import { compareIds, controlText, initialTask, references, stoppedTask, taskAt, transition, type ForumTask } from './forum-task.js';
+import { compareIds, controlText, initialTask, references, free, taskAt, transition, type ForumTask } from './forum-task.js';
 
 type Frame = { task: ForumTask; members?: Set<string>; unavailablePlan?: boolean; prerequisiteBase?: string | null };
 type Read = (id: string) => Promise<Frame | undefined>;
@@ -61,16 +62,22 @@ function member(gate: Frame | undefined, thread: ForumThread) {
   return gate?.task.holder === thread.owner_id && gate.members?.has(thread.id);
 }
 
-async function enabled(task: ForumTask, thread: ForumThread, read: Read) {
+function governed(task:ForumTask, gate?:ForumTask):ForumTask {
+  const current = gate?.deadline ? { ...task, deadline:gate.deadline } : task;
+  if (!gate?.stopped || task.state === 'done' || task.state === 'cancelled') return current;
+  return { ...free(current), state:'cancelled', stopped:gate.stopped, result:'Plan stopped.' };
+}
+
+async function enabled(task: ForumTask, thread: ForumThread, read: Read, id:string) {
   if (!task.plan) return true;
   const gate = await read(task.plan);
-  return member(gate, thread) && !gate?.task.stopped;
+  return !!gate && member(gate, thread) && !gate.task.stopped && !elapsed(gate.task,postedAt(id));
 }
 
 async function advance(prior: Frame, log: Discussion, message: ForumMessage, read: Read): Promise<Frame | undefined> {
   const { thread } = log;
   const task = transition(prior.task, thread, message, thread.id);
-  if (!task || !await enabled(prior.task, thread, read)) return undefined;
+  if (!task || !await enabled(prior.task, thread, read, message.id)) return undefined;
   const [command] = message.content.trimStart().split(/\s+/, 1);
   if (message.id !== thread.id && (command === '!needs' || command === '!task')) {
     const updated = command === '!task' ? adoption(log, message, task) : task;
@@ -86,7 +93,7 @@ function settle(frame: Frame, log: Discussion, command?: string) {
   const released = governedRelease(log, frame.task);
   if (!released) return frame;
   return { ...frame, task:{ ...frame.task, operator:released.operator, ...released.stopVia && { stopVia:released.stopVia },
-    ...released.guidance && { guidance:true as const } }, members:released.members };
+    ...released.guidance && { guidance:true as const }, ...released.deadline && { deadline:released.deadline } }, members:released.members };
 }
 
 async function claimFrame(task: ForumTask, read: Read): Promise<Frame | undefined> {
@@ -138,7 +145,7 @@ function timeline(history: ReturnType<typeof journals>) {
     if (!frame.task.plan) return frame;
     const gate = await history(frame.task.plan).then(parent => at(parent, before)).catch(absent);
     if (!member(gate, log.thread)) return { ...frame, unavailablePlan:true };
-    return { ...frame, task:stoppedTask(frame.task, gate?.task.stopped) };
+    return { ...frame, task:governed(frame.task, gate?.task) };
   }
   return at;
 }

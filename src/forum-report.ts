@@ -17,12 +17,18 @@ const changed = 'The proposal, release or outcome changed. Check the original po
 type Checked = { combined?: string; conflict?: string };
 type Inspection = { plan: Awaited<ReturnType<typeof readPlan>>; progress: Progress };
 
+function outcome({phase,done,total,deadline}:Progress, checked:Checked) {
+  const label = checked.conflict ? 'needs integration' : phase === 'timedOut' ? 'timed out' : phase;
+  const lines = ['**Plan ' + label + '** · ' + done + '/' + total + ' done'];
+  if (deadline) lines.push('Deadline <t:' + Math.floor(deadline / 1000) + ':f>');
+  return lines;
+}
+
 function body(agent: ForumAgent, request: Released, { plan:{ views, mixed }, progress }: Inspection, checked: Checked) {
   const { result, digest, confirmation } = request;
-  const { phase, done, total, cancelled, approved } = progress;
+  const { cancelled, approved } = progress;
   const root = 'https://discord.com/channels/' + agent.guild + '/';
-  const label = checked.conflict ? 'needs integration' : phase;
-  const lines = ['**Plan ' + label + '** · ' + done + '/' + total + ' done'];
+  const lines = outcome(progress,checked);
   if (cancelled) lines.push(cancelled + ' cancelled');
   if (approved) lines.push('Verified patch downloads · ' + approved);
   if (checked.combined) lines.push('Combined commit `' + checked.combined + '` · tests not run');

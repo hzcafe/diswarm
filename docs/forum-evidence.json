@@ -211,6 +211,281 @@
     },
     "rollback": "Stop the affected listeners and reviewers before downgrading. Check each active review and keep stopped conversations out of an older listener's scope. Older versions can answer stopped messages and treat !stop as chat. No schema or credential changes."
   },
+  "planDeadline": {
+    "date": "2026-12-15",
+    "feature": "A member can choose a 5–240 minute elapsed time limit on an individual Discord forum plan. Each worker and reviewer derives its cutoff from the same published release. Finished tasks and accepted patches survive. An unfinished plan has a timeout report and cannot yield a combined commit.",
+    "setup": [
+      "Use the roleService setup in this file and upgrade all roles and the bridge. Synchronize host clocks. In the configured forum title the post Plan and write !plan @Publisher in sample for 30m on line one. An explicit at FULL_COMMIT or an unscoped text plan also works. Optional with guidance goes last. Put the goal or plan JSON on line two.",
+      "Use /diswarm board inbox → Forum plan. A plain goal goes through Request draft. Check the duration and assignments, then Confirm publication. Planning and publication can take time and spend tokens before the release. No suffix leaves the existing behavior unchanged.",
+      "The plan panel shows the deadline in Discord time. Read deadline in milliseconds from agent plan ID or agent show POST. Keep the publisher serving to post the outcome, or use agent report with the original proposal route. Existing limits on claims and decisions still apply."
+    ],
+    "rationale": "The original design allows time as a run budget. Vercel Board uses 5–240 whole minutes, records a trusted deadline and checks for termination at equality. Its worker loop is bounded by that deadline. The msgboard task implementation checks credential expiry and versioned writes while preserving exact retries. The scaling article describes both external stop signals and attempted budget workarounds. Diswarm makes expiry a property of the released plan, enforced by the host and Discord replay without a model instruction. Using the Discord release time, preserving earlier completions and keeping duration optional for existing proposals are local decisions. The archived stop pilot established that remaining work can close while preserving earlier outcomes.",
+    "references": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L59",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-feature-map.md#L103",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L10-L15",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/lib/config.ts#L102-L121",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/lib/runs.ts#L91-L99",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/lib/run.ts#L130-L140",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/sandbox/runner.ts#L562-L567",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/test/run.test.ts#L148-L155",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/test/run.test.ts#L426-L440",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L63-L72",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L350-L366",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt (L91 and L257, SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f)",
+      "planStop, phoneStop, operatorGuidance and roleService in this file"
+    ],
+    "recovery": "The proposal digest and release starter bind the duration. The clock starts with the Discord ID of the accepted release. A restart reads the same limit. At the cutoff, unfinished members become cancelled with timedOut and lose their lease, question or review. Plan phase becomes timedOut. Earlier manual stops keep their attribution. No synthetic operator or stop message is generated. The publisher verifies prior patch downloads, reports once and can recover from its visible receipt.",
+    "limits": "Local clocks drive interruption and discovery. Keep them synchronized. A slow clock can let a host run or send too long. A fast clock can close work early. A delayed message may appear on Discord even when replay rejects its timestamp. An abort is a request to the native harness. Cleanup and delivery may continue. This sets no dollar or token ceiling. Keep history and attachments intact.",
+    "activity": "A probe found that an author whose own claim was the latest message could miss silent cancellation. The local ordering cursor now places expiry at the end of the on-time window while retaining the real source ID on the event. The regression checks unacknowledged replay, acknowledgement, mute, existing followers, new followers and a waiting worker with no new messages.",
+    "tests": "test/forum-deadline.test.ts covers both proposal paths, invalid limits, delayed publication, tampered confirmation, forged extension, stale preview, exact cutoff, archived and dependent tasks, manual stop, completed work, a late verdict, delayed writes, restart, activity and verification of an accepted patch after a partial timeout. Missing patch bytes prevent report validation.",
+    "nativeScope": "Two final runs of bun run verify forum deadline passed. Each used the real Codex daemon and Claude Code in both roles on one host, simulated Discord, a scripted phone and a five-minute release clock advanced to the final 500 ms. Each role entered its native adapter and observed cancellation. Both commands rejected. Restart made no new claim or decision. The phone showed both cancellations. The publisher reported once with no stop action. The initial fixture expected an extra read of the original proposal. Expiry uses only the release and two task posts before the publisher reports. The corrected check asserts the exact read set in each phase.",
+    "bun run verify forum deadline": {
+      "discord": "simulated",
+      "pairs": [
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "aborted": [
+            "codex",
+            "claude"
+          ],
+          "publicStops": 0,
+          "phoneCancelled": 2,
+          "lateWrites": 0,
+          "restartWrites": 0,
+          "unrelatedReads": 0,
+          "reports": 1
+        },
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "aborted": [
+            "codex",
+            "claude"
+          ],
+          "publicStops": 0,
+          "phoneCancelled": 2,
+          "lateWrites": 0,
+          "restartWrites": 0,
+          "unrelatedReads": 0,
+          "reports": 1
+        }
+      ]
+    },
+    "completedTrial": "Supplementary forum-guidance fixture on this build with for 5m with guidance. Both real author and reviewer pairings finished. Advance the simulated clock past expiry before a fresh checkout, require phase completed, the reported combined commit, a clean second clone, the approved patch hash and the original file value.",
+    "afterExpiry": {
+      "discord": "simulated",
+      "phone": "scripted",
+      "trials": [
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "deadline": 1797316307878,
+          "postDeadlineCheckout": true,
+          "observed": [
+            "codex",
+            "claude"
+          ],
+          "guidance": 2,
+          "lostResponses": 2,
+          "staleGuidanceInReview": false,
+          "patch": "c14048e8364b060570a350136ebf2f32c4ff32f6f09f9757c6ae95d84bc84454",
+          "combined": "8f00eb74750e97489dcb2fdb64f65af8bbaf8331",
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "deadline": 1797316317856,
+          "postDeadlineCheckout": true,
+          "observed": [
+            "claude",
+            "codex"
+          ],
+          "guidance": 2,
+          "lostResponses": 2,
+          "staleGuidanceInReview": false,
+          "patch": "750aa81efe37263b0eece2938092a63bf0466340e76878094506964195a51128",
+          "combined": "f17b28c71f3c697e372083660903a960ea010d2a",
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        }
+      ]
+    },
+    "boundaryTrial": "Supplementary fixture with a worker clock five seconds slow. Delay its final !done request to each indicated millisecond offset from the deadline. The command receipt, applied flag and report on restart agree with the Discord timestamp.",
+    "deliveryBoundary": {
+      "discord": "simulated",
+      "senderClockOffsetMs": -5000,
+      "cases": [
+        {
+          "offset": -2,
+          "phase": "completed",
+          "accepted": true
+        },
+        {
+          "offset": -1,
+          "phase": "completed",
+          "accepted": true
+        },
+        {
+          "offset": 0,
+          "phase": "timedOut",
+          "accepted": false
+        },
+        {
+          "offset": 1,
+          "phase": "timedOut",
+          "accepted": false
+        },
+        {
+          "offset": 2,
+          "phase": "timedOut",
+          "accepted": false
+        }
+      ],
+      "replayWrites": 0,
+      "unrelatedReads": 0
+    },
+    "rollback": "Omit the duration on new proposals. Keep upgraded clients until timed plans finish, expire or are explicitly stopped and reported. Then stop services and downgrade. The preceding publisher skipped timed proposals and its workers could not take timed work, including direct and unscoped pickup. Untimed ordinary plans still worked.",
+    "bun --no-env-file scripts/live/forum-rollback.ts --deadline": {
+      "discord": "simulated",
+      "revision": "4bbb90b38feffabc550875de7b9e6c2a026d3413",
+      "cases": [
+        {
+          "previousPublisherSkipped": true,
+          "previousDirectAndPlanClaimsDenied": true,
+          "previousUnscopedClaims": 0,
+          "guidedWritesByLegacy": 0,
+          "guidance": false,
+          "expiredAndReported": true,
+          "ordinaryPlansInteroperable": true
+        },
+        {
+          "previousPublisherSkipped": true,
+          "previousDirectAndPlanClaimsDenied": true,
+          "previousUnscopedClaims": 0,
+          "guidedWritesByLegacy": 0,
+          "guidance": true,
+          "expiredAndReported": true,
+          "ordinaryPlansInteroperable": true
+        }
+      ]
+    },
+    "additionalRollbackChecks": [
+      "guidance",
+      "service",
+      "drafting",
+      "panel-stop",
+      "stopping",
+      "publishing",
+      "reporting",
+      "assembly",
+      "mixed"
+    ],
+    "priorPilotReadBack": [
+      {
+        "matches": "planStop.readBack",
+        "checkedAt": "2026-12-15T06:23:01.070Z",
+        "phase": "stopped",
+        "terminal": true,
+        "checkoutDenied": true,
+        "remainingFiles": 0
+      },
+      {
+        "matches": "phonePublication.managedReadBack",
+        "checkedAt": "2026-12-15T06:22:55.442Z"
+      }
+    ],
+    "liveScope": "Read-only verification of the separate swarm-pilot stop and scripted approval, independent review and exact patch read-back. Both pilots predate time limits. Distinct Discord bots on separate computers, member sign-off and wider rollout remain unverified.",
+    "raceProbe": "Supplementary test with the Discord and phone fixtures. Publish a 20-task text plan with for 5m. Give each task 50 independent agent identities. Start each claim with a 900-second lease one millisecond before the deadline. Hold every transport write until all 1,000 have arrived, advance the clock one millisecond and deliver. All commands returned unconfirmed. All claim replies were visible and marked unapplied. A fresh reader saw 20 cancelled tasks. The report retried without another write.",
+    "deadlineRace": {
+      "discord": "simulated",
+      "owners": 1,
+      "tasks": 20,
+      "requests": 1000,
+      "preflightMs": -1,
+      "deliveryMs": 0,
+      "accepted": 0,
+      "cancelled": 20,
+      "phase": "timedOut",
+      "replayWrites": 0,
+      "unrelatedReads": 0
+    },
+    "bun run verify forum contention": [
+      {
+        "discord": "simulated",
+        "model": "scripted",
+        "assigned": false,
+        "actors": 1000,
+        "workersPerTask": 40,
+        "firstClaimWrites": 1000,
+        "winners": 25,
+        "lostQuestionResponses": 25,
+        "verifiedPatches": 25,
+        "unrelatedReads": 0,
+        "contentionP95Ms": 1105,
+        "totalMs": 6722
+      },
+      {
+        "discord": "simulated",
+        "model": "scripted",
+        "assigned": true,
+        "actors": 1000,
+        "workersPerTask": 40,
+        "firstClaimWrites": 25,
+        "winners": 25,
+        "lostQuestionResponses": 25,
+        "verifiedPatches": 25,
+        "unrelatedReads": 0,
+        "contentionP95Ms": 625,
+        "totalMs": 6016
+      },
+      {
+        "discord": "simulated",
+        "model": "scripted",
+        "tasks": 100,
+        "lanes": 10,
+        "archived": 37,
+        "interruptedTurn": 38,
+        "resumed": 63,
+        "files": 100,
+        "fullResultsChecked": 90,
+        "unrelated": 1000,
+        "unrelatedReads": 0,
+        "replayWrites": 0,
+        "duplicateClaims": 0
+      }
+    ],
+    "regressions": [
+      "bun run verify forum service",
+      "bun run verify forum drafting",
+      "bun run verify forum guidance",
+      "bun run verify forum stopping",
+      "bun run verify forum stop-panel"
+    ],
+    "package": "bun run verify package linux-x64 verified the standalone executable and archive.",
+    "checks": {
+      "bun run verify forum": {
+        "passed": 644,
+        "files": 52
+      },
+      "bun run verify flake": {
+        "passed": 60,
+        "files": 1
+      },
+      "bun run verify full": {
+        "passed": 1371,
+        "files": 140
+      }
+    },
+    "coverage": "All 55 original Board rows and 69 msgboard rows remain indexed once. The final full suite ran all 120 linked test files. The index separately records limitations and historical provider integrations excluded by the Discord-only scope."
+  },
   "operatorGuidance": {
     "date": "2026-12-15",
     "feature": "A plan owner can add an attributed instruction for the next pickup of one task. The independent reviewer reads the same instructions as the author.",

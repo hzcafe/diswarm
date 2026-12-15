@@ -1,3 +1,4 @@
+import { elapsed, postedAt } from './forum-deadline.js';
 import type { Discussion, RecordView } from './forum-agent.js';
 import type { ForumMessage } from './forum-api.js';
 import { compareIds, references, type ForumTask } from './forum-task.js';
@@ -40,7 +41,7 @@ export function readGuidance(log:Discussion & { accepted:Set<string> }, task:For
   const entries:Guidance[] = [];
   const closed = closedAt(task);
   for (const message of log.messages) {
-    if (closed && compareIds(message.id,closed) >= 0) break;
+    if ((closed && compareIds(message.id,closed) >= 0) || elapsed(task,postedAt(message.id))) break;
     const note = parse(message,log,grant,entries.at(-1)?.id ?? log.thread.id);
     if (note) {
       log.accepted.add(note.id);

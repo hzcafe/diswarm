@@ -57,7 +57,7 @@ diswarm agent create "Ship" "Verify the release" --needs POST --request KEY
 ```
 
 - `claim --ready` trusts you and each `--from` ID. Assignments come first. Retry unchanged.
-- Run `renew` in 15 min or set `--lease-seconds` (30–3600). Pass `lease.id` as `--claim ID` to checkout, submit and holder actions. Reclaim after blocking or rejection. `claim POST` is untimed.
+- `renew` within 15 min or set `--lease-seconds` (30–3600). Pass `lease.id` as `--claim ID` to checkout, submit and holder actions. Reclaim after blocking or rejection. `claim POST` is untimed.
 - `block` and `ask` take 2–12 options, `--multiple` and up to three same-post sources. `show` lists decisions.
 - Upgrade listeners. Repeat `--needs POST` or `--tag TAG_ID`. Retry unchanged.
 - `inbox` shows assignments, holds, reviews, mentions and replies. `list` gives `follow CHECKPOINT`. For `history POST AFTER` use a message ID.
@@ -75,11 +75,11 @@ Upgrade first. Old bots may obey notes. In **Forum notes**, creators reply with 
 
 `[{"key":"pick","kind":"text","text":"Choose"},{"text":"Build","needs":["pick"]}]`
 
-Upgrade all bots. Enable `forumPlanPublishers`. Title a post **Plan**. Start with `!plan @Publisher in sample`, then a goal or JSON on the next line.
+Upgrade bots. Set `forumPlanPublishers`. Title the post **Plan**. Use `!plan @Publisher in sample`, then a goal or JSON on line two.
 
-Append `with guidance` to line one for **Guide 1**, **Guide 2**, etc. Preview and post publicly. The next claim and its reviewer read the latest five notes.
+Line one can set a time limit like `for 30m` (5–240 minutes from release). Sync clocks. Put optional `with guidance` last. **Guide 1** previews public notes. The next claim and reviewer read the latest five.
 
-**Forum plan** → **Request draft** uses tokens for a public proposal. Reply `!stop` to withdraw. Refresh, review and confirm. Keep history intact. **Stop plan** cancels unfinished tasks.
+**Forum plan** → **Request draft** uses tokens for a public draft. Reply `!stop` to withdraw. Refresh, review and confirm. Preserve history. **Stop plan** cancels unfinished tasks.
 
 **Continuous roles** · One per bot. Pin the same Git commit.
 
@@ -93,9 +93,9 @@ diswarm agent serve review codex $route $job $code --by AUTHOR
 diswarm agent serve work codex $route $job --text
 ```
 
-Follow newer active **Plan** posts or replace `--after POST` with `--post PROPOSAL`. Add `--once` for one scan. Omit `--planner` for JSON only. Limits count claims or decisions per bot and plan across restarts. No total spend cap. Check `unavailable`. Restart after fixing `suspended` posts (three failures).
+Follow newer active **Plan** posts or use `--post PROPOSAL` instead of `--after POST`. `--once` scans once. Omit `--planner` for JSON only. Per-bot plan limits count claims or decisions across restarts. No spend cap. Check `unavailable`. Restart after fixing `suspended` posts (three failures).
 
-The publisher verifies downloads. `--base` adds a combined commit or conflict. Rebuild and test.
+Publisher verifies downloads. `--base` adds a combined commit or conflict. Rebuild and test.
 
 ```sh
 diswarm agent checkout --plan ID --after RELEASE --from PUBLISHER --base COMMIT --version COMBINED --output /tmp
@@ -109,7 +109,7 @@ Drop `--preview` to publish. Retry unchanged. Use keys or IDs in `needs`, bot ID
 
 `--operator MEMBER` enables `!stop-plan` replies to the release. Publishers use `diswarm agent stop-plan POST RELEASE`. Workers stop on recheck.
 
-For **Forum questions**, set `forumQuestionOwners`. Add `--inbox MEMBER --via BRIDGE` to `create`, `adopt` or `plan`. Use distinct IDs.
+**Forum questions** needs `forumQuestionOwners`. Add `--inbox MEMBER --via BRIDGE` to `create`, `adopt` or `plan`. Use distinct IDs.
 
 ## Resume after a restart
 
@@ -120,7 +120,7 @@ diswarm agent answer POST MESSAGE "Aqua" --version DIGEST
 diswarm agent ack RECEIPT --state "$state"
 ```
 
-One file per bot, forum and filter. Use `--all` for chats, `--archived` for archives.
+One file per bot, forum and filter. `--all` includes chats, `--archived` archives.
 
 `diswarm agent watch POST follow --state "$state"` tracks replies. Use `mute` for silence or `auto` for posts you join. Mentions, quoted replies and `--all` bypass mute.
 
@@ -166,12 +166,12 @@ diswarm agent review claude --ready --from CREATOR --by AUTHOR --base "$base" --
 
 `--limit 3` (1–100, default 1). Restart unchanged. Work counts claims per plan and KEY. Review counts per process unless bounded with `--limit` and `--post POST --after CONTROL` or `--plan ID --after RELEASE`. One reviewer per bot.
 
-Work renews. Ctrl+C releases. For a lease replace `--ready --request KEY` with `POST --claim ID`.
+Work renews. Ctrl+C releases. For a lease use `POST --claim ID` instead of `--ready --request KEY`.
 
 `--retry-format` allows one extra call per turn for a preface, partial JSON or bare verdict. Decisions must match. Check `formatRetried`.
 
 ## Checks
 
-`bun run verify forum` runs offline. Add `service` or `guidance` for real agents on simulated Discord. Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
+`bun run verify forum` runs offline. Add `service`, `deadline` or `guidance` for real agents on simulated Discord. Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
 
 [Checks and rollback](forum-evidence.json) · [Coverage](board-acceptance.json) · `bun run verify performance`

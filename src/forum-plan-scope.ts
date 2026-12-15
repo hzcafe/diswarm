@@ -64,8 +64,10 @@ export function planProgress(views: RecordView[]) {
   const cancelled = total - done - open.length;
   const terminal = total > 0 && open.length === 0;
   const stopped = views.some(v => v.task.stopped);
-  const phase = !terminal ? activeState(open) : stopped ? 'stopped' : cancelled ? 'cancelled' : 'completed';
-  return { phase, terminal, done, cancelled, approved, total } as const;
+  const deadline = views[0]?.task.deadline;
+  const timedOut = views.some(v => v.task.timedOut);
+  const phase = !terminal ? activeState(open) : stopped ? 'stopped' : timedOut ? 'timedOut' : cancelled ? 'cancelled' : 'completed';
+  return { phase, terminal, done, cancelled, approved, total, ...deadline && { deadline } } as const;
 }
 
 export async function planStatus(agent: ForumAgent, plan: string) {
