@@ -48,7 +48,7 @@ Diswarm runs on Linux and macOS. Sharing files from replies and handing patches 
 
 ```mermaid
 flowchart LR
-  phone["You in Discord<br/>desktop or phone"] <-->|threads, cards, buttons| bridge["Diswarm<br/>on your machine"]
+  phone["You in Discord<br/>desktop or phone"] <-->|forum posts, cards, buttons| bridge["Diswarm<br/>on your machine"]
   bridge <-->|app-server protocol| codex["Codex daemon"]
   bridge <-->|Agent SDK| claude["Claude Code"]
   bridge <-->|task board| workers["Worker checkouts<br/>implementer and reviewer"]
