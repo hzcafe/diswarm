@@ -36,6 +36,7 @@ function route({ agent, id, values }: Input) {
 function allow(values: Options, ...keys: (keyof Options)[]) {
   const accepted = new Set<string>(['from','via','after','post','once',...keys]);
   if (values.direct) accepted.add('tag');
+  if (!values.direct || !values.tag) accepted.delete('pool');
   if (Object.keys(values).some(k => !accepted.has(k))) throw Error(agentUsage);
 }
 
@@ -96,10 +97,10 @@ function assignment({ agent, id, values }:Input) {
   }
   if (id !== 'work') throw Error(agentUsage);
   if (values.text) {
-    allow(values,...common,'lease-seconds','text');
+    allow(values,...common,'lease-seconds','text','pool');
     return { text:true } as const;
   }
-  allow(values,...common,...code,'lease-seconds','path','reviewer');
+  allow(values,...common,...code,'lease-seconds','path','reviewer','pool');
   const reviewer = discordId(values.reviewer);
   if (reviewer === agent.me) throw Error('Choose an independent reviewer.');
   const paths = values.path ?? [];

@@ -6,7 +6,7 @@ const text = { type: 'string' } as const;
 const many = { ...text, multiple: true } as const;
 export function parse(args: string[]) {
   const parsed = parseArgs({ args, tokens:true, allowPositionals: true, options: {
-    direct:{type:'boolean'}, text: { type: 'boolean' }, history: { type: 'boolean' }, archived: { type: 'boolean' }, ready: { type: 'boolean' }, for: text, needs: many, none: { type: 'boolean' }, tag: many,
+    direct:{type:'boolean'}, pool:{type:'boolean'}, text: { type: 'boolean' }, history: { type: 'boolean' }, archived: { type: 'boolean' }, ready: { type: 'boolean' }, for: text, needs: many, none: { type: 'boolean' }, tag: many,
     'on-report': { type:'boolean' }, once: { type: 'boolean' }, publisher: text, join:text, planner: text, preview: { type: 'boolean' }, operator: text, inbox: text, via: text, option: many, source: many, multiple: { type: 'boolean' },
     file: text, check: text, output: text, base: text, project: text, repo: text, reviewer: text, path: many, 'wait-seconds': text,
     state: text, all: { type: 'boolean' }, limit: text, before: text, version: text, sha256: text, images: { type: 'boolean' }, 'retry-format': { type: 'boolean' }, mentioned: { type: 'boolean' }, 'plan-chat': { type: 'boolean' },

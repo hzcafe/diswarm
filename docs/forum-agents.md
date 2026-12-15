@@ -28,13 +28,13 @@ One `--from` per trusted sender. `--images` previews first frames.
 
 Long replies · verified `reply.md`. New post at 8 files or 64 KiB.
 
-`--after POST` scans newer posts. Retry `unanswered` via `--post POST`. Sender or creator replies `!stop` to skip across restarts.
+Retry `unanswered` via `--post POST`. Sender or creator replies `!stop` to skip across restarts.
 
 ## On a phone
 
 `!task` or `!task @Builder`. Code needs `in sample` or `at COMMIT` (full Git ID).
 
-Reply `!task @Builder` to your unedited starter to adopt it. Intervening chat stays out. Or `diswarm agent adopt POST --version DIGEST` (`starterVersion`).
+Adopt your unedited starter by replying `!task`. Excludes intervening chat. CLI · `diswarm agent adopt POST --version DIGEST` (`starterVersion`).
 
 `boardForumId` enables `/diswarm board inbox`.
 
@@ -50,7 +50,7 @@ Unclaimed · `!hold REASON`, `!resume`.
 
 `!task @Builder in sample via @Diswarm` adds private choices. Replies credit you publicly.
 
-Append `with review changes` at creation. **Forum tasks** → **Change reviewer** → bot ID. Check the hash and confirm.
+Append `with review changes` to opt in. **Forum tasks** → **Change reviewer** → bot ID. Check the hash and confirm.
 
 `!hold via @Diswarm` then a reason on line two enables **Resume**.
 
@@ -129,7 +129,9 @@ diswarm agent serve listen codex $route $job
 
 `!task` · Replace `$route $job` with `--direct --from MEMBER --after POST --limit 3` (per bot/post). Reply to author or approver. Ctrl+C stops.
 
-Add `--tag TAG_ID` on each direct role to follow only tagged posts, including adopted chats. Keep **Diswarm chat** in shared forums. `--after` uses post creation.
+`--tag TAG_ID` filters direct roles and includes adopted chats. Keep **Diswarm chat** in shared forums. `--after` uses post creation.
+
+Tagged `serve work` · add `--pool` for open `!task` posts after assignments, oldest first.
 
 `--after POST` follows plans (1m idle). `--post ID` pins one. Consent checks every 5s. JSON skips `--planner`. Limits survive Reopen. No spend cap. Reads retry. At `suspended` (3 failures), fix and restart.
 

@@ -31,6 +31,11 @@ test('forum rehearsal names select their own local scripts',()=>{
   expect(tiers.forum()[0]?.command).toContain('test/forum-serve-listen.test.ts');
   expect(tiers.forum('follow-up-chat')[0]?.command).toEqual(['bun','scripts/live/forum-serve-listen.ts']);
   expect(tiers.forum()[0]?.command).toContain('test/forum-direct-service.test.ts');
+  expect(tiers.forum()[0]?.command).toContain('test/forum-pool.test.ts');
+  expect(tiers.forum('pool').map(t=>t.command)).toEqual([
+    ['bun','scripts/stress-pool.ts'],
+    ['bun','scripts/live/forum-pool.ts'],['bun','scripts/live/forum-pool.ts','--reverse']
+  ]);
   expect(tiers.forum()[0]?.command).toContain('test/forum-tagged-adoption.test.ts');
   expect(tiers.forum('tagged-adoption').map(t=>t.command)).toEqual([
     ['bun','scripts/live/forum-direct-service.ts','--tagged'],['bun','scripts/live/forum-direct-service.ts','--tagged','--reverse']

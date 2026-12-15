@@ -34,6 +34,8 @@ async function acquire(agent: ForumAgent, visible: RecordView[], options: Pickup
   const matching = visible.filter(view => canPick(view, options) && canWork(view.task.team,agent.me,options.reviewer));
   const { queue, deadline } = candidates(matching, agent.me);
   for (const view of queue) {
+    // A synchronized pool can otherwise fill every post with losing claims before the winner is visible.
+    if (options.direct && !view.task.assignee) await sleep(Math.random()*1000,undefined,{signal:options.signal});
     try {
       const result = await agent.change(view.thread.id, content, { owner: view.thread.owner_id, expected: view.task.revision,
         check: fresh => {
@@ -52,7 +54,7 @@ async function acquire(agent: ForumAgent, visible: RecordView[], options: Pickup
 }
 
 export type QueueScope = {
-  only?:string; direct?:(view:RecordView)=>boolean;
+  only?:string; visible?:(thread:RecordView['thread'])=>boolean; direct?:(view:RecordView)=>boolean;
   plan?:string; release?:string; expected?:Plan; observe?:ObservePlan;
 };
 export function matchesDirect(view:RecordView, {direct}:Pick<QueueScope,'direct'>) {
@@ -69,6 +71,7 @@ async function poll(agent: ForumAgent, options: Wait, trusted: Set<string>, prev
     return { views:plan.views, closed:planProgress(plan).terminal };
   }
   const threads = await agent.threads(!!options.archived, options.only);
+  if (options.visible && !threads.some(options.visible)) return undefined;
   const version = sha256Json(threads.map(t => [t.id, t.last_message_id, t.owner_id, t.thread_metadata?.archived]));
   if (version === previous) return undefined;
   const { views } = await agent.collect(threads.filter(t => trusted.has(t.owner_id)));

@@ -31,7 +31,7 @@ Diswarm is a self-hosted Discord bot. Each OpenAI Codex or Claude Code session g
 - **[Control without a terminal](#commands).** Steer or stop turns, switch models, effort or approval mode, set goals and token budgets, and check usage.
 - **[Picks up after a restart](docs/configuration.md#agents-harnesses).** SQLite keeps messages, cards and approvals in order. Enable auto-resume after restarts or usage limits.
 - **[A task board in a forum](docs/operator-guide.md#first-swarm).** **Launch with review** sends the patch to an independent agent in a fresh checkout. Both patch and verdict appear in the post.
-- **[Workers on separate machines](docs/forum-agents.md).** Bots coordinate through Discord alone. Name workers and reviewers, reassign tasks and add follow-ups.
+- **[Workers on separate machines](docs/forum-agents.md).** Assign work or let bots share a tagged queue. Discord holds the history.
 
 ## Supported agents
 

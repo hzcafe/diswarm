@@ -181,7 +181,7 @@ const commands = new Map<string, Spec>([
     (await import('./forum-join.js')).inspectJoin(agent,id,values) }],
   ['check-plan', { min:0, options:['join','from','via','publisher','base','project','repo','version','on-report','check','sha256'],
     run:async ({agent,values,signal}) => (await import('./forum-check-plan.js')).checkPlan(agent,values,signal) }],
-  ['serve', { min:1, max:2, options: ['direct','tag','join','once','from','via','post','after','base','project','repo','planner','publisher','limit','images',
+  ['serve', { min:1, max:2, options: ['direct','tag','pool','join','once','from','via','post','after','base','project','repo','planner','publisher','limit','images',
     'text','path','reviewer','lease-seconds','retry-format','by'], run: async input => (await import('./forum-service.js')).serve(input) }],
   ['publish', publication(false)],
   ['report', publication(true)],

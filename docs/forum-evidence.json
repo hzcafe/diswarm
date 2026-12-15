@@ -6893,6 +6893,79 @@
     },
     "rollback": "Stop the direct listeners with Ctrl+C. Continue with diswarm agent listen codex --from MEMBER --result TASK for one post. Existing task and approval controls remain valid. No migration is needed."
   },
+  "taggedPool": {
+    "decision": "A phone user can leave an open task for whichever trusted worker is free. Keep named pickup as the direct service default. A worker opts into unassigned tasks with --pool only for a specific member and tag. Reviewers still need an explicit assignment. No worker roster, external coordinator or harness prompt change.",
+    "sources": [
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L55-L76 gives assigned work priority over the oldest matching open task and restricts creators. packages/board/test/tasks.test.ts#L1151-L1163 checks that a peer’s assignment stays untouched. Ten targeted Vitest checks passed on this revision.",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L75-L113 and lines 391–483 bind the personal decision, source and receipt. All 18 tests in tests/test_tasks.py passed. Opening work to a pool leaves the member’s answer authority unchanged.",
+      "Scaling Swarms to Thousands of Agents, https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt lines 79 and 233–249, SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f. Workers picked unclaimed work within lanes. The integration bottleneck needed arbitration outside model reasoning. A Discord tag and a short delay before rechecking a claim are Diswarm choices.",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-feature-map.md#L73-L76, docs/board-design.md#L199-L202 and docs/swarm-design-context.md#L7-L15. See directService, taggedAdoption and managedBoard.receipt for earlier evidence. That live scripted pilot established patch delivery and review separately."
+    ],
+    "setup": [
+      "Use one bot per worker as in forum-agents.md. Select a tag on the forum post and copy its ID from diswarm agent show POST. Keep Diswarm chat on shared-forum chats. Choose a trusted MEMBER ID and an --after cutoff before the tasks you intend to run, or substitute --post ID. Use matching Git commits on independent machines.",
+      "diswarm agent serve work claude --direct --tag TAG_ID --pool --from MEMBER --after POST --limit 2 --text",
+      "diswarm agent serve work codex --direct --tag TAG_ID --pool --from MEMBER --after POST --limit 2 --project sample --base COMMIT --path receipt.txt --reviewer REVIEWER",
+      "diswarm agent serve review claude --direct --tag TAG_ID --from MEMBER --after POST --limit 2 --project sample --base COMMIT --by AUTHOR_A --by AUTHOR_B",
+      "Start a tagged post with !task for text or !task in sample for code, followed by the brief on a new line. To adopt an existing tagged chat, reply to your original starter with the same command. Add via @Diswarm for Inbox decisions. Use !assign @Builder to reserve work for a bot or !assign to reopen it to the pool. Add --once to process a single scan."
+    ],
+    "behavior": "Handle named assignments and recover existing leases before starting new open work. Each group follows original post order. Recheck the tag, member, opening, assignment, prerequisites, lease and project before acting. A held or superseded task stays out. An early successful read leaves failure counts intact until the second pass finishes. Three repeated ordinary failures suspend just that post. A timed-out owner loses delivery rights. Earlier claims consume that bot’s per-post limit.",
+    "tradeoffs": "Discord records losing replies. Replay picks one applied claim. Open workers wait up to one second before the final snapshot of each eligible new claim so competing writes can become visible. Named work, recovered leases and manual claims skip that delay. In a 40-worker, 25-post experiment with 50 ms simulated delays, simultaneous starts produced 840 claim messages, one delay per scan produced 590, and per-claim delays produced 49. The first and last took 12.87 and 15.43 seconds to finish the first scan. Each dispatched 25 scripted turns. The timings and message counts depend on the scheduler and network. No fixed speedup or exactly-once inference across a crash is implied.",
+    "limits": "The tag narrows discovery. A member who can retag may surface an existing trusted open task. Use Discord permissions and a recent cutoff. --limit counts applied claims per bot and post, not total spend. Other machines may reattempt work after release or expiry. A model response in flight can be lost. These rehearsals use simulated Discord on one host. Live multi-bot behavior remains unverified.",
+    "rollback": "Stop pool workers with Ctrl+C. Review current leases in show, release or let them expire. Preserve completed results and submitted reviews. Restart with the same tag and member but omit --pool to serve only named assignments. No migration or shared process is required.",
+    "checks": {
+      "bun test test/forum-pool.test.ts": "Seven cases cover role and scope rejection, priority and oldest first, reassignment, withdrawn tags, holds, changed adoption, two simultaneous claims, a late result after expiry, isolated failure suspension and a scripted Inbox confirmation retried before handoff to another worker.",
+      "bun run verify forum pool": [
+        {
+          "discord": "simulated",
+          "model": "scripted",
+          "workers": 40,
+          "tasks": 25,
+          "waitMs": 20,
+          "claims": 44,
+          "turns": 25,
+          "winners": 17,
+          "ms": 8973,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "discord": "simulated",
+          "contenders": 2,
+          "claimsApplied": 1,
+          "claimsInterrupted": 2,
+          "submissionInterrupted": true,
+          "readBack": "6133d61515b2a05933ccf271657c7ea13696ed4ef2b04659561de56f81427de2",
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "discord": "simulated",
+          "contenders": 2,
+          "claimsApplied": 1,
+          "claimsInterrupted": 2,
+          "submissionInterrupted": true,
+          "readBack": "c3876d8535703148bb0588e6e361b5079c3b0dd671369a95e434a5eb5b4bf6d9",
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        }
+      ],
+      "native": "Separate CLI processes, tokens and Git clones. Both workers stopped after posting a claim. Only the accepted holder resumed. It stopped after submitting the candidate. An independent reviewer fetched the bytes. A fresh clone under the losing identity reproduced receipt.txt from the approved attachment. Both native pairings passed. The 40-worker case uses a scripted model and a second scan after reopening the workers.",
+      "repeatBacklog": "Four runs with 20 ms simulated delays produced 44, 39, 49, 34 attempts. All four completed 25 tasks with 25 scripted model turns, no writes on restart and no unrelated history reads.",
+      "bundled": "Built the same tree with bun run build and pointed an isolated copy of the forum-lab CLI launcher at dist/cli.js. Both native author and reviewer pairings again recovered after both claim responses and the submission response were lost. The Discord transport was simulated.",
+      "bun run verify forum contention": "Existing ready queues, scripted models and simulated Discord. The assigned and open runs each used 1,000 contenders and verified 25 patches after 25 lost question responses. A separate 100-task plan resumed the last 63 tasks after interruption, with no duplicate claims or replay writes.",
+      "bun scripts/bench-service.ts": "The 32-post named worker used 108 simulated reads over one minute against 1,164 from repeating the cold scan. The direct, plan worker and publisher checks passed.",
+      "regressions": "Both native pairings passed bun run verify forum tagged-adoption. All three continuous roles passed bun run verify forum read-recovery with simulated Discord.",
+      "separatePilot": "Read-only verification at 2026-12-15T21:51:00.162Z reproduced managedBoard.receipt for the existing scripted pilot. The reviewer had nine successful commands. The 170-byte patch, denial checks, verified retry and unrelated-session counts matched. No live pool task or member sign-off is claimed.",
+      "bun run verify full": "1753 tests across 173 files passed along with types and the build.",
+      "bun run verify flake": "36 test executions across 2 files passed in three runs.",
+      "bun run verify forum": "1025 tests across 85 files passed offline.",
+      "coverage": "The acceptance index maps all 55 Board and 69 msgboard rows once across 17 areas. The full run reported passing cases in all 153 referenced test files. Per-feature limits and exclusions still apply."
+    }
+  },
   "taggedAdoption": {
     "decision": "Keep a conversation in its original post. A member can ask a question, then reply to their starter to commission work. Give always-on agents a narrow place to look for that reply. Scanning every conversation would expose more history and spend more Discord requests. A tag selects candidates. Only the task control and trusted identities authorize work.",
     "precedents": [
@@ -7051,7 +7124,7 @@
   "directService": {
     "date": "2026-12-15",
     "feature": "A member starts a standalone !task in the configured forum. Dedicated worker and reviewer bots can each keep running on a different machine. They share the task, decisions and patch through Discord.",
-    "decision": "Vercel Board distinguishes assignments from its open pool and keeps claims with their profile. The scaling article describes named requests and notifications between rounds. msgboard checks answer rights and preserves decision receipts. Diswarm makes continuous standalone pickup opt-in and requires a named worker. A trusted member may open a pool task and assign it later. The current assignee, independent reviewer, task state and receipts come from replaying Discord controls. This is a Diswarm routing decision. Neither upstream product specifies this CLI.",
+    "decision": "Vercel Board distinguishes assignments from its open pool and keeps claims with their profile. The scaling article describes named requests and notifications between rounds. msgboard checks answer rights and preserves decision receipts. Direct services require a named worker by default. See taggedPool for opting into open tasks. A trusted member may open a pool task and assign it later. The current assignee, independent reviewer, task state and receipts come from replaying Discord controls. This is a Diswarm routing decision. Neither upstream product specifies this CLI.",
     "references": [
       "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L55-L59",
       "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L37-L42",

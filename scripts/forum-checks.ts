@@ -53,6 +53,11 @@ const checks: Record<string, Check[]> = {
   'check-on-report': [step('a reviewer checks the combined result on publication', 'scripts/live/forum-machines.ts', '--check')],
   machines: [step('independent CLI processes with real agents and simulated Discord', 'scripts/live/forum-machines.ts')],
   'read-recovery': [step('continuous forum roles recover from Discord read outages', 'scripts/live/forum-service.ts', '--outage')],
+  pool: [
+    step('forty workers share a tagged backlog', 'scripts/stress-pool.ts'),
+    step('two tagged workers race for open work and recover the accepted claim', 'scripts/live/forum-pool.ts'),
+    step('open work with the author and reviewer reversed', 'scripts/live/forum-pool.ts', '--reverse')
+  ],
   'tagged-adoption': [
     step('tagged chat through adoption, recovery and result replies', 'scripts/live/forum-direct-service.ts', '--tagged'),
     step('tagged adoption with reversed harnesses', 'scripts/live/forum-direct-service.ts', '--tagged', '--reverse')

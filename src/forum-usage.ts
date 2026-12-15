@@ -28,6 +28,7 @@ export const agentUsage = `diswarm agent · Discord forum
     Use --from MEMBER (--post ID | --after POST). Add --once for one scan.
     --direct follows that member's standalone !task posts. Limits count per bot and post.
     Add --tag TAG_ID to follow only that tag, including chats the creator adopts by replying !task to the starter.
+    For serve work --direct --tag TAG_ID, add --pool to take unassigned tasks after named assignments, oldest post first.
     Direct listeners answer mentions and replies about completed results they wrote or approved. Trust additional people with --by.
     Plan roles also need --via BRIDGE_BOT.
     For work, review or listen use --join PUBLISHED_MESSAGE_URL instead of --post or --after to pin a release.
