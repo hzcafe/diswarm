@@ -5,7 +5,7 @@ import type { Transport } from './forum-api.js';
 import { assemble, outcomeEvidence, type Source } from './forum-assembly.js';
 import { scratch } from './forum-review.js';
 import { PatchConflict } from './swarm-provider.js';
-import { downloadPatch } from './forum-evidence.js';
+import { downloadPatch, verifyResult } from './forum-evidence.js';
 import { planProgress, readPlan } from './forum-plan-scope.js';
 import { planRequest, proposals, type Confirmed, type PublishOptions } from './forum-publish.js';
 
@@ -93,6 +93,7 @@ async function verify(views: RecordView[]) {
   for (const view of views) {
     const patch = view.task.approved;
     if (patch) await downloadPatch(view, patch.message, patch.hash);
+    else await verifyResult(view);
   }
 }
 

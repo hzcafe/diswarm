@@ -1,7 +1,7 @@
 import { sha256Hex, sha256Json } from './digest.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import { attachmentVersion } from './forum-api.js';
-import { submissionBrief } from './forum-evidence.js';
+import { expandedResults, submissionBrief } from './forum-evidence.js';
 import { checkFiles, mediaFile, previews } from './forum-media.js';
 import { discussion, taskMessage } from './forum-text.js';
 
@@ -79,12 +79,14 @@ export async function taskBrief(view: RecordView, options: Options = {}) {
     proofs.push({ message: message.id, version: attachmentVersion(message), hashes: attachments.map(a => a.sha256) });
     history.push({ ...entry, attachments });
   }
+  const prerequisiteResults = await expandedResults(view);
   const recheck = async (agent: ForumAgent, check: (fresh: RecordView) => void) => {
-    if (!proofs.length) return;
+    if (!proofs.length && !view.prerequisiteFiles) return;
     const fresh = await agent.snapshot()(view.thread.id);
     check(fresh);
     await verify(fresh, proofs, options);
+    if (view.prerequisiteFiles) await expandedResults(fresh);
     options.signal?.throwIfAborted();
   };
-  return { history, pngs: images.pngs, hash: authorProof(view, proofs), recheck };
+  return { history, prerequisiteResults, pngs: images.pngs, hash: authorProof(view, proofs), recheck };
 }

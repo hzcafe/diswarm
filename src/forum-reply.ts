@@ -18,12 +18,16 @@ function preview(text: string, hash: string) {
   return fragment + '…' + close + marker + '`' + hash + '`';
 }
 
-export function prepareReply(text: string): { content: string; full?: FullReply } {
-  if (text.length <= 2000 && !markedHash(text)) return { content: text };
+export function prepareReply(text: string, inlineLimit = 2000): { content: string; full?: FullReply } {
+  if (text.length <= inlineLimit && !markedHash(text)) return { content: text };
   if (!text.trim() || Buffer.byteLength(text) > fileLimit) throw Error('Use nonempty reply text up to 10 MiB.');
   const data = Buffer.from(text);
   const hash = sha256Hex(data);
   return { content: preview(text, hash), full: { name, data, hash } };
+}
+
+export function attachedReply(message: ForumMessage) {
+  return !!markedHash(message.content) || message.attachments.some(file => file.filename === name);
 }
 
 export function replyHash(message: ForumMessage) {

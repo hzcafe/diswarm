@@ -21,7 +21,8 @@ export function matchesSource(task: ForumTask, scope: Source) {
   return task.project === scope.project && task.commit === scope.commit;
 }
 
-export function canPick({ task, prerequisiteBase }: RecordView, scope: Partial<Source>) {
+export function canPick({ task, prerequisiteBase }: RecordView, scope: Partial<Source> & { text?:boolean }) {
+  if (scope.text) return !task.commit && !task.project;
   if (task.project !== scope.project) return false;
   if (!task.project) return !scope.commit || task.commit === scope.commit;
   if (prerequisiteBase !== undefined && prerequisiteBase !== scope.commit) return false;

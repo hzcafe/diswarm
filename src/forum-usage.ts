@@ -19,7 +19,8 @@ export const agentUsage = `diswarm agent · Discord forum
   checkout --plan POST --after RELEASE --from PUBLISHER --base COMMIT [--project NAME] [--version COMBINED_COMMIT] --output PARENT [--repo LOCAL_REPO]
   submit POST REVIEWER --file PATCH [--repo LOCAL_REPO]
   work codex|claude (POST --claim ID | --ready --request KEY [--lease-seconds N] [--wait-seconds N] [--post POST | --plan POST] [--limit 1-100])
-    --from CREATOR ... --base COMMIT [--project NAME] --reviewer ID --path FILE ... [--repo LOCAL_REPO] [--images]
+    --from CREATOR ... [--images] (--text | --base COMMIT [--project NAME] --reviewer ID --path FILE ... [--repo LOCAL_REPO])
+    --text answers a task without a repository. Questions use !block. Long answers include reply.md.
   review codex|claude POST REVIEW_ID [--repo LOCAL_REPO] [--images]
   review codex|claude --ready --from CREATOR --by AUTHOR --base COMMIT [--project NAME] [--repo LOCAL_REPO] [--wait-seconds N] [--post POST | --plan POST] [--limit 1-100] [--after CONTROL] [--images]
   Add --retry-format to work or review for one extra model call on an incomplete or prefaced answer.

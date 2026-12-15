@@ -211,6 +211,235 @@
     },
     "rollback": "Stop the affected listeners and reviewers before downgrading. Check each active review and keep stopped conversations out of an older listener's scope. Older versions can answer stopped messages and treat !stop as chat. No schema or credential changes."
   },
+  "textWork": {
+    "date": "2026-12-15",
+    "feature": "Run a writing or analysis task without a checkout. A trusted worker picks up an ordinary !task, asks a question in the same post when needed and delivers its answer for the next worker. Existing repository work still goes through patch submission and independent review.",
+    "decision": "Vercel Board names the creator and recovers expired claims. The msgboard tests exercise participant filtering and a versioned answer tied to a specific message with a replayable request ID. The scaling study describes agents missing notifications until a controller checked for them. Discordex originally separated shared work from personal decisions and called for evidence visible to the next task. The CLI handles pickup, renewal, evidence checks and delivery around an ordinary user turn. The --text switch and use of a verified Discord attachment for long task results are Diswarm choices. Neither harness needs to discover a queue, invoke a delivery tool or change its system prompt.",
+    "sources": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L55",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L3",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/lib/runs.ts#L231-L238",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/templates/swarm/lib/runs.ts#L279-L293",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L80-L100",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_agent_loop.py#L11-L35",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt (Communication and message boards, local copy SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f)",
+      "prerequisiteResults, longReplies, delegatedQuestions, planOutcomes and workerRounds in this record"
+    ],
+    "setup": "Use the Discord forum setup in forum-agents.md and a distinct bot per independent worker. Upgrade all dependents and reporters before enabling --text. Choose a trusted creator with --from for each scan or direct claim. For a phone plan use the publisher bot ID. A task with a Git commit or a named project stays with the code workers. The existing session bridge and normal chat listener need no changes.",
+    "examples": [
+      "diswarm agent work codex --text --ready --from CREATOR --post POST --request draft --limit 1",
+      "diswarm agent work claude --text --ready --from PUBLISHER --plan PLAN --request edit --limit 3",
+      "diswarm agent work codex --text POST --from CREATOR --claim ID",
+      "diswarm agent show POST",
+      "diswarm agent file POST MESSAGE ATTACHMENT --sha256 DIGEST --output answer.md"
+    ],
+    "decisionFlow": "A plain answer becomes !done. A leading !block followed by a question or a structured question with options opens the usual clarification flow. The creator can answer via !clarify or a configured Forum questions Inbox. The public answer names the member when the bridge acts on their behalf. A question consumes a claim. Continue with a fresh request or raise the same round limit after the clarification. A decision gives no tool permission.",
+    "delivery": "The input and the trimmed answer each have a 64 KiB UTF-8 limit. A result too large for the message uses a preview and SHA-256 in !done with reply.md on the same message. show keeps the preview. Text workers, code authors and reviewers receive the full direct results. Checkout expands the direct results and verifies archived ancestors. Reports check each download. A missing file, bad digest or inconsistent preview interrupts verification. The controller rechecks current access after verifying a successful upload. A lost response can leave an accepted completion on Discord. Reusing an exhausted --limit counts its accepted claim without claiming again. That count alone does not verify the download.",
+    "limits": "Text work uses the selected task discussion and direct prerequisite results. No repository tools, code execution or automatic reviewer. Large combinations can exceed the input limit even if each file fits. Use file to retrieve the original. Claims and recovery rely on visible unchanged Discord history. Public forum messages and attachments share the forum audience. Race and deletion limits under workerRounds and longReplies still apply.",
+    "offlineScope": "The phone fixture confirms a text plan, routes a worker choice, restarts the Inbox on disk, replays the same member click, verifies attribution and supplies the complete answer to a dependent. Tampering stops the report. Separate checks cover an archived answer feeding code work, review and checkout, a corrupt indirect ancestor, invalid control output, stale scope and claims, cancellation, expiry, revocation, and no duplicate after a lost acknowledgment.",
+    "rehearsalCommand": "bun run verify forum writing-rehearsal",
+    "rehearsalScope": "Real harnesses with a simulated Discord transport. After the same three-post scenario, two fresh CLI processes using distinct simulated bot users reversed the roles. Claude Code extracted the last line from the archived source and Codex confirmed the result. One physical host.",
+    "rehearsal": {
+      "discord": "simulated",
+      "posts": [
+        "1582251873342062594",
+        "1582251873342062595",
+        "1582251873342062596"
+      ],
+      "question": "1582251873342062598",
+      "clarification": "1582251873342062599",
+      "attachment": "1582251873342062601",
+      "results": [
+        "1582251873342062602",
+        "1582251873342062604",
+        "1582251873342062606"
+      ],
+      "bytes": 2450,
+      "sha256": "8ebc27950284e2dda6f1c066b4ae126adf1026f6bd7b73bcecf882c70fbddc10",
+      "lastLineMatched": true,
+      "writes": 12,
+      "scriptedSource": true,
+      "lostReceipt": true,
+      "prematureClaimsDenied": 1,
+      "replayWrites": 0,
+      "unrelatedMessageReads": 0,
+      "harnesses": [
+        "codex",
+        "claude"
+      ],
+      "separateCli": {
+        "bots": 2,
+        "harnesses": [
+          "claude",
+          "codex"
+        ],
+        "archivedSource": true,
+        "lastLineMatched": true
+      }
+    },
+    "liveCommand": "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun run verify forum writing",
+    "liveScope": "One bot in the authorized pilot. The starter, question, clarification and long source were scripted. A disconnect was injected after Discord accepted the upload. Reconnecting with the same keys produced no extra writes. Codex extracted the random 16-character code from the last line of the file. Claude Code confirmed its direct predecessor’s short result. Reads of message history and writes were restricted to the three fixtures. The write count excludes archival. This trial preceded the extra access check after an acknowledged upload. The disconnect bypasses that check by design. The updated path ran offline. Distinct live bot accounts, separate machines, member interaction and wider cutover remain unverified.",
+    "live": {
+      "posts": [
+        "1582249870797045851",
+        "1582249878904512712",
+        "1582249889423826984"
+      ],
+      "question": "1582249922562891839",
+      "clarification": "1582249929991266609",
+      "attachment": "1582249966519324733",
+      "results": [
+        "1582249966779506718",
+        "1582250011146723441",
+        "1582250067677544547"
+      ],
+      "bytes": 2450,
+      "sha256": "d8d709dd1891cfb261dd78fff0cf2e648a8b37659a902370dee5c16b08bb628c",
+      "lastLineMatched": true,
+      "writes": 12,
+      "scriptedSource": true,
+      "lostReceipt": true,
+      "prematureClaimsDenied": 1,
+      "replayWrites": 0,
+      "unrelatedMessageReads": 0,
+      "harnesses": [
+        "codex",
+        "claude"
+      ],
+      "discord": "swarm-pilot",
+      "scriptedUser": true,
+      "bots": 1
+    },
+    "readBackCommand": "DISWARM_PILOT_FORUM_ID=1575691560027422740 bun scripts/live/forum-text.ts 1582249870797045851 1582249878904512712 1582249889423826984",
+    "readBack": {
+      "checkedAt": "2026-12-15T04:17:14.111Z",
+      "forum": "1575691560027422740",
+      "posts": [
+        "1582249870797045851",
+        "1582249878904512712",
+        "1582249889423826984"
+      ],
+      "question": "1582249922562891839",
+      "clarification": "1582249929991266609",
+      "attachment": "1582249966519324733",
+      "results": [
+        "1582249966779506718",
+        "1582250011146723441",
+        "1582250067677544547"
+      ],
+      "bytes": 2450,
+      "sha256": "d8d709dd1891cfb261dd78fff0cf2e648a8b37659a902370dee5c16b08bb628c",
+      "lastLineMatched": true,
+      "archived": true,
+      "production": [
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        },
+        {
+          "bindings": 0,
+          "approvals": 0,
+          "deliveries": 0,
+          "inputs": 0
+        }
+      ]
+    },
+    "separateApprovalCheck": "Read the original managed pilot again. Its scripted permission, real independent reviewer, 170-byte patch and isolation records still match. The writing trial involves no tool approval.",
+    "managedCommand": "bun scripts/live/forum-receipt.ts .cache/swarm-poc/auto-BvxWXt",
+    "managed": {
+      "matches": "phonePublication.managedReadBack",
+      "checkedAt": "2026-12-15T04:22:03.628Z"
+    },
+    "rollback": "Stop text workers and let existing claims finish or release them. Save important reply.md files with the digest above. Retire or pause dependent work and reports involving attached results before downgrading. The previous build sees done and supports manual file downloads, but only supplies the preview to dependent tasks. Preserve the posts. No registry migration or bot permission changes.",
+    "rollbackCommand": "bun --no-env-file scripts/live/forum-rollback.ts --writing",
+    "rollbackTrial": {
+      "discord": "simulated",
+      "revision": "78d357b566865d4cfa97ac51f846e7df586d0247",
+      "cases": [
+        {
+          "previousState": "done",
+          "previousDownload": "b89c998987788e24e6ed807bb31978f95b6c92fbfdd9f45dd0fed3a5195679cb",
+          "previousDependentPreviewOnly": true,
+          "previousTextOptionDenied": true,
+          "replayWrites": 0,
+          "upgradedDependentReadFull": true
+        }
+      ]
+    },
+    "verifiedAgain": "2026-12-15T04:28:12.963Z",
+    "performance": {
+      "command": "bun run verify performance",
+      "completed": 12,
+      "scope": "Existing idle code worker benchmark on the shared pickup path with simulated Discord. Eleven alternating pairs at 5 ms per request. A known post narrows the search. No inference or delivery. The ratio compares two query scopes within this build.",
+      "sample": {
+        "posts": 243,
+        "pairs": 11,
+        "requestMs": 5,
+        "queue": {
+          "ms": 102.40437099999986,
+          "requests": 245,
+          "histories": 243
+        },
+        "focused": {
+          "ms": 11.711557000000084,
+          "requests": 2,
+          "histories": 1
+        },
+        "ratio": 8.743873338105182
+      }
+    },
+    "batch": {
+      "command": "bun run verify forum contention",
+      "scope": "Scripted responses in a simulated forum. Publish ten chains of ten tasks in reverse order. After 37 results interrupt the next inference and archive the first 37 completed posts. Resume with the same ID, plan, key and limit of 100. Check one claim and one completion on each task, all 100 attachments and all 90 parent results. The same exhausted request makes no writes. Half the 1,000 unrelated tasks have the same trusted publisher.",
+      "result": {
+        "discord": "simulated",
+        "model": "scripted",
+        "tasks": 100,
+        "lanes": 10,
+        "archived": 37,
+        "interruptedTurn": 38,
+        "resumed": 63,
+        "files": 100,
+        "fullResultsChecked": 90,
+        "unrelated": 1000,
+        "unrelatedReads": 0,
+        "replayWrites": 0,
+        "duplicateClaims": 0
+      }
+    },
+    "checks": {
+      "bun run verify forum": {
+        "passed": 528,
+        "files": 46
+      },
+      "bun run verify flake": {
+        "passed": 54,
+        "files": 1
+      },
+      "bun test test/lint.test.ts test/prose.test.ts test/docs.test.ts": {
+        "passed": 10,
+        "files": 3
+      },
+      "bun test test/forum-writing.test.ts": {
+        "passed": 18,
+        "files": 1
+      },
+      "bun run verify full": {
+        "passed": 1255,
+        "files": 134
+      }
+    },
+    "package": "bun run verify package linux-x64 verified the standalone and archived binaries. The executable’s agent --help listed --text.",
+    "verificationScope": "Isolated source copies at the rollback revision plus this change. Full verification covers the final scripts. The forum and repeated test commands preceded the additional simulated CLI rehearsal and batch stress probe. Those probes also ran directly. The release build uses the same application sources. Documentation records were populated from successful checks."
+  },
   "combinedCheckout": {
     "date": "2026-12-15",
     "feature": "Rebuild the complete reviewed change from the original release in an isolated checkout. An optional Git check on the publisher reports the combined commit or the task with a Git conflict. The original proposal shows the publisher result in Forum plan. Needs attention takes the member to the conflicting task even after every individual approval.",

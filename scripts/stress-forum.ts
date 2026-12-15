@@ -6,7 +6,7 @@ import { withDeadline } from '../src/deadline.js';
 import { ForumAgent } from '../src/forum-agent.js';
 import { postReceipt } from '../src/forum-api.js';
 import { forumCommand } from '../src/forum-cli.js';
-import { bob, forum, owner } from '../test/fixtures/forum.js';
+import { alice, bob, forum, other, owner, publisher } from '../test/fixtures/forum.js';
 import { reviewFixture } from '../test/fixtures/forum-review.js';
 
 type Fixture = ReturnType<typeof reviewFixture>;
@@ -126,5 +126,68 @@ async function exercise(assigned: boolean) {
   } finally { d.cleanup(); }
 }
 
+const resultText = (i: number) => 'Long ' + i + '\n' + 'line.\n'.repeat(450) + 'tail-' + i;
+
+async function writing(d: Fixture) {
+  const count = 100, lanes = 10, completed = 37;
+  const steps = Array.from({ length:count }, (_, i) => ({ key:'t'+i, text:'Task'+i, title:'Task'+i,
+    needs:i < lanes ? [] : ['t'+(i-lanes)] })).toReversed();
+  const path = join(d.dir,'plan.json');
+  await Bun.write(path,JSON.stringify(steps));
+  const release = await (await d.open(publisher)).plan(path,{ request:'text-test' });
+  assert('plan' in release && release.tasks.length === count);
+  const neighbors = Array.from({ length:1000 }, (_,i) => d.create('outside'+i,'!task',i%2 ? other : publisher));
+  d.reads.clear();
+  const args = ['work','codex','--text','--ready','--from',publisher,'--plan',release.plan,'--request','batch','--limit',String(count)];
+  let writes = 0, checks = 0, interrupted: number | undefined;
+  const answer = async (_: string, prompt: string) => {
+    const { title, prerequisiteResults } = JSON.parse(prompt.split('\n').at(-1)!);
+    const index = Number(title.slice(4));
+    assert(Number.isSafeInteger(index));
+    if (writes === completed && interrupted === undefined) {
+      interrupted = index;
+      throw Error('Scripted interruption');
+    }
+    if (writes === completed) assert.equal(index,interrupted);
+    if (index >= lanes) {
+      const rows: { task:string; result:string }[] = prerequisiteResults;
+      assert.equal(rows.find(p => p.task !== release.plan)?.result,resultText(index-lanes));
+      checks++;
+    }
+    writes++;
+    return resultText(index);
+  };
+  await assert.rejects(forumCommand(await d.open(alice),args,answer),/Scripted interruption/);
+  let archived = 0;
+  for (const { id } of release.tasks) {
+    const item = d.posts.get(id)!;
+    if (!item.messages.at(-1)?.content.startsWith('!done ')) continue;
+    item.thread.thread_metadata.archived = true;
+    archived++;
+  }
+  assert.equal(archived,completed);
+  const recovery = await forumCommand(await d.open(alice),args,answer) as { used:number; receipts:unknown[] };
+  assert.equal(recovery.used,count);
+  assert.equal(recovery.receipts.length,count-completed);
+  assert.equal(writes,count);
+  assert.equal(checks,count-lanes);
+  const before = JSON.stringify([...d.posts]);
+  assert.deepEqual(await forumCommand(await d.open(alice),args,stop),{ reason:'limit',used:count,receipts:[] });
+  assert.equal(JSON.stringify([...d.posts]),before);
+  assert.equal(d.files.size,count);
+  for (const { id } of release.tasks) {
+    const { thread, messages } = d.posts.get(id)!;
+    for (const command of ['!claim ','!done ']) assert.equal(messages.filter(m => m.content.startsWith(command)).length,1);
+    const file = messages.at(-1)!.attachments[0]!;
+    assert.equal(d.files.get(file.id)?.toString(),resultText(Number(thread.name.slice(4))));
+  }
+  assert(!neighbors.some(id => d.reads.has(id)));
+  return { discord:'simulated', model:'scripted', tasks:count, lanes, archived, interruptedTurn:completed+1, resumed:recovery.receipts.length,
+    files:d.files.size, fullResultsChecked:checks, unrelated:neighbors.length, unrelatedReads:0, replayWrites:0, duplicateClaims:0 };
+}
+
 await exercise(false);
 await exercise(true);
+const batch = reviewFixture();
+try { console.log(JSON.stringify(await writing(batch))); }
+finally { batch.cleanup(); }

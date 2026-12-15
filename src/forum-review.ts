@@ -7,7 +7,7 @@ import { readSharedFile } from './artifacts.js';
 import { sha256Hex } from './digest.js';
 import { summary, type ForumAgent } from './forum-agent.js';
 import { checkClaim } from './forum-claims.js';
-import { checkEvidence, checkoutEvidence, downloadPatch, resultsLine } from './forum-evidence.js';
+import { checkEvidence, checkoutEvidence, downloadPatch, expandedResults, resultsLine, verifyResult } from './forum-evidence.js';
 import { attachmentVersion } from './forum-api.js';
 import { compareIds, discordId, fileLimit } from './forum-task.js';
 import { briefLine } from './forum-brief.js';
@@ -76,7 +76,7 @@ export async function prerequisites(root: Commit, roots: string[], read: Read) {
       const patch = evidence(prior);
       ordered.push(await planStep(root, patch, parents, ordered));
       parents.push(patch);
-    }
+    } else if (!roots.includes(id)) await verifyResult(prior);
     visited.set(id, parents);
     return parents;
   };
@@ -122,7 +122,7 @@ async function build(cwd: string, { root, view, read, candidate }: Plan) {
   const expected = view.task.review?.base ?? approved?.base;
   if (expected && base !== expected) throw Error('Patch was submitted against a different checkout.');
   if (candidate) await apply(cwd, candidate);
-  return { cwd, base, commit: root.revision, ...details(view), prerequisiteResults: view.prerequisiteResults,
+  return { cwd, base, commit: root.revision, ...details(view), prerequisiteResults: await expandedResults(view),
     sha256: candidate?.hash, prerequisites: inputs.map(({ task, entry, hash }) => ({ task, message: entry, sha256: hash })) };
 }
 

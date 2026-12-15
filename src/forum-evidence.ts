@@ -1,8 +1,10 @@
 import { link, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { sha256Hex, sha256Json } from './digest.js';
-import type { RecordView } from './forum-agent.js';
+import type { ForumAgent, RecordView } from './forum-agent.js';
 import { attachmentBytes, attachmentVersion, messageVersion, type ForumMessage } from './forum-api.js';
+import { attachedReply, readReply, replyHash } from './forum-reply.js';
+import { textLimit } from './forum-task.js';
 import { temporaryDirectory } from './temporary-directory.js';
 
 export type FileTarget = { output: string; sha256?: string; version?: string };
@@ -44,6 +46,41 @@ function outcome({ task, thread }: RecordView) {
 
 export type PrerequisiteResult = ReturnType<typeof outcome>;
 
+function resultFile({ task, messages }: RecordView) {
+  if (task.state !== 'done' || task.approved || !task.result) return undefined;
+  const message = messages.find(m => m.id === task.revision);
+  if (message?.author.bot && attachedReply(message)) return { ...message, content:task.result };
+  return undefined;
+}
+
+async function resultText(message: ForumMessage, expected?: string) {
+  const hash = replyHash(message);
+  if (!hash || (expected && hash !== expected)) throw Error('The full task result is unavailable.');
+  return readReply(message, hash, textLimit);
+}
+
+export async function verifyResult(view: RecordView, expected?: string) {
+  const file = resultFile(view);
+  if (file) await resultText(file, expected);
+  else if (expected) throw Error('The full task result is unavailable.');
+}
+
+export async function verifyDelivery(agent: ForumAgent, view: RecordView, expected: string) {
+  const evidence = checkoutEvidence(view);
+  await verifyResult(view, expected);
+  checkEvidence(await agent.snapshot()(view.thread.id), evidence);
+}
+
+export async function expandedResults({ prerequisiteResults, prerequisiteFiles }: RecordView) {
+  if (!prerequisiteFiles?.length || !prerequisiteResults) return prerequisiteResults;
+  const results = [];
+  for (const entry of prerequisiteResults) {
+    const file = prerequisiteFiles.find(m => m.id === entry.message && m.channel_id === entry.task);
+    results.push(file ? { ...entry, result:await resultText(file) } : entry);
+  }
+  return results;
+}
+
 const resultsMarker = '\n-# Results SHA-256 ';
 
 export function resultsLine({ prerequisiteResults }: RecordView) {
@@ -69,13 +106,16 @@ export async function downloadPatch(view: RecordView, message: string, hash: str
   return { hash, data };
 }
 
-export type CheckoutEvidence = { base: string; submission?: string };
+export type CheckoutEvidence = { base: string; submission?: string; resultFile?: string };
 
 export function checkoutEvidence(view: RecordView): CheckoutEvidence {
   const { thread, task, messages, waitingFor } = view;
   const base = sha256Json([thread.id, thread.owner_id, task.commit, task.needs, waitingFor, view.prerequisiteVersion]);
   const candidate = task.review ?? task.approved;
-  if (!candidate) return { base };
+  if (!candidate) {
+    const file = resultFile(view);
+    return file ? { base, resultFile:attachmentVersion(file) } : { base };
+  }
   const message = messages.find(m => m.id === candidate.message);
   if (!message) throw Error('Missing patch evidence.');
   return { base, submission: attachmentVersion(message) };
@@ -86,7 +126,9 @@ export function prerequisiteEvidence(parents: (RecordView | undefined)[]) {
   if (!parents.length) return {};
   const completed = parents.filter((parent): parent is RecordView => parent?.task.state === 'done');
   const results = completed.map(outcome);
+  const files = completed.map(resultFile).filter((m): m is ForumMessage => !!m);
   return {
+    ...files.length && { prerequisiteFiles:files },
     prerequisiteResults: completed.length === parents.length ? results : undefined,
     prerequisiteVersion: sha256Json([results, completed.map(checkoutEvidence)])
   };
@@ -94,6 +136,7 @@ export function prerequisiteEvidence(parents: (RecordView | undefined)[]) {
 
 export function checkEvidence(view: RecordView, expected: CheckoutEvidence) {
   const actual = checkoutEvidence(view);
-  if (actual.base !== expected.base || (expected.submission && actual.submission !== expected.submission))
+  if (actual.base !== expected.base || (expected.submission && actual.submission !== expected.submission) ||
+      (expected.resultFile && expected.resultFile !== actual.resultFile))
     throw Error('Checkout evidence changed during verification. Read the task again.');
 }

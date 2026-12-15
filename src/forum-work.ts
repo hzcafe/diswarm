@@ -12,16 +12,19 @@ import { nextReady, takeReady } from './forum-pickup.js';
 import { questionSchema, questionText } from './forum-question.js';
 import { checkout, submit } from './forum-review.js';
 import { roundReceipt } from './forum-rounds.js';
-import { matchesSource, validateSource, verifyLocalBase } from './forum-project.js';
+import { canPick, matchesSource, validateSource, verifyLocalBase } from './forum-project.js';
 import { controlText } from './forum-task.js';
 import { patch, sources, type Source } from './forum-files.js';
 import { taskBrief, type Brief } from './forum-brief.js';
 import { discussion, textLimit } from './forum-text.js';
+import { writingPrompt, writtenResult } from './forum-writing.js';
 import { temporaryDirectory } from './temporary-directory.js';
 
-type Work = {
-  harness: Harness; images?: boolean; retryFormat?: boolean; respond?: Respond; signal?: AbortSignal; repo?: string; from: string[]; reviewer: string; commit: string; project?: string; paths: string[];
+type Runner = { harness: Harness; images?: boolean; respond?: Respond; signal?: AbortSignal; from: string[] };
+type Code = Runner & {
+  text?: false; retryFormat?: boolean; repo?: string; reviewer: string; commit: string; project?: string; paths: string[];
 };
+type Work = Code | (Runner & { text:true; reviewer?:never });
 type Claimed = { post: string; claim: string };
 type Queue = { request: string; seconds: number; lease: number; limit?: number; only?: string; plan?: string };
 type Target = Claimed | Queue;
@@ -42,8 +45,8 @@ function validatePaths(paths: string[]) {
     throw Error('Use distinct repository-relative file paths.');
 }
 
-function promptFor(view: RecordView, files: Map<string, Source>, reviewer: string, history: Brief['history']) {
-  const data = { title: view.thread.name, creator: view.thread.owner_id, reviewer, history, prerequisiteResults: view.prerequisiteResults,
+function promptFor(view: RecordView, files: Map<string, Source>, reviewer: string, { history, prerequisiteResults }: Brief) {
+  const data = { title: view.thread.name, creator: view.thread.owner_id, reviewer, history, prerequisiteResults,
     files: Array.from(files.values(), ({ path, text }) => ({ path, text })) };
   const prompt = [
     'You are the patch author. Use the latest creator instructions, review feedback and listed files.',
@@ -83,7 +86,7 @@ function retryKind(text: string, paths: string[]) {
   return undefined;
 }
 
-async function propose(run: () => Promise<string>, scope: Work, recheck: () => Promise<void>) {
+async function propose(run: () => Promise<string>, scope: Code, recheck: () => Promise<void>) {
   const first = await run();
   const complete = parse(first);
   if (complete) return { response: complete };
@@ -96,9 +99,14 @@ async function propose(run: () => Promise<string>, scope: Work, recheck: () => P
   return { response, formatRetried: true };
 }
 
+function pickup(scope: Work, target: Queue) {
+  const source = scope.text ? { text:true } : { commit:scope.commit, project:scope.project };
+  return { ...target, ...source, from:scope.from, signal:scope.signal };
+}
+
 async function select(agent: ForumAgent, scope: Work, target: Target) {
   if ('post' in target) return target;
-  const held = await takeReady(agent, { ...target, from: scope.from, commit: scope.commit, project: scope.project, signal: scope.signal });
+  const held = await takeReady(agent, pickup(scope, target));
   if (!held.lease) throw Error('Work requires a timed claim.');
   return { post: held.id, claim: held.lease.id };
 }
@@ -106,7 +114,8 @@ async function select(agent: ForumAgent, scope: Work, target: Target) {
 function version(view: RecordView, me: string, scope: Work, claim: string) {
   const { thread, task } = view;
   checkClaim(task, me, claim);
-  if (thread.thread_metadata?.archived || !scope.from.includes(thread.owner_id) || !matchesSource(task, scope) ||
+  const matches = scope.text ? canPick(view,scope) : matchesSource(task, scope);
+  if (thread.thread_metadata?.archived || !scope.from.includes(thread.owner_id) || !matches ||
       task.state !== 'claimed' || view.waitingFor.length) throw Error('Work is outside the selected scope.');
   // Renewal changes only the control pointer and deadline within this claim.
   const held = { ...task, revision: claim, lease: claim };
@@ -114,17 +123,19 @@ function version(view: RecordView, me: string, scope: Work, claim: string) {
 }
 
 export async function work(agent: ForumAgent, scope: Work, target: Target) {
-  if (scope.reviewer === agent.me) throw Error('Choose an independent reviewer.');
-  validateSource(scope);
-  validatePaths(scope.paths);
   scope.signal?.throwIfAborted();
-  if ('request' in target) await verifyLocalBase(scope);
+  if (!scope.text) {
+    if (scope.reviewer === agent.me) throw Error('Choose an independent reviewer.');
+    validateSource(scope);
+    validatePaths(scope.paths);
+    if ('request' in target) await verifyLocalBase(scope);
+  }
   if ('request' in target && target.limit) return runQueue(agent, scope, target, target.limit);
   return implement(agent, scope, await select(agent, scope, target));
 }
 
 async function runQueue(agent: ForumAgent, scope: Work, target: Queue, limit: number) {
-  const options = { ...target, from: scope.from, commit: scope.commit, project: scope.project, signal: scope.signal };
+  const options = pickup(scope, target);
   const receipts = [];
   let completed = 0;
   while (completed < limit) {
@@ -146,24 +157,32 @@ async function implement(agent: ForumAgent, scope: Work, { post, claim }: Claime
     if (version(fresh, agent.me, scope, claim) !== original) throw Error('Task changed during work. Retry this claim.');
   };
   return underLease(agent, view, { claim, check: unchanged, signal: scope.signal }, async ({ signal, check, finish }) => {
-    await using dir = await temporaryDirectory(join(tmpdir(), 'diswarm-work-'));
-    const options = { repo: scope.repo, claim, check };
-    const { cwd, base } = await checkout(agent, post, dir.path, options);
-    const files = await sources(cwd, scope.paths);
-    const brief = await taskBrief(view, { reviewer: scope.reviewer, images: scope.images, signal });
-    const prompt = promptFor(view, files, scope.reviewer, brief.history);
-    const run = async () => {
+    const infer = async (prompt: string, brief: Brief) => {
       check(await agent.snapshot()(post));
       const text = await (scope.respond ?? nativeReply)(scope.harness, prompt, signal, brief.pngs);
       signal.throwIfAborted();
       return text;
     };
+    if (scope.text) {
+      const brief = await taskBrief(view, { images: scope.images, signal });
+      const output = await infer(writingPrompt(view, brief), brief);
+      const { command, full } = writtenResult(view, output);
+      await brief.recheck(agent, check);
+      await finish();
+      return agent.change(post, command, { claim, check, full });
+    }
+    await using dir = await temporaryDirectory(join(tmpdir(), 'diswarm-work-'));
+    const options = { repo: scope.repo, claim, check };
+    const { cwd, base } = await checkout(agent, post, dir.path, options);
+    const files = await sources(cwd, scope.paths);
+    const brief = await taskBrief(view, { reviewer: scope.reviewer, images: scope.images, signal });
+    const prompt = promptFor(view, files, scope.reviewer, brief);
     const recheck = async () => {
       const fresh = await checkout(agent, post, dir.path, options);
       if (fresh.base !== base) throw Error('The working base changed before retry.');
       await brief.recheck(agent, check);
     };
-    const { response, ...receipt } = await propose(run, scope, recheck);
+    const { response, ...receipt } = await propose(() => infer(prompt, brief), scope, recheck);
     await brief.recheck(agent, check);
     if ('question' in response) {
       if (controlText(response.question)) throw Error('Expected a question for the creator.');

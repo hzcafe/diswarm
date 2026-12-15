@@ -20,6 +20,7 @@ export function controlText(text: string) {
 export const projectName = /^[a-z][a-z0-9_-]{0,47}$/;
 export const gitCommit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 export const patchName = 'candidate.patch';
+export const textLimit = 65536;
 export const fileLimit = 10 * 1024 * 1024;
 type Candidate = { reviewer: string; base: string; hash: string; message: string };
 type Review = Candidate & { requeue?: true };

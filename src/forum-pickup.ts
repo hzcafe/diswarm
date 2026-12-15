@@ -6,7 +6,7 @@ import { finished, nextClaim, requestKeys, type Rounds } from './forum-rounds.js
 import { canPick } from './forum-project.js';
 import { ClaimTaken } from './forum-claims.js';
 
-type Pickup = Wait & { from: string[]; lease: number; request?: string; commit?: string; project?: string };
+type Pickup = Wait & { from: string[]; lease: number; request?: string; text?: boolean; commit?: string; project?: string };
 
 function candidates(views: RecordView[], actor: string) {
   const assigned = [], available = [];
@@ -73,8 +73,12 @@ export async function waitForReady<T>(agent: ForumAgent, options: Wait, trusted:
   }
 }
 
+function trustedOwners(agent: ForumAgent, options: Pickup) {
+  return new Set(options.commit || options.text ? options.from : [agent.me, ...options.from]);
+}
+
 export async function nextReady(agent: ForumAgent, options: Pickup, rounds?: Rounds) {
-  const trusted = new Set(options.commit ? options.from : [agent.me, ...options.from]);
+  const trusted = trustedOwners(agent, options);
   const keys = options.request ? requestKeys(agent, options.request, rounds?.limit ?? 1, options.plan) : [];
   const command = '!claim ' + options.lease + (options.project ? ' in ' + options.project + ' at ' + options.commit : '');
   let index = rounds?.completed ?? 0;

@@ -14,7 +14,7 @@ import { decisions } from './forum-question.js';
 import { readUpload, uploadFile } from './forum-upload.js';
 import { starterLine } from './forum-publication.js';
 import { graph, starterVersion, validNeeds } from './forum-graph.js';
-import { saveAttachment, type FileTarget, type PrerequisiteResult } from './forum-evidence.js';
+import { saveAttachment, verifyDelivery, type FileTarget, type PrerequisiteResult } from './forum-evidence.js';
 
 export { missing } from './forum-discussion.js';
 
@@ -27,6 +27,7 @@ export type RecordView = {
   readyAfter: string | null;
   prerequisiteVersion?: string;
   prerequisiteResults?: PrerequisiteResult[];
+  prerequisiteFiles?: ForumMessage[];
   prerequisiteBase?: string | null;
 };
 export { scanConcurrency };
@@ -315,7 +316,8 @@ export class ForumAgent {
     const check = checkChange(view, this.me, content, proof);
     if (check) await check;
     const {thread, task, readyAfter} = view;
-    const files = proof.patch ? [{ name: patchName, data: proof.patch }] : undefined;
+    const file = proof.patch ? { name:patchName, data:proof.patch } : proof.full;
+    const files = file ? [{ name:file.name, data:file.data }] : undefined;
     const message_reference = { message_id: commandTarget(task, content), channel_id: id, fail_if_not_exists: true };
     if (!control(task, thread, { actor: this.me, bot: true, content, ready: readyAfter !== null }))
       throw Error('Task control unavailable for this agent or task state.');
@@ -325,6 +327,7 @@ export class ForumAgent {
       reply => ({ id: postReceipt.parse(reply).id }), (error: unknown) => ({ error }));
     const fresh = await this.snapshot(proof.exclude)(id);
     const confirmation = confirmChange(fresh, this.me, { prior: task, content, proof }, sent);
+    if (proof.full) await verifyDelivery(this, fresh, proof.full.hash);
     return { ...summary(fresh), ...confirmation };
   }
 }

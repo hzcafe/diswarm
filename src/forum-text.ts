@@ -6,9 +6,9 @@ import { isNote } from './forum-note-log.js';
 import { draftBrief } from './forum-create.js';
 import { taskHistory } from './forum-graph.js';
 import { readQuestion } from './forum-question.js';
-import { controlText, inboxReply } from './forum-task.js';
+import { controlText, inboxReply, textLimit } from './forum-task.js';
 
-export const textLimit = 65536;
+export { textLimit };
 const exec = promisify(execFile);
 
 export async function gitBytes(cwd: string, args: string[], input?: string, maxBuffer = textLimit) {
