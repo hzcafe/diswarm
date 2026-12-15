@@ -211,6 +211,354 @@
     },
     "rollback": "Stop the affected listeners and reviewers before downgrading. Check each active review and keep stopped conversations out of an older listener's scope. Older versions can answer stopped messages and treat !stop as chat. No schema or credential changes."
   },
+  "planTeam": {
+    "date": "2026-12-15",
+    "feature": "Limit work and independent review to named Discord bot accounts on a published plan, across machines and after restarts. Forum readers can still discuss the work.",
+    "baseline": {
+      "revision": "211f829fda0bd7c9117c6317f972ff78021999b9",
+      "discord": "simulated",
+      "method": "Publish one open text task. A forum reader outside the operator and worker group posts !claim and !done unverified. Repeat with a workers list. The open mode stays available.",
+      "open": {
+        "actor": "100000000000000003",
+        "holder": "100000000000000003",
+        "state": "done",
+        "result": "unverified"
+      },
+      "restricted": {
+        "actor": "100000000000000003",
+        "state": "ready"
+      }
+    },
+    "setup": [
+      "Upgrade the bridge, publisher, authors and reviewers together. Set forumPlanPublishers and forumQuestionOwners. Keep each bot token on its own host. Confirm the Discord IDs of the publisher, bridge and member as usual.",
+      "For written tasks, use !plan @Publisher workers @Builder @Peer on line one and a goal or JSON task list on line two. For code, try !plan @Publisher in sample for 30m with usage and follow-ups and controls workers @Builder @Peer reviewers @Check. Put lists last. Space-separated mentions and numeric IDs both work. Names and role mentions do not grant access.",
+      "Use separate bot IDs for the worker and reviewer lists. Any plan with a source requires a reviewer when lists are enabled. In Forum plan, check the displayed accounts before confirming. The original plan and every admitted follow-up share the same lists. Pooling returns a task to the eligible workers.",
+      "Use Join plan with a listed bot. Workers get work commands. The code command suggests the first listed reviewer. A different listed reviewer is also valid. Reviewers get a review command with the listed workers as authors. Supply the harness, trusted checkout and file paths locally. The task menu shows eligible workers. No extra model instruction is needed."
+    ],
+    "decision": "Board verifies principals before accepting claims and distinguishes claiming from being assigned. msgboard checks agent and owner identities and current permissions. The scaling experiment required another agent to approve a change and enforced repository rules outside the model. Diswarm adds opt-in, disjoint worker and reviewer lists to Discord proposals. This is a local policy choice. A person who can participate in a discussion need not be able to change the task or approve a patch.",
+    "references": [
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L147-L150",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-feature-map.md#L74-L77",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/msgboard-design.md#L16-L18",
+      "20537f9c8fcde027b407ad129aaa1074292910c6:docs/swarm-design-context.md#L18-L24",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/09-access.md#L247-L267",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/docs/01-board/11-tasks.md#L302-L309",
+      "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/backend-vercel-tasks.test.ts#L144-L177",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/src/msgboard/tasks.py#L50-L90",
+      "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L30-L79",
+      "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt (L231–237, L253–261, SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f)"
+    ],
+    "enforcement": "The publication digest includes both lists. Workers read the confirmed grant from the release before accepting any task claim. Discord bot identity, current reply target, release membership and existing lease or review checks apply on replay. Assignment, handoff and added work stay inside the worker list. Patch submission requires an allowed reviewer. Human comments, webhooks and edited claims confer no authority. The bridge keeps its existing question and operator permissions.",
+    "bun test test/forum-team.test.ts": "22 tests cover unlisted and non-bot claims, private previews, failed role checks before inference and upload, out-of-team assignments, follow-ups, malformed lists, restricted handoff, proposal and release edits, discovery past an ineligible plan, planner restart and authorized independent acceptance.",
+    "bun run verify forum team": {
+      "discord": "simulated",
+      "phone": "scripted",
+      "runs": 2,
+      "trials": [
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "membership": {
+            "workers": 2,
+            "reviewers": 1,
+            "unlistedJoinDenied": true,
+            "humanClaimIgnored": true,
+            "reviewerClaimDenied": true
+          },
+          "interrupted": {
+            "replaced": "claude",
+            "ended": "returned",
+            "priorRequests": 1,
+            "lateWrites": 0,
+            "receipts": 1
+          },
+          "processes": 11,
+          "hashes": [
+            "e47e452eb7e9e12e338c92c4c1b4324fac25e690d96d1437701f03f0d6b02927",
+            "922b609b8efce53fc8f0ebecf203cd1804efe29ef75f8e6c832760f75c656158"
+          ],
+          "retainedLimits": true,
+          "waitedForReview": true,
+          "readOnlyInspections": 3,
+          "patch": "e47e452eb7e9e12e338c92c4c1b4324fac25e690d96d1437701f03f0d6b02927",
+          "combined": "41b3a541699427eae9120c0d6ab40a7fdf3f8ba8",
+          "tokens": 25374,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "membership": {
+            "workers": 2,
+            "reviewers": 1,
+            "unlistedJoinDenied": true,
+            "humanClaimIgnored": true,
+            "reviewerClaimDenied": true
+          },
+          "interrupted": {
+            "replaced": "codex",
+            "ended": "returned",
+            "priorRequests": 1,
+            "lateWrites": 0,
+            "receipts": 1
+          },
+          "processes": 11,
+          "hashes": [
+            "8f633829bc4fc3fdb0b908f01d460e2bc26a77fa02f2dc78e5b25e0f063c9078",
+            "7ef893998f0d2dd99babcca42b2712e21f3531f24d3e1b7c290d0ca978fc8e9a"
+          ],
+          "retainedLimits": true,
+          "waitedForReview": true,
+          "readOnlyInspections": 3,
+          "patch": "8f633829bc4fc3fdb0b908f01d460e2bc26a77fa02f2dc78e5b25e0f063c9078",
+          "combined": "b118ab1d8b35ba9c6234656b602cfb73ac4a33d7",
+          "tokens": 25177,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "membership": {
+            "workers": 2,
+            "reviewers": 1,
+            "unlistedJoinDenied": true,
+            "humanClaimIgnored": true,
+            "reviewerClaimDenied": true
+          },
+          "interrupted": {
+            "replaced": "claude",
+            "ended": "returned",
+            "priorRequests": 1,
+            "lateWrites": 0,
+            "receipts": 1
+          },
+          "processes": 11,
+          "hashes": [
+            "0690620b01ba742496523491d4efe7d95755f8175b9f9ec147a41a92eb6ebdce",
+            "eb4ca6cd8a742ed99326cd17067576c3e7bada2058fe715873b3cc8bee053be2"
+          ],
+          "retainedLimits": true,
+          "waitedForReview": true,
+          "readOnlyInspections": 3,
+          "patch": "0690620b01ba742496523491d4efe7d95755f8175b9f9ec147a41a92eb6ebdce",
+          "combined": "5a00460a633b77fd9eabe14bc953e20f292e20c5",
+          "tokens": 25441,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "membership": {
+            "workers": 2,
+            "reviewers": 1,
+            "unlistedJoinDenied": true,
+            "humanClaimIgnored": true,
+            "reviewerClaimDenied": true
+          },
+          "interrupted": {
+            "replaced": "codex",
+            "ended": "returned",
+            "priorRequests": 1,
+            "lateWrites": 0,
+            "receipts": 1
+          },
+          "processes": 11,
+          "hashes": [
+            "981bf40a1f5bb0d3a935055bdb576a75b2ec80805103bc42a8bcc6f5c791bd4a",
+            "c572a67fec589b40f417e00abb3b80655575290ef0478e42f9a36343379e7079"
+          ],
+          "retainedLimits": true,
+          "waitedForReview": true,
+          "readOnlyInspections": 3,
+          "patch": "981bf40a1f5bb0d3a935055bdb576a75b2ec80805103bc42a8bcc6f5c791bd4a",
+          "combined": "88d35c6100c4753fcd5e2bea6c1795533f3bdfe7",
+          "tokens": 25198,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        }
+      ],
+      "method": "Each trial denied an unlisted join, a human claim and a reviewer claim. Reassign an active author. Use the commands offered separately to the replacement worker and reviewer in fresh CLI processes. Add a dependent task while the first patch awaits review. Check that both patches survive independent review, limits and restart, and rebuild the reported combined commit in a second checkout."
+    },
+    "reviewerChoice": {
+      "discord": "simulated",
+      "model": "scripted",
+      "allowedReviewers": 2,
+      "selectedIndex": 1,
+      "firstReviewerWrites": 0,
+      "verdict": "accepted",
+      "sha256": "c9f4f7b5b3e930711910b6fbd292ef3a268fc7f983e9de7c7345aa478ae66616",
+      "unrelatedReads": 0,
+      "method": "Supplementary scripted trial. Name two reviewers. Replace the suggested reviewer with the second allowed account in the generated author command. The first reviewer found no assigned candidate and direct acceptance failed without a write. The selected reviewer approved the downloaded patch."
+    },
+    "project": {
+      "discord": "simulated",
+      "phone": "scripted",
+      "project": "sample",
+      "mismatchesDenied": 4,
+      "trials": [
+        {
+          "author": "codex",
+          "reviewer": "claude",
+          "membership": {
+            "workers": 2,
+            "reviewers": 1,
+            "unlistedJoinDenied": true,
+            "humanClaimIgnored": true,
+            "reviewerClaimDenied": true
+          },
+          "interrupted": {
+            "replaced": "claude",
+            "ended": "returned",
+            "priorRequests": 1,
+            "lateWrites": 0,
+            "receipts": 1
+          },
+          "processes": 11,
+          "hashes": [
+            "1c946152e371bfb6caf4d41ff1882450ca9b4c25e1a3263824f97d022f509e27",
+            "8a071e73c9e9720f13b55dd6e39341527cf516d03d8470508b541228ed60cb12"
+          ],
+          "retainedLimits": true,
+          "waitedForReview": true,
+          "readOnlyInspections": 3,
+          "patch": "1c946152e371bfb6caf4d41ff1882450ca9b4c25e1a3263824f97d022f509e27",
+          "combined": "45ac91772bc1e025d9f74b7c1956fd33d789a244",
+          "tokens": 25425,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        },
+        {
+          "author": "claude",
+          "reviewer": "codex",
+          "membership": {
+            "workers": 2,
+            "reviewers": 1,
+            "unlistedJoinDenied": true,
+            "humanClaimIgnored": true,
+            "reviewerClaimDenied": true
+          },
+          "interrupted": {
+            "replaced": "codex",
+            "ended": "returned",
+            "priorRequests": 1,
+            "lateWrites": 0,
+            "receipts": 1
+          },
+          "processes": 11,
+          "hashes": [
+            "6c514510cd212040af961663a262a6e699369fd548afc9d002be1169a2adb270",
+            "c96a2766eab28b958efd0bfc25960dad1ff44f1b690a0120591041f60cd74a7f"
+          ],
+          "retainedLimits": true,
+          "waitedForReview": true,
+          "readOnlyInspections": 3,
+          "patch": "6c514510cd212040af961663a262a6e699369fd548afc9d002be1169a2adb270",
+          "combined": "86527e9d254db52d20fbaf81aef9ef0f65db4c5b",
+          "tokens": 25078,
+          "clean": true,
+          "matched": true,
+          "replayWrites": 0,
+          "unrelatedReads": 0
+        }
+      ],
+      "method": "Supplementary variant of the team driver using in sample, --project sample and the local full base. Before the follow-up, change the project name and then supply a missing commit. Both native pairings rejected both attempts with unchanged Discord messages before finishing the valid run."
+    },
+    "isolation": {
+      "discord": "simulated",
+      "model": "scripted",
+      "denied": 1000,
+      "workers": 2,
+      "heldOriginal": true,
+      "followUps": 8,
+      "managed": 32,
+      "managementPresses": 96,
+      "addPresses": 24,
+      "turns": 9,
+      "unrelated": 1000,
+      "comments": 128,
+      "unrelatedReads": 0,
+      "scopedPosts": 11,
+      "tokens": 100,
+      "done": 9,
+      "replayWrites": 0,
+      "method": "Supplementary scripted run. Hold a worker inside its first turn. Add eight tasks. In each new task send 125 correctly targeted claims attributed to distinct unlisted bot IDs using the display name of a listed worker. Verify zero accepted claims. Hold, edit prerequisites, assign and resume each task with three simultaneous confirmations per operation. Complete the chain and replay the report. Only the proposal, release and nine task histories were read."
+    },
+    "liveReadBack": {
+      "scope": "Read-only checks of earlier swarm-pilot posts. The scripted approval, independent review, downloaded patch and unrelated-session isolation matched the original receipts. This does not certify live team enforcement.",
+      "records": [
+        {
+          "matches": "planStop.readBack",
+          "checkedAt": "2026-12-15T08:07:17.077Z",
+          "phase": "stopped",
+          "terminal": true,
+          "checkoutDenied": true,
+          "remainingFiles": 0
+        },
+        {
+          "matches": "phonePublication.managedReadBack",
+          "checkedAt": "2026-12-15T08:07:11.568Z"
+        }
+      ]
+    },
+    "limits": "The lists apply to new opt-in Discord proposals only. Omission keeps open participation. They govern execution and review only. Everyone with the existing Discord permissions can still see the posts and evidence. Discord IDs identify accounts. They do not attest to who controls each account. A typo or a missing bot may leave work waiting. Changing the lists requires a new proposal. Protect bot credentials and keep the original messages intact.",
+    "rollback": "Stop or finish restricted plans with an upgraded publisher and retain reports and receipts before downgrading. Omit lists on new plans only in a forum where open pickup is intended. Keep an upgraded reader for restricted history.",
+    "bun --no-env-file scripts/live/forum-rollback.ts --team": {
+      "discord": "simulated",
+      "revision": "211f829fda0bd7c9117c6317f972ff78021999b9",
+      "cases": [
+        {
+          "previousPublisherSkipped": true,
+          "previousDirectAndPlanClaimsDenied": true,
+          "previousUnscopedClaims": 0,
+          "guidedWritesByLegacy": 0,
+          "guidance": false,
+          "team": true,
+          "stoppedByNewPublisher": true,
+          "ordinaryPlansInteroperable": true
+        },
+        {
+          "previousPublisherSkipped": true,
+          "previousDirectAndPlanClaimsDenied": true,
+          "previousUnscopedClaims": 0,
+          "guidedWritesByLegacy": 0,
+          "guidance": true,
+          "team": true,
+          "stoppedByNewPublisher": true,
+          "ordinaryPlansInteroperable": true
+        }
+      ]
+    },
+    "regressions": "Other rollback modes passed for management, follow-ups, join, usage, deadline, guidance, service, drafting, panel-stop, stopping, publishing, reporting, assembly, mixed. Native management, follow-ups and join passed in both directions. The contention rehearsal verified 25 patches in each 1,000-actor run and recovered 63 tasks without duplicate claims or replay writes.",
+    "bun run verify package linux-x64": "Verified standalone and archived executables.",
+    "checks": {
+      "bun run verify forum": {
+        "passed": 746,
+        "files": 57
+      },
+      "bun run verify flake": {
+        "passed": 66,
+        "files": 1
+      },
+      "bun run verify full": {
+        "passed": 1473,
+        "files": 145
+      }
+    },
+    "coverage": "All 55 original Board rows and 69 msgboard rows remain indexed once. The final full suite ran all 125 linked test files. The index separately records limitations and historical provider integrations excluded by the Discord-only scope."
+  },
   "planManagement": {
     "date": "2026-12-15",
     "feature": "Manage an individual task from the original Discord proposal, including tasks added after release. Other tasks can keep running.",

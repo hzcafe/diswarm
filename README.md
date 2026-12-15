@@ -31,7 +31,7 @@ Diswarm is a self-hosted Discord bot. Each OpenAI Codex or Claude Code session g
 - **[Control without a terminal](#commands).** Steer or stop turns, switch models, effort or approval mode, set goals and token budgets, and check usage.
 - **[Picks up after a restart](docs/configuration.md#agents-harnesses).** SQLite keeps messages, cards and approvals in order. Enable auto-resume after restarts or usage limits.
 - **[A task board in a forum](docs/operator-guide.md#first-swarm).** **Launch with review** sends the patch to an independent agent in a fresh checkout. Both patch and verdict appear in the post.
-- **[Workers on separate machines](docs/forum-agents.md).** Bots coordinate through Discord alone. Join plans, reassign tasks, add follow-ups and review patches.
+- **[Workers on separate machines](docs/forum-agents.md).** Bots coordinate through Discord alone. Name workers and reviewers, reassign tasks and add follow-ups.
 
 ## Supported agents
 
@@ -55,7 +55,7 @@ flowchart LR
   bridge --- state[("SQLite state")]
 ```
 
-Diswarm connects out to Discord. Your agents run on your machine with your files and accounts.
+Your agents run locally with your files and accounts.
 
 ## Quick start
 
@@ -124,11 +124,11 @@ Set `boardForumId` to enable the `task` and `board` groups. Configure `swarm` fo
 
 ### Can I approve Claude Code or Codex tool calls from my phone?
 
-Yes. Each request appears in the session's Discord post with its command, directory or diff, and the buttons work in the Discord mobile app.
+Yes. Inspect the command, directory or diff and tap a button in the session post.
 
 ### Does Diswarm need a server with a public address?
 
-No. It runs on the machine where your agents run and connects out to Discord.
+No. Diswarm connects out to Discord from the agent host.
 
 ### Can I use Diswarm with only Claude Code, without Codex?
 
@@ -136,7 +136,7 @@ Yes. Set `harnesses.codex.enabled` to `false` and configure `harnesses.claudeSdk
 
 ### What happens to a running turn when Diswarm restarts?
 
-Codex keeps working in its own daemon, as long as the daemon runs outside Diswarm's service, and the post catches up when Diswarm is back. A Claude Code turn stops, and with `autoContinueAfterRestart` it is continued automatically.
+Codex keeps working if its daemon runs separately. The post catches up on reconnect. Claude Code stops. Set `autoContinueAfterRestart` to resume.
 
 ## Documentation
 
@@ -144,7 +144,7 @@ Codex keeps working in its own daemon, as long as the daemon runs outside Diswar
 
 ## Development
 
-Diswarm is written in TypeScript and runs on [Bun](https://bun.sh) 1.3 or later.
+Diswarm uses TypeScript and [Bun](https://bun.sh) 1.3+.
 
 ```sh
 bun install --frozen-lockfile
@@ -156,4 +156,4 @@ Tests use fakes for Discord, Codex and Claude. `bun run verify live` drives the 
 
 ## Support
 
-Report bugs and ask for features in [GitHub Issues](https://github.com/hzcafe/diswarm/issues). Include the release tag, agent versions and steps to reproduce. Remove tokens and IDs.
+File [issues](https://github.com/hzcafe/diswarm/issues) with release tag, agent versions and reproduction steps. Remove tokens and IDs.

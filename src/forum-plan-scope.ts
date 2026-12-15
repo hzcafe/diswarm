@@ -91,14 +91,14 @@ export function planProgress(views: RecordView[], pending?:Pending) {
 }
 
 export async function planStatus(agent: ForumAgent, plan: string) {
-  const { publisher, release, views, operator, stopped, mixed, pending } = await readPlan(agent, plan);
+  const { gate, publisher, release, views, operator, stopped, mixed, pending } = await readPlan(agent, plan);
   const counts: Record<string, number> = {};
   const tasks = views.map(view => {
     const { id, title, state, url, assignee, holder, review, waitingFor, archived, revision } = summary(view);
     counts[state] = (counts[state] ?? 0) + 1;
     return { id, title, ...mixed && { kind:taskKind(view.task) }, state, url, assignee, holder, reviewer: review?.reviewer, waitingFor, archived, revision };
   });
-  return { plan, publisher, release, ...planProgress(views,pending), ...operator && { operator }, ...stopped && { stopped }, counts, tasks, workers:workers(views) };
+  return { plan, publisher, release, ...gate.task.team && {team:gate.task.team}, ...planProgress(views,pending), ...operator && { operator }, ...stopped && { stopped }, counts, tasks, workers:workers(views) };
 }
 
 export async function stopPlan(agent: ForumAgent, plan: string, release: string) {

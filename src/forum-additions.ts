@@ -1,3 +1,4 @@
+import { canAssign } from './forum-team.js';
 import { sha256Json } from './digest.js';
 import type { Discussion } from './forum-agent.js';
 import type { ForumMessage } from './forum-api.js';
@@ -25,6 +26,7 @@ export function declineReceipt(pending:Pending) {
 export function additionBody({ thread,task }:Gate, ids:string[], after:string, draft:FollowUp) {
   const { text,kind,needs,assignee } = draft;
   checkText(text);
+  if (!canAssign(task.team,assignee)) throw Error(invalid);
   if (ids.length>=taskLimit ||
       needs.length>20 || new Set(needs).size!==needs.length || needs.some(id=>!ids.includes(id))) throw Error(invalid);
   const forBot = assignee ? ' for <@'+discordId(assignee)+'>' : '';

@@ -75,19 +75,21 @@ Upgrade first. Old bots may obey notes. In **Forum notes**, creators reply with 
 
 `[{"key":"pick","kind":"text","text":"Choose"},{"text":"Build","needs":["pick"]}]`
 
-Upgrade bots. Set `forumPlanPublishers`. Title **Plan**. Use `!plan @Publisher in sample` then a goal or JSON on line two.
+Upgrade bots. Set `forumPlanPublishers`. Title **Plan**. Start with `!plan @Publisher in sample`, then a goal or JSON on line two.
 
 Append `for 30m with guidance and usage and follow-ups and controls`. Omit unused options, keep this order. Sync clocks (5–240 min from release). **Guide 1** previews public notes. Next claim and review use the latest five.
 
+End line one with `workers @Builder @Peer reviewers @Check` to restrict claims and reviews. Use distinct bots or their IDs. Code needs a reviewer. Join suggests the first reviewer. Without lists anyone in the forum can claim open work. Readers still see restricted tasks.
+
 **Add task** (`with follow-ups`) takes an existing type, optional worker ID and prerequisites. Confirm publicly. Keep one `serve publish` running and await its reply.
 
-`with controls` enables **Forum plan → Manage 1** on the proposal. Preview privately, confirm publicly. Hold, resume, release, assign, pool, reopen failures or cancel. Edit unclaimed prerequisites by task number or `none`. Reassignment ends a claim but keeps questions and reviews.
+**Manage 1** (`with controls`) previews privately and confirms publicly. Hold, resume, release, assign, pool, reopen failures or cancel. Edit unclaimed prerequisites by number or `none`. Reassignment ends claims but keeps questions and reviews.
 
 **Workers & usage** lists claims and reviews. Public token counts need Embed Links and exclude drafts, interruptions and missing data.
 
 **Forum plan** → **Request draft** uses tokens for a public draft. Withdraw via `!stop`. Refresh, review and confirm. Keep history. **Stop plan** cancels unfinished tasks.
 
-Check IDs in **Join plan**. Run read-only `diswarm agent join` elsewhere. Fill in a command, keeping `--join` to pin the release.
+Verify IDs in **Join plan**. Run read-only `diswarm agent join` elsewhere. Keep `--join` to pin the release.
 
 **Continuous roles** · One per bot. Pin the same Git commit.
 
@@ -180,6 +182,6 @@ Work renews. Ctrl+C releases. Resume via `POST --claim ID` in place of `--ready 
 
 ## Checks
 
-`bun run verify forum` runs offline. Add `management`, `follow-ups`, `join`, `usage`, `service`, `deadline` or `guidance` for native agents on simulated Discord. Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
+`bun run verify forum` runs offline. Add `team`, `management`, `follow-ups`, `join`, `usage`, `service`, `deadline` or `guidance` for native agents on simulated Discord. Live `writing` needs `DISWARM_PILOT_FORUM_ID` for `swarm-pilot`.
 
 [Checks and rollback](forum-evidence.json) · [Coverage](board-acceptance.json) · `bun run verify performance`

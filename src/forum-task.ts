@@ -1,3 +1,4 @@
+import { teamAllows, type Team } from './forum-team.js';
 import { actionable, elapsed, postedAt } from './forum-deadline.js';
 import { managedCommand } from './forum-management.js';
 import { current, firstLine } from './forum-reference.js';
@@ -29,6 +30,7 @@ type Status = 'discussion' | 'ready' | 'claimed' | 'blocked' | 'review' | 'done'
 export type ForumTask = {
   state: Status;
   plan?: string;
+  team?: Team;
   operator?: string;
   stopVia?: string;
   guidance?: true;
@@ -295,6 +297,12 @@ function allowed(state: Status, command: string) {
   return state !== 'failed' || command === '!reopen' || command === '!cancel';
 }
 
+function begin(task:ForumTask,thread:ForumThread,input:Command,{owner,command,args}:{owner:boolean;command:string;args:string[]}):ForumTask | undefined {
+  if (!owner || command!=='!task') return undefined;
+  const start = opening(args,thread.id,input);
+  return start && { ...task,...start,state:'ready' };
+}
+
 function authorize(task:ForumTask,thread:ForumThread,input:Command) {
   const delegated = managedCommand(task,thread,input);
   return { owner:!!delegated || input.actor===thread.owner_id, content:delegated ?? input.content.trimStart() };
@@ -305,14 +313,12 @@ export function control(task: ForumTask, thread: ForumThread, input: Command): F
   if (task.state === 'done') return stopPlan(task, thread.owner_id, input);
   const {owner,content} = authorize(task,thread,input);
   const [command = '', ...args] = firstLine(content).split(/\s+/);
+  const target = assigneeId(args);
+  if (!teamAllows(task.team,input,command,target)) return undefined;
   if (!allowed(task.state, command)) return undefined;
-  if (task.state === 'discussion') {
-    if (!owner || command !== '!task') return undefined;
-    const start = opening(args, thread.id, input);
-    return start && { ...task, ...start, state: 'ready' };
-  }
+  if (task.state === 'discussion') return begin(task,thread,input,{ owner,command,args });
   return controls.get(command)?.({ ...input, task, content, creator: thread.owner_id, owner, args,
-    holder: task.holder === input.actor, target: assigneeId(args) });
+    holder: task.holder === input.actor, target });
 }
 
 export function initialTask(thread: ForumThread): ForumTask {

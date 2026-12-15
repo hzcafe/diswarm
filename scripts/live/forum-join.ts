@@ -10,8 +10,9 @@ import { git, reviewFixture } from '../../test/fixtures/forum-review.js';
 import { joinProcess, receiptGoal } from './forum-process.js';
 
 type Fixture = ReturnType<typeof reviewFixture>;
-const manage = process.argv.includes('--management');
-const expand = process.argv.includes('--follow-ups');
+const team = process.argv.includes('--team');
+const manage = team || process.argv.includes('--management');
+const expand = team || process.argv.includes('--follow-ups');
 const settings = { bot:inboxBot, allowAnswers:true, forumQuestionOwners:{ [publisher]:owner }, forumPlanPublishers:[publisher] };
 
 function commandArgs(command:string) {
@@ -19,8 +20,15 @@ function commandArgs(command:string) {
   return command.split(' ').slice(2);
 }
 
+function options() {
+  const line = ' with usage';
+  if (team) return line+' and follow-ups and controls workers <@'+alice+'> '+carol+' reviewers <@'+bob+'>';
+  if (manage) return line+' and controls';
+  return expand ? line+' and follow-ups' : line;
+}
+
 async function start(d:Fixture, word:string) {
-  const post = d.create('Plan test','!plan <@'+publisher+'> at '+d.base+(manage ? ' with usage and controls' : expand ? ' with usage and follow-ups' : ' with usage')+'\n'+JSON.stringify([{text:receiptGoal(word)}]));
+  const post = d.create('Plan test','!plan <@'+publisher+'> at '+d.base+options()+'\n'+JSON.stringify([{text:receiptGoal(word)}]));
   const scope = ['--from',owner,'--via',inboxBot,'--post',post];
   await using ui = phone(d,{ ...settings,channelId:post });
   await ui.interact((await ui.interact('plan')).press('Confirm publication'));
@@ -120,24 +128,47 @@ function twice(args:string[]) {
   return args.with(index+1,'2');
 }
 
+async function verifyTeam(d:Fixture,{task,inspect,plan}:Launch) {
+  if (!team) return undefined;
+  const expected = {workers:[alice,carol],reviewers:[bob]};
+  assert.deepEqual((await d.run(alice,'plan',plan)).team,expected);
+  d.send(task,other,'!claim');
+  d.send(task,other,'!done Unapproved');
+  assert.equal((await d.run(alice,'show',task)).state,'ready');
+  const saved = JSON.stringify([...d.posts]);
+  await assert.rejects(forumCommand(await d.open(other),inspect),/outside the confirmed team/);
+  await assert.rejects(d.run(bob,'claim',task));
+  assert.equal(JSON.stringify([...d.posts]),saved);
+  return {workers:2,reviewers:1,unlistedJoinDenied:true,humanClaimIgnored:true,reviewerClaimDenied:true};
+}
+
+function roleCommand(info:{commands:string[]},role:'work'|'review') {
+  assert.equal(info.commands.length,team ? 1 : 2);
+  const command = info.commands.find(cmd=>cmd.startsWith('diswarm agent serve '+role+' '));
+  assert(command);
+  if (team) assert(command.endsWith(role==='work' ? '--reviewer '+bob : '--by '+alice+' --by '+carol));
+  return command;
+}
+
 async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   const neighbor = d.create('Plan private','Secret',other);
   const word = randomBytes(6).toString('hex');
   const context = await start(d,word);
   const { plan, release, post, task, scope, inspect } = context;
+  const membership = await verifyTeam(d,context);
   const interrupted = manage ? await handoff(d,context,reviewer) : undefined;
   const related = [post,plan];
   const run = (actor:string, args:string[], writes=0) => joinProcess(d,task,related,{ actor,args,writes });
   const first = await run(alice,inspect);
-  assert(first.readOnly && first.bot === alice && first.release === release && first.commands.length === 2);
-  const edit = [...commandArgs(first.commands[0].replace('HARNESS',author).replace('FILE','receipt.txt').replace('REVIEWER_ID',bob)),...d.repo,'--retry-format'];
+  assert(first.readOnly && first.bot === alice && first.release === release);
+  const edit = [...commandArgs(roleCommand(first,'work').replace('HARNESS',author).replace('FILE','receipt.txt').replace('REVIEWER_ID',bob)),...d.repo,'--retry-format'];
   assert.equal((await run(alice,edit,2)).events[0].count,1);
   const added = expand ? await add(d,context) : undefined;
   if (added) related.push(added.id);
   const second = await run(bob,inspect);
   if (added) assert.deepEqual(second.tasks[1].waitingFor,[task]);
   assert(second.readOnly && second.bot===bob && second.tasks[0].reviewer===bob);
-  const review = [...commandArgs(second.commands[1].replace('HARNESS',reviewer).replace('AUTHOR_ID',alice)),'--repo',d.second,'--retry-format'];
+  const review = [...commandArgs(roleCommand(second,'review').replace('HARNESS',reviewer).replace('AUTHOR_ID',alice)),'--repo',d.second,'--retry-format'];
   assert.equal((await run(bob,review,1)).events[0].count,1);
   const { approved } = await d.run(publisher,'show',task);
   assert(approved?.reviewer===bob);
@@ -170,7 +201,7 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   assert.equal(git(result.cwd,'status','--porcelain').length,0);
   assert.equal(JSON.stringify([...d.posts]),saved);
   assert(!d.reads.has(neighbor));
-  return { author,reviewer,interrupted,processes:added ? 11 : 7,...added && {hashes,retainedLimits:true,waitedForReview:true},readOnlyInspections:3,patch:approved.hash,combined,tokens:workers.totals.tokens,
+  return { author,reviewer,membership,interrupted,processes:added ? 11 : 7,...added && {hashes,retainedLimits:true,waitedForReview:true},readOnlyInspections:3,patch:approved.hash,combined,tokens:workers.totals.tokens,
     clean:true, matched:true, replayWrites:0, unrelatedReads:0 };
 }
 

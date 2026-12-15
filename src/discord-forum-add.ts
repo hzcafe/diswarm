@@ -1,3 +1,4 @@
+import { workerHint } from './forum-team.js';
 import { ButtonStyle, MessageFlags, Routes, TextInputStyle, codeBlock, type InteractionEditReplyOptions } from 'discord.js';
 import { buttonRows, discordButton, textInput, textModal } from './components.js';
 import { sha256Json } from './digest.js';
@@ -139,7 +140,8 @@ function reviewForm(reader:Reader, draft:AddDraft, plan:Plan, {input,control}:Om
   catch {
     const types = [...new Set(plan.views.map(v=>taskKind(v.task)))].join(' or ');
     const edit = discordButton(reader.prefix+'add-task:write:'+control.token,'Edit');
-    return panel(reader,'Check the brief and use '+types+'. Choose up to 20 distinct task numbers from this plan. Skip cancelled tasks. Leave the bot ID blank for open work.',[edit]);
+    const hint = workerHint(plan.gate.task.team);
+    return panel(reader,'Check the brief and use '+types+'. Choose up to 20 distinct task numbers from this plan. Skip cancelled tasks. Leave the bot ID blank for open work.'+(hint ? '\n'+hint : ''),[edit]);
   }
 }
 

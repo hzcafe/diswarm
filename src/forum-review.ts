@@ -1,3 +1,4 @@
+import { canWork } from './forum-team.js';
 import { execFile } from 'node:child_process';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -168,14 +169,19 @@ async function verifiedPatch(view: View, read: Read, options: Submission) {
   return { base, bytes, hash: candidate.hash };
 }
 
+function checkSubmission({task}:View, actor:string, reviewer:string) {
+  if (!canWork(task.team,actor,reviewer)) throw Error('Check the worker and reviewer on this plan.');
+  if (reviewer===actor || task.holder!==actor || task.state!=='claimed')
+    throw Error('Only the holder can submit to an independent reviewer.');
+}
+
 export async function submit(agent: ForumAgent, id: string, reviewer: string, options: Submission) {
   const read = agent.snapshot(), view = await read(id);
   const target = discordId(reviewer);
   checkClaim(view.task, agent.me, options.claim);
   const { check, finish } = options;
   check?.(view);
-  if (target === agent.me || view.task.holder !== agent.me || view.task.state !== 'claimed')
-    throw Error('Only the holder can submit to an independent reviewer.');
+  checkSubmission(view,agent.me,target);
   const { base, bytes, hash } = await verifiedPatch(view, read, options);
   const extra = briefLine(options.brief) + resultsLine(view) + guidanceLine(view);
   const command = `!submit <@${target}> ${base} ${hash}` + extra;

@@ -1,3 +1,4 @@
+import { checkTeam, teamLine, type Team } from './forum-team.js';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 import { readSharedFile } from './artifacts.js';
@@ -53,28 +54,29 @@ function planKinds(steps: ReturnType<typeof parse>['steps'], { base, project }: 
   return { kinds, mixed, kindsLine };
 }
 
-type Preparation = PlanOptions & { stopVia?:string; manage?:boolean; additions?:boolean; guidance?:boolean; usage?:boolean; minutes?:number };
+type Preparation = PlanOptions & { team?:Team; stopVia?:string; manage?:boolean; additions?:boolean; guidance?:boolean; usage?:boolean; minutes?:number };
 
 const managementLine = (manage?:boolean) => manage ? '\n-# Task controls · operator' : '';
 const usageLine = (usage?:boolean) => usage ? '\n-# Usage · public worker tokens' : '';
 
 const followLine = (allowed?:boolean) => allowed ? '\n-# Follow-ups · operator' : '';
 
-function relayLine(publisher: string, operator: string | undefined, { inbox, via, stopVia, guidance, usage, minutes, additions, manage }: Preparation) {
+function relayLine(publisher: string, operator: string | undefined, { inbox, via, stopVia, guidance, usage, minutes, additions, manage, team }: Preparation) {
   if (stopVia && (inbox !== operator || via !== stopVia)) throw Error('Use the same operator and bridge for questions.');
-  if ([manage,additions,guidance,usage,minutes].some(Boolean) && !stopVia) throw Error('Choose a confirmed operator and bridge.');
+  if ([team,manage,additions,guidance,usage,minutes].some(Boolean) && !stopVia) throw Error('Choose a confirmed operator and bridge.');
   const relay = stopRelay(publisher, operator, stopVia && discordId(stopVia));
-  return relay + (guidance ? '\n-# Guidance · next pickup' : '') + deadlineLine(minutes) + usageLine(usage) + followLine(additions) + managementLine(manage);
+  return relay + (guidance ? '\n-# Guidance · next pickup' : '') + deadlineLine(minutes) + usageLine(usage) + followLine(additions) + managementLine(manage) + teamLine(team);
 }
 
-function grant(operator:string,{stopVia,guidance,minutes,usage,additions,manage}:Preparation) {
-  return {operator,stopVia,...guidance && { guidance:true },...minutes && { minutes },...usage && { usage:true },...additions && { additions:true },...manage && { manage:true }};
+function grant(operator:string,{stopVia,guidance,minutes,usage,additions,manage,team}:Preparation) {
+  return {operator,stopVia,...guidance && { guidance:true },...minutes && { minutes },...usage && { usage:true },...additions && { additions:true },...manage && { manage:true },...team && { team }};
 }
 
 export function prepare(agent: Pick<ForumAgent, 'me' | 'forum'>, document: unknown, options: Preparation) {
   const { steps, order, local, external } = parse(document);
   const { base, project, inbox, via } = options;
   const { kinds, mixed, kindsLine } = planKinds(steps, options);
+  checkTeam(options.team,steps,kinds.includes('code'));
   const operator = options.operator === undefined ? undefined : discordId(options.operator);
   const access = operator ? '\n-# Stop access · <@' + operator + '>' : '';
   const relay = relayLine(agent.me, operator, options);

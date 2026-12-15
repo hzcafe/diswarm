@@ -1,3 +1,4 @@
+import { canWork } from './forum-team.js';
 import type { ForumAgent, RecordView } from './forum-agent.js';
 import type { Options } from './forum-options.js';
 import { planProgress, readPlan } from './forum-plan-scope.js';
@@ -45,15 +46,29 @@ export async function joinedProposal(agent:ForumAgent, scope:Scope) {
 
 type Proposal = Awaited<ReturnType<typeof joinedProposal>>;
 
-function commands(site:Site, scope:Scope, request:Proposal, kinds:Set<string>) {
+function membership({team}:Proposal, bot:string) {
+  if (team && !team.workers.includes(bot) && !team.reviewers.includes(bot)) throw Error('This bot is outside the confirmed team.');
+  return team;
+}
+
+function firstReviewer({team}:Proposal) {
+  return team?.reviewers[0] ?? 'REVIEWER_ID';
+}
+
+function commands(site:Site & {me:string}, scope:Scope, request:Proposal, kinds:Set<string>) {
   const common = ' HARNESS --join '+link(site,scope)+trusted(scope)+' --once --limit 1';
   const worker = 'diswarm agent serve work'+common;
   const result = [];
-  if (kinds.has('text')) result.push(worker+' --text');
+  const { team } = request;
+  const author = canWork(team,site.me);
+  if (author && kinds.has('text')) result.push(worker+' --text');
   if (kinds.has('code')) {
     const code = request.project ? ' --project '+request.project+' --base COMMIT' : ' --base '+request.base;
-    result.push(worker+code+' --path FILE --reviewer REVIEWER_ID',
-      'diswarm agent serve review'+common+code+' --by AUTHOR_ID');
+    if (author) result.push(worker+code+' --path FILE --reviewer '+firstReviewer(request));
+    if (!team || team.reviewers.includes(site.me)) {
+      const by = team ? team.workers.join(' --by ') : 'AUTHOR_ID';
+      result.push('diswarm agent serve review'+common+code+' --by '+by);
+    }
   }
   return result;
 }
@@ -67,6 +82,7 @@ function member(view:RecordView) {
 export async function inspectJoin(agent:ForumAgent, url:string, values:Options) {
   const scope = joinScope(agent,url,values);
   const request = await joinedProposal(agent,scope);
+  const team = membership(request,agent.me);
   const { plan,release } = request.result;
   const result = await readPlan(agent,plan,new Set([scope.publisher]),{release,expected:request.plan});
   const fresh = await joinedProposal(agent,scope);
@@ -78,7 +94,7 @@ export async function inspectJoin(agent:ForumAgent, url:string, values:Options) 
   const tasks = result.views.map(member);
   const kinds = new Set(result.views.filter(view=>!finished(view)).map(view=>taskKind(view.task)));
   if (result.pending) kinds.add(result.pending.kind);
-  return { readOnly:true, bot:agent.me, guild:agent.guild, forum:agent.forum, ...scope, plan, release, progress,
+  return { readOnly:true, bot:agent.me, guild:agent.guild, forum:agent.forum, ...scope, plan, release, progress, ...team && {team},
     project:request.project, base:request.base, guidance:request.guidance, publicUsage:request.usage, tasks,
     instructions:'Review the posts and trusted identities. Choose codex or claude for HARNESS. Supply local files and a trusted full commit for projects. Use different bots for author and reviewer. Each command scans once and can spend tokens and post publicly.',
     commands:commands(agent,scope,request,kinds) };

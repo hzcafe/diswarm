@@ -1,3 +1,4 @@
+import { canWork, type Team } from './forum-team.js';
 import type { ForumAgent } from './forum-agent.js';
 import { localSource, type Source } from './forum-assembly.js';
 import { draftPlan } from './forum-draft.js';
@@ -113,6 +114,14 @@ function queueEvent({ id, values }:Input, output:{ reason:string; receipts:unkno
   return count || action === 'limit' ? { action, plan, release, used:output.used, count } : undefined;
 }
 
+function allowedRole({agent,values,id}:Input, team?:Team) {
+  if (!team) return true;
+  if (id!=='review') return canWork(team,agent.me,values.reviewer);
+  if (!team.reviewers.includes(agent.me) || !values.by) return false;
+  const listed = (author:string)=>team.workers.includes(author);
+  return values.join ? values.by.every(listed) : values.by.some(listed);
+}
+
 function workerRole(input:Input, publisher:string):Role {
   const { agent, arg, values, signal, respond } = input;
   if ((arg !== 'codex' && arg !== 'claude') || !values.limit) throw Error(agentUsage);
@@ -121,6 +130,7 @@ function workerRole(input:Input, publisher:string):Role {
   const runner = { harness:arg, signal, images:values.images, retryFormat:values['retry-format'], repo:values.repo } as const;
   return async request => {
     if (!('plan' in request) || !request.result) return undefined;
+    if (!allowedRole(input,request.team)) return undefined;
     if (job.source && !matches(request,job.source)) return undefined;
     const { plan, release } = request.result;
     const actor = values.join ? agent.withChangeGuard(()=>checkProposal(agent,request,signal)) : agent;
@@ -171,7 +181,9 @@ function watcher(agent:ForumAgent, scope:Discovery, run:Role) {
   };
 }
 
-async function checkRole(request:Released, values:Options) {
+async function checkRole(request:Released, input:Input) {
+  const {values} = input;
+  if (!allowedRole(input,request.team)) throw Error('Check the bot role and peers on the confirmed team.');
   const kind = values.text ? 'text' : 'code';
   if (!request.plan.kinds.includes(kind)) throw Error('Choose a role in this plan.');
   if (values.text) return;
@@ -198,7 +210,7 @@ function joinedScan(input:Input, url:string) {
   return async () => {
     signal?.throwIfAborted();
     const request = await joinedProposal(agent,scope);
-    await checkRole(request,values);
+    await checkRole(request,input);
     const result = request.report() ? { action:'closed' } : await run(request);
     if (result?.action==='closed' && await adding(agent,request))
       return { closed:false,events:[],unavailable:[],suspended:[] };

@@ -1,3 +1,4 @@
+import { canWork } from './forum-team.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { nextDeadline } from './forum-deadline.js';
 import { sha256Json } from './digest.js';
@@ -8,7 +9,7 @@ import { finished, nextClaim, requestKeys, type Rounds } from './forum-rounds.js
 import { canPick } from './forum-project.js';
 import { ClaimTaken } from './forum-claims.js';
 
-type Pickup = Wait & { from: string[]; lease: number; request?: string; text?: boolean; commit?: string; project?: string };
+type Pickup = Wait & { reviewer?:string; from: string[]; lease: number; request?: string; text?: boolean; commit?: string; project?: string };
 
 function candidates(views: RecordView[], actor: string) {
   const assigned = [], available = [];
@@ -25,13 +26,14 @@ function candidates(views: RecordView[], actor: string) {
 }
 
 async function acquire(agent: ForumAgent, visible: RecordView[], options: Pickup, content: string) {
-  const matching = visible.filter(view => canPick(view, options));
+  const matching = visible.filter(view => canPick(view, options) && canWork(view.task.team,agent.me,options.reviewer));
   const { queue, deadline } = candidates(matching, agent.me);
   for (const view of queue) {
     try {
       const result = await agent.change(view.thread.id, content, { owner: view.thread.owner_id, expected: view.task.revision,
         check: fresh => {
           options.signal?.throwIfAborted();
+          if (!canWork(fresh.task.team,agent.me,options.reviewer)) throw Error('The plan team changed.');
           if (!canPick(fresh, options) || fresh.task.commit !== view.task.commit) throw Error('The task commit changed before pickup.');
         } });
       return { result, deadline };

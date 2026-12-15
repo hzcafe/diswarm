@@ -1,3 +1,4 @@
+import { workerHint } from './forum-team.js';
 import { ButtonStyle, MessageFlags, type ButtonBuilder, type InteractionEditReplyOptions } from 'discord.js';
 import { buttonRows, discordButton, displayText, textInput, textModal } from './components.js';
 import type { PanelInput } from './discord-board-interaction.js';
@@ -104,7 +105,10 @@ function description(draft:ManageDraft,view:RecordView,plan:Plan) {
 
 function menu(reader:Reader,draft:ManageDraft,view:RecordView,plan:Plan) {
   const buttons = actions(view.task).map(action=>button(reader,{...draft,action},field(action)?'write':'preview',labels[action]));
-  return card(reader,description(draft,view,plan),buttons);
+  const lines = description(draft,view,plan);
+  const eligibleWorkers = workerHint(view.task.team);
+  if (eligibleWorkers) lines.push(eligibleWorkers);
+  return card(reader,lines,buttons);
 }
 
 async function dependencies(value:string, draft:ManageDraft, plan:Plan) {
@@ -150,7 +154,8 @@ async function preview(reader:Reader,draft:ManageDraft,view:RecordView,{plan,inp
     return card(reader,lines,[button(reader,{...draft,content,value},'send','Confirm change').setStyle(style)]);
   } catch {
     const retry = button(reader,draft,'write','Edit');
-    return card(reader,['Check the reason, worker ID or task numbers. Skip cancelled tasks, duplicates and cycles.'],[retry]);
+    const message = action==='assign' ? workerHint(view.task.team) : '';
+    return card(reader,[message || 'Check the reason, worker ID or task numbers. Skip cancelled tasks, duplicates and cycles.'],[retry]);
   }
 }
 

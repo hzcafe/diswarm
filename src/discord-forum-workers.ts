@@ -1,3 +1,4 @@
+import { teamLine } from './forum-team.js';
 import { MessageFlags, type InteractionEditReplyOptions } from 'discord.js';
 import { buttonRows, discordButton, pageButtons } from './components.js';
 import { link, type Reader } from './discord-forum-inbox.js';
@@ -55,6 +56,7 @@ export function joinPanel(reader:Reader, plan:Plan):InteractionEditReplyOptions 
   if (!plan.invitation) throw Error();
   const lines = [
     '**Join plan** · [Open release]('+link(reader,plan,plan.release)+')',
+    ...plan.gate.task.team ? [teamLine(plan.gate.task.team)] : [],
     'Use a separate worker bot on the joining computer. Set `DISWARM_AGENT_FORUM_ID` to `'+reader.board.tasks.forum+
       '` and keep `DISWARM_AGENT_TOKEN_FILE` local.',
     '', 'Verify the member, bridge and publisher IDs before running this read-only check.',
@@ -63,6 +65,7 @@ export function joinPanel(reader:Reader, plan:Plan):InteractionEditReplyOptions 
     '-# Share only with trusted participants who already have forum access. Never share your bot token.'
   ];
   const id = reader.prefix+'plan:'+reader.channel+':';
+  if (lines.join('\n').length>2000) lines[1] = 'Check the bot IDs on the release before joining.';
   const actions = [discordButton(id+'3:0','Refresh'),discordButton(id+'2:0','Workers & usage'),discordButton(id+'0:0','All tasks')];
   return { content:lines.join('\n'),components:buttonRows(actions),embeds:[],flags:MessageFlags.SuppressEmbeds,allowedMentions:{ parse:[] } };
 }

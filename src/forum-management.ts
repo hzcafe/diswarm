@@ -1,3 +1,4 @@
+import { canAssign } from './forum-team.js';
 import { sha256Json } from './digest.js';
 import type { ForumThread } from './forum-api.js';
 import type { ForumTask } from './forum-task.js';
@@ -24,7 +25,7 @@ export function actions(task:ForumTask):Action[] {
 
 function assignment(task:ForumTask, thread:ForumThread, command:string):Action | undefined {
   const id = /^!assign <@([1-9]\d{16,19})>$/.exec(command)?.[1];
-  if (!id || [task.inboxFor,task.inboxBot,thread.owner_id,task.assignee].includes(id)) return undefined;
+  if (!id || !canAssign(task.team,id) || [task.inboxFor,task.inboxBot,thread.owner_id,task.assignee].includes(id)) return undefined;
   return 'assign';
 }
 

@@ -1,3 +1,4 @@
+import { canWork } from './forum-team.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -102,7 +103,7 @@ async function propose(run: () => Promise<string>, scope: Code, recheck: () => P
 }
 
 function pickup(scope: Work, target: Queue) {
-  const source = scope.text ? { text:true } : { commit:scope.commit, project:scope.project };
+  const source = scope.text ? { text:true } : { commit:scope.commit, project:scope.project, reviewer:scope.reviewer };
   return { ...target, ...source, from:scope.from, signal:scope.signal };
 }
 
@@ -116,6 +117,7 @@ async function select(agent: ForumAgent, scope: Work, target: Target) {
 function version(view: RecordView, me: string, scope: Work, claim: string) {
   const { thread, task } = view;
   checkClaim(task, me, claim);
+  if (!canWork(task.team,me,scope.reviewer)) throw Error('Check the worker and reviewer on this plan.');
   const matches = scope.text ? canPick(view,scope) : matchesSource(task, scope);
   if (thread.thread_metadata?.archived || !scope.from.includes(thread.owner_id) || !matches ||
       task.state !== 'claimed' || view.waitingFor.length) throw Error('Work is outside the selected scope.');
