@@ -8,10 +8,13 @@
 //   bun run verify forum        offline checks for session posts, conversations and the task board
 //   bun run verify forum MODE   run one rehearsal or live pilot
 //   bun run verify forum list   show every mode and which ones contact swarm-pilot
+//   bun run verify rehearsal    exercise both harnesses with simulated Discord
+//   bun run verify acceptance DIR  recheck a saved pilot, run full verification and rehearse
 //   bun run verify performance  paired scans, replies and delivery lookups on local fixtures
 //   DISWARM_PILOT_FORUM_ID=... bun run verify forum codex|claude    relay in swarm-pilot
 //   DISWARM_PILOT_FORUM_ID=... DISWARM_PILOT_RESPONDER_ID=... bun run verify forum cutover
 import { existsSync, readdirSync } from 'node:fs';
+import { acceptance, rehearsal, rehearsalEnvironment } from './forum-acceptance.js';
 import { forumChecks } from './forum-checks.js';
 
 /** Checks that state the project's rules. A failure here names a broken rule, so they run first. */
@@ -19,10 +22,14 @@ export const ruleChecks = ['test/prose.test.ts', 'test/invariants.test.ts', 'tes
 const timeout = '--timeout=20000';
 
 type Step = { name: string; command: string[] } | { name: string; skip: string };
+const full = () => [types(), { name: 'every test', command: ['bun', 'test', timeout] }, { name: 'build', command: ['bun', 'run', 'build'] }];
+
 export const tiers = {
   quick: () => [types(), rules(), affected(), repeated(3)],
-  full: () => [types(), { name: 'every test', command: ['bun', 'test', timeout] }, { name: 'build', command: ['bun', 'run', 'build'] }],
+  full,
   flake: () => [repeated(3)],
+  rehearsal,
+  acceptance: (directory?: string) => acceptance(full(), directory),
   performance: () => [
     { name: 'Board CLI startup', command: ['bun', 'scripts/bench-cli.ts', '--preload-board'] },
     { name: 'forum scan', command: ['bun', 'scripts/bench-forum.ts'] },
@@ -46,7 +53,7 @@ export const tiers = {
   live: (name?: string) => [{ name: 'live checks', command: ['bun', 'scripts/live/run.ts', ...(name ? [name] : [])] }],
 } satisfies Record<string, (argument?: string) => Step[]>;
 
-const types = (): Step => ({ name: 'types', command: ['bun', 'run', 'check'] });
+const types = () => ({ name: 'types', command: ['bun', 'run', 'check'] });
 const rules = (): Step => ({ name: 'rule checks', command: ['bun', 'test', ...ruleChecks, timeout] });
 
 function offlineForum() {
@@ -80,20 +87,33 @@ function repeated(times: number): Step {
 
 if (import.meta.main) {
   const [tier = 'quick', argument] = process.argv.slice(2);
-  if (!(tier in tiers)) {
+  if (!Object.hasOwn(tiers, tier)) {
     console.error(`Unknown tier "${tier}". Use one of: ${Object.keys(tiers).join(', ')}.`);
     process.exit(2);
   }
-  for (const step of tiers[tier as keyof typeof tiers](argument)) {
+  if ((tier === 'acceptance' && process.argv.length !== 4) || (tier === 'rehearsal' && argument !== undefined)) {
+    console.error('Use bun run verify acceptance DIR or bun run verify rehearsal.');
+    process.exit(2);
+  }
+  const steps = tiers[tier as keyof typeof tiers](argument);
+  for (const step of steps) {
     if ('skip' in step) { console.log(`– ${step.name}: skipped, ${step.skip}`); continue; }
     const started = Date.now();
     console.log(`▶ ${step.name}: ${step.command.join(' ')}`);
-    const { exitCode } = Bun.spawnSync(step.command, { stdout: 'inherit', stderr: 'inherit' });
+    const env = 'isolated' in step && step.isolated ? rehearsalEnvironment(process.env) : process.env;
+    const { exitCode } = Bun.spawnSync(step.command, { env, stdout: 'inherit', stderr: 'inherit' });
     const seconds = ((Date.now() - started) / 1000).toFixed(0);
     if (exitCode !== 0) {
       console.error(`✗ ${step.name} failed after ${seconds}s. Rerun it alone with: ${step.command.join(' ')}`);
       process.exit(exitCode ?? 1);
     }
     console.log(`✓ ${step.name} (${seconds}s)`);
+  }
+  if (tier === 'acceptance' || tier === 'rehearsal') {
+    console.log(JSON.stringify({
+      tier, passed: steps.map(step => step.name),
+      discord: tier === 'acceptance' ? 'saved pilot read-back and simulated Discord' : 'simulated Discord',
+      approval: 'scripted', liveTwoBotCutover: 'untested',
+    }));
   }
 }

@@ -28,7 +28,7 @@ diswarm agent listen codex --from USER --post POST --wait-seconds 300 --limit 4
 
 Long replies · verified `reply.md`. New post at 8 files or 64 KiB.
 
-Retry `unanswered` via `--post POST`. Sender or creator · `!stop` survives restarts.
+Retry `unanswered` via `--post POST`. Sender/creator `!stop` persists.
 
 ## On a phone
 
@@ -52,7 +52,7 @@ Holder · `!handoff @Builder`, `!block Layout?`, `!fail REASON`, `!done RESULT`.
 
 `with review changes` enables **Change reviewer**. Check bot ID and hash.
 
-Append either or both before `after`. `for 30m` covers activation through review and result chat (5–240 min). `with usage` posts measured work and review tokens publicly. CLI `create`/`adopt` · `--minutes 30 --usage`.
+Before `after` · optional `for 30m` (activation through result chat, 5–240 min) and `with usage` (public work/review tokens). CLI `create`/`adopt` · `--minutes 30 --usage`.
 
 `!hold via @Diswarm` then a reason on line two enables **Resume**.
 
@@ -79,7 +79,7 @@ diswarm agent post POST "Test results" --file checks.txt --request KEY
 
 ## Shared notes
 
-Old bots may obey **Forum notes**. Post `!notes` then Markdown.
+Old bots may obey **Forum notes**. Use `!notes` then Markdown.
 
 `notes POST --history` shows conflicts. Replace via `--version ID --file plan.md` (200,000 UTF-8 bytes). Start at `0`. Merge stale drafts.
 
@@ -97,17 +97,17 @@ Upgrade for v2 patches and text proofs. Set `forumPlanPublishers`. Title **Plan*
 
 `workers @Builder @Peer reviewers @Check` · Distinct bots. Public posts. Code needs review.
 
-**Add task** (`with follow-ups`) · Existing type, optional worker/needs. Confirm publicly. Await `serve publish`.
+**Add task** (`with follow-ups`) · same type, optional worker/needs. Confirm and await `serve publish`.
 
-**Manage 1** (`with controls`) · Preview then confirm publicly. Hold, resume, release, assign, pool, reopen, cancel. Edit unclaimed needs by number or `none`.
+**Manage 1** (`with controls`) · Hold, resume, release, assign, pool, reopen, cancel. Edit unclaimed needs by number or `none`. Confirm publicly.
 
 **Assign** ends claims. **Change reviewer** keeps patch and question.
 
-**Work queue** · oldest first. **Workers & usage** needs Embed Links. Can omit interrupted work.
+**Work queue** · oldest first. **Workers & usage** needs Embed Links. Interruptions may be missing.
 
 **Request draft** uses tokens and posts publicly. Reply `!stop` or refresh, review with **Next**, then confirm. **Stop plan** cancels unfinished tasks.
 
-Verify **Join plan** IDs. `--join` pins release. `decisions` includes archives. Omit `--once` to wait.
+Verify **Join plan** IDs. `--join` pins release. `decisions` includes archives. `--once` skips waiting.
 
 @bot then reply. `planChat` for proposals, **Discuss results** for tasks, `followUps` for both. `--limit` counts retained replies per bot and plan. Trust via `--by USER`. Withdraw with `!stop`.
 
@@ -150,7 +150,7 @@ Omit `--preview` to publish. Retry unchanged. `needs` keys or IDs, `for` bots.
 
 Plan `--operator MEMBER` · Reply `!stop-plan` to release. Publisher · `stop-plan POST RELEASE`. Workers stop on recheck.
 
-Map LEAD to MEMBER in `forumQuestionOwners`. Delegate `create`, `adopt` or `plan` with `--inbox MEMBER --via BRIDGE`. For tagged `create`, replace direct `--from MEMBER` with both flags and `--from-bot LEAD`.
+Map LEAD to MEMBER in `forumQuestionOwners`. Delegate `create`/`adopt`/`plan` with `--inbox MEMBER --via BRIDGE`. Tagged `create` · replace `--from MEMBER` with both flags and `--from-bot LEAD`.
 
 On `create`, add `--operator MEMBER` for **Forum tasks → Manage 1**. Needs · older post IDs.
 
@@ -207,14 +207,16 @@ diswarm agent review claude --ready --from CREATOR --by AUTHOR --base "$base" --
 
 First claim pins an unset base.
 
-`--limit` (1–100, default 1) counts claims per plan/key. Review limits persist across restarts with `--post POST --after CONTROL` or `--plan ID --after RELEASE`. One reviewer per bot.
+`--limit` (1–100, default 1) counts claims per plan/key. Review limits persist with `--post POST --after CONTROL` or `--plan ID --after RELEASE`. One reviewer per bot.
 
-Work renews. Ctrl+C releases. Resume via `POST --claim ID` instead of `--ready --request KEY`.
+Work renews. Ctrl+C releases. Resume with `POST --claim ID`.
 
 `--retry-format` retries malformed replies once. Decisions must match. See `formatRetried`.
 
 ## Checks
 
-`bun run verify forum` offline. `bun run verify forum list` lists simulations and pilots (`DISWARM_PILOT_FORUM_ID`).
+`bun run verify forum` offline. `bun run verify forum list` separates pilots (`DISWARM_PILOT_FORUM_ID`).
+
+`bun run verify rehearsal` uses real agents with simulated Discord. `bun run verify acceptance DIR` adds `full` and rechecks a saved `auto-*` pilot read-only.
 
 [Modes](../scripts/forum-checks.ts) · [Rollback](forum-evidence.json) · [Coverage](board-acceptance.json) · `bun run verify performance`

@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-15",
+  "date": "2026-12-21",
   "scope": "Worker activity and replies, review, handoff, session isolation, private files and runtime performance. The managed Board and the Discord-only worker have distinct entry points.",
   "workerActivity": {
     "verification": "Earlier checks covered 16 activity and eight listener tests three times each. The verification section records the final suite. The repeated changed-file run passed 816 test executions. The additional cache regression cases passed 30 times each. A separate smoke run repeated the interrupted-answer scenario against dist/cli.js and found one saved answer. All Discord traffic for these checks used fixtures.",
@@ -24,6 +24,55 @@
     "limits": "Local state does not follow a worker to a second computer. Missing or revoked posts retain their previous positions without returning cached bodies. A recheck finds observed edits and deleted replies within a readable post, not every transient edit, deleted root or reaction. The first poll reads histories. An idle wait checks thread heads at intervals of up to five seconds and rereads histories after a head change, after 30 seconds of quiet or at timeout. Discord latency and rate limits can extend a wait. No model is launched automatically by activity."
   },
   "verification": {
+    "acceptance": {
+      "date": "2026-12-21",
+      "decision": "Separate the original unattended acceptance criterion from the optional live cutover between two Discord bots. Preserve the recorded pilot and verify that the scripted decision, authentic reviewer turn and downloaded patch belong to the same task. Use the existing simulated Discord checks for the separate worker identities. No new pilot posts, substituted identities or member actions are needed.",
+      "setup": [
+        "Use the repository root, Bun and the project dependencies. The native checks use the local Codex daemon and Claude Code login and consume model usage. Run bun run verify rehearsal for the native scenarios alone. It works without a Discord token.",
+        "Run bun run verify acceptance DIR with the retained auto-* directory produced by bun scripts/smoke-swarm.ts --forum-approval-fixture. Use the original daemon history, the configured swarm-pilot guild and forum, the production registry and the bridge bot with access to that post. The existing fixture here is .cache/swarm-poc/auto-BvxWXt. The original pilot command creates real work and is never run implicitly.",
+        "The first step uses scripts/live/forum-receipt.ts to read the saved task and the live Discord messages, download and apply the reviewed attachment in a disposable checkout, and check the isolation receipts. The remaining steps run the same checks as bun run verify full, then the rehearsal. They start with --no-env-file and omit Discord and Diswarm environment variables. Keep the console log, including the pilot receipt and final JSON summary.",
+        "A failure stops the run. Retain the original evidence and rerun after the cause is resolved. The rehearsal alone cannot certify the live pilot. Reverting the verification entry points needs no changes to production, configuration or stored data."
+      ],
+      "references": [
+        "20537f9c8fcde027b407ad129aaa1074292910c6:docs/board-design.md#L20-L26, docs/msgboard-design.md#L221-L231 and docs/swarm-design-context.md#L10-L15 connect mobile questions, handoff, recovery and isolation. The operator explicitly accepted a scripted fixture approval. See managedBoard.receipt.",
+        "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/tasks.test.ts#L382-L453 checks ownership after lease loss. Diswarm exercises recovery and independent patch read-back with new CLI processes.",
+        "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L189-L254 checks duplicate answers and restart durability. The dependent-answers scenario verifies a phone choice reaches a subsequent reviewed checkout.",
+        "Scaling Swarms to Thousands of Agents, https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt lines 145–155 and 165–173, SHA-256 adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f. Independent evaluation and recovery motivate checking the resulting files and the original reviewer record separately from worker status."
+      ],
+      "limits": "The live step reads a retained scripted pilot. The native scenarios use disposable workspaces on one machine. A successful run gives no live two-bot, genuine member, physical multi-host or wider rollout sign-off. Those trials and the original capability exclusions remain distinct. No service is deployed.",
+      "results": {
+        "base": "03ecc6d2fb63f2b2a39d7d26e1e85cb083a5a0d0",
+        "run": "bun run verify acceptance .cache/swarm-poc/auto-BvxWXt passed all 15 steps in a fixed copy with the verification changes. The pilot archive, configuration and credential were supplied from the host. The results here were added afterwards.",
+        "recheckedAt": "2026-12-21T09:45:33.770Z",
+        "pilot": "Every returned field except the check time matched managedBoard.receipt on two read-backs. The reviewer ran nine successful commands. The 170-byte Discord patch applied to the fixture after the stale-version and wrong-hash denials. No pilot bindings, inputs, approvals or routed messages were found in production. The archived before and after counts both show 137 unrelated inputs.",
+        "full": {
+          "passed": 1781,
+          "files": 177,
+          "types": "passed",
+          "build": "passed"
+        },
+        "offlineForum": {
+          "passed": 1053,
+          "files": 89
+        },
+        "changedTestsThreeTimes": {
+          "passed": 12,
+          "files": 1
+        },
+        "coverage": "Each original table row occurs once across the 17 areas in board-acceptance.json. All 157 referenced test files passed. Four of 55 Board rows are explicitly excluded under the Discord-only scope (90, 91, 92 and 104). The other areas list the tested behavior and limits for Board and the 69 msgboard rows.",
+        "simulatedDiscord": [
+          "11 steps passed independently and within acceptance. Topic pickup and the saved Claude fork survived restart. Codex and Claude Code retained conversation context. No cross-replies or unrelated inputs appeared in the shared forum.",
+          "Both harnesses ran the approved action and left the refused action undone. Wrong actor, wrong channel, replay and stale clicks were refused. Each four-turn conversation spanned five CLI processes with zero extra replies on restart.",
+          "Both author and reviewer pairings completed handoff. A scripted phone answer reached a reviewed dependent checkout. After lost submission, acceptance and check receipts, each combined checkout was clean with one matching verification and zero replay writes.",
+          "Both pairings recovered a draft and submission, replaced a reviewer and reported measured usage. Interrupting each role at its deadline left no late or restart writes. No unrelated reads were reported."
+        ],
+        "negative": [
+          "Missing, malformed or excess arguments and a missing pilot path all stopped before the suite or native work started.",
+          "Copy board.sqlite and result.json into a disposable directory. Using a dummy DISWARM_DISCORD_TOKEN and the matching guild and forum configuration, rerun acceptance on that copy with one change to result.json at a time. The read-only check rejected a different task, a substituted attachment, a wrong digest, the worker thread reused for review, a nonzero production binding count and a changed unrelated-input count. Each failed its local assertion before Discord access or native work."
+        ],
+        "sourceChecks": "30 selected Board tasks.test.ts cases passed (44 filtered out). All 18 msgboard tests/test_tasks.py cases passed at the revisions above."
+      }
+    },
     "forumModes": {
       "decision": "The previous work dispatch hid a second work branch, and the pause name was shared by an offline rehearsal and the task-holds pilot. Each named check now has one TypeScript key. The list, dispatcher and live driver share those definitions. Tests guard both meanings and the acceptance index.",
       "commands": "bun run verify forum list separates simulated Discord from swarm-pilot. Use bun run verify forum pause for plan pickup, holds-pilot for live task holds, work for native implementation and scoped for plan pickup by ID. Running bun run verify forum alone discovers the offline forum tests and includes the two session regression suites.",
