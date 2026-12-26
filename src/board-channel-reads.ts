@@ -34,12 +34,12 @@ export class ChannelReads {
   async sync(space: string, dir: string) {
     const add = this.store.db.query('INSERT INTO board_read_messages VALUES(?,?,?,?,?) ON CONFLICT(space,id) DO NOTHING');
     const del = this.store.db.query('DELETE FROM board_read_messages WHERE space=? AND id=?');
-    return replayChannelLog<Change>(this.store.db, space, dir, 'reads', `
+    return replayChannelLog<Change>(this.store.db, { space, dir, index: 'reads', columns: `
       event_type AS kind, json_extract(payload,'$.channel') path, json_extract(payload,'$.re') root,
-      json_extract(payload,'$.by.principal') principal, json_extract(payload,'$.id') target`, row => {
+      json_extract(payload,'$.by.principal') principal, json_extract(payload,'$.id') target`, apply: row => {
       if (row.kind === 'message.deleted') del.run(space, row.target);
       else add.run(space, row.path, row.idx, row.root, row.principal);
-    });
+    } });
   }
   threadCounts(space: string, path: string, root: string) {
     return this.store.db
@@ -47,7 +47,7 @@ export class ChannelReads {
         { replies: number; participants: number },
         [string, string, number]
       >('SELECT count(root) replies,count(DISTINCT principal) participants FROM board_read_messages WHERE space=? AND path=? AND coalesce(root,id)=?')
-      .get(space, path, Number(root))!;
+      .get(space, path, Number(root)) ?? { replies: 0, participants: 0 };
   }
   subscription(space: string, actor: string, root: number) {
     const row = this.store.db
@@ -55,13 +55,13 @@ export class ChannelReads {
         `SELECT (SELECT follow FROM board_read_threads WHERE space=? AND actor=? AND root=?) follow,
         EXISTS(SELECT 1 FROM board_read_messages WHERE space=? AND principal=? AND coalesce(root,id)=?) automatic`
       )
-      .get(space, actor, root, space, boardPrincipal(actor), root)!;
+      .get(space, actor, root, space, boardPrincipal(actor), root) ?? { follow: null, automatic: 0 };
     return {
       following: !!(row.follow ?? row.automatic),
       mode: row.follow === null ? 'auto' : row.follow ? 'follow' : 'mute'
     };
   }
-  follow(space: string, actor: string, root: number, follow: boolean, head: number) {
+  follow(space: string, actor: string, { root, follow, head }: { root: number; follow: boolean; head: number }) {
     const current = this.subscription(space, actor, root);
     if (current.mode !== (follow ? 'follow' : 'mute'))
       {this.store.db

@@ -2,7 +2,7 @@ import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { fixture, alice, bob, config } from './board-navigation-fixture.js';
-import { openBoardConnection } from '../src/board-connect.js';
+import { connectBoard, openBoardConnection } from '../src/board-connect.js';
 import { verifyForumPostingRules } from '../scripts/swarm-posting-rules-fixture.js';
 
 async function setup() {
@@ -15,7 +15,7 @@ async function setup() {
   const { agent } = await f.run('pair', bob, 'reviewer', '--credential-file', key);
   const connections: Array<Awaited<ReturnType<typeof openBoardConnection>>> = [];
   async function connect(installation?: string) {
-    const conn = await openBoardConnection(f.dir, name, lane, key, installation);
+    const conn = await connectBoard(f.dir, { board: name, channel: lane, keyFile: key, integration: installation });
     connections.push(conn);
     return async (path: string, data?: unknown) => {
       const r = await fetch(conn.url + path, {

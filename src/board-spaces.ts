@@ -771,7 +771,7 @@ export class BoardSpaces {
     return this.use({ member }, name, 'read', async ({ space, api }) => {
       const readable = await readableChannels(api);
       await this.check({ member }, 'read');
-      const layout = personalChannels(this.store, space.id, member, readable, edit, this.archives.paths(space.id));
+      const layout = personalChannels(this.store, space.id, member, { readable, edit, archived: this.archives.paths(space.id) });
       const key = 'channel-layout-page:' + space.id + ':' + member;
       if (homePage !== undefined) this.store.setMeta(key, String(homePage));
       return { ...layout, homePage: homePage ?? (Number(this.store.getMeta(key)) || 0) };
@@ -920,7 +920,7 @@ export class BoardSpaces {
       if (confirmation !== undefined) {
         if (confirmation !== expected) throw new Error('Preview this bundle for this channel and actor first.');
         if (blockers.length) throw new Error(blockers.join(' '));
-        if (!alreadyImported) this.imported.apply(space.id, path, digest, who.actor, m, keepDoc);
+        if (!alreadyImported) this.imported.apply(space.id, path, { digest, operator: who.actor, manifest: m, keepDoc });
       }
       return {
         digest,
@@ -1006,7 +1006,7 @@ export class BoardSpaces {
     if (!query.trim() || query.length > 300 || (after && !/^h:[0-9]{1,5}$/.test(after)))
       {throw new Error('Supply up to 300 search characters and a returned archive cursor.');}
     return this.useChannel(reader, name, path, 'read', [], async ({ api, space }) => {
-      const rows = this.imported.page(space.id, path, Number(after.slice(2)) || 0, 4, query.trim());
+      const rows = this.imported.page(space.id, path, { after: Number(after.slice(2)) || 0, limit: 4, search: query.trim() });
       const { items, next } = cursorPage(rows, 3, row => row.cursor);
       return { items: items.map(({ value: { id, author, text, channel } }) => ({ id, author, text, channel })), next };
     });
@@ -1084,7 +1084,7 @@ export class BoardSpaces {
     if (after) query.set('after', archiveCursor ? '0' : after);
     const { messages, cursor } = await api<{ messages: MessageView[]; cursor: string }>('/messages?' + query);
     const older = archive && (!after || after === '0' || archiveCursor)
-      ? this.imported.page(space.id, path, after ? Number(archiveCursor?.[1] ?? 0) : null, after ? 4 : 3 - messages.length)
+      ? this.imported.page(space.id, path, { after: after ? Number(archiveCursor?.[1] ?? 0) : null, limit: after ? 4 : 3 - messages.length })
       : [];
     const rows = [
       ...older,
@@ -1196,7 +1196,7 @@ export class BoardSpaces {
       const { api, who, space } = scope;
       if (messageId.startsWith('h')) {
         await channelAccess(api, path);
-        const file = await this.imported.download(space.id, path, messageId, fileId, limit);
+        const file = await this.imported.download(space.id, path, { messageId, fileId }, limit);
         await this.requirePostRead(who.member, post);
         return file;
       }
@@ -1385,7 +1385,7 @@ export class BoardSpaces {
       if (path) await channelAccess(scope.api, path);
       await this.mentionRecords.sync(scope.space.id, this.nativeDir(scope.space.id));
       const rows = scanRows(cursor ? Number(cursor) : Number.MAX_SAFE_INTEGER, 16,
-        (before, limit) => this.mentionRecords.page(scope.space.id, scope.who.actor, path, before, limit), row => row.arrival);
+        (before, limit) => this.mentionRecords.page(scope.space.id, scope.who.actor, { channel: path, before, limit }), row => row.arrival);
       const visible = cachedPermission(path => readable(async () => {
         await channelAccess(scope.api, path);
         return true;
@@ -1447,7 +1447,7 @@ export class BoardSpaces {
       const selection = await this.readScope(scope, path, message);
       const head = await this.readPositions.sync(scope.space.id, this.nativeDir(scope.space.id));
       await this.check(reader, 'read');
-      return this.readPositions.follow(scope.space.id, scope.who.actor, selection.root!, follow, head);
+      return this.readPositions.follow(scope.space.id, scope.who.actor, { root: selection.root!, follow, head });
     });
   }
   openMention(reader: SpaceReader, name: string, path: string, id: string, version: number) {
@@ -1455,7 +1455,7 @@ export class BoardSpaces {
       const message = await exactMessage(scope.api, path, id);
       await this.mentionRecords.sync(scope.space.id, this.nativeDir(scope.space.id));
       await this.check(reader, 'read');
-      if (!this.mentionRecords.read(scope.space.id, scope.who.actor, path, Number(id), version))
+      if (!this.mentionRecords.read(scope.space.id, scope.who.actor, { path, message: Number(id), version }))
         {throw new Error('This mention changed or is unavailable. Reopen My mentions.');}
       return { message: id, channel: path, text: message.text, seen: true };
     });
@@ -1530,18 +1530,16 @@ export class BoardSpaces {
       if (!(await this.participantVisibility(scope.authority, path)(target))) throw denied();
       this.who(reader);
       if (!edit) return { actor: target, joined: !!current?.joined, version: current?.version ?? 0 };
-      const member = this.participants.change(
-        scope.space.id,
-        path,
-        scope.who.actor,
+      const member = this.participants.change(scope.space.id, path, {
+        by: scope.who.actor,
         target,
         join,
-        edit.expected,
-        digestRequest(edit.request),
-        () => {
+        expected: edit.expected,
+        request: digestRequest(edit.request),
+        checkNew: () => {
           if (join) this.archives.requireOpen(scope.space.id, path);
         }
-      );
+      });
       return { actor: target, joined: !!member.joined, version: member.version };
     });
   }
@@ -1554,7 +1552,7 @@ export class BoardSpaces {
       if(!info.canArchive) throw denied();
       await this.settle(scope,'');
       await this.check(reader,'write');
-      const state=this.archives.change(scope.space.id,path,scope.who.actor,digestRequest(request),expected,archived);
+      const state=this.archives.change(scope.space.id,path,{actor:scope.who.actor,request:digestRequest(request),expected,archived});
       this.board.spaceChanged(scope.space.id);
       return state;
     });

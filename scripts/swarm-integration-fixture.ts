@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { openBoardConnection } from '../src/board-connect.js';
+import { connectBoard } from '../src/board-connect.js';
 import type { BoardService } from '../src/board-service.js';
 import type { Config } from '../src/config.js';
 import { interactSpaces } from '../src/discord-spaces.js';
@@ -40,7 +40,7 @@ export async function verifyIntegration({ board, config, forumPost, owner, agent
   const enabled = await phone({ button: approve });
   const detail = await phone({ select: enabled.control('Inspect an installation'), values: ['0'] });
   const grant = JSON.parse(detail.files[0].attachment).grant as string;
-  const conn = await openBoardConnection(config.stateDir, name, lane, file, key);
+  const conn = await connectBoard(config.stateDir, { board: name, channel: lane, keyFile: file, integration: key });
   try {
     const program = Bun.spawn(
       [process.execPath, join(import.meta.dir, 'swarm-integration-client.ts'), lane, task, sha],

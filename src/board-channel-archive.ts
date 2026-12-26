@@ -3,6 +3,7 @@ import type { Store } from './store.js';
 
 export const archivedMessage = 'This channel is archived. Reopen it to publish new work.';
 type Revision = { revision: number; archived: number; actor: string; at: number };
+export interface ArchiveChange { actor: string; request: string; expected: number; archived: boolean }
 
 export class ChannelArchives {
   constructor(private readonly store: Store) {
@@ -44,11 +45,11 @@ export class ChannelArchives {
   middleware(space: string): Middleware[] {
     const changes = this.store.db.query('SELECT 1 FROM board_channel_archive_changes WHERE space=? LIMIT 1').get(space);
     return changes
-      ? [({ write, respond, next }) => (this.state(space, write.channel).archived ? respond(archivedMessage) : next())]
+      ? [(ctx) => (this.state(space, ctx.write.channel).archived ? ctx.respond(archivedMessage) : ctx.next())]
       : [];
   }
 
-  change(space: string, path: string, actor: string, request: string, expected: number, archived: boolean) {
+  change(space: string, path: string, { actor, request, expected, archived }: ArchiveChange) {
     if (!Number.isSafeInteger(expected) || expected < 0) throw new Error('Use the channel revision shown by Channel info.');
     return this.store.db
       .transaction(() => {

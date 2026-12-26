@@ -41,7 +41,7 @@ async function checkExecutable({ executable, cwd, temp, snapshot, doc, online, o
   if(directory.entries[0]?.id!==id) throw new Error('Packaged Board directory failed');
   const key=join(temp,'chat-'+crypto.randomUUID()+'.key');
   const {agent}=await sh`${executable} board pair ${id} ReleaseChat --credential-file ${key}`.cwd(cwd).env({PATH:'/usr/bin:/bin',HOME:cwd}).json();
-  await online.chats.toggle(id,agent,0,true,crypto.randomUUID());
+  await online.chats.toggle(id, agent, { expected: 0, enabled: true, request: crypto.randomUUID() });
   await sh`${executable} board chat-send "Packaged private message" --credential-file ${key}`.cwd(cwd).env({PATH:'/usr/bin:/bin',HOME:cwd}).quiet();
   const chat=await sh`${executable} board chat-read --credential-file ${key}`.cwd(cwd).env({PATH:'/usr/bin:/bin',HOME:cwd}).json();
   if(chat.items[0]?.body!=='Packaged private message' || chat.items[0]?.author!=='agent:'+agent) throw new Error('Packaged private chat failed');

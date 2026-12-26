@@ -629,7 +629,7 @@ export class BoardService {
     const receipt = this.tasks.post(actor, request, input, id, entry, (seq, task) => {
       const key = `board-entry:${this.tasks.forum}:${seq}`;
       const at = Date.now();
-      for (const file of files) retainBoardFile(this.store, key + ':' + file.hash, key, file, limits, at);
+      for (const file of files) retainBoardFile(this.store, { id: key + ':' + file.hash, delivery: key, file, limits, at });
       if (entry.source?.editedAt)
         {refreshRecoveredCopy(
           this.store.db,
@@ -999,7 +999,7 @@ export class BoardService {
   private async claimReady(caller: { actor: string } | { credential: string }, request: string, from: string[],
     wait: boolean, signal: AbortSignal, filter: TaskFilter) {
     const { actor, assigned } = 'credential' in caller
-      ? this.assigned.readyQueue(caller.credential, from, request, signal, filter)
+      ? this.assigned.readyQueue(caller.credential, from, request, { signal, filter })
       : { actor: caller.actor, assigned: undefined };
     if (from.some(owner => !/^(discord:\d+|local:\d+\+[a-zA-Z0-9._-]{1,80})$/.test(owner)))
       {throw new Error('Use the exact task owner ID with --from');}
@@ -1223,11 +1223,11 @@ export class BoardService {
             if (authorization !== null) {
               if (!bearer || id === 'all') throw new Error('An enrolled worker searches one assigned task.');
               return action === 'directory'
-                  ? await this.assigned.directory(bearer, id, query.text, cursor, req.signal)
-                  : await this.assigned.search(bearer, id, query, cursor, req.signal);
+                  ? await this.assigned.directory(bearer, id, query.text, { cursor, signal: req.signal })
+                  : await this.assigned.search(bearer, id, query, { cursor, signal: req.signal });
             }
             if (action === 'directory')
-              {return this.browser.directory(actor, id, query.text, cursor, { signal: req.signal });}
+              {return this.browser.directory(actor, id, query.text, { cursor, signal: req.signal });}
             await this.browser.prepareSearch(req.signal);
             return this.browser.searchLocal(actor, id, query, cursor);
           }
@@ -1250,7 +1250,7 @@ export class BoardService {
           }
           if (authorization !== null && assignedCommands.includes(action)) {
             if (!bearer) throw new Error('Invalid agent credential');
-            return this.assigned.handle(bearer, args, request, signal, edit, file, remove, after);
+            return this.assigned.handle(bearer, args, request, { signal, edit, path: file, remove, after });
           }
           if (action === 'space') {
             if (!this.spaces || !bearer)

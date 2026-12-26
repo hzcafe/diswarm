@@ -60,7 +60,7 @@ export function recoverPublishedReply(replay: ReplyReplay, copy: PublishedCopy, 
     files: artifacts,
     replyTo: parent
   });
-  board.activity.posted(board.get(task.id), entry, entry, actor, m.text, false);
+  board.activity.posted(board.get(task.id), { entry, seq: entry, actor, text: m.text, edit: false });
   // A recovered local sequence can differ after interleaved native events. Keep Discord's actual message and footer.
   const key = 'board-entry:' + forum + ':' + entry;
   store.restoreDelivery(key, copy.post, copy.message, { ...d, boardTask: { ...d.boardTask, entry } });

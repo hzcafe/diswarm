@@ -36,7 +36,7 @@ export async function interactAgentChat(input: PanelInput, board: BoardService |
       const panel = load();
       const field = textInput('body', form.label, maxChatLength, TextInputStyle.Paragraph, form.required);
       await checkLocation();
-      const saved = await board.chats.draft(owner, panel.agent, panel.generation, panel.draftVersion);
+      const saved = await board.chats.draft(owner, panel.agent, { generation: panel.generation, expected: panel.draftVersion });
       if (saved.body) field.setValue(saved.body);
       const title = (form.title + panel.name).slice(0, 34) + ' · ' + panel.agent.slice(0, 6);
       await input.showModal(textModal('dx:chat:' + form.submit + ':' + key, title, field));
@@ -61,12 +61,12 @@ export async function interactAgentChat(input: PanelInput, board: BoardService |
         generation = panel.generation;
       } else if (action === 'read') await board.chats.mark({ member: owner }, agent, panel.generation, panel.shown);
       else if (action === 'enable' || action === 'disable')
-        {await board.chats.toggle(owner, agent, panel.generation, action === 'enable', input.id);}
+        {await board.chats.toggle(owner, agent, { expected: panel.generation, enabled: action === 'enable', request: input.id });}
       else if ((action === 'save' || action === 'send') && input.isModalSubmit()) {
         const body = input.fields.getTextInputValue('body');
-        if (action === 'save') await board.chats.draft(owner, agent, panel.generation, panel.draftVersion, body);
+        if (action === 'save') await board.chats.draft(owner, agent, { generation: panel.generation, expected: panel.draftVersion, body });
         else {
-          await board.chats.send({ member: owner }, agent, panel.generation, input.id, body, panel.draftVersion);
+          await board.chats.send({ member: owner }, agent, { generation: panel.generation, request: input.id, body, draftVersion: panel.draftVersion });
           before = Number.MAX_SAFE_INTEGER;
         }
       } else if (action !== 'refresh') throw new Error('Open the conversation again.');

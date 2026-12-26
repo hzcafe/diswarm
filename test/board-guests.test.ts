@@ -1,7 +1,7 @@
 import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { openBoardConnection } from '../src/board-connect.js';
+import { connectBoard, openBoardConnection } from '../src/board-connect.js';
 import { chatDevice } from '../scripts/swarm-chat-fixture.js';
 import { interactGuests } from '../src/discord-guests.js';
 import { config, fixture, alice, bob, forum } from './board-navigation-fixture.js';
@@ -164,7 +164,7 @@ test('an individual guest restriction stays on its named Board and also covers a
         { key: 'desk', agent, channel: 'patches', destination: 'desk:patches', platform: 'tickets' },
         'install-desk'
       );
-      proxies.push(await openBoardConnection(f.dir, name, 'patches', key, 'desk'));
+      proxies.push(await connectBoard(f.dir, { board: name, channel: 'patches', keyFile: key, integration: 'desk' }));
     }
     const me = (index: number) =>
       fetch(proxies[index]!.url + '/me', { headers: { authorization: 'Bearer ' + proxies[index]!.token } });

@@ -39,6 +39,18 @@ const archiveAuthor = (p: Person) => p.external_id + ' (imported)';
 type Summary = Pick<Imported, 'id' | 'author' | 'text' | 'replyTo'>;
 const summaryColumns = "id, json_extract(item,'$.author') author, json_extract(item,'$.text') text, json_extract(item,'$.replyTo') replyTo";
 const overview = ({ id, author, text, replyTo }: Summary) => ({ id, author, text, replyTo, deleted: false });
+export interface HistoryImport { digest: string; operator: string; manifest: ChannelManifest; keepDoc: boolean }
+export interface HistoryPage { after: number | null; limit: number; search?: string }
+function known<K, V>(values: Map<K, V>, key: K): V {
+  const value = values.get(key);
+  if (value === undefined) throw new Error('The imported channel history refers to a missing participant or file.');
+  return value;
+}
+function byName(names: Map<string, string>) {
+  const channels = new Map<string, string[]>();
+  for (const [path, name] of names) channels.set(name, [...(channels.get(name) ?? []), path]);
+  return channels;
+}
 export class BoardChannelHistory {
   constructor(
     private readonly store: Store,
@@ -70,12 +82,12 @@ export class BoardChannelHistory {
       if (origin.board_id === source.board_id && origin.board_url.replace(/\/$/, '') === source.board_url.replace(/\/$/, ''))
         {names.set(row.channel, origin.channel_name.toLowerCase());}
     }
-    const paths = [...names.keys()]; const visible = JSON.stringify(paths);
+    const visible = JSON.stringify(Array.from(names.keys()));
     const matches = this.store.db.query<{ channel: string }, [string, string, string]>(
       'SELECT channel FROM board_channel_history WHERE space=? AND channel IN (SELECT value FROM json_each(?)) AND id=?'
     );
     return {
-      channels: Map.groupBy(paths, path => names.get(path)!),
+      channels: byName(names),
       message(id: string, sourceChannel: string) {
         const message = 'h' + id;
         const path = uniqueDestination(matches.all(space, visible, message).map(row => row.channel), sourceChannel);
@@ -94,7 +106,7 @@ export class BoardChannelHistory {
     const manifest = await readBundleManifest(this.dir, this.forum, receipt.digest);
     return { manifest, directory: bundleDirectory(this.dir, this.forum, receipt.digest), keepDoc: receipt.document === 'keep target document' };
   }
-  apply(space: string, channel: string, digest: string, operator: string, m: ChannelManifest, keepDoc: boolean) {
+  apply(space: string, channel: string, { digest, operator, manifest: m, keepDoc }: HistoryImport) {
     const people = new Map(m.principals.map((p) => [p.id, p]));
     const files = new Map<string, HistoryFile>();
     function addFile(id: string, name: string, file: Pick<ChannelManifest['attachments'][number], 'size' | 'sha256' | 'content_type'>) {
@@ -104,9 +116,9 @@ export class BoardChannelHistory {
     m.storage_files.forEach((f, i) => addFile(storageFileId(i), f.path, f));
     const links = linkedFiles(m);
     const common = (person: number, createdAt: number, text: string, refs?: string[]) => {
-      const sender = people.get(person)!;
+      const sender = known(people, person);
       return { channel, history: true as const, source: m.source, schedule: null, blocks: [] as [],
-        text, createdAt, author: archiveAuthor(sender), sender, attachments: links(text, refs).map(id => files.get(id)!) };
+        text, createdAt, author: archiveAuthor(sender), sender, attachments: links(text, refs).map(id => known(files, id)) };
     };
     const reactions = Map.groupBy(m.reactions, reaction => reaction.message_id);
     const { root } = archiveThreads(m.messages);
@@ -114,7 +126,7 @@ export class BoardChannelHistory {
       ...common(m.doc.author_id, m.doc.created_at, m.doc.body), id: 'hdoc', sourceId: null,
       editedAt: null, thread: null, replyTo: null, reactions: []
     } : null;
-    const ordered = [...m.messages].sort((a, b) => a.created_at - b.created_at || a.seq - b.seq || a.id - b.id);
+    const ordered = m.messages.toSorted((a, b) => a.created_at - b.created_at || a.seq - b.seq || a.id - b.id);
     this.store.db.transaction(() => {
       this.store.db.query('INSERT INTO board_channel_imports(space,channel,digest,operator,imported,document,doc,source) VALUES(?,?,?,?,?,?,?,?)')
         .run(space, channel, digest, operator, Date.now(), historyDocumentChoice(m, keepDoc), doc && JSON.stringify(doc), JSON.stringify(m.source));
@@ -126,14 +138,14 @@ export class BoardChannelHistory {
           ...common(msg.sender_id, msg.created_at, msg.body, msg.attachments), id: 'h' + msg.id, sourceId: msg.id,
           editedAt: msg.edited_at, replyTo: historical(msg.reply_to), thread: msg.reply_to === null ? null : historical(root(msg.id)),
           reactions: (reactions.get(msg.id) ?? []).map(r => ({
-            author: people.get(r.principal_id)!.external_id, emoji: r.emoji, createdAt: r.created_at
+            author: known(people, r.principal_id).external_id, emoji: r.emoji, createdAt: r.created_at
           }))
         };
         insert.run(space, channel, i + 1, item.id, JSON.stringify(item));
       });
     })();
   }
-  page(space: string, path: string, after: number | null, limit: number, search?: string) {
+  page(space: string, path: string, { after, limit, search }: HistoryPage) {
     const match = search === undefined ? '' : " AND instr(lower(json_extract(item,'$.text')),lower(?))>0";
     const order = after === null ? 'DESC' : 'ASC';
     const rows = this.store.db.query<Summary & { pos: number }, Array<string | number>>(
@@ -177,10 +189,13 @@ export class BoardChannelHistory {
     ).all(...scope, pos);
     if (latest) rows.reverse();
     const { items, next } = cursorPage(rows, 3, row => row.id);
-    const counts = this.store.db.query<{ replies: number; participants: number }, [number, ...typeof scope]>(
-      "SELECT count(*) replies, 1 + count(DISTINCT CASE WHEN json_extract(item,'$.sender.id') != ? THEN json_extract(item,'$.sender.id') END) participants " + where
-    ).get(root.sender.id, ...scope)!;
+    const counts = this.threadCounts(root.sender.id, scope, where);
     return { root: overview(root), items: items.map(overview), next, ...counts, parent: focus.replyTo, removed: false, imported: true };
+  }
+  private threadCounts(sender: number, scope: [string, string, string], where: string) {
+    return this.store.db.query<{ replies: number; participants: number }, [number, string, string, string]>(
+      "SELECT count(*) replies, 1 + count(DISTINCT CASE WHEN json_extract(item,'$.sender.id') != ? THEN json_extract(item,'$.sender.id') END) participants " + where
+    ).get(sender, ...scope) ?? { replies: 0, participants: 1 };
   }
   message(space: string, path: string, id: string): Imported | null {
     const db = this.store.db;
@@ -193,7 +208,8 @@ export class BoardChannelHistory {
   private file(space: string, path: string, messageId: string, fileId: string) {
     const file = this.message(space, path, messageId)?.attachments.find((x) => x.id === fileId);
     if (!file) throw new Error('This Board file is unavailable.');
-    const receipt = this.receipt(space, path)!;
+    const receipt = this.receipt(space, path);
+    if (!receipt) throw new Error('This Board file is unavailable.');
     return { ...file, source: join(bundleDirectory(this.dir, this.forum, receipt.digest), file.sha256) };
   }
   async fileResponse(space: string, path: string, messageId: string, fileId: string) {
@@ -207,7 +223,7 @@ export class BoardChannelHistory {
       }
     });
   }
-  async download(space: string, path: string, messageId: string, fileId: string, limit: number) {
+  async download(space: string, path: string, { messageId, fileId }: { messageId: string; fileId: string }, limit: number) {
     const file = this.file(space, path, messageId, fileId);
     if (file.size > limit) throw new Error('This file exceeds the attachment limit.');
     const bytes = await readFile(file.source);

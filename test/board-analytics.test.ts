@@ -172,14 +172,14 @@ test('DMs use current owner consent, preserve Unicode metrics and pair each addr
   try {
     const key = join(f.dir, 'a.key');
       const { agent } = await f.run('pair', alice, 'Triage', '--credential-file', key);
-    await f.board.chats.toggle(alice, agent, 0, true, 'open');
-    await f.board.chats.send({ member: alice }, agent, 1, 'one', 'Café isn’t 東京 🙂');
+    await f.board.chats.toggle(alice, agent, { expected: 0, enabled: true, request: 'open' });
+    await f.board.chats.send({ member: alice }, agent, { generation: 1, request: 'one', body: 'Café isn’t 東京 🙂' });
     now += 500;
-    await f.board.chats.send({ member: alice }, agent, 1, 'two', 'Second');
+    await f.board.chats.send({ member: alice }, agent, { generation: 1, request: 'two', body: 'Second' });
     now += 1500;
     await f.run('chat-send', 'Hi', '--credential-file', key, '--request-id', 'reply');
     now += 1000;
-    await f.board.chats.send({ member: alice }, agent, 1, 'three', 'Later');
+    await f.board.chats.send({ member: alice }, agent, { generation: 1, request: 'three', body: 'Later' });
     const data = await report(alice);
     expect(data.messages).toMatchObject({
       messages: 4,
@@ -195,15 +195,15 @@ test('DMs use current owner consent, preserve Unicode metrics and pair each addr
     });
     expect(data.interactions).toMatchObject({ total: 4, links: [{ dms: 4, mentions: 0, replies: 0 }] });
     expect((await report(operator)).messages.messages).toBe(0);
-    await f.board.chats.toggle(alice, agent, 1, false, 'closed');
+    await f.board.chats.toggle(alice, agent, { expected: 1, enabled: false, request: 'closed' });
     expect((await report(alice)).messages.messages).toBe(0);
     await f.restart();
-    await f.board.chats.toggle(alice, agent, 2, true, 'reopened');
+    await f.board.chats.toggle(alice, agent, { expected: 2, enabled: true, request: 'reopened' });
     expect(await report(alice)).toEqual(data);
     let forumChecks = 0;
     f.access(async (who, channel) => {
       if (who === alice && channel === forum && ++forumChecks === 3)
-        {await f.board.chats.toggle(alice, agent, 3, false, 'withdraw-before-delivery');}
+        {await f.board.chats.toggle(alice, agent, { expected: 3, enabled: false, request: 'withdraw-before-delivery' });}
       return true;
     });
     await expect(report(alice)).rejects.toThrow('conversation changed');

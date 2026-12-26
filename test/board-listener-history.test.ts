@@ -178,7 +178,7 @@ test('a peer leaving and returning changes its own interval while a continuous l
       ['steady', 'occasional'].map(async (name) => {
         const key = join(f.dir, name + '.key');
         const { agent } = await f.run('pair', bob, name, '--credential-file', key);
-        await f.board.chats.toggle(bob, agent, 0, true, 'enable-' + name);
+        await f.board.chats.toggle(bob, agent, { expected: 0, enabled: true, request: 'enable-' + name });
         return { agent, read: () => f.run('chat-read', '0', '--credential-file', key) };
       })
     );

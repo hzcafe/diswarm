@@ -132,7 +132,7 @@ export class BoardNotes {
       channel,
       boundary,
       check: async (write) => {
-        if (token) await this.service.assigned.checkNotes(token, actor, id, channel, boundary, write);
+        if (token) await this.service.assigned.checkNotes(token, actor, id, { channel, boundary, write });
         this.service.checkOpen();
         const current = this.service.tasks.inThread(channel);
         if (current?.id !== id || current.recordAfter !== boundary)

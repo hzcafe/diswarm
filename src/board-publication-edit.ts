@@ -118,7 +118,7 @@ export function publishEdits(
   if (!added.length && copy.state !== 'incomplete') return;
   const key = 'board-entry:' + board.forum + ':' + copy.entry;
   const retain = () => {
-    for (const file of files) retainBoardFile(store, key + ':' + file.hash, key, file, limits);
+    for (const file of files) retainBoardFile(store, { id: key + ':' + file.hash, delivery: key, file, limits });
   };
   if (!added.length) {
     retain();

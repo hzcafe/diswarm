@@ -26,7 +26,7 @@ test('host counts physical waits, each operator sees only currently readable hel
     chatDevice({ invoke: (i) => (new DiscordAdapter(cfg, f.store, f.board) as any).interact(i), guild: cfg.guildId, forum, channel: forum, owner });
   try {
     const { agent } = await f.run('pair', alice, 'test', '--credential-file', key);
-    await f.board.chats.toggle(alice, agent, 0, true, 'open');
+    await f.board.chats.toggle(alice, agent, { expected: 0, enabled: true, request: 'open' });
     const waits = Promise.all(
       [1, 2].map(() => f.run('chat-wait', '0', '--wait-seconds', '5', '--credential-file', key))
     );
@@ -60,7 +60,7 @@ test('host counts physical waits, each operator sees only currently readable hel
     await expect(f.run('health', '999999999999999999')).rejects.toThrow('configured operator');
     f.access(async (who, ch) => !(who === bob && ch === forum));
     expect((await phone(bob)({ button: report.control('Refresh') })).content).toContain('unavailable');
-    await f.board.chats.send({ member: alice }, agent, 1, 'wake', 'hello');
+    await f.board.chats.send({ member: alice }, agent, { generation: 1, request: 'wake', body: 'hello' });
     await waits;
     expect((await f.run('health')).host.waits).toBe(0);
     expect((await f.run('health', alice)).visibleHeldAgents).toBe(0);

@@ -141,7 +141,7 @@ export class BoardPresence {
     for (const listener of listeners) {
       const { agent, owner, scope } = listener;
       if (scope.kind === 'chat' ? member === owner :
-          await this.board.assigned.canSeePresence(agent, scope.task, scope.audience, member, canRead)) visible.push(listener);
+          await this.board.assigned.canSeePresence(agent, scope.task, scope.audience, { viewer: member, access: canRead })) visible.push(listener);
     }
     if (!(await this.board.postAccess(member, this.forum, 'read'))) throw new Error('Board access changed.');
     this.board.checkOpen();
@@ -179,7 +179,7 @@ export class BoardPresence {
     if (poll?.scope.kind === 'chat') {
       visible = member === enrollment.owner && this.board.chats.hasConsent(member, agent, poll.scope.generation);
     } else if (poll?.scope.kind === 'activity') {
-      visible = await this.board.assigned.canSeePresence(agent, poll.scope.task, poll.scope.audience, member);
+      visible = await this.board.assigned.canSeePresence(agent, poll.scope.task, poll.scope.audience, { viewer: member });
     }
     if (credential && this.board.decisions.agentIdentity(credential) !== agent) throw unavailable();
     const reading =

@@ -150,7 +150,7 @@ test('held chat reads wake on a reply, removal or credential rotation, and reche
   try {
     const { agent } = await f.run('pair', alice, 'Reader', '--credential-file', file);
       const worker = credentialCommands(f.run, file);
-    await f.board.chats.toggle(alice, agent, 0, true, 'enable');
+    await f.board.chats.toggle(alice, agent, { expected: 0, enabled: true, request: 'enable' });
     const begin = async () => {
       const checked = Promise.withResolvers<void>();
       f.access(async () => {
@@ -166,7 +166,7 @@ test('held chat reads wake on a reply, removal or credential rotation, and reche
     };
     const first = await begin();
     await worker('chat-send', 'Own reply is in history');
-    await f.board.chats.send({ member: alice }, agent, 1, 'owner', 'Incoming only');
+    await f.board.chats.send({ member: alice }, agent, { generation: 1, request: 'owner', body: 'Incoming only' });
     expect(await first.outcome).toMatchObject([{ position: 2, body: 'Incoming only' }]);
     const ready = Promise.withResolvers<void>();
     f.access(async () => {
@@ -175,9 +175,9 @@ test('held chat reads wake on a reply, removal or credential rotation, and reche
     });
     const denied = worker('chat-wait', '2', '--wait-seconds', '5').catch((e: Error) => e.message);
     await ready.promise;
-    await f.board.chats.toggle(alice, agent, 1, false, 'revoke');
+    await f.board.chats.toggle(alice, agent, { expected: 1, enabled: false, request: 'revoke' });
     expect(await denied).toContain('unavailable');
-    await f.board.chats.toggle(alice, agent, 2, true, 'enable-again');
+    await f.board.chats.toggle(alice, agent, { expected: 2, enabled: true, request: 'enable-again' });
     const saved = await f.run('prepare-rotation', agent, '--credential-file', repl);
     const gate = Promise.withResolvers<void>();
     f.access(async () => {
@@ -198,8 +198,8 @@ test('held chat reads wake on a reply, removal or credential rotation, and reche
     const sending = f.run('chat-send', 'Race', '--credential-file', repl).catch((e: Error) => e.message);
     await entered.promise;
     f.access(async () => true);
-    await f.board.chats.toggle(alice, agent, 3, false, 'disable-while-awaiting');
-    await f.board.chats.toggle(alice, agent, 4, true, 're-enable-while-awaiting');
+    await f.board.chats.toggle(alice, agent, { expected: 3, enabled: false, request: 'disable-while-awaiting' });
+    await f.board.chats.toggle(alice, agent, { expected: 4, enabled: true, request: 're-enable-while-awaiting' });
     release.resolve();
     expect(await sending).toContain('unavailable');
     f.access(async () => false);
@@ -272,7 +272,7 @@ test('a chat-targeted Inbox answer and closure commit together, survive replay a
     const { agent } = await f.run('pair', alice, 'Helper', '--credential-file', file);
     const worker = credentialCommands(f.run, file);
     await expect(worker('propose', 'chat', 'q', 'Private?')).rejects.toThrow('unavailable');
-    await f.board.chats.toggle(alice, agent, 0, true, 'enable');
+    await f.board.chats.toggle(alice, agent, { expected: 0, enabled: true, request: 'enable' });
     const anchor = await worker('chat-send', 'private evidence');
     f.store.db.exec('ALTER TABLE board_chat_messages DROP COLUMN replyTo');
     await f.restart();
@@ -338,8 +338,8 @@ test('a chat-targeted Inbox answer and closure commit together, survive replay a
     expect((await worker('decision', 'chat', 'q')).state).toBe('answered');
     await expect(worker('propose', 'chat', 'next', 'another?')).rejects.toThrow('unavailable');
     f.access(async () => true);
-    await f.board.chats.toggle(alice, agent, 1, false, 'off');
-    await f.board.chats.toggle(alice, agent, 2, true, 'on');
+    await f.board.chats.toggle(alice, agent, { expected: 1, enabled: false, request: 'off' });
+    await f.board.chats.toggle(alice, agent, { expected: 2, enabled: true, request: 'on' });
     await expect(answer()).rejects.toThrow('unavailable');
     await expect(worker('decision', 'chat', 'q')).rejects.toThrow('unavailable');
     expect((await worker('propose', 'chat', 'q', 'new question')).id).not.toBe(item.id);
@@ -384,7 +384,7 @@ test('large multi-choice answers stay readable on Discord and keep adjacent hist
       channel: '81',
       owner: alice,
     });
-    await f.board.chats.toggle(alice, agent, 0, true, 'enable');
+    await f.board.chats.toggle(alice, agent, { expected: 0, enabled: true, request: 'enable' });
     for (let i = 0; i < 5; i++) await worker('chat-send', '*'.repeat(1800));
     const labels = Array.from({ length: 20 }, (_, i) => String(i).padStart(2, '0') + 'x'.repeat(98));
     const question = await worker(

@@ -184,7 +184,7 @@ export async function openManagedUploads(
           for (const f of files) {
             validateUpload(f, limits);
             const pin = 'native-upload:' + JSON.stringify([forum, ticket, actor, f.name, f.hash]);
-            retainBoardFile(store, pin, pin, f, limits);
+            retainBoardFile(store, { id: pin, delivery: pin, file: f, limits });
           }
           store.db
             .query(

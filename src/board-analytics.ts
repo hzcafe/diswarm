@@ -7,6 +7,11 @@ import type { BoardService } from './board-service.js';
 import type { AnalyticsQuery, AnalyticsRead, AnalyticsScope, ReaderJob, ReaderReply } from './board-analytics-reader.js';
 import type { Store } from './store.js';
 
+function recordedChannel(task: Task): string {
+  if (task.channel === null) throw new Error(`Task ${task.id} has no Discord post to analyze.`);
+  return task.channel;
+}
+
 export class BoardAnalytics {
   constructor(
     private readonly store: Store,
@@ -36,7 +41,7 @@ export class BoardAnalytics {
       forum: this.board.tasks.forum,
       partition: this.board.discussionPartition(),
       tasks: tasks.map(task => ({
-        id: task.id, channel: task.channel!, cursor: task.cursor, snapshot: this.board.snapshotDiscussion(task)
+        id: task.id, channel: recordedChannel(task), cursor: task.cursor, snapshot: this.board.snapshotDiscussion(task)
       }))
     };
   }
@@ -153,7 +158,7 @@ export class BoardAnalytics {
     try {
       return await new Promise<AnalyticsRead>((resolve, reject) => {
         this.active = { resolve, reject };
-        reader.postMessage(job);
+        reader.postMessage(job, []);
       });
     } finally {
       signal.removeEventListener('abort', interrupt);

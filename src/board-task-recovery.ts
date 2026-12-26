@@ -5,7 +5,7 @@ import { checked, matchesFields, wireValue } from './validation.js';
 import { hasTable } from './sqlite-columns.js';
 import { sha256Hex, sha256Json } from './digest.js';
 import { registryPath } from './install.js';
-import { recoverAuthorCorrection } from './board-author-correction.js';
+import { recoverAuthorCorrection } from './board-author-recovery.js';
 import { verifiedReview,hasNativeWorkers, workerLauncher } from './board-supervised-claims.js';
 import { recoverManagedReply, nativeReplyTip, recordedReply } from './board-managed-replies.js';
 import {
@@ -438,7 +438,7 @@ class ReverseProjection {
               return original?.task === root ? original.entry : undefined;
             }
           }).condition);
-          this.board.activity.posted(local(), entry, entry, actor, m.text);
+          this.board.activity.posted(local(), { entry, seq: entry, actor, text: m.text });
         } else if (publication) {
           const parent = m.replyTo ? this.published(m.replyTo) : undefined;
           if (

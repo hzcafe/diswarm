@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { openBoardConnection } from '../src/board-connect.js';
+import { connectBoard, openBoardConnection } from '../src/board-connect.js';
 import { interactSpaces } from '../src/discord-spaces.js';
 import { chatDevice } from '../scripts/swarm-chat-fixture.js';
 import { verifyIntegration } from '../scripts/swarm-integration-fixture.js';
@@ -18,7 +18,7 @@ async function setup() {
   const spec = { key: 'desk', platform: 'tickets', agent, channel: lane, destination: 'desk:reviews' };
   const connections: Array<Awaited<ReturnType<typeof openBoardConnection>>> = [];
   const connect = async (key: string) => {
-    const conn = await openBoardConnection(f.dir, name, lane, file, key);
+    const conn = await connectBoard(f.dir, { board: name, channel: lane, keyFile: file, integration: key });
     connections.push(conn);
     return (path: string, body?: unknown, headers?: Record<string, string>) =>
       fetch(conn.url + path, {
@@ -84,7 +84,7 @@ test('a reviewed installation owns its queue across restart and a withdrawn or r
     expect(grant).toMatch(/^g\d+$/);
     const worker = await connect(spec.key);
     await expect(openBoardConnection(f.dir, name, lane, x.file)).rejects.toThrow();
-    await expect(openBoardConnection(f.dir, name, 'another', x.file, spec.key)).rejects.toThrow();
+    await expect(connectBoard(f.dir, { board: name, channel: 'another', keyFile: x.file, integration: spec.key })).rejects.toThrow();
     const reg = {
       watch: { pending: { tail: lane + ' --label status=review' } },
       sync: [{ key: 'desk', platform: 'tickets' }]

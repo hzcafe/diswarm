@@ -73,7 +73,7 @@ export async function interactSearch(input: ChatInputCommandInteraction | Button
       return;
     }
     const { text } = searchQuery(request.text);
-    const page = await board.browser.directory(actor, channel, text, cursor, { member });
+    const page = await board.browser.directory(actor, channel, text, { cursor, member });
     const profiles: ButtonBuilder[] = [];
     let back: string | undefined;
     const lines = page.entries.map(item => {

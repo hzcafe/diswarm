@@ -534,7 +534,7 @@ export class ManagedTaskWriter {
     if (command.action === 'correct-reply') {
       const task = ctx.tasks.get(command.id);
         const selection = command.selection;
-      const bound = authorBinding(this.store, this.forum, ctx, task, selection, pending.actor);
+      const bound = authorBinding(this.store, this.forum, ctx, { task, selection, actor: pending.actor });
       if (
         events.length !== 1 ||
         ctx.mappings.get(task.id)?.upstream !== command.root ||
@@ -547,11 +547,11 @@ export class ManagedTaskWriter {
         {throw new Error('The native correction lost the original contributor or accepted revision.');}
       const message = await this.eventMessage(ctx, pending.actor, first, 'Missing native author correction event.');
       await verifyEvidence(ctx,pending.actor,command.files);
-      const { fact, before } = verifiedCorrection(command, pending.actor, first, message, this.forum, bound.before);
+      const { fact, before } = verifiedCorrection(command, { actor: pending.actor, row: first, message, forum: this.forum, before: bound.before });
       return this.acceptEvent(ctx, pending, task, first, () => {
         const seq = ctx.appendFact(task.id, pending.actor, first, fact);
         const files = settledFiles(this.store, selection.channel, bound.message, before);
-        const payload = revisedDelivery(before, seq, bound.message, command.previous, files, command.text, ctx.ticket);
+        const payload = revisedDelivery(before, { entry: seq, message: bound.message, previous: command.previous, previousFiles: files, text: command.text, ticket: ctx.ticket });
         const copy = {
           entry: seq, id: task.id, event: first.event_id, post: selection.channel,
           boundary: selection.boundary, payload: JSON.stringify(payload), message: bound.message
@@ -947,7 +947,7 @@ export class ManagedTaskWriter {
   }
   async offersCorrection(park: NativeWriter, selection: ReplySelection, member: string) {
     this.schema();
-    if (!originalDelivery(this.store, this.forum, park.ticket, selection, member)) return false;
+    if (!originalDelivery(this.store, { forum: this.forum, ticket: park.ticket }, selection, member)) return false;
     try {
       return !(await this.readCorrection(park, member, selection)).removed;
     } catch (error) {
@@ -959,7 +959,7 @@ export class ManagedTaskWriter {
     return this.mounted(park, async (ctx) => {
       await authorize?.();
       const task = ctx.tasks.get(selection.task);
-      return authorBinding(this.store, this.forum, ctx, task, selection, 'discord:' + member).tip;
+      return authorBinding(this.store, this.forum, ctx, { task, selection, actor: 'discord:' + member }).tip;
     });
   }
   correct(
@@ -979,12 +979,12 @@ export class ManagedTaskWriter {
       if (
         task.channel !== selection.channel ||
         task.recordAfter !== selection.boundary ||
-        !originalDelivery(this.store, this.forum, ctx.ticket, selection, member)
+        !originalDelivery(this.store, { forum: this.forum, ticket: ctx.ticket }, selection, member)
       )
         {throw new Error('This reply is unavailable for correction.');}
       const prior = this.prior<ReplyReceipt>(ctx, actor, request, input);
       if (prior) return prior;
-      const bound = authorBinding(this.store, this.forum, ctx, task, selection, actor);
+      const bound = authorBinding(this.store, this.forum, ctx, { task, selection, actor });
       if (bound.tip.removed) throw new Error('This reply was withdrawn.');
       if (previous !== bound.tip.revision)
         {throw new RetryCorrection('The reply changed. Review its current version before continuing.');}

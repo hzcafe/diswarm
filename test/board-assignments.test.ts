@@ -430,10 +430,10 @@ test('message labels follow source edits and refuse deleted messages, stale form
     const reply=f.board.post('discord:'+bob,'one',input,task.id,{text:'choose one',source:input});
     const edited=f.board.post('discord:'+bob,'two',{...input,editedAt:1},task.id,{text:'choose two',source:{...input,editedAt:1}});
     const edit1=await f.board.browser.editor(bob,channel,edited.seq); const edit2=await f.board.browser.editor(bob,channel,reply.seq);
-    await f.board.browser.edit(bob,channel,edit1.token,'set','item','one');
-    await expect(f.board.browser.edit(bob,channel,edit2.token,'stale','item','two')).rejects.toThrow('changed');
-    await f.board.browser.edit(bob,channel,edit2.token,'different','format','image');
-    await expect(f.board.browser.edit(bob,channel,edit2.token,'reserved','board.task','completed')).rejects.toThrow('reserved');
+    await f.board.browser.edit(bob,channel,edit1.token,{request:'set',key:'item',value:'one'});
+    await expect(f.board.browser.edit(bob,channel,edit2.token,{request:'stale',key:'item',value:'two'})).rejects.toThrow('changed');
+    await f.board.browser.edit(bob,channel,edit2.token,{request:'different',key:'format',value:'image'});
+    await expect(f.board.browser.edit(bob,channel,edit2.token,{request:'reserved',key:'board.task',value:'completed'})).rejects.toThrow('reserved');
     const origin={task:task.id,channel,recordAfter:task.recordAfter!};
     const doc=[{text:'Private plan child',labels:{role:'review'}}];
     const preview=f.board.plans.preview(actor,'plan',origin,doc);
@@ -446,7 +446,7 @@ test('message labels follow source edits and refuse deleted messages, stale form
     await f.restart();
     expect(await f.run('labels',task.id,'--entry',String(edited.seq))).toEqual({format:'image',item:'one'});
     f.board.tasks.removeMessage(channel,input.message);
-    await expect(f.board.browser.edit(bob,channel,edit1.token,'later','item','reopen')).rejects.toThrow('removed');
+    await expect(f.board.browser.edit(bob,channel,edit1.token,{request:'later',key:'item',value:'reopen'})).rejects.toThrow('removed');
     f.access(async(_member,post)=>post!==channel);
     await expect(f.board.browser.take(alice,'1201',visible.token)).rejects.toThrow('no longer');
     expect((await f.board.browser.page(alice,'1201',query)).tasks).toEqual([]);

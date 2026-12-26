@@ -3,26 +3,12 @@ import { chatArguments } from './board-request.js';
 import { addColumns } from './sqlite-columns.js';
 import type { Store } from './store.js';
 import type { BoardService } from './board-service.js';
+import { chatPage, chatPreferences, insertChat, pageSize, unreadChats, type PageOrder, type Pair } from './board-chat-records.js';
 
 export { chatCommands } from './board-request.js';
 export const maxChatLength = 1800;
-const pageSize = 3;
 const unavailable = () => new Error('This agent conversation is unavailable.');
-export interface ChatEntry {
-  position: number;
-  author: string;
-  body: string;
-  seen: number;
-  at: number;
-  replyTo: number | null;
-}
-interface Pair {
-  agent: string;
-  owner: string;
-  name: string;
-  generation: number;
-  enabled: number;
-}
+export type { ChatEntry } from './board-chat-records.js';
 export interface ChatPanel {
   kind: 'chat';
   agent: string;
@@ -33,6 +19,10 @@ export interface ChatPanel {
   shown: number[];
 }
 type ChatActor = { member: string; credential?: never } | { credential: string; member?: never };
+interface Grant { mode: 'read' | 'write'; generation?: number }
+export interface ChatToggle { expected: number; enabled: boolean; request: string }
+export interface ChatDraft { generation: number; expected: number; body?: string }
+export interface ChatMessage { generation?: number; request: string; body: string; draftVersion?: number }
 const pairQuery = `SELECT a.owner,a.agent,a.name,COALESCE(c.generation,0) AS generation,COALESCE(c.enabled,0) AS enabled
   FROM board_agents a LEFT JOIN board_chats c ON c.forum=a.forum AND c.agent=a.agent AND c.owner=a.owner`;
 function position(value: string) {
@@ -69,13 +59,7 @@ export class BoardChats {
     if (!p) throw unavailable();
     return p;
   }
-  private async access<T>(
-    reader: ChatActor,
-    agent: string,
-    mode: 'read' | 'write',
-    generation: number | undefined,
-    work: (pair: Pair, actor: string) => T
-  ) {
+  private async access<T>(reader: ChatActor, agent: string, { mode, generation }: Grant, work: (pair: Pair, actor: string) => T) {
     const checked = () => {
       const pair = this.pair(agent);
       if (reader.credential !== undefined) {
@@ -110,8 +94,8 @@ export class BoardChats {
       .all(this.forum, owner, after, Number(unreadOnly));
     return cursorPage(rows, 20, pair => pair.cursor);
   }
-  toggle(owner: string, agent: string, expected: number, enabled: boolean, request: string) {
-    return this.access({ member: owner }, agent, 'write', undefined, (pair) => {
+  toggle(owner: string, agent: string, { expected, enabled, request }: ChatToggle) {
+    return this.access({ member: owner }, agent, { mode: 'write' }, (pair) => {
       const input = { action: 'chat-access', agent, expected, enabled };
       // The generic mutation receipt contains only the generation. Private bodies stay in the chat table.
       return this.board.tasks.write('discord:' + owner, request, input, () => {
@@ -130,32 +114,9 @@ export class BoardChats {
       return result;
     });
   }
-  private page(pair: Pair, actor: string, order: 'older' | 'after' | 'incoming', cursor: number) {
-    const forward = order !== 'older';
-    const rows = this.store.db
-      .query<
-        ChatEntry,
-        Array<string | number>
-      >(`SELECT position,author,body,seen,at,replyTo FROM board_chat_messages WHERE forum=? AND owner=? AND agent=? AND position ${forward ? '>' : '<'} ?${order === 'incoming' ? ' AND author!=?' : ''} ORDER BY position ${forward ? 'ASC' : 'DESC'} LIMIT 4`)
-      .all(this.forum, pair.owner, pair.agent, cursor, ...(order === 'incoming' ? [actor] : []));
-    const items: ChatEntry[] = [];
-    let chars = 0;
-    for (const entry of rows.slice(0, pageSize)) {
-      chars += entry.body.length;
-      if (!forward && chars > 5400) break;
-      items.push(entry);
-    }
-    const more = rows.length > items.length;
-    const next = items.at(-1)?.position ?? cursor;
-    return { ...pair, items: forward ? items : items.reverse(), unread: this.unread(pair, actor), more, next };
-  }
-  private unread(pair: Pair, actor: string) {
-    return this.store.db
-      .query<
-        { n: number },
-        [string, string, string, string]
-      >('SELECT count(*) AS n FROM board_chat_messages WHERE forum=? AND owner=? AND agent=? AND author!=? AND seen=0')
-      .get(this.forum, pair.owner, pair.agent, actor)!.n;
+  private page(pair: Pair, actor: string, order: PageOrder, cursor: number) {
+    const page = chatPage(this.store.db, this.forum, { pair, actor, order, cursor });
+    return { ...pair, items: page.items, unread: unreadChats(this.store.db, this.forum, pair, actor), more: page.more, next: page.next };
   }
   attention(owner: string, agent?: string, through = Number.MAX_SAFE_INTEGER) {
     const row = this.store.db
@@ -163,8 +124,8 @@ export class BoardChats {
         `SELECT COUNT(*) AS unread,COALESCE(MAX(id),0) AS head
       FROM board_chat_messages WHERE forum=? AND owner=? AND seen=0 AND author!=? AND id<=?${agent ? ' AND agent=?' : ''}`
       )
-      .get(this.forum, owner, 'discord:' + owner, through, ...(agent ? [agent] : []))!;
-    return row;
+      .get(this.forum, owner, 'discord:' + owner, through, ...(agent ? [agent] : []));
+    return row ?? { unread: 0, head: 0 };
   }
   markAll(owner: string, head: number) {
     return this.store.db
@@ -172,17 +133,10 @@ export class BoardChats {
       .run(this.forum, owner, 'discord:' + owner, head).changes;
   }
   private preferences(pair: Pair) {
-    return (
-      this.store.db
-        .query<
-          { before: number | null; draft: string; draftVersion: number },
-          [string, string, string]
-        >('SELECT before,draft,draftVersion FROM board_chat_preferences WHERE forum=? AND owner=? AND agent=?')
-        .get(this.forum, pair.owner, pair.agent) ?? { before: null, draft: '', draftVersion: 0 }
-    );
+    return chatPreferences(this.store.db, this.forum, pair);
   }
   memberPage(owner: string, agent: string, before?: number, generation?: number) {
-    return this.access({ member: owner }, agent, 'read', generation, (p, actor) => {
+    return this.access({ member: owner }, agent, { mode: 'read', generation }, (p, actor) => {
       if (before !== undefined)
         {this.store.db
           .query(
@@ -199,8 +153,8 @@ export class BoardChats {
       };
     });
   }
-  draft(owner: string, agent: string, generation: number, expected: number, body?: string) {
-    return this.access({ member: owner }, agent, 'read', generation, (p) => {
+  draft(owner: string, agent: string, { generation, expected, body }: ChatDraft) {
+    return this.access({ member: owner }, agent, { mode: 'read', generation }, (p) => {
       const prefs = this.preferences(p);
       if (body !== undefined && body === prefs.draft) return { body, version: prefs.draftVersion };
       if (prefs.draftVersion !== expected)
@@ -216,28 +170,8 @@ export class BoardChats {
       return { body, version: expected + 1 };
     });
   }
-  private insert(p: Pair, actor: string, request: string, body: string, replyTo: number | null) {
-    const agent = p.agent;
-    const prior = this.store.db
-      .query<
-        { agent: string; owner: string; position: number; body: string; replyTo: number | null },
-        [string, string, string]
-      >('SELECT agent,owner,position,body,replyTo FROM board_chat_messages WHERE forum=? AND author=? AND request=?')
-      .get(this.forum, actor, request);
-    if (prior) {
-      if (prior.agent !== agent || prior.owner !== p.owner || prior.body !== body || prior.replyTo !== replyTo)
-        {throw new Error('This request ID already has a different chat message.');}
-      return { position: prior.position };
-    }
-    return this.store.db
-      .query<{ position: number }, Array<string | number | null>>(
-        `INSERT INTO board_chat_messages(forum,owner,agent,position,author,request,body,at,replyTo)
-        SELECT ?,?,?,COALESCE(MAX(position),0)+1,?,?,?,?,? FROM board_chat_messages WHERE forum=? AND owner=? AND agent=? RETURNING position`
-      )
-      .get(this.forum, p.owner, agent, actor, request, body, Date.now(), replyTo, this.forum, p.owner, agent)!;
-  }
   source(owner: string, agent: string, seq: number) {
-    if (!Number.isSafeInteger(seq) || seq < 1) return;
+    if (!Number.isSafeInteger(seq) || seq < 1) return undefined;
     return (
       this.store.db
         .query<
@@ -269,26 +203,19 @@ export class BoardChats {
     generation: number,
     work: (post: (request: string, text: string, replyTo: number | null) => number) => T
   ) {
-    const result = await this.access({ member: owner }, agent, 'write', generation, (p, actor) => {
+    const result = await this.access({ member: owner }, agent, { mode: 'write', generation }, (p, actor) => {
       if (!p.enabled) throw unavailable();
-      return work((request, text, replyTo) => this.insert(p, actor, request, text, replyTo).position);
+      return work((request, text, replyTo) => insertChat(this.store.db, this.forum, p, { actor, request, body: text, replyTo }).position);
     });
     this.notify(agent);
     return result;
   }
-  send(
-    reader: ChatActor,
-    agent: string,
-    generation: number | undefined,
-    request: string,
-    body: string,
-    draftVersion?: number
-  ) {
+  send(reader: ChatActor, agent: string, { generation, request, body, draftVersion }: ChatMessage) {
     if (!body.trim() || body.length > maxChatLength || !request || request.length > 200)
       {throw new Error('Supply a message of 1–1800 characters and a request ID of up to 200 characters.');}
-    return this.access(reader, agent, 'write', generation, (p, actor) => {
+    return this.access(reader, agent, { mode: 'write', generation }, (p, actor) => {
       if (!p.enabled) throw unavailable();
-      const result = this.insert(p, actor, request, body, null);
+      const result = insertChat(this.store.db, this.forum, p, { actor, request, body, replyTo: null });
       // A successful send clears only the draft that this device started with.
       if (reader.member && draftVersion !== undefined)
         {this.store.db
@@ -306,7 +233,7 @@ export class BoardChats {
   mark(reader: ChatActor, agent: string, generation: number | undefined, positions: number[]) {
     if (!positions.length || positions.length > pageSize || positions.some((n) => !Number.isSafeInteger(n) || n <= 0))
       {throw new Error('Choose up to three displayed chat positions.');}
-    return this.access(reader, agent, 'read', generation, (p, actor) => ({
+    return this.access(reader, agent, { mode: 'read', generation }, (p, actor) => ({
       marked: this.store.db
         .query(
           `UPDATE board_chat_messages SET seen=1
@@ -319,7 +246,7 @@ export class BoardChats {
     const agent = this.board.decisions.agentIdentity(token); const reader = { credential: token };
     const command = chatArguments(args);
     if (!command) throw new Error('Use chat-read [AFTER], chat-send MESSAGE, chat-seen POSITION…, or chat-wait AFTER.');
-    if (command[0] === 'chat-send') return this.send(reader, agent, undefined, request, command[1]);
+    if (command[0] === 'chat-send') return this.send(reader, agent, { request, body: command[1] });
     if (command[0] === 'chat-seen') {
       const [, ...positions] = command;
       return this.mark(reader, agent, undefined, positions.map(position));
@@ -327,7 +254,7 @@ export class BoardChats {
     const [action, cursor] = command; const after = position(cursor ?? '0');
     const generation = this.pair(agent).generation; const ticket = this.board.presence.begin();
     const read = () =>
-      this.access(reader, agent, 'read', generation, (p, actor) => {
+      this.access(reader, agent, { mode: 'read', generation }, (p, actor) => {
         signal.throwIfAborted();
         const result = this.page(p, actor, action === 'chat-wait' ? 'incoming' : 'after', after);
         const matching = action === 'chat-wait' ? result.items.length > 0 : Boolean(this.store.db.query(

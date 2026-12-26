@@ -120,7 +120,7 @@ export class BoardReplyCorrections {
         const previousFiles: UploadedFile[] = JSON.parse(
           this.store.getMeta('attachments:' + selection.channel + ':' + row.message) ?? '[]'
         );
-        this.store.revise(key, revisedDelivery(delivery, entry, row.message, revision, previousFiles, text));
+        this.store.revise(key, revisedDelivery(delivery, { entry, message: row.message, previous: revision, previousFiles, text }));
         return { seq: entry };
       });
     }, false);

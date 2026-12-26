@@ -1,29 +1,13 @@
-import { boardProse } from './board-markdown.js';
+import { activityMentions, mentionedRecipients, taskWorkers } from './board-activity-mentions.js';
+import { activityPage, type ActivityQuery, type ActivityScope, type ActivityView } from './board-activity-page.js';
 import type { Task, TaskBoard } from './board.js';
 import type { Store } from './store.js';
 import type { ReactionChange } from './board-reactions.js';
+export { activityMentions } from './board-activity-mentions.js';
 
-export const activityViews = ['unread', 'all', 'mentions', 'replies', 'reactions'] as const;
-export type ActivityView = (typeof activityViews)[number];
+export { activityViews, type ActivityItem, type ActivityScope, type ActivityView } from './board-activity-page.js';
 export const followModes = ['auto', 'follow', 'mute'] as const;
 export type FollowMode = (typeof followModes)[number];
-export interface ActivityScope {
-  id: string;
-  boundary: number;
-  channel: string | null;
-}
-export interface ActivityItem {
-  event: number;
-  entry: number;
-  root: string;
-  actor: string;
-  reason: 'mention' | 'reply' | 'reaction';
-  emoji: string;
-  seen: boolean;
-  text: string;
-  channel: string | null;
-  message: string | null;
-}
 export interface ActivityPanel {
   kind: 'activity';
   view: ActivityView;
@@ -37,32 +21,11 @@ export interface ActivityPanel {
   subscription?: { id: string; boundary: number; revision: number };
 }
 
-export function activityMentions(text: string, namedChannel = false) {
-  const direct = new Set<string>(); const groups = new Set<string>();
-  if (!text.includes('@')) return { direct, groups };
-  boardProse(text, '@', (raw) => {
-    if (namedChannel) {
-      for (const hit of raw.matchAll(/(?<![\w@/\\.-])@\[vercel:user:discordex-([a-zA-Z0-9_-]+)\]/g)) {
-        const actor = Buffer.from(hit[1]!, 'base64url').toString();
-        if (
-          /^(discord:\d{15,20}|agent:[a-f0-9-]{36})$/.test(actor) &&
-          Buffer.from(actor).toString('base64url') === hit[1]
-        )
-          {direct.add(actor);}
-      }
-      for (const hit of raw.matchAll(/(?<![\w@/\\.-])@(people|everyone)(?![\w-]|\.\w)/gi))
-        {groups.add(hit[1]!.toLowerCase() === 'people' ? 'humans' : 'all');}
-    }
-    for (const m of raw.matchAll(
-      /(?<![\w@/\\.-])(?:<@!?(\d{1,20})>|@\[((?:discord:\d{1,20}|agent:[\da-f-]{36}|local:\d+\+[\w.-]{1,80}|agents-of:discord:\d{1,20}))\]|@(myagents|agents|humans|all)(?![\w-]|\.\w))/gi
-    )) {
-      if (m[1]) direct.add('discord:' + m[1]);
-      else if (m[2]?.toLowerCase().startsWith('agents-of:')) groups.add(m[2].toLowerCase());
-      else if (m[2]) direct.add(/^local:/i.test(m[2]) ? 'local:' + m[2].slice(6) : m[2].toLowerCase());
-      else groups.add(m[3]!.toLowerCase());
-    }
-  });
-  return { direct, groups };
+export interface ActivityPost { entry: number; seq: number; actor: string; text: string; edit?: boolean }
+export type { ActivityQuery } from './board-activity-page.js';
+interface Recording {
+  task: Task; scope: ActivityScope; post: ActivityPost; previous: Array<{ recipient: string }>;
+  direct: Set<string>; followed: Set<string>; workers: Set<string>;
 }
 
 export class BoardActivity {
@@ -171,60 +134,55 @@ export class BoardActivity {
       )
       .run(this.tasks.forum, task.id, entry, revision);
   }
-  posted(task: Task, entry: number, seq: number, actor: string, text: string, edit = false) {
+  posted(task: Task, post: ActivityPost) {
+    const { entry, actor, edit = false } = post;
     const scope = this.scope(task);
-      const { forum } = this.tasks;
-      const db = this.store.db;
     if (entry !== task.cursor && entry <= scope.boundary) return;
     this.seed(task, scope);
-    this.remember(task, entry, seq);
-    const { direct, groups } = activityMentions(text);
-    const followers = new Set(
-      db
-        .query<{ actor: string }, [string, string, number]>(
-          "SELECT actor FROM board_activity_subscriptions WHERE forum=? AND root=? AND boundary=? AND (mode='follow' OR (mode='auto' AND participated=1))"
-        )
-        .all(forum, task.id, scope.boundary)
-        .map((r) => r.actor)
-    );
-    if (this.subscription(task.owner, task).following) followers.add(task.owner);
-    // Agent membership is the current assignment or an admitted holder. Recheck both assignment and original audience on reads.
-    const workers = new Set(
-      [
-        task.assignee,
-        ...(task.state === 'claimed' && task.until && task.until > this.now() ? [task.holder] : [])
-      ].filter((v): v is string => Boolean(v?.startsWith('agent:')))
-    );
-    for (const candidate of [...direct])
-      {if (candidate.startsWith('agent:') && !workers.has(candidate)) direct.delete(candidate);}
-    const owners = [...groups]
-      .filter((g) => g.startsWith('agents-of:discord:'))
-      .map((g) => g.slice('agents-of:discord:'.length));
-    if (groups.has('myagents') && actor.startsWith('discord:')) owners.push(actor.slice(8));
-    for (const person of followers) {
-      if ((groups.has('humans') || groups.has('all')) && /^(?:discord|local):/.test(person)) direct.add(person);
-      if (!workers.has(person) || !person.startsWith('agent:') || !groups.size) continue;
-      if (groups.has('agents') || groups.has('all')) {
-        direct.add(person);
-        continue;
-      }
-      if (owners.some((owner) => this.ownsAgent(owner, person.slice(6)))) direct.add(person);
-    }
-    direct.delete(actor);
-    const previous = edit
-      ? db
-          .query<
-            { recipient: string; followed: number; mentioned: number },
-            [string, string, number, number]
-          >("SELECT recipient,followed,mentioned FROM board_activity_items WHERE forum=? AND root=? AND boundary=? AND entry=? AND kind='message'")
-          .all(forum, task.id, scope.boundary, entry)
-      : [];
+    this.remember(task, entry, post.seq);
+    const followers = this.followers(task, scope);
+    const workers = taskWorkers(task, this.now);
+    const direct = mentionedRecipients({
+      ...activityMentions(post.text), actor, followers, workers, ownsAgent: this.ownsAgent
+    });
+    const previous = edit ? this.previousRecipients(task, scope, entry) : [];
     const followed = edit
       ? new Set(previous.filter((r) => r.followed).map((r) => r.recipient))
       : entry === task.cursor
         ? new Set<string>()
         : followers;
     followed.delete(actor);
+    this.record({ task, scope, post, previous, direct, followed, workers });
+    if (!edit)
+      {this.store.db.query(
+        `INSERT INTO board_activity_subscriptions VALUES(?,?,?,?,'auto',0,1)
+      ON CONFLICT(forum,root,boundary,actor) DO UPDATE SET participated=1`
+      ).run(this.tasks.forum, task.id, scope.boundary, actor);}
+  }
+  private followers(task: Task, scope: ActivityScope) {
+    const followers = new Set(
+      this.store.db
+        .query<{ actor: string }, [string, string, number]>(
+          "SELECT actor FROM board_activity_subscriptions WHERE forum=? AND root=? AND boundary=? AND (mode='follow' OR (mode='auto' AND participated=1))"
+        )
+        .all(this.tasks.forum, task.id, scope.boundary)
+        .map((r) => r.actor)
+    );
+    if (this.subscription(task.owner, task).following) followers.add(task.owner);
+    return followers;
+  }
+  private previousRecipients(task: Task, scope: ActivityScope, entry: number) {
+    return this.store.db
+      .query<
+        { recipient: string; followed: number; mentioned: number },
+        [string, string, number, number]
+      >("SELECT recipient,followed,mentioned FROM board_activity_items WHERE forum=? AND root=? AND boundary=? AND entry=? AND kind='message'")
+      .all(this.tasks.forum, task.id, scope.boundary, entry);
+  }
+  // Recheck both assignment and original audience on reads.
+  private record({ task, scope, post: { entry, seq, actor }, previous, direct, followed, workers }: Recording) {
+    const { forum } = this.tasks;
+    const db = this.store.db;
     for (const { recipient } of previous)
       {if (!direct.has(recipient) && !followed.has(recipient))
         {db.query(
@@ -237,23 +195,8 @@ export class BoardActivity {
       followed=excluded.followed,mentioned=excluded.mentioned`);
     for (const person of new Set([...direct, ...followed])) {
       if (person.startsWith('agent:') && !workers.has(person)) continue;
-      add.run(
-        forum,
-        person,
-        task.id,
-        scope.boundary,
-        entry,
-        actor,
-        seq,
-        Number(followed.has(person)),
-        Number(direct.has(person))
-      );
+      add.run(forum, person, task.id, scope.boundary, entry, actor, seq, Number(followed.has(person)), Number(direct.has(person)));
     }
-    if (!edit)
-      {db.query(
-        `INSERT INTO board_activity_subscriptions VALUES(?,?,?,?,'auto',0,1)
-      ON CONFLICT(forum,root,boundary,actor) DO UPDATE SET participated=1`
-      ).run(forum, task.id, scope.boundary, actor);}
   }
   removed(id: string, entry: number) {
     this.store.db
@@ -288,25 +231,25 @@ export class BoardActivity {
         .run(...args);
       return;
     }
-    if (!change.on) return;
-    if (
-      !this.store.db
-        .query('SELECT 1 FROM board_activity_messages WHERE forum=? AND root=? AND entry=?')
-        .get(this.tasks.forum, task.id, target.seq)
-    ) {
-      const original = this.tasks.historyEntry(task.id, target.seq);
-      const revision = original?.source
-        ? this.tasks.source(original.source.channel, original.source.message)?.seq
-        : target.seq;
-      if (!revision) return;
-      this.remember(task, target.seq, revision);
-    }
+    if (!change.on || !this.rememberReacted(task, target.seq)) return;
     this.store.db
       .query(
         `INSERT OR IGNORE INTO board_activity_items(forum,recipient,root,boundary,entry,kind,actor,emoji,event,followed,mentioned)
       VALUES(?,?,?,?,?,'reaction',?,?,?,0,0)`
       )
       .run(...args, seq);
+  }
+  private rememberReacted(task: Task, seq: number): boolean {
+    if (this.store.db
+      .query('SELECT 1 FROM board_activity_messages WHERE forum=? AND root=? AND entry=?')
+      .get(this.tasks.forum, task.id, seq)) {return true;}
+    const original = this.tasks.historyEntry(task.id, seq);
+    const revision = original?.source
+      ? this.tasks.source(original.source.channel, original.source.message)?.seq
+      : seq;
+    if (!revision) return false;
+    this.remember(task, seq, revision);
+    return true;
   }
   roots(actor: string) {
     return this.store.db
@@ -316,40 +259,8 @@ export class BoardActivity {
       .all(this.tasks.forum, actor)
       .map((r) => r.root);
   }
-  page(
-    actor: string,
-    scopes: ActivityScope[],
-    view: ActivityView,
-    head: number,
-    before: number | null,
-    after?: number
-  ) {
-    const selector = {
-      all: '1',
-      unread: 'i.seen=0',
-      mentions: 'i.mentioned=1',
-      replies: 'i.followed=1 AND i.mentioned=0',
-      reactions: "i.kind='reaction'"
-    }[view];
-    const from = ` FROM board_activity_items i JOIN json_each(?) s ON i.root=json_extract(s.value,'$.id') AND i.boundary=json_extract(s.value,'$.boundary')
-      WHERE i.forum=? AND i.recipient=? AND i.event<=?`;
-    const args = [JSON.stringify(scopes), this.tasks.forum, actor, head] as const;
-    const unread = this.store.db
-      .query<{ n: number }, [string, string, string, number]>('SELECT COUNT(*) AS n' + from + ' AND i.seen=0')
-      .get(...args)!.n;
-    const rows = this.store.db
-      .query<Omit<ActivityItem, 'seen'> & { seen: number }, Array<string | number>>(
-        `WITH page AS (
-      SELECT i.*,json_extract(s.value,'$.channel') AS channel ${from} AND ${selector} AND i.event ${after !== undefined ? '>' : '<'} ?
-      ORDER BY i.event ${after !== undefined ? 'ASC' : 'DESC'} LIMIT 6)
-      SELECT p.event,p.entry,p.root,p.actor,p.emoji,p.seen,p.channel,CASE WHEN p.kind='reaction' THEN 'reaction' WHEN p.mentioned=1 THEN 'mention' ELSE 'reply' END AS reason,
-      substr(COALESCE(NULLIF(json_extract(e.fact,'$.text'),''),json_extract(e.fact,'$.files[0].name'),''),1,200) AS text,COALESCE(json_extract(e.fact,'$.source.message'),o.message) AS message
-      FROM page p JOIN board_activity_messages m ON m.forum=p.forum AND m.root=p.root AND m.entry=p.entry JOIN board_events e ON e.seq=m.revision
-      LEFT JOIN board_tasks t ON t.forum=p.forum AND t.id=p.root LEFT JOIN outbox o ON o.channel=p.channel AND o.key=CASE WHEN p.entry=json_extract(t.view,'$.cursor')
-      THEN 'board:'||p.forum||':'||p.root||':'||p.channel ELSE 'board-entry:'||p.forum||':'||p.entry END ORDER BY p.event ${after !== undefined ? 'ASC' : 'DESC'}`
-      )
-      .all(...args, after ?? before ?? Number.MAX_SAFE_INTEGER);
-    return { items: rows.slice(0, 5).map((r) => ({ ...r, seen: Boolean(r.seen) })), more: rows.length > 5, unread };
+  page(actor: string, scopes: ActivityScope[], { view, head, before, after }: ActivityQuery) {
+    return activityPage(this.store, { forum: this.tasks.forum, actor, scopes, view, head, before, after });
   }
   mark(actor: string, scopes: ActivityScope[], panel: ActivityPanel, all: boolean) {
     const result = this.store.db

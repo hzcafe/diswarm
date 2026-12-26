@@ -133,11 +133,11 @@ test('moving a visible channel preserves hidden slots in a saved group and in un
       .run('older', bob, 1, JSON.stringify(saved), 'old', '');
     const visible = new Set(['a', 'c', 'x', 'z', 'y']); const archived = new Set(['y']);
     const edit = (version: number, change: import('../src/board-channel-groups.js').LayoutChange) =>
-      personalChannels(f.store, 'older', bob, visible, { version, change, request: String(version) }, archived);
+      personalChannels(f.store, 'older', bob, { readable: visible, edit: { version, change, request: String(version) }, archived });
     edit(1, { action: 'archive-filter', hide: true });
     expect(edit(2, { action: 'move-channel', path: 'c', direction: -1 }).groups[0]?.channels).toEqual(['c', 'a']);
     expect(edit(3, { action: 'move-channel', path: 'z', direction: -1 }).ungrouped).toEqual(['z', 'x']);
-    const restored = personalChannels(f.store, 'older', bob, paths);
+    const restored = personalChannels(f.store, 'older', bob, { readable: paths });
     expect(restored.groups[0]?.channels).toEqual(['c', 'b', 'a']);
     expect(restored.ungrouped).toEqual(['z', 'y', 'x']);
   } finally {
@@ -151,14 +151,14 @@ test('group limits reject an edit atomically and group removal frees channel cap
   try {
     const paths = new Set(Array.from({ length: 1001 }, (_, i) => 'work/c' + i));
     const edit = (change: import('../src/board-channel-groups.js').LayoutChange, version: number) =>
-      personalChannels(f.store, 'size-fixture', bob, paths, { change, version, request: crypto.randomUUID() });
+      personalChannels(f.store, 'size-fixture', bob, { readable: paths, edit: { change, version, request: crypto.randomUUID() } });
     let version = 0;
     const group = edit({ action: 'create', name: 'Full group' }, version++).groups[0]!.id;
     for (let i = 1; i < 50; i++) edit({ action: 'create', name: 'Group ' + i }, version++);
     expect(() => edit({ action: 'create', name: 'Overflow' }, version)).toThrow('50 groups');
     for (let i = 0; i < 1000; i++) edit({ action: 'assign', path: 'work/c' + i, destination: group }, version++);
     expect(() => edit({ action: 'assign', path: 'work/c1000', destination: group }, version)).toThrow('1,000 channels');
-    const hidden = personalChannels(f.store, 'size-fixture', bob, new Set(['work/c1000']));
+    const hidden = personalChannels(f.store, 'size-fixture', bob, { readable: new Set(['work/c1000']) });
     expect(hidden.version).toBe(version);
     expect(hidden.groups[0]!.channels).toEqual([]);
     expect(hidden.ungrouped).toEqual(['work/c1000']);

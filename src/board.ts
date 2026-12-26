@@ -793,7 +793,7 @@ export class TaskBoard extends TaskViews {
         {return { seq: previous.seq };}
       const { seq } = this.insert(id, actor, { type: previous ? 'message.edited' : 'message.replied', ...entry });
       const target = previous ? this.messageTarget(task, seq) : { seq, author: actor };
-      this.activity.posted(task, target.seq, seq, target.author, entry.text, Boolean(previous));
+      this.activity.posted(task, { entry: target.seq, seq, actor: target.author, text: entry.text, edit: Boolean(previous) });
       commit(seq, task);
       return { seq };
     });
@@ -811,7 +811,7 @@ export class TaskBoard extends TaskViews {
     const { seq } = this.insert(task.id, actor, {
       text, files, replyTo, type: 'message.edited', revises: original, ...(selected ? {} : { hostOnly: true as const })
     }, at);
-    if (selected) this.activity.posted(task, original, seq, actor, text, true);
+    if (selected) this.activity.posted(task, { entry: original, seq, actor, text, edit: true });
     return seq;
   }
   withdrawn(task: string, original: number, partition = this.forum) {
@@ -1052,7 +1052,7 @@ export class TaskBoard extends TaskViews {
           {task = this.append(task.id, actor, { type: 'message.labeled', entry: task.cursor, changes }, task);}
       }
       if (command.assignee !== undefined) task = this.assign(task, actor, command.assignee, origin);
-      this.activity.posted(task, task.cursor, task.cursor, actor, task.text);
+      this.activity.posted(task, { entry: task.cursor, seq: task.cursor, actor, text: task.text });
       return ready
         ? this.append(task.id, 'board', { type: 'task.ready' }, task)
         : task;

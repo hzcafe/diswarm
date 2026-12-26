@@ -1,7 +1,7 @@
 import { artifactKind } from './media-format.js';
 export { artifactKind } from './media-format.js';
 import { sha256Hex } from './digest.js';
-import { constants } from 'node:fs';
+import { constants, type BigIntStats } from 'node:fs';
 import { open, realpath, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, relative, resolve } from 'node:path';
 import { homedir } from 'node:os';
@@ -20,19 +20,52 @@ const sensitive = (path: string) => path.split('/').some(part =>
 export const safeName = (path: string) => basename(path).replace(/[^a-zA-Z0-9_.-]/g, '_').slice(-100).replace(/^SPOILER_/i, '') || 'file';
 export class BoardEvidenceFull extends Error {}
 
-export function retainBoardFile(
-  store: Store, id: string, delivery: string, file: Pick<UploadFile, 'name' | 'hash' | 'data'>,
-  limits: ArtifactConfig, at = Date.now()
-) {
+export interface RetainedBoardFile {
+  id: string; delivery: string; file: Pick<UploadFile, 'name' | 'hash' | 'data'>; limits: ArtifactConfig; at?: number;
+}
+
+export function retainBoardFile(store: Store, { id, delivery, file, limits, at = Date.now() }: RetainedBoardFile) {
   const expires = at + limits.retentionDays * 86_400_000;
   if (!store.saveArtifact(id, delivery, JSON.stringify({ name: file.name }), file.hash, file.data, limits.cacheBytes, expires))
     {throw new BoardEvidenceFull('Board evidence storage is full');}
 }
 
+const shareable = (path: string, roots: string[]) => !sensitive(path) && roots.some(root => inside(root, path));
+function requireShareable(path: string, roots: string[]) {
+  if (!shareable(path, roots)) throw new Error('outside file-sharing permissions');
+}
+
+type OpenedFile = Awaited<ReturnType<typeof open>>;
+type FileStats = BigIntStats;
+
+async function openedPath(file: OpenedFile, canonical: string, before: FileStats): Promise<string> {
+  if (process.platform !== 'darwin') return realpath(`/proc/self/fd/${file.fd}`);
+  const opened = await realpath(canonical);
+  const target = await stat(opened, { bigint: true });
+  if (before.dev !== target.dev || before.ino !== target.ino) throw new Error('changed while being opened');
+  return opened;
+}
+
+async function readWhole(file: OpenedFile, size: bigint): Promise<Buffer> {
+  const data = Buffer.alloc(Number(size) + 1);
+  let length = 0;
+  while (length < data.length) {
+    const { bytesRead } = await file.read(data, length, data.length - length, length);
+    if (!bytesRead) break;
+    length += bytesRead;
+  }
+  return data.subarray(0, length);
+}
+
+function unchanged(before: FileStats, after: FileStats, length: number): boolean {
+  return BigInt(length) === before.size && before.size === after.size
+    && before.mtimeNs === after.mtimeNs && before.ctimeNs === after.ctimeNs;
+}
+
 export async function readSharedFile(path: string, roots: string[], limit: number, extensions = artifactExtensions): Promise<{ result: { path: string; artifact: Artifact }; bytes: Buffer }> {
-  if (sensitive(path) || !roots.some(root => inside(root, path))) throw new Error('outside file-sharing permissions');
+  requireShareable(path, roots);
   const canonical = await realpath(path);
-  if (sensitive(canonical) || !roots.some(root => inside(root, canonical))) throw new Error('outside file-sharing permissions');
+  requireShareable(canonical, roots);
   if (!extensions.has(extname(canonical).toLowerCase())) throw new Error('target is not a supported document or media file');
   // Nonblocking keeps a swapped FIFO from hanging the bridge. The opened descriptor is checked as well,
   // which closes the race where a parent directory becomes a symlink.
@@ -40,28 +73,41 @@ export async function readSharedFile(path: string, roots: string[], limit: numbe
   try {
     const before = await file.stat({ bigint: true });
     if (!before.isFile()) throw new Error('not a regular file');
-    const opened = await realpath(process.platform === 'darwin' ? canonical : `/proc/self/fd/${file.fd}`);
-    if (process.platform === 'darwin') {
-      const target = await stat(opened, { bigint: true });
-      if (before.dev !== target.dev || before.ino !== target.ino) throw new Error('changed while being opened');
-    }
-    if (sensitive(opened) || !roots.some(root => inside(root, opened))) throw new Error('outside file-sharing permissions');
+    const opened = await openedPath(file, canonical, before);
+    requireShareable(opened, roots);
     if (before.size > BigInt(limit)) throw new Error('exceeds the attachment size limit');
-    const data = Buffer.alloc(Number(before.size) + 1);
-    let length = 0;
-    while (length < data.length) {
-      const { bytesRead } = await file.read(data, length, data.length - length, length);
-      if (!bytesRead) break;
-      length += bytesRead;
-    }
-    const after = await file.stat({ bigint: true });
-    if (BigInt(length) !== before.size || before.size !== after.size || before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs) {
-      throw new Error('changed while being read');
-    }
-    const bytes = data.subarray(0, length);
-    return { bytes, result: { path: opened, artifact: { hash: sha256Hex(bytes), name: safeName(path), size: length, kind: artifactKind(path, bytes) } } };
+    const bytes = await readWhole(file, before.size);
+    if (!unchanged(before, await file.stat({ bigint: true }), bytes.length)) throw new Error('changed while being read');
+    return { bytes, result: { path: opened, artifact: { hash: sha256Hex(bytes), name: safeName(path), size: bytes.length, kind: artifactKind(path, bytes) } } };
   } finally { await file.close(); }
 }
+
+const errorCode = (error: unknown): unknown =>
+  error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+const codeReasons: Record<string, string> = {
+  ENOENT: 'file is unavailable on this host', ENOTDIR: 'file is unavailable on this host',
+  EACCES: 'file is not readable', EPERM: 'file is not readable',
+};
+function readFailure(error: unknown): string {
+  const code = errorCode(error);
+  if (typeof code === 'string' && Object.hasOwn(codeReasons, code)) return codeReasons[code] ?? 'file could not be read';
+  if (code) return 'file could not be read';
+  return error instanceof Error ? error.message : 'file could not be read';
+}
+
+interface Collection {
+  artifacts: Artifact[]; notes: string[]; names: Set<string>; remaining: number;
+}
+
+function uniqueName(artifact: Artifact, names: Set<string>): string {
+  let name = artifact.name;
+  for (let suffix = 1; names.has(name); suffix++) {
+    name = `${basename(artifact.name, extname(artifact.name))}-${artifact.hash.slice(0, 8)}-${suffix}${extname(artifact.name)}`;
+  }
+  return name;
+}
+
+interface Reference { reference: string; path: string; label: string }
 
 /** Snapshots live in SQLite, independently of the source file and Discord attachment URLs. */
 export class Artifacts {
@@ -70,62 +116,68 @@ export class Artifacts {
   async prepare(deliveryKey: string, delivery: Delivery): Promise<Delivery> {
     const request = delivery.artifactRequest;
     if (!this.options.enabled || !request) return delivery;
-    const configured = [request.cwd, ...this.options.roots].map(root => resolve(root));
-    const roots = [...configured, ...await Promise.all(configured.map(async root => {
-      try { return await realpath(root); } catch { return resolve(root); }
-    }))];
+    const roots = await sharingRoots([request.cwd, ...this.options.roots]);
     this.store.pruneArtifacts(Date.now() - this.options.retentionDays * 86_400_000);
-    const artifacts: Artifact[] = [];
-    const notes: string[] = [];
-    const hashes = new Set<string>();
-    const names = new Set([delivery.file?.name ?? 'response.md']);
+    const into = this.collection(delivery);
+    for (const reference of request.references.slice(0, 32).filter(r => artifactExtensions.has(extname(r).toLowerCase()))) {
+      if (into.artifacts.length >= this.options.maxFiles) { into.notes.push('Additional files omitted: attachment count limit.'); break; }
+      const path = resolve(request.cwd, reference.startsWith('~/') ? resolve(homedir(), reference.slice(2)) : reference);
+      const id = sha256Hex(`${deliveryKey}\0${request.cwd}\0${path}`);
+      const ref = { reference, path, label: safeName(path) };
+      this.collect(into, ref, roots, await this.snapshot({ id, deliveryKey, ref, roots, remaining: into.remaining }));
+    }
+    return { ...delivery, artifacts: into.artifacts, artifactNotes: [...new Set(into.notes)] };
+  }
+
+  private collection(delivery: Delivery): Collection {
     const generatedSize = Buffer.byteLength(delivery.file?.content ?? '');
     // Oversized generated files are omitted by the transport, leaving room for valid referenced files.
-    let remaining = this.options.maxTotalBytes - (generatedSize <= this.options.maxFileBytes ? generatedSize : 0);
-    for (const reference of request.references.slice(0, 32)) {
-      if (!artifactExtensions.has(extname(reference).toLowerCase())) continue;
-      const path = resolve(request.cwd, reference.startsWith('~/') ? resolve(homedir(), reference.slice(2)) : reference);
-      const label = safeName(path);
-      if (artifacts.length >= this.options.maxFiles) { notes.push('Additional files omitted: attachment count limit.'); break; }
-      const id = sha256Hex(`${deliveryKey}\0${request.cwd}\0${path}`);
-      let snapshot: Snapshot;
-      const saved = this.store.artifactResult(id);
-      if (saved) snapshot = JSON.parse(saved);
-      else {
-        try {
-          const { result, bytes } = await readSharedFile(path, roots, Math.min(this.options.maxFileBytes, Math.max(0, remaining)));
-          if (!this.store.saveArtifact(id, deliveryKey, JSON.stringify(result), result.artifact!.hash, bytes, this.options.cacheBytes)) {
-            throw new Error('attachment cache is full');
-          }
-          snapshot = result;
-        } catch (error) {
-          const code = (error as NodeJS.ErrnoException).code;
-          const reason = code === 'ENOENT' || code === 'ENOTDIR' ? 'file is unavailable on this host'
-            : code === 'EACCES' || code === 'EPERM' ? 'file is not readable'
-            : code ? 'file could not be read' : error instanceof Error ? error.message : 'file could not be read';
-          snapshot = { note: `${label}: ${reason}.` };
-          this.store.saveArtifactResult(id, deliveryKey, JSON.stringify(snapshot));
-        }
-      }
-      if (snapshot.note) { notes.push(snapshot.note); continue; }
-      const snapshotPath = snapshot.path;
-      if (!snapshotPath || sensitive(path) || sensitive(snapshotPath) || !roots.some(root => inside(root, path))
-        || !roots.some(root => inside(root, snapshotPath))) { notes.push(`${label}: outside file-sharing permissions.`); continue; }
-      const artifact = snapshot.artifact!;
-      if (hashes.has(artifact.hash)) {
-        artifacts.find(a => a.hash === artifact.hash)!.references!.push(reference, path);
-        continue;
-      }
-      if (artifact.size > this.options.maxFileBytes || artifact.size > remaining) { notes.push(`${label}: exceeds the attachment size limit.`); continue; }
-      let name = artifact.name;
-      for (let suffix = 1; names.has(name); suffix++) {
-        name = `${basename(artifact.name, extname(artifact.name))}-${artifact.hash.slice(0, 8)}-${suffix}${extname(artifact.name)}`;
-      }
-      names.add(name); hashes.add(artifact.hash); remaining -= artifact.size;
-      artifacts.push({ ...artifact, name, references: [reference, path] });
-    }
-    return { ...delivery, artifacts, artifactNotes: [...new Set(notes)] };
+    return {
+      artifacts: [], notes: [], names: new Set([delivery.file?.name ?? 'response.md']),
+      remaining: this.options.maxTotalBytes - (generatedSize <= this.options.maxFileBytes ? generatedSize : 0),
+    };
   }
+
+  private async snapshot({ id, deliveryKey, ref, roots, remaining }: {
+    id: string; deliveryKey: string; ref: Reference; roots: string[]; remaining: number;
+  }): Promise<Snapshot> {
+    const saved = this.store.artifactResult(id);
+    if (saved) return JSON.parse(saved);
+    try {
+      const { result, bytes } = await readSharedFile(ref.path, roots, Math.min(this.options.maxFileBytes, Math.max(0, remaining)));
+      if (!this.store.saveArtifact(id, deliveryKey, JSON.stringify(result), result.artifact.hash, bytes, this.options.cacheBytes)) {
+        throw new Error('attachment cache is full');
+      }
+      return result;
+    } catch (error) {
+      const snapshot = { note: `${ref.label}: ${readFailure(error)}.` };
+      this.store.saveArtifactResult(id, deliveryKey, JSON.stringify(snapshot));
+      return snapshot;
+    }
+  }
+
+  private collect(into: Collection, { reference, path, label }: Reference, roots: string[], snapshot: Snapshot) {
+    if (snapshot.note) { into.notes.push(snapshot.note); return; }
+    const { artifact } = snapshot;
+    if (!snapshot.path || !artifact || !shareable(path, roots) || !shareable(snapshot.path, roots)) {
+      into.notes.push(`${label}: outside file-sharing permissions.`); return;
+    }
+    const existing = into.artifacts.find(a => a.hash === artifact.hash);
+    if (existing) { (existing.references ??= []).push(reference, path); return; }
+    if (artifact.size > this.options.maxFileBytes || artifact.size > into.remaining) {
+      into.notes.push(`${label}: exceeds the attachment size limit.`); return;
+    }
+    const name = uniqueName(artifact, into.names);
+    into.names.add(name); into.remaining -= artifact.size;
+    into.artifacts.push({ ...artifact, name, references: [reference, path] });
+  }
+}
+
+async function sharingRoots(roots: string[]): Promise<string[]> {
+  const configured = roots.map(root => resolve(root));
+  return [...configured, ...await Promise.all(configured.map(async root => {
+    try { return await realpath(root); } catch { return resolve(root); }
+  }))];
 }
 
 export function artifactUploads(store: Store, delivery: Delivery, retained: UploadedFile[] = []): { delivery: Delivery; files: UploadFile[] } {

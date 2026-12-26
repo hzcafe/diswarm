@@ -98,7 +98,7 @@ test('the forum is rechecked for the owner and bot after post reads and on every
 test('a mixed Inbox keeps chat consent separate and loses all titles when forum access disappears mid-page', async () => {
   await using f = inboxFixture();
   await f.seed(2);
-  await f.board.chats.toggle(owner, f.agent, 0, true, 'enable');
+  await f.board.chats.toggle(owner, f.agent, { expected: 0, enabled: true, request: 'enable' });
   await f.propose('chat', 'Private chat question');
   f.reset();
   expect((await f.page()).count).toBe(3);
@@ -107,7 +107,7 @@ test('a mixed Inbox keeps chat consent separate and loses all titles when forum 
   expect((await f.page()).items).toEqual([]);
   f.reset();
   f.denied.clear();
-  await f.board.chats.toggle(owner, f.agent, 1, false, 'withdraw');
+  await f.board.chats.toggle(owner, f.agent, { expected: 1, enabled: false, request: 'withdraw' });
   expect((await f.page()).items.map(item => item.title)).toEqual(['Question 1', 'Question 0']);
 });
 

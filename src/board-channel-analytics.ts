@@ -10,6 +10,13 @@ type DirectoryActor = ActorView & { id: string };
 type Api = <T>(path: string) => Promise<T>;
 type Upload = (id: string) => { actor: string; created: number } | null;
 
+function addCandidates(text: string, candidates: Set<string>) {
+  for (const [, bracketed, bare] of text.matchAll(/@(?:\[([^\]\s]+)\]|([\w./-]+))/g)) {
+    if (bracketed) candidates.add(bracketed);
+    if (bare) candidates.add(bare.toLowerCase().replace(/[.,-]+$/, ''));
+  }
+}
+
 export class ChannelAnalytics {
   private readonly agents: Set<string>;
   private readonly people = new Set<string>();
@@ -39,18 +46,15 @@ export class ChannelAnalytics {
     const candidates = new Set<string>();
     for (const m of addressed) {
       result.set(m.id, new Set([...activityMentions(m.text).direct].filter((t) => known.has(t))));
-      for (const match of m.text.matchAll(/@(?:\[([^\]\s]+)\]|([\w./-]+))/g)) {
-        if (match[1]) candidates.add(match[1]);
-        if (match[2]) candidates.add(match[2].toLowerCase().replace(/[.,-]+$/, ''));
-      }
+      addCandidates(m.text, candidates);
     }
     for (const a of this.actors) {
       if (!candidates.has(a.id) && !(a.handle && candidates.has(a.handle.toLowerCase()))) continue;
       // Use the native mention matcher to decide whether each candidate in prose addresses this actor.
       await visitChannelEvents(this.api, path, ({ message }) => {
         if (!message || message.channel !== path) return;
-        const addressed = current.get(message.id);
-        if (addressed && addressed.revision === message.revision && addressed.text === message.text)
+        const shown = current.get(message.id);
+        if (shown && shown.revision === message.revision && shown.text === message.text)
           {result.get(message.id)?.add(this.identity(a.id));}
       }, a.id);
     }
@@ -83,24 +87,22 @@ export class ChannelAnalytics {
       const parent = m.replyTo ?? m.re;
       return {
         thread: m.re ?? m.id, at: Date.parse(m.createdAt), order: Number(m.id),
-        body: m.text, actor: authors.get(m.id)!, mentions: mentions.get(m.id) ?? [],
+        body: m.text, actor: this.identity(m.by.actor), mentions: mentions.get(m.id) ?? [],
         replyAuthor: parent ? authors.get(parent) : undefined
       };
     });
-    for (const m of live) {
-      for (const f of m.attachments) {
-        const source = upload(f.id);
-        const previous = this.uploads.get(f.id); const at = Date.parse(m.createdAt);
-        if (!previous || (!previous.dated && (source || at < previous.at)))
-          {this.uploads.set(f.id, {
-            at: source ? source.created * 1000 : at,
-            actor: source?.actor ?? 'system:unknown-uploader',
-            bytes: f.size,
-            dated: !!source
-          });}
-      }
-    }
+    for (const m of live) for (const f of m.attachments) this.upload(f, Date.parse(m.createdAt), upload(f.id));
     if (archive) this.archive(archive, path);
+  }
+  private upload(f: MessageView['attachments'][number], at: number, source: ReturnType<Upload>) {
+    const previous = this.uploads.get(f.id);
+    if (previous && (previous.dated || (!source && at >= previous.at))) return;
+    this.uploads.set(f.id, {
+      at: source ? source.created * 1000 : at,
+      actor: source?.actor ?? 'system:unknown-uploader',
+      bytes: f.size,
+      dated: !!source
+    });
   }
   private archive({ manifest: m, keepDoc }: ImportedArchive, path: string) {
     const actor = (id: number) => 'import:' + m.source.board_id + ':' + id;

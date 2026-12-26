@@ -358,7 +358,7 @@ export async function deliverPendingReply(
     .get(forum, ctx.ticket, next.event);
   if (!record) throw new Error('Missing native reply request.');
   const command = JSON.parse(record.command) as ManagedCommand;
-  if (command.action === 'correct-reply') verifyCorrectionCopy(store, forum, ctx.ticket, next, false);
+  if (command.action === 'correct-reply') verifyCorrectionCopy(store, { forum, ticket: ctx.ticket }, next, false);
   else if (command.action !== 'post' || payload.boardTask?.contributor?.correction)
     {throw new Error('The delivery differs from its native reply request.');}
   for (const a of payload.artifacts ?? []) {
@@ -369,7 +369,7 @@ export async function deliverPendingReply(
     if (!source) throw new Error('Missing native attachment binding.');
     const file = await ctx.uploads.read(record.actor, source.native, a, 'Native attachment differs from the pending delivery.');
     const pin = 'board-entry:' + forum + ':' + next.entry;
-    retainBoardFile(store, pin + ':' + a.hash, pin, { ...a, data: file.bytes }, limits);
+    retainBoardFile(store, { id: pin + ':' + a.hash, delivery: pin, file: { ...a, data: file.bytes }, limits });
   }
   const sent = await send(next.post, payload, next.attempts > 0, next.message);
   if (

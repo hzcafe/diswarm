@@ -23,7 +23,7 @@ test('a captured audience reaches nobody until a committed native event carries 
       const recipient = 'discord:' + bob;
     const notices = async () => {
       await mentions.sync('work', f.dir);
-      return mentions.page('work', recipient, undefined, Number.MAX_SAFE_INTEGER);
+      return mentions.page('work', recipient, { before: Number.MAX_SAFE_INTEGER });
     };
     const ref = mentions.capture('work', 'review', new Map([[recipient, 'direct']]))!;
     expect(ref).not.toContain(bob);

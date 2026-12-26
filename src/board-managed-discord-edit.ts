@@ -80,6 +80,6 @@ export function recoveredDiscordEdit(replay: ReplyReplay, c: DiscordEdit, receip
     );
   }
   copies.revise(m.id, seq);
-  board.activity.posted(task, c.original, seq, actor, c.text, true);
+  board.activity.posted(task, { entry: c.original, seq, actor, text: c.text, edit: true });
   return seq;
 }

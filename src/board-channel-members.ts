@@ -5,6 +5,9 @@ import { decodeBoardActor } from './board-authority.js';
 type Origin = { principal: string; created: number };
 export type ChannelMember = { actor: string; joined: number; addedBy: string; addedAt: number; version: number };
 type NativeEvent = { idx: number; path: string | null; principal: string | null; created: number };
+export interface MemberChange {
+  by: string; target: string; join: boolean; expected: number; request: string; checkNew: () => void;
+}
 
 export class ChannelMembers {
   constructor(private readonly store: Store) {
@@ -22,7 +25,7 @@ export class ChannelMembers {
       .query<Origin, [string, string]>('SELECT principal,created FROM board_channel_origins WHERE space=? AND path=?')
       .get(space, path);
   }
-  private join(space: string, path: string, actor: string, by: string, at: number) {
+  private join(space: string, path: string, { actor, by, at }: { actor: string; by: string; at: number }) {
     this.store.db.query(`INSERT INTO board_channel_members(space,path,actor,joined,addedBy,addedAt,version) VALUES(?,?,?,1,?,?,1)
       ON CONFLICT(space,path,actor) DO UPDATE SET joined=1,addedBy=excluded.addedBy,addedAt=excluded.addedAt,version=version+1 WHERE joined=0`)
       .run(space, path, actor, by, at);
@@ -32,15 +35,15 @@ export class ChannelMembers {
   async sync(space: string, dir: string, throughOrigin?: string) {
     if (throughOrigin && this.origin(space, throughOrigin)) return;
     const origin = this.store.db.query('INSERT OR IGNORE INTO board_channel_origins(space,path,principal,created) VALUES(?,?,?,?)');
-    await replayChannelLog<NativeEvent>(this.store.db, space, dir, 'members', `
+    await replayChannelLog<NativeEvent>(this.store.db, { space, dir, index: 'members', columns: `
       CASE WHEN event_type IN ('channel.created','message.posted') THEN json_extract(payload,'$.channel') END AS path,
       CASE WHEN event_type IN ('channel.created','message.posted') THEN json_extract(payload,'$.by.principal') END AS principal,
-      created_at AS created`, row => {
+      created_at AS created`, apply: row => {
       if (!row.path) return;
       origin.run(space, row.path, row.principal ?? '', row.created);
       const actor = decodeBoardActor(row.principal);
-      if (actor && /^(discord:\d{15,20}|agent:[a-f\d-]{36})$/.test(actor)) this.join(space, row.path, actor, actor, row.created);
-    }, () => !!throughOrigin && !!this.origin(space, throughOrigin));
+      if (actor && /^(discord:\d{15,20}|agent:[a-f\d-]{36})$/.test(actor)) this.join(space, row.path, { actor, by: actor, at: row.created });
+    }, reached: () => !!throughOrigin && !!this.origin(space, throughOrigin) });
   }
   get(space: string, path: string, actor: string) {
     return this.store.db
@@ -56,20 +59,17 @@ export class ChannelMembers {
     for (;;) {
       const rows = page.all(space, path, after);
       yield rows;
-      if (rows.length < 16) return;
-      after = rows.at(-1)!.actor;
+      const last = rows.at(-1);
+      if (rows.length < 16 || !last) return;
+      after = last.actor;
     }
   }
-  change(
-    space: string,
-    path: string,
-    by: string,
-    target: string,
-    join: boolean,
-    expected: number,
-    request: string,
-    checkNew: () => void
-  ) {
+  private current(space: string, path: string, target: string) {
+    const member = this.get(space, path, target);
+    if (!member) throw new Error('This channel membership is unavailable.');
+    return member;
+  }
+  change(space: string, path: string, { by, target, join, expected, request, checkNew }: MemberChange) {
     if (!Number.isSafeInteger(expected) || expected < 0) throw new Error('Use the current membership revision.');
     const operation = JSON.stringify([path, target, join, expected]);
     return this.store.db
@@ -83,12 +83,12 @@ export class ChannelMembers {
         const current = this.get(space, path, target);
         if (receipt) {
           if (receipt.operation !== operation) throw new Error('This request was used for a different membership change.');
-          return current!;
+          return this.current(space, path, target);
         }
         checkNew();
         if ((current?.version ?? 0) !== expected || !!current?.joined === join)
           {throw new Error('Membership changed. Open Members again.');}
-        if (join) this.join(space, path, target, by, Date.now());
+        if (join) this.join(space, path, { actor: target, by, at: Date.now() });
         else
           {this.store.db
             .query('UPDATE board_channel_members SET joined=0,version=version+1 WHERE space=? AND path=? AND actor=?')
@@ -96,7 +96,7 @@ export class ChannelMembers {
         this.store.db
           .query('INSERT INTO board_channel_member_requests(space,actor,request,operation) VALUES(?,?,?,?)')
           .run(space, by, request, operation);
-        return this.get(space, path, target)!;
+        return this.current(space, path, target);
       })
       .immediate();
   }

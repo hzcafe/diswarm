@@ -162,8 +162,8 @@ export async function interactTaskBrowser(input:ChatInputCommandInteraction|Butt
     }
     else await input.deferReply({flags:MessageFlags.Ephemeral});
     if (token && ((input.isButton() && (action==='renew' || action==='release')) || (input.isModalSubmit() && action==='finish'))) {
-      const task = await board.browser.manageLease(member,channel,token,input.id,action==='finish' ? 'complete' : action,
-        input.isModalSubmit() ? input.fields.getTextInputValue('result') : undefined);
+      const task = await board.browser.manageLease(member,channel,token,{request:input.id,action:action==='finish' ? 'complete' : action,
+        result:input.isModalSubmit() ? input.fields.getTextInputValue('result') : undefined});
       await input.editReply(task.state==='claimed' ? leaseReply(task,token) : {
         content:inline(compact(task.text,110))+' · '+task.state,allowedMentions:{parse:[]},components:[
           actionRow(button('first',token,'Open ready queue'))]});
@@ -171,7 +171,7 @@ export async function interactTaskBrowser(input:ChatInputCommandInteraction|Butt
     }
     if (input.isModalSubmit() && action==='save' && token) {
       const key = input.fields.getTextInputValue('key'); const value = input.fields.getTextInputValue('value');
-      const result = await board.browser.edit(member,channel,token,input.id,key,value || null);
+      const result = await board.browser.edit(member,channel,token,{request:input.id,key,value:value || null});
       await input.editReply({content: value ? 'Saved '+inline(key+'='+result.labels[key]) : 'Removed '+inline(key),allowedMentions:{parse:[]}});
       return;
     }

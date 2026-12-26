@@ -121,61 +121,69 @@ function readAnalytics(db: Database, query: ReportQuery) {
         { n: number; last: number | null },
         [string, string, string]
       >('SELECT count(*) AS n,max(at) AS last FROM board_chat_messages WHERE forum=? AND owner=? AND agent=?')
-      .get(forum, member, agent)!;
+      .get(forum, member, agent) ?? { n: 0, last: null };
     metrics.channelHistory('private chats', history.n, history.last);
     metrics.conversation('private chats', incoming());
   }
 
   return { report: metrics.result(), chats };
 }
+interface Discussion {
+  metrics: ConversationAnalytics;
+  task: RecordedTask;
+  receipts: { getMeta: (key: string) => string | null };
+  authors: Map<string, string>;
+  messages: Array<AnalyticsMessage & { replyTo?: string }>;
+}
 function discussion(db: Database, scope: AnalyticsScope, metrics: ConversationAnalytics, task: RecordedTask) {
-  const { channel, snapshot } = task;
   const receipts = {
     getMeta: (key: string) =>
       db.query<{ value: string }, [string]>('SELECT value FROM meta WHERE key=?').get(key)?.value ?? null
   };
-  const authors = new Map<string, string>();
-  const messages: Array<AnalyticsMessage & { replyTo?: string }> = [];
+  const found: Discussion = { metrics, task, receipts, authors: new Map(), messages: [] };
   const rows = db.query<Item, Recording>(currentDiscussion);
-  for (const { row, at } of contributions(rows, scope, task)) {
-    const current = JSON.parse(row.fact) as BoardEntry;
-    const source = current.source;
-    const external =
-      source?.message ??
-      row.message ??
-      (row.entry === task.cursor && channel === snapshot.recordAfter ? channel : undefined);
-    if (external) authors.set(external, row.actor);
-    metrics.channelHistory(channel, 1, at);
-    if (metrics.inWindow(at)) {
-      const mentions = row.recipients === null ? activityMentions(current.text).direct : recipients.parse(JSON.parse(row.recipients));
-      messages.push({
-        at,
-        order: row.entry,
-        actor: row.actor,
-        body: current.text,
-        mentions,
-        replyTo: source?.replyTo ?? current.replyTo
-      });
-    }
-    if (!current.files?.length) continue;
-    const sent =
-      !source && row.message && row.payload
-        ? confirmedFiles(receipts, channel, row.message, JSON.parse(row.payload) as Delivery)
-        : undefined;
-    for (const [i, file] of current.files.entries()) {
-      const id = source
-        ? discordFileId(file, i, current.files, source.attachmentIds)
-        : sent?.find((item) => sameNamedFile(item, file))?.id;
-      if (id) metrics.file(id, messageTime(id, row.at), row.actor, file.size);
-    }
-  }
+  for (const { row, at } of contributions(rows, scope, task)) contribution(found, row, at);
+  const { messages, authors } = found;
   for (const message of messages) if (message.replyTo) message.replyAuthor = authors.get(message.replyTo);
   messages.sort(byTime);
-  metrics.conversation(channel, messages);
+  metrics.conversation(task.channel, messages);
+}
+function externalMessage(row: Item, current: BoardEntry, { cursor, channel, snapshot }: RecordedTask) {
+  return current.source?.message ?? row.message ?? (row.entry === cursor && channel === snapshot.recordAfter ? channel : undefined);
+}
+function contribution(found: Discussion, row: Item, at: number) {
+  const { metrics, task } = found;
+  const current: BoardEntry = JSON.parse(row.fact);
+  const external = externalMessage(row, current, task);
+  if (external) found.authors.set(external, row.actor);
+  metrics.channelHistory(task.channel, 1, at);
+  if (metrics.inWindow(at)) found.messages.push(discussionMessage(row, current, at));
+  if (current.files?.length) recordFiles(found, row, current);
+}
+function discussionMessage(row: Item, current: BoardEntry, at: number) {
+  const mentions = row.recipients === null ? activityMentions(current.text).direct : recipients.parse(JSON.parse(row.recipients));
+  return { at, order: row.entry, actor: row.actor, body: current.text, mentions, replyTo: current.source?.replyTo ?? current.replyTo };
+}
+function sentFiles({ receipts, task }: Discussion, row: Item) {
+  if (!row.message || !row.payload) return undefined;
+  const delivery: Delivery = JSON.parse(row.payload);
+  return confirmedFiles(receipts, task.channel, row.message, delivery);
+}
+function recordFiles(found: Discussion, row: Item, current: BoardEntry) {
+  const files = current.files ?? [];
+  const { source } = current;
+  const sent = source ? undefined : sentFiles(found, row);
+  for (const [i, file] of files.entries()) {
+    const id = source
+      ? discordFileId(file, i, files, source.attachmentIds)
+      : sent?.find((item) => sameNamedFile(item, file))?.id;
+    if (id) found.metrics.file(id, messageTime(id, row.at), row.actor, file.size);
+  }
 }
 
 export type ReaderJob = { query: AnalyticsQuery } & ({ filename: string; bytes?: never } | { bytes: Uint8Array; filename?: never });
 export type ReaderReply = { data: AnalyticsRead } | { error: string };
+const reply = (message: ReaderReply) => parentPort?.postMessage(message, []);
 parentPort?.on('message', (job: ReaderJob) => {
   try {
     using db = job.bytes
@@ -185,10 +193,8 @@ parentPort?.on('message', (job: ReaderJob) => {
     const data = db.transaction(() =>
       job.query.kind === 'profile' ? readProfile(db, job.query) : readAnalytics(db, job.query)
     )();
-    parentPort!.postMessage({ data } satisfies ReaderReply);
+    reply({ data });
   } catch (error) {
-    parentPort!.postMessage({
-      error: error instanceof Error ? error.message : String(error)
-    } satisfies ReaderReply);
+    reply({ error: error instanceof Error ? error.message : String(error) });
   }
 });

@@ -14,7 +14,7 @@ export function reviewJson(value: unknown): string {
 
 /** JSON escaping distinguishes actual keystrokes from literal text such as backslash-f. */
 export function terminalInputReview(command: string): string {
-  const controls = [...new Set([...command].filter(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127))];
+  const controls = [...new Set(Array.from(command).filter(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127))];
   const keys = controls.map(c => c === '\x7f' ? 'DEL' : 'Ctrl+' + String.fromCharCode(c.charCodeAt(0) + 64));
   return ['**Input to the running terminal**', '```json\n' + reviewJson(command) + '\n```',
     keys.length ? 'Control keys in this input · ' + keys.join(', ') : ''].filter(Boolean).join('\n');
@@ -24,16 +24,26 @@ export function terminalInputReview(command: string): string {
 export function enrichApproval(packet: ApprovalRequest, item?: Item): ApprovalRequest {
   const next = structuredClone(packet);
   const p = next.params;
-  if (next.method === 'item/commandExecution/requestApproval' && item?.type === 'commandExecution'
-    && p.approvalId == null && (!p.kind || ['command', 'humanCommand'].includes(p.kind))) {
-    p.command ??= item.command;
-    p.cwd ??= item.cwd;
+  const command = commandItem(next, item);
+  if (command) {
+    p.command ??= command.command;
+    p.cwd ??= command.cwd;
   }
-  if (next.method === 'item/fileChange/requestApproval' && item?.type === 'fileChange' && item.changes?.length
-    && item.changes.every(c => typeof c.diff === 'string')) {
-    p.discordexDiff ??= item.changes.map(c => `${c.path}\n${c.diff}`).join('\n');
-  }
+  const diff = fileChangeDiff(next, item);
+  if (diff !== undefined) p.discordexDiff ??= diff;
   return next;
+}
+
+function commandItem(packet: ApprovalRequest, item?: Item) {
+  const p = packet.params;
+  if (packet.method !== 'item/commandExecution/requestApproval' || item?.type !== 'commandExecution') return undefined;
+  return p.approvalId == null && (!p.kind || ['command', 'humanCommand'].includes(p.kind)) ? item : undefined;
+}
+
+function fileChangeDiff(packet: ApprovalRequest, item?: Item): string | undefined {
+  if (packet.method !== 'item/fileChange/requestApproval' || item?.type !== 'fileChange') return undefined;
+  if (!item.changes?.length || !item.changes.every(c => typeof c.diff === 'string')) return undefined;
+  return item.changes.map(c => `${c.path}\n${c.diff}`).join('\n');
 }
 
 /** Losing a required review file is an explicit delivery outcome, not a formatting choice. */
@@ -52,6 +62,12 @@ const planDecisions: Record<string, string> = {
   accept: 'Approve plan', acceptEdits: 'Approve and auto-accept edits', decline: 'Keep planning',
 };
 const formModes = ['form', 'openai/form', 'openaiForm'];
+function decisionLabel(labels: Record<string, string>, action: string): string {
+  const label = labels[action];
+  if (label === undefined) throw new Error(`No label for the decision ${action}`);
+  return label;
+}
+const elicitationResult = (action: string) => ({ action, content: null, _meta: null });
 
 type ReviewState = 'ready' | 'loading' | 'unsupported';
 type CardPolicy = 'receipt' | 'permission' | 'plan';
@@ -63,25 +79,29 @@ function menu(state: ReviewState, choices: ReviewOption[], policy: CardPolicy = 
   });
   return { state, choices, card, needsReceipt: policy === 'receipt' };
 }
-function execution(p: Prompt['params'], state: ReviewState, defaults: string[]) {
-  const ready = state === 'ready';
-  const choices: unknown[] = p.availableDecisions ?? defaults;
-  const offered = choices.flatMap((decision, i) => {
-    if (p.kind === 'humanCommand' && !['accept', 'decline', 'cancel'].some(oneTime => decision === oneTime)) return [];
-    if (typeof decision === 'string' && Object.hasOwn(ordinaryDecisions, decision)) {
-      if (!ready && decision !== 'decline' && decision !== 'cancel') return [];
-      const label = p.kind === 'writeStdin' && decision === 'accept' ? 'Send input once' : ordinaryDecisions[decision]!;
-      return [option(decision, label, { decision })];
-    }
-    if (!ready || !decision || typeof decision !== 'object') return [];
-    const label = 'acceptWithExecpolicyAmendment' in decision ? 'Approve and save command rule'
-      : 'applyNetworkPolicyAmendment' in decision ? 'Apply network rule' : undefined;
-    return label ? [option('rule-' + i, label + ' (option ' + (i + 1) + ')', { decision })] : [];
-  });
-  return menu(state, offered.length ? offered : [p.turnId ? interrupt : unsupported]);
-}
 const interrupt = option('interrupt', 'Stop this turn');
 const unsupported = option('unsupported', 'Reject unsupported request');
+function ordinaryOption(p: Prompt['params'], decision: string, ready: boolean): ReviewOption[] {
+  const label = ordinaryDecisions[decision];
+  if (label === undefined || (!ready && decision !== 'decline' && decision !== 'cancel')) return [];
+  return [option(decision, p.kind === 'writeStdin' && decision === 'accept' ? 'Send input once' : label, { decision })];
+}
+function ruleLabel(decision: object): string | undefined {
+  if ('acceptWithExecpolicyAmendment' in decision) return 'Approve and save command rule';
+  return 'applyNetworkPolicyAmendment' in decision ? 'Apply network rule' : undefined;
+}
+function executionOption(p: Prompt['params'], ready: boolean, decision: unknown, i: number): ReviewOption[] {
+  if (p.kind === 'humanCommand' && !['accept', 'decline', 'cancel'].some(oneTime => decision === oneTime)) return [];
+  if (typeof decision === 'string' && Object.hasOwn(ordinaryDecisions, decision)) return ordinaryOption(p, decision, ready);
+  if (!ready || !decision || typeof decision !== 'object') return [];
+  const label = ruleLabel(decision);
+  return label ? [option('rule-' + i, label + ' (option ' + (i + 1) + ')', { decision })] : [];
+}
+function execution(p: Prompt['params'], state: ReviewState, defaults: string[]) {
+  const choices: unknown[] = p.availableDecisions ?? defaults;
+  const offered = choices.flatMap((decision, i) => executionOption(p, state === 'ready', decision, i));
+  return menu(state, offered.length ? offered : [p.turnId ? interrupt : unsupported]);
+}
 function legacy(ready: boolean) {
   return menu('unsupported', [...(ready ? [option('accept', 'Approve once', { decision: 'approved' }),
     option('acceptForSession', 'Approve for this session', { decision: 'approved_for_session' })] : []),
@@ -92,12 +112,12 @@ const handlers = new Map(Object.entries({
   'harness/permission': p => menu(p.request?.preview?.trim() ? 'ready' : 'unsupported',
     // Cancel also ends the turn, as on a Codex command request.
     [...(p.suggestions?.length ? ['accept', 'acceptForSession', 'decline'] : ['accept', 'decline']), ...(p.cancellable ? ['cancel'] : [])]
-      .map(action => option(action, ordinaryDecisions[action]!)), 'permission'),
+      .map(action => option(action, decisionLabel(ordinaryDecisions, action))), 'permission'),
   'harness/plan': p => {
     const ready = typeof p.plan === 'string' && !!p.plan.trim();
     // Codex already edits inside its sandbox without asking, so its plan has one way to approve.
     return menu(ready ? 'ready' : 'unsupported', (!ready ? ['decline'] : p.autoAccept === false ? ['accept', 'decline'] : ['accept', 'acceptEdits', 'decline'])
-      .map(action => option(action, planDecisions[action]!)), 'plan');
+      .map(action => option(action, decisionLabel(planDecisions, action))), 'plan');
   },
   'item/commandExecution/requestApproval': p => execution(p,
     p.kind && !['command', 'humanCommand', 'writeStdin'].includes(p.kind) ? 'unsupported'
@@ -112,10 +132,10 @@ const handlers = new Map(Object.entries({
   execCommandApproval: p => legacy(Array.isArray(p.command) && p.command.length > 0),
   applyPatchApproval: p => legacy(Object.keys(p.fileChanges ?? {}).length > 0),
   'mcpServer/elicitation/request': p => {
-    const result = (action: string) => ({ action, content: null, _meta: null });
     const accept = formModes.includes(p.mode) && p.requestedSchema?.type === 'object' ? [option('form', 'Fill in the form')]
-      : p.mode === 'url' && safeElicitationUrl(p.url) ? [option('accept', 'Confirm external step', result('accept'))] : [];
-    return menu('unsupported', [...accept, option('decline', 'Decline request', result('decline')), option('cancel', 'Cancel request', result('cancel'))]);
+      : p.mode === 'url' && safeElicitationUrl(p.url) ? [option('accept', 'Confirm external step', elicitationResult('accept'))] : [];
+    return menu('unsupported', [...accept, option('decline', 'Decline request', elicitationResult('decline')),
+      option('cancel', 'Cancel request', elicitationResult('cancel'))]);
   },
   'item/tool/requestUserInput': p => menu(
     p.questions?.length && p.questions.length <= 5 && !p.questions.some(q => q.isSecret) ? 'ready' : 'unsupported',
@@ -127,11 +147,12 @@ export function approvalMenu({ method, params }: Prompt) {
 }
 
 export function safeElicitationUrl(value: unknown): string | undefined {
-  if (typeof value !== 'string') return;
+  if (typeof value !== 'string') return undefined;
   try {
     const url = new URL(value);
     if (url.protocol === 'https:' && !url.username && !url.password) return url.href;
   } catch {}
+  return undefined;
 }
 
 export function approvalReviewText(packet: ApprovalRequest): string {
@@ -182,7 +203,9 @@ export function selectedLabels(q: Pick<ApprovalQuestion, 'options' | 'multiSelec
 export async function reviewedResponse(packet: ApprovalRequest, choice: ReviewOption, answers: ApprovalResponse['answers'] = {}): Promise<unknown> {
   if (choice.result !== undefined) return choice.result;
   if (choice.action === 'answer') {
-    const fields = packet.params.questions!.map(q => {
+    const { questions } = packet.params;
+    if (!questions) throw new Error('This request has no questions to answer.');
+    const fields = questions.map(q => {
       const value = Object.hasOwn(answers, q.id) ? answers[q.id] : undefined;
       if (Array.isArray(value)) return [q.id, { answers: selectedLabels(q, value) }];
       if (!value?.trim()) throw new Error('Every question needs an answer.');
