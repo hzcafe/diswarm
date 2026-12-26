@@ -79,7 +79,7 @@ export async function interactSearch(input: ChatInputCommandInteraction | Button
     const lines = page.entries.map(item => {
       const name = displayText(item.name, 85);
       if (item.kind === 'post') return `[${name}](https://discord.com/channels/${input.guildId}/${item.id}) · post ${item.id}`;
-      if (profileActor(item.id)) {profiles.push(profileButton(board, member, channel, {
+      if (profileActor(item.id)) {profiles.push(profileButton(board, { member, channel }, {
         kind: 'participantProfile', target: item.id, back: back ??= backToDirectory(text)
       }, item.name));}
       return name + ' · ' + displayText(item.id, 80);

@@ -176,8 +176,8 @@ function openPilot() {
   // The board's callbacks run only after the adapter and bridge below exist.
   const late: { adapter?: DiscordAdapter; bridge?: Bridge } = {};
   const board = new BoardService(store, forum, () => { void late.bridge?.flush(); }, config,
-    (user,post,mode,message) => late.adapter ? discordDecisionAccess(late.adapter.client,config,(memberFixture && user===pilotModerator || (guestFixture||startingFixture||profileFixture||composerFixture||threadFixture) && user===pilotGuest)?actor:user,post,mode,message) : Promise.resolve(false),undefined,
-    (pickerFixture || typedFixture)?(kind,id)=>late.adapter?discordDirectoryNames(late.adapter.client,config.guildId,forum,kind,id):Promise.resolve([]):undefined);
+    (user,post,mode,message) => late.adapter ? discordDecisionAccess(late.adapter.client,config,{owner:(memberFixture && user===pilotModerator || (guestFixture||startingFixture||profileFixture||composerFixture||threadFixture) && user===pilotGuest)?actor:user,id:post,mode,message}) : Promise.resolve(false),undefined,
+    (pickerFixture || typedFixture)?(kind,id)=>late.adapter?discordDirectoryNames(late.adapter.client,{guildId:config.guildId,forum},kind,id):Promise.resolve([]):undefined);
   const adapter = discord && new DiscordAdapter(config, store, board);
   late.adapter = adapter;
   const chat: ChatPort = {

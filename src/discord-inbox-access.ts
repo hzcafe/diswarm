@@ -26,7 +26,7 @@ async function publicPost(client: Client, config: Settings, id: string) {
 
 export function discordBoardAccess(client: Client, config: Settings): DecisionAccess {
   const access: DecisionAccess = (owner, channel, mode, message) =>
-    discordDecisionAccess(client, config, owner, channel, mode, message);
+    discordDecisionAccess(client, config, { owner, id: channel, mode, message });
   access.readPosts = async (owner, ids) => {
     const names = new Map<string, string>();
     const forum = config.boardForumId;

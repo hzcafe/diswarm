@@ -8,6 +8,7 @@ import type { BoardService } from './board-service.js';
 
 export function threadIn(channel: Channel | null | undefined, parent: string | undefined) {
   if (parent && channel?.isThread() && channel.parentId === parent) return channel;
+  return undefined;
 }
 
 export function inBoardForum(input: Pick<BaseInteraction, 'channelId' | 'channel'>, forum?: string) {
@@ -20,6 +21,7 @@ export function forumPanelLocation(input: Pick<BaseInteraction, 'channelId' | 'c
     const member = input.user.id;
     return { channel, forum, member, actor: 'discord:' + member };
   }
+  return undefined;
 }
 
 type Suggestions = Array<{ name: string; value: string }>;
@@ -71,8 +73,13 @@ export async function panelError(
 
 export type PanelInput = ChatInputCommandInteraction | ButtonInteraction | ModalSubmitInteraction | StringSelectMenuInteraction;
 
+// Interactions built without a gateway payload can lack the modal type checks.
+function freshModal(input: { isModalSubmit?: () => boolean; isFromMessage?: () => boolean }) {
+  return Boolean(input.isModalSubmit?.() && !input.isFromMessage?.());
+}
+
 export async function deferPanel(input: PanelInput, newReply = false) {
-  if (newReply || input.isChatInputCommand() || (input.isModalSubmit?.() && !input.isFromMessage?.()))
+  if (newReply || input.isChatInputCommand() || freshModal(input))
     {await input.deferReply({ flags: MessageFlags.Ephemeral });}
   else await input.deferUpdate();
 }

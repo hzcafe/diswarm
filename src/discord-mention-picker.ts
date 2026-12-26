@@ -18,24 +18,42 @@ export async function autocompleteSpaceRecipient(
 ) {
   const remaining = input.createdTimestamp ? input.createdTimestamp + 2400 - Date.now() : 1850;
   return autocompleteWithin(input, Math.min(1850, remaining), async signal => {
-    const forum = config.boardForumId; const channel = input.channelId; const actor = input.user.id;
-    if (!board?.spaces || !forum || !channel || input.commandName !== 'diswarm' ||
-      input.guildId !== config.guildId || !config.allowedUserIds.includes(actor) || !inBoardForum(input, forum)) return [];
-    const option = input.options.getFocused(true); const name = input.options.getString('board'); const path = input.options.getString('path');
-    if (option.name !== 'recipient' || !name || !path) return [];
-    const type = input.channel?.type; const expected = channel === forum ? ChannelType.GuildForum : ChannelType.PublicThread;
-    if (type !== undefined && type !== expected) return [];
-    const permissions = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory];
-    const { memberPermissions, appPermissions } = input;
-    const verifiedRead = type === expected && !!memberPermissions && !!appPermissions;
-    if (verifiedRead && (!memberPermissions.has(permissions) || !appPermissions.has(permissions))) return [];
-    const canReadPost = () => verifiedRead || channel === forum || board.postAccess(actor, channel, 'read');
+    const query = recipientQuery(input, board, config);
+    if (!query) return [];
+    const { spaces, forum, channel, actor } = query;
+    const verifiedRead = readVerification(input, channel === forum);
+    if (verifiedRead === null) return [];
+    const canReadPost = () => verifiedRead || channel === forum || query.board.postAccess(actor, channel, 'read');
     if (!(await canReadPost())) return [];
-    const page = await board.spaces.candidates({ member: actor }, name, path, String(option.value), undefined,
+    const page = await spaces.candidates({ member: actor }, query.name, query.path, query.value, undefined,
       { signal, member: actor, forum, verifiedRead });
     if (!(await canReadPost())) return [];
     return pickerOptions(page).map(m => ({ name: compact(mentionLabel(m), 100), value: m.target }));
   });
+}
+
+function permitted(input: AutocompleteInteraction, config: Config, forum: string) {
+  return input.commandName === 'diswarm' && input.guildId === config.guildId &&
+    config.allowedUserIds.includes(input.user.id) && inBoardForum(input, forum);
+}
+
+function recipientQuery(input: AutocompleteInteraction, board: BoardService | undefined, config: Config) {
+  const forum = config.boardForumId; const channel = input.channelId; const actor = input.user.id;
+  if (!board?.spaces || !forum || !channel || !permitted(input, config, forum)) return undefined;
+  const option = input.options.getFocused(true); const name = input.options.getString('board'); const path = input.options.getString('path');
+  if (option.name !== 'recipient' || !name || !path) return undefined;
+  return { board, spaces: board.spaces, forum, channel, actor, name, path, value: option.value };
+}
+
+/** Whether Discord's own permission data proves read access, or null when it shows the channel is unreadable. */
+function readVerification(input: AutocompleteInteraction, inForum: boolean) {
+  const type = input.channel?.type; const expected = inForum ? ChannelType.GuildForum : ChannelType.PublicThread;
+  if (type !== undefined && type !== expected) return null;
+  const permissions = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory];
+  const { memberPermissions, appPermissions } = input;
+  const verifiedRead = type === expected && !!memberPermissions && !!appPermissions;
+  if (verifiedRead && (!memberPermissions.has(permissions) || !appPermissions.has(permissions))) return null;
+  return verifiedRead;
 }
 
 type RecipientRequest =

@@ -216,7 +216,7 @@ export class DiscordAdapter implements ChatPort {
     this.board = new BoardService(this.store, forum, () => { void bridge.flush(); }, this.config,
       discordBoardAccess(this.client, this.config),
       (owner,marker,retry,allowed) => this.inboxNotice(owner,forum,marker,retry,allowed),
-      (kind,id)=>discordDirectoryNames(this.client,this.config.guildId,forum,kind,id));
+      (kind,id)=>discordDirectoryNames(this.client,{guildId:this.config.guildId,forum},kind,id));
     this.board.onNativeCard = () => { void this.deliverNativeCards().catch(error => console.error('Native task card:',error)); };
     this.board.listen(this.config.stateDir);
     this.pickup = this.config.pickupSession ? this.startPickup(bridge, this.board, this.config.pickupSession) : undefined;
@@ -956,7 +956,7 @@ export class DiscordAdapter implements ChatPort {
   }
   private async runSessionAccess(member: string, id: string, mode:'read'|'write'='read') {
     if (!/^\d{1,20}$/.test(id) || id === this.config.sessionForumId) return false;
-    return !!(await discordThreadAccess(this.client, this.config, this.config.sessionForumId, member, id, mode));
+    return !!(await discordThreadAccess(this.client, this.config, { parentId: this.config.sessionForumId, owner: member, id, mode }));
   }
   private async deliveryChannel(id: string, delivery: Delivery): Promise<ThreadChannel> {
     if (delivery.swarmRun) {

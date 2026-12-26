@@ -14,36 +14,75 @@ type EditedSource = (message:string,editedAt:number)=>Promise<void>;
 type Snapshot = (channel:string, message:string,edited?:EditedSource)=>Promise<Reaction[]>;
 const emojiKey = (emoji:Emoji) => reactionName(emoji.id ? 'discord:'+emoji.id : emoji.name ?? '');
 const identity = (r:Reaction) => JSON.stringify([r.member,r.emoji,r.kind]);
+// A Gateway notice can set the flag while a snapshot is awaited.
+const changedSince = (reading:{changed:boolean}) => reading.changed;
+interface ReactionTarget { id:string; entry:number; boundary:string; native:boolean }
+const sameTarget = (a:ReactionTarget, b:ReactionTarget) => a.id===b.id && a.boundary===b.boundary && a.entry===b.entry;
+
+type APIReaction = NonNullable<APIMessage['reactions']>[number];
+// Messages recorded before Discord added burst reactions arrive without count details.
+type ReactionCounts = Pick<APIReaction, 'count'> & { count_details?: APIReaction['count_details'] };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+function isAPIMessage(value: unknown): value is APIMessage {
+  return isRecord(value) && typeof value.id === 'string' && typeof value.channel_id === 'string';
+}
+function isUserList(value: unknown): value is APIUser[] {
+  return Array.isArray(value) && value.every(user => isRecord(user) && typeof user.id === 'string');
+}
+async function sourceMessage(rest: REST, channel: string, message: string) {
+  const msg: unknown = await rest.get(Routes.channelMessage(channel, message));
+  if (!isAPIMessage(msg) || msg.id !== message || msg.channel_id !== channel) throw new Error('Unexpected Discord reaction source');
+  return msg;
+}
+const reactionIdentifier = (emoji: Emoji) => emoji.id ? (emoji.name ?? '_') + ':' + emoji.id : encodeURIComponent(emoji.name ?? '');
+function reactionCount(reaction: ReactionCounts, type: 0 | 1) {
+  const kind = type === 1 ? 'burst' : 'normal';
+  return reaction.count_details?.[kind] ?? (type === 0 ? reaction.count : 0);
+}
+
+interface ReactionQuery { channel: string; message: string; identifier: string; type: 0 | 1 }
+async function reactionUsers(rest: REST, { channel, message, identifier, type }: ReactionQuery) {
+  const found: APIUser[] = [];
+  let after = '0';
+  for (;;) {
+    const query = new URLSearchParams({ limit: '100', type: String(type), after });
+    const users: unknown = await rest.get(Routes.channelMessageReaction(channel, message, identifier), { query });
+    if (!isUserList(users)) throw new Error('Unexpected Discord reaction source');
+    found.push(...users);
+    const last = users.at(-1);
+    if (users.length < 100 || !last) return found;
+    if (BigInt(last.id) <= BigInt(after)) throw new Error('Discord reaction cursor did not advance');
+    after = last.id;
+  }
+}
 
 export function discordReactionSnapshot(rest:REST, members:ReadonlySet<string>): Snapshot {
   return async (channel,message,edited) => {
-    const msg = await rest.get(Routes.channelMessage(channel,message)) as APIMessage;
-    if (msg.id!==message || msg.channel_id!==channel) throw new Error('Unexpected Discord reaction source');
+    const msg = await sourceMessage(rest, channel, message);
     if(edited && msg.edited_timestamp) {
       const at=Date.parse(msg.edited_timestamp);
       if(Number.isFinite(at)) await edited(message,at);
     }
     const marks:Reaction[]=[];
-    for (const reaction of msg.reactions ?? []) {
-      const emoji=emojiKey(reaction.emoji);
-      const identifier=reaction.emoji.id ? (reaction.emoji.name ?? '_')+':'+reaction.emoji.id : encodeURIComponent(reaction.emoji.name!);
-      for (const type of [0,1] as const) {
-        const kind=type===1?'burst':'normal';
-        if (!(reaction.count_details?.[kind] ?? (type===0 ? reaction.count : 0))) continue;
-        let after='0';
-        for (;;) {
-          const query=new URLSearchParams({limit:'100',type:String(type),after});
-          const users=await rest.get(Routes.channelMessageReaction(channel,message,identifier),{query}) as APIUser[];
-          for (const user of users) if (members.has(user.id)) marks.push({copy:message,member:'discord:'+user.id,kind,emoji});
-          if (users.length<100) break;
-          const next=users.at(-1)!.id;
-          if (BigInt(next)<=BigInt(after)) throw new Error('Discord reaction cursor did not advance');
-          after=next;
-        }
-      }
-    }
+    for (const reaction of msg.reactions ?? []) marks.push(...await reactionMarks(rest, members, { channel, message, reaction }));
     return marks;
   };
+}
+
+async function reactionMarks(rest:REST, members:ReadonlySet<string>, { channel, message, reaction }:{ channel:string; message:string; reaction:APIReaction }) {
+  const emoji=emojiKey(reaction.emoji);
+  const identifier=reactionIdentifier(reaction.emoji);
+  const marks:Reaction[]=[];
+  for (const type of [0,1] as const) {
+    if (!reactionCount(reaction, type)) continue;
+    const kind=type===1?'burst':'normal';
+    const users=await reactionUsers(rest, { channel, message, identifier, type });
+    for (const user of users) if (members.has(user.id)) marks.push({copy:message,member:'discord:'+user.id,kind,emoji});
+  }
+  return marks;
 }
 
 /** A Gateway change is authoritative while connected. REST repairs current membership across a missed interval. */
@@ -52,19 +91,19 @@ export class DiscordBoardReactions {
   private stopped=false;
   constructor(private readonly store:Store,private readonly board:BoardService,private readonly config:Pick<Config,'guildId'|'allowedUserIds'>,private readonly snapshot:Snapshot) {}
 
-  target(channel:string,message:string) {
-    if (!/^\d{1,20}$/.test(message)) return;
+  target(channel:string,message:string): ReactionTarget|undefined {
+    if (!/^\d{1,20}$/.test(message)) return undefined;
     const task=this.board.tasks.inThread(channel);
-    if (!task?.recordAfter || BigInt(message)<=BigInt(task.recordAfter)) return;
+    if (!task?.recordAfter || BigInt(message)<=BigInt(task.recordAfter)) return undefined;
     const source=this.board.tasks.source(channel,message);
     if (source) {
-      if (source.task!==task.id || source.type==='message.deleted') return;
+      if (source.task!==task.id || source.type==='message.deleted') return undefined;
       return {id:task.id,entry:this.board.tasks.messageTarget(task,source.seq).seq,boundary:task.recordAfter,native:true};
     }
     const row=this.store.db.query<{entry:number|null},[string,string,string,string]>(`SELECT json_extract(payload,'$.boardTask.entry') AS entry
       FROM outbox WHERE channel=? AND message=? AND json_extract(payload,'$.boardTask.forum')=? AND json_extract(payload,'$.boardTask.id')=?`)
       .get(channel,message,this.board.tasks.forum,task.id);
-    if (row) return {id:task.id,entry:row.entry ?? task.cursor,boundary:task.recordAfter,native:false};
+    return row ? {id:task.id,entry:row.entry ?? task.cursor,boundary:task.recordAfter,native:false} : undefined;
   }
   notice(action:ReactionAction, data:ReactionNotice, boundary:string) {
     if (this.stopped || data.guild_id!==this.config.guildId || (data.user_id && !this.config.allowedUserIds.includes(data.user_id))) return;
@@ -75,19 +114,24 @@ export class DiscordBoardReactions {
       const reading=this.refreshing.get(message);
       if (reading) reading.changed=true;
       const emoji=data.emoji && emojiKey(data.emoji);
-      const actor=data.user_id && 'discord:'+data.user_id;
-      if (action==='clear') {
-        // The Gateway identifies the affected memberships, but supplies no moderator identity.
-        for (const mark of this.board.tasks.reactions.copy(target.id,target.entry,message)) {
-          if (!emoji || mark.emoji===emoji) this.board.tasks.recordReaction(target.id, target.entry, { actor: 'discord', change: {...mark,on:false}, via: 'gateway' });
-        }
-      } else if (actor && emoji) {
-        if(action==='add' && this.board.memberAccess.status(data.user_id!).suspended)return;
-        const kind=data.type===1 || data.burst ? 'burst':'normal';
-        this.board.tasks.recordReaction(target.id, target.entry, { actor: action==='add' ? actor : 'discord', change: {member:actor,copy:message,kind,emoji,on:action==='add'}, via: 'gateway' });
-      }
+      if (action==='clear') this.clearMarks(target,message,emoji);
+      else if (data.user_id && emoji) this.recordNotice(target,{action,data,user:data.user_id,emoji});
     },false);
   }
+  private clearMarks(target:ReactionTarget,message:string,emoji:string|undefined) {
+    // The Gateway identifies the affected memberships, but supplies no moderator identity.
+    for (const mark of this.board.tasks.reactions.copy(target.id,target.entry,message)) {
+      if (!emoji || mark.emoji===emoji) this.board.tasks.recordReaction(target.id, target.entry, { actor: 'discord', change: {...mark,on:false}, via: 'gateway' });
+    }
+  }
+  private recordNotice(target:ReactionTarget,{action,data,user,emoji}:{action:'add'|'remove';data:ReactionNotice;user:string;emoji:string}) {
+    if(action==='add' && this.board.memberAccess.status(user).suspended)return;
+    const actor='discord:'+user;
+    const kind=data.type===1 || data.burst ? 'burst':'normal';
+    this.board.tasks.recordReaction(target.id, target.entry, { actor: action==='add' ? actor : 'discord', change: {member:actor,copy:data.message_id,kind,emoji,on:action==='add'}, via: 'gateway' });
+  }
+  /** Reads the flag through a call, since a Gateway notice or close() can flip it during an await. */
+  private halted() { return this.stopped; }
   refresh(channel:string,message:string,edited?:EditedSource):Promise<void> {
     if (this.stopped) return Promise.resolve();
     const existing=this.refreshing.get(message);
@@ -103,25 +147,26 @@ export class DiscordBoardReactions {
         let missing=false;
         try { marks=await this.snapshot(channel,message,initial.native?edited:undefined); }
         catch (error) { if (!discordNotFound(error,10008)) throw error; missing=true; }
-        if (this.stopped) return;
-        if (reading.changed) continue;
-        this.board.transaction(()=>{
-          const current=this.target(channel,message);
-          if (!current || current.id!==initial.id || current.boundary!==initial.boundary || current.entry!==initial.entry) return;
-          const {id,entry}=current;
-          const incoming=new Set(marks.map(identity));
-          for (const old of this.board.tasks.reactions.copy(id,entry,message)) {
-            if (!incoming.has(identity(old))) this.board.tasks.recordReaction(id, entry, { actor: 'discord', change: {...old,on:false}, via: 'snapshot' });
-          }
-          for (const mark of marks) {
-            if(this.board.memberAccess.allowsSnapshotAdd(mark.member.slice(8),message))
-              {this.board.tasks.recordReaction(id, entry, { actor: 'discord', change: {...mark,on:true}, via: 'snapshot' });}
-          }
-          if (missing && current.native) this.board.removeMessage(channel,message);
-        },false);
-      } while (reading.changed && !this.stopped);
+        if (this.halted()) return;
+        if (changedSince(reading)) continue;
+        this.board.transaction(()=>{ this.applySnapshot({channel,message,initial,marks,missing}); },false);
+      } while (changedSince(reading) && !this.halted());
     })().finally(()=>this.refreshing.delete(message));
     return reading.work;
+  }
+  private applySnapshot({channel,message,initial,marks,missing}:{channel:string;message:string;initial:ReactionTarget;marks:Reaction[];missing:boolean}) {
+    const current=this.target(channel,message);
+    if (!current || !sameTarget(current, initial)) return;
+    const {id,entry}=current;
+    const incoming=new Set(marks.map(identity));
+    for (const old of this.board.tasks.reactions.copy(id,entry,message)) {
+      if (!incoming.has(identity(old))) this.board.tasks.recordReaction(id, entry, { actor: 'discord', change: {...old,on:false}, via: 'snapshot' });
+    }
+    for (const mark of marks) {
+      if(this.board.memberAccess.allowsSnapshotAdd(mark.member.slice(8),message))
+        {this.board.tasks.recordReaction(id, entry, { actor: 'discord', change: {...mark,on:true}, via: 'snapshot' });}
+    }
+    if (missing && current.native) this.board.removeMessage(channel,message);
   }
 
   async recover(task:Task,edited?:EditedSource) {
@@ -139,7 +184,7 @@ export class DiscordBoardReactions {
         if (this.stopped || this.board.tasks.inThread(channel)?.recordAfter!==boundary) return;
         const batch=page(cursor);
         for (const item of batch) {
-          if (this.stopped || this.board.tasks.inThread(channel)?.recordAfter!==boundary) return;
+          if (this.halted() || this.board.tasks.inThread(channel)?.recordAfter!==boundary) return;
           await this.refresh(channel,item.message,edited);
           cursor=item.cursor;
         }

@@ -23,6 +23,11 @@ export function discordNotFound(error: unknown, code: number): boolean {
     && 'status' in error && error.status === 404;
 }
 
+/** The HTTP status a Discord REST error carries, when it carries one. */
+export function discordStatus(error: unknown): number | undefined {
+  return typeof error === 'object' && error !== null && 'status' in error && typeof error.status === 'number' ? error.status : undefined;
+}
+
 /** Discord reports generic invalid forms for both JSON and multipart requests. */
 export function uploadRejected(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (

@@ -281,7 +281,7 @@ if (import.meta.main) {
       () => {},
       config,
       (member, post, mode, id) =>
-        late.adapter ? discordDecisionAccess(late.adapter.client, config, member, post, mode, id) : Promise.resolve(false)
+        late.adapter ? discordDecisionAccess(late.adapter.client, config, { owner: member, id: post, mode, message: id }) : Promise.resolve(false)
     );
     const adapter = new DiscordAdapter(config, store, board);
     late.adapter = adapter;

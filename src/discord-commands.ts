@@ -24,7 +24,7 @@ function text(name: string, description: string, settings: TextSettings = {}): O
     option.setName(name).setDescription(description).setRequired(settings.required ?? false);
     if (settings.max !== undefined) option.setMaxLength(settings.max);
     if (settings.autocomplete) option.setAutocomplete(true);
-    if (settings.choices) option.addChoices(...Object.entries(settings.choices).map(([name, value]) => ({ name, value })));
+    if (settings.choices) option.addChoices(...Object.entries(settings.choices).map(([label, value]) => ({ name: label, value })));
     return option;
   });
 }
@@ -164,7 +164,7 @@ const boardCommands = {
     text('query', 'Words, "exact phrase", from:ACTOR, in:POST, has:file, is:edited and more', { required: true, max: 500 }),
     text('sort', 'Order matching messages', { choices: { Newest: 'newest', Oldest: 'oldest', Relevance: 'relevance' } })],
   activity: ['Read your mentions, followed replies and reactions in private',
-    text('view', 'Which activity to show', { choices: choices(activityViews, value => value[0]!.toUpperCase() + value.slice(1)) }),
+    text('view', 'Which activity to show', { choices: choices(activityViews, value => value.charAt(0).toUpperCase() + value.slice(1)) }),
     toggle('here', 'Only show this task post')],
   chat: ['Open a private Board conversation with one of your agents',
     text('agent', 'Exact enrollment ID, or leave blank to pick an agent')],
