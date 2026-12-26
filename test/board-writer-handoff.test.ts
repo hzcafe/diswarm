@@ -239,8 +239,8 @@ test('a native change recovers into a detached registry while the parked source 
     await board.close();
     store.close();
     closed = true;
-    const result = await recoverBoardTasks(state, stage.directory, writer, join(root, 'recover'));
-    expect((await recoverBoardTasks(state, stage.directory, writer, join(root, 'recover'))).reused).toBe(true);
+    const result = await recoverBoardTasks({ backup: state, stage: stage.directory, changed: writer, output: join(root, 'recover') });
+    expect((await recoverBoardTasks({ backup: state, stage: stage.directory, changed: writer, output: join(root, 'recover') })).reused).toBe(true);
     const detached = new Store(join(result.directory, 'discordex.sqlite'));
       const restored = new BoardService(detached, '7', () => {});
     try {
@@ -490,9 +490,9 @@ test('managed owner controls use stable IDs, reconcile a lost reply and preserve
     await expect(run('show', task.id)).rejects.toThrow('sealed');
     await close();
     await expect(
-      recoverBoardTasks(state, sealed.stage, join(stage.directory, 'upstream'), join(root, 'recovery'))
+      recoverBoardTasks({ backup: state, stage: sealed.stage, changed: join(stage.directory, 'upstream'), output: join(root, 'recovery') })
     ).rejects.toThrow('transferred');
-    const recovered = await recoverBoardTasks(state, sealed.stage, sealed.writer, join(root, 'recovery'));
+    const recovered = await recoverBoardTasks({ backup: state, stage: sealed.stage, changed: sealed.writer, output: join(root, 'recovery') });
     const restoredStore = new Store(join(recovered.directory, 'discordex.sqlite'));
     const restored = new BoardService(restoredStore, '7', () => {});
     try {
@@ -719,7 +719,7 @@ test('native workers retain their epochs and receipts across restart, expiry, de
     const corruptDb = new Database(join(corrupt, 'local.db'));
     corruptDb.exec("UPDATE a2_events SET created_at=created_at+1 WHERE event_type='lease.due'");
     corruptDb.close();
-    await expect(recoverBoardTasks(state, sealed.stage, corrupt, join(root, 'recover'))).rejects.toThrow('lease clock');
+    await expect(recoverBoardTasks({ backup: state, stage: sealed.stage, changed: corrupt, output: join(root, 'recover') })).rejects.toThrow('lease clock');
     const damagedHistory = join(root, 'bad-history');
     await cp(state, damagedHistory, { recursive: true });
     const damagedRegistry = new Database(join(damagedHistory, 'discordex.sqlite'));
@@ -731,10 +731,10 @@ test('native workers retain their epochs and receipts across restart, expiry, de
         .run(t.id).changes
     ).toBe(1);
     damagedRegistry.close();
-    await expect(recoverBoardTasks(damagedHistory, sealed.stage, sealed.writer, join(root, 'recover'))).rejects.toThrow(
+    await expect(recoverBoardTasks({ backup: damagedHistory, stage: sealed.stage, changed: sealed.writer, output: join(root, 'recover') })).rejects.toThrow(
       'previously delivered cursor'
     );
-    const recovered = await recoverBoardTasks(state, sealed.stage, sealed.writer, join(root, 'recover'));
+    const recovered = await recoverBoardTasks({ backup: state, stage: sealed.stage, changed: sealed.writer, output: join(root, 'recover') });
     store = new Store(join(recovered.directory, 'discordex.sqlite'));
     board = new BoardService(store, '7', () => {});
     closed = false;
@@ -881,7 +881,7 @@ test('managed workers recheck the assigned Discord audience on queue selection, 
     expect(board.tasks.get(second.id).state).toBe('ready');
     await run('drain');
     const sealed = await run('seal-native', park.ticket);
-    const recovered = await recoverBoardTasks(state, sealed.stage, sealed.writer, join(dir, 'rollback'));
+    const recovered = await recoverBoardTasks({ backup: state, stage: sealed.stage, changed: sealed.writer, output: join(dir, 'rollback') });
     const cold = new Store(join(recovered.directory, 'discordex.sqlite'));
       const restored = new BoardService(cold, '7', () => {});
     try {
@@ -985,7 +985,7 @@ test('a waiting native runner wakes on final prerequisite completion and stops i
     expect(() => process.kill(pid, 0)).toThrow('ESRCH');
     await run('drain');
     const sealed = await run('seal-native', park.ticket);
-    const back = await recoverBoardTasks(state, sealed.stage, sealed.writer, join(dir, 'recover'));
+    const back = await recoverBoardTasks({ backup: state, stage: sealed.stage, changed: sealed.writer, output: join(dir, 'recover') });
     const cold = new Store(join(back.directory, 'discordex.sqlite'));
       const restored = new BoardService(cold, '7', () => {});
     try {
@@ -1183,7 +1183,7 @@ test('native creation returns the original task and claim after a lost response 
     expect(() => board.tasks.get(first.id)).toThrow();
     await run('drain');
     const sealed = await run('seal-native', park.ticket);
-    const recovered = await recoverBoardTasks(state, sealed.stage, sealed.writer, join(root, 'rollback'));
+    const recovered = await recoverBoardTasks({ backup: state, stage: sealed.stage, changed: sealed.writer, output: join(root, 'rollback') });
     await reopen(recovered.directory);
     expect(await Promise.all(ids.map((id) => run('history', id)))).toEqual(pages);
     expect(await Promise.all(ids.map((id) => run('show', id)))).toEqual(views);
@@ -1410,7 +1410,7 @@ test('a native Discord creation adopts its first card after a lost send and pres
     const sealed = await run('seal-native', park.ticket);
     await adapter.close();
     store.close();
-    const restored = await recoverBoardTasks(state, sealed.stage, sealed.writer, join(dir, 'restored'));
+    const restored = await recoverBoardTasks({ backup: state, stage: sealed.stage, changed: sealed.writer, output: join(dir, 'restored') });
     store = new Store(join(restored.directory, 'discordex.sqlite'));
     board = new BoardService(store, '7', () => {});
     adapter = new DiscordAdapter(config, store, board);
@@ -1419,7 +1419,7 @@ test('a native Discord creation adopts its first card after a lost send and pres
       assignmentScope: task.assignmentScope,
       state: 'completed'
     });
-    expect(board.tasks.events(0, task.id, true)).toEqual(history);
+    expect(board.tasks.events(0, task.id, { currentDiscussion: true })).toEqual(history);
     expect(store.outgoing().find((row) => row.key === 'board:7:' + task.id + ':90')?.message).toBe('200');
   } finally {
     await adapter.close();
@@ -1481,7 +1481,7 @@ test('native reassignment of staged tasks keeps the original lease principal, ve
     const sealed = await run('seal-native', park.ticket);
     await board.close();
     store.close();
-    const restored = await recoverBoardTasks(state, sealed.stage, sealed.writer, join(root, 'restored'));
+    const restored = await recoverBoardTasks({ backup: state, stage: sealed.stage, changed: sealed.writer, output: join(root, 'restored') });
     dir = restored.directory;
     store = new Store(join(dir, 'discordex.sqlite'));
     board = new BoardService(store, '7', () => {});
@@ -1573,7 +1573,7 @@ test('reselecting a plan agent in its own adopted post transfers only the Discor
     const sealed = await run('seal-native', park.ticket);
     await board.close();
     store.close();
-    const saved = await recoverBoardTasks(dir, sealed.stage, sealed.writer, join(root, 'restored'));
+    const saved = await recoverBoardTasks({ backup: dir, stage: sealed.stage, changed: sealed.writer, output: join(root, 'restored') });
     const tampered = join(root, 'tampered');
     await cp(dir, tampered, { recursive: true });
     const changed = new Database(join(tampered, 'discordex.sqlite'));
@@ -1586,7 +1586,7 @@ test('reselecting a plan agent in its own adopted post transfers only the Discor
     } finally {
       changed.close();
     }
-    await expect(recoverBoardTasks(tampered, sealed.stage, sealed.writer, join(root, 'rejected'))).rejects.toThrow(
+    await expect(recoverBoardTasks({ backup: tampered, stage: sealed.stage, changed: sealed.writer, output: join(root, 'rejected') })).rejects.toThrow(
       'original post or owner request'
     );
     dir = saved.directory;
@@ -1769,7 +1769,7 @@ test('a native task publishes its worker evidence once, reads the real bytes, an
       boardCli(dir, ['file', original.id, String(posted.seq), hash, '--output', join(root, 'wrong')])
     ).rejects.toThrow('No such file');
     const sealed = await run('seal-native', park.ticket);
-    const restored = await recoverBoardTasks(dir, sealed.stage, sealed.writer, join(root, 'restored'));
+    const restored = await recoverBoardTasks({ backup: dir, stage: sealed.stage, changed: sealed.writer, output: join(root, 'restored') });
     expect(restored.uploads).toBe(1);
     await reopen(restored.directory);
     const altered = join(root, 'altered');
@@ -1782,7 +1782,7 @@ test('a native task publishes its worker evidence once, reads the real bytes, an
     } finally {
       alteredStore.close();
     }
-    await expect(recoverBoardTasks(altered, sealed.stage, sealed.writer, join(root, 'rejected'))).rejects.toThrow(
+    await expect(recoverBoardTasks({ backup: altered, stage: sealed.stage, changed: sealed.writer, output: join(root, 'rejected') })).rejects.toThrow(
       'managed evidence differs'
     );
     expect(await run('history', task.id, '--credential-file', key)).toEqual(finalHistory);

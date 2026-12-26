@@ -81,7 +81,7 @@ test('worker discussion uses the recorded post and the latest visible message ve
     const owner = 'discord:' + actor;
     const t = board.execute(owner, 'old', { action: 'create', text: 'Task', needs: [], channel: 'old', recordAfter: '10' });
     const reply = (message: string, text: string, editedAt?: number, channel = 'post') =>
-      board.post(owner, channel + message + '-' + editedAt, text, t.id, { text, source: { channel, message, editedAt } }, () => {});
+      board.post({ actor: owner, request: channel + message + '-' + editedAt, input: text }, t.id, { text, source: { channel, message, editedAt } }, () => {});
     reply('11', 'From a former post', undefined, 'old');
     board.unlink('old');
     const recorded = board.execute(owner, 'record', { action: 'link', id: t.id, channel: 'post', recordAfter: '100' });
@@ -90,7 +90,7 @@ test('worker discussion uses the recorded post and the latest visible message ve
     reply('102', 'Deleted version');
     board.removeMessage('post', '102');
     const another = board.execute(owner, 'other', { action: 'create', text: 'Other task', needs: [], channel: 'other', recordAfter: '30' });
-    board.post(owner, 'unrelated', {}, another.id, { text: 'Unrelated' }, () => {});
+    board.post({ actor: owner, request: 'unrelated', input: {} }, another.id, { text: 'Unrelated' }, () => {});
     for (let i = 0; i < 105; ++i) reply(String(110 + i), 'Discussion entry ' + i);
     const snapshot = board.snapshotDiscussion(recorded);
     reply('101', 'Changed after launch', 13);
@@ -268,7 +268,7 @@ test('an existing worker binding reopens with its saved read-only profile and re
   const store = new Store(':memory:'); const daemon = new Daemon('none');
   const chat: ChatPort = { checkThread:async () => {}, createThread:async () => { throw new Error('Unexpected new channel'); },
     send:async () => { throw new Error('Unexpected message'); }, edit:async () => { throw new Error('Unexpected edit'); } };
-  const bridge = new Bridge(config,daemon,store,chat);
+  const bridge = new Bridge({ config, codex: daemon, store, chat });
   const board = new BoardService(store,'forum',()=>{},config);
   const supervisor = new Swarm(bridge,board);
   try {
@@ -303,7 +303,7 @@ test('two bridges on the same daemon discover ordinary sessions and only their o
     const unexpected = async () => { throw new Error('Unexpected Discord operation during discovery'); };
     const chat: ChatPort = { createThread: async t => { created.push(t.id); return t.id + '-session'; },
       checkThread: unexpected, send: unexpected, edit: unexpected };
-    return { store, created, bridge: new Bridge(config, codex, store, chat, () => {}) };
+    return { store, created, bridge: new Bridge({ config, codex, store, chat, log: () => {} }) };
   };
   const owner = open(); const observer = open();
   try {
@@ -354,7 +354,7 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
     messages: { fetch: async ({ after }: { after: string }) => new Map([...posts].filter(([id]) => BigInt(id) > BigInt(after))) } };
   const open = () => {
     const store = new Store(dbPath);
-    const bridge = new Bridge(config, codex, store, chat, () => {});
+    const bridge = new Bridge({ config, codex, store, chat, log: () => {} });
     const board = new BoardService(store, 'forum', () => {}, config);
     board.listen(temp);
     const supervisor = new Swarm(bridge, board);
@@ -788,7 +788,7 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
   let canUsePost = true;
   const open = () => {
     const store = new Store(join(state, 'discordex.sqlite'));
-      const bridge = new Bridge(conf, codex, store, chat, () => {});
+      const bridge = new Bridge({ config: conf, codex, store, chat, log: () => {} });
     const board = new BoardService(
       store,
       forum,
@@ -992,7 +992,7 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
     await deliver();
     await cli('drain');
     const seal = await cli('seal-native', park.ticket);
-    const restored = await recoverBoardTasks(state, seal.stage, seal.writer, join(temp, 'restored'));
+    const restored = await recoverBoardTasks({ backup: state, stage: seal.stage, changed: seal.writer, output: join(temp, 'restored') });
     const db = new Store(join(restored.directory, 'discordex.sqlite'));
     try {
       const recovered = new TaskBoard(db, forum, () => {});
@@ -1073,7 +1073,7 @@ for (const writer of ['source', 'native'])
       let sessionWrite = true;
       const open = () => {
         const store = new Store(join(state, 'discordex.sqlite'));
-          const bridge = new Bridge(config, codex, store, chat, () => {});
+          const bridge = new Bridge({ config, codex, store, chat, log: () => {} });
         const board = new BoardService(
           store,
           forum,
@@ -1728,7 +1728,7 @@ for (const writer of ['source', 'native'])
               recoveredConfig,
               async () => true
             );
-            const recoveredBridge = new Bridge(recoveredConfig, codex, archive, chat, () => {});
+            const recoveredBridge = new Bridge({ config: recoveredConfig, codex, store: archive, chat, log: () => {} });
             const recoveredRuns = new SwarmRuns(
               recoveredBridge,
               recoveredBoard,
@@ -1878,7 +1878,7 @@ for (const writer of ['source', 'native'])
       };
       const open = () => {
         const store = new Store(join(state, 'discordex.sqlite'));
-          const bridge = new Bridge(config, daemon, store, chat, () => {});
+          const bridge = new Bridge({ config, codex: daemon, store, chat, log: () => {} });
         const board = new BoardService(
           store,
           forum,
@@ -2306,7 +2306,7 @@ for (const writer of ['source', 'native']) {
       };
       const open = () => {
         const store = new Store(join(state, 'discordex.sqlite'));
-          const bridge = new Bridge(config, codex, store, chat, () => {});
+          const bridge = new Bridge({ config, codex, store, chat, log: () => {} });
         const board = new BoardService(
           store,
           forum,
@@ -2741,7 +2741,7 @@ for (const writer of ['source', 'native'] as const)
       };
       const open = () => {
         const store = new Store(join(state, 'discordex.sqlite'));
-          const bridge = new Bridge(config, codex, store, chat, () => {});
+          const bridge = new Bridge({ config, codex, store, chat, log: () => {} });
         const board = new BoardService(
           store,
           forum,
@@ -3131,7 +3131,7 @@ for (const writer of ['source', 'native'] as const)
       };
       const open = () => {
         const store = new Store(join(state, 'discordex.sqlite'));
-          const bridge = new Bridge(config, codex, store, chat, () => {});
+          const bridge = new Bridge({ config, codex, store, chat, log: () => {} });
         const board = new BoardService(
           store,
           forum,

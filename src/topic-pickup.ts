@@ -150,7 +150,7 @@ export class TopicPickup {
       if (!fork || fork.threadId !== p.child || fork.threadId === base.threadId ||
           !this.bridge.runtimes.canUse(fork, topic.author) || this.bridge.store.inputs(fork.threadId).length)
         {return this.finish(p, 'fail', changed);}
-      await this.bridge.submit(p.post, p.input, topic.author, topic.name, topic.text);
+      await this.bridge.submit({ channelId: p.post, id: p.input, userId: topic.author, name: topic.name, text: topic.text });
       p.stage = 'running';
       this.save(p);
     });

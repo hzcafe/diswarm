@@ -93,7 +93,7 @@ async function run() {
   };
   const store = new Store(join(scratch.path, 'bridge.sqlite')); const adapter = new DiscordAdapter(config, store);
   const codex = new CodexClient(config.socketPath);
-  const bridge = new Bridge(config, codex, store, adapter);
+  const bridge = new Bridge({ config, codex, store, chat: adapter });
   const emit = gateway(adapter, d);
   try {
     adapter.connect(bridge);

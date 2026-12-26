@@ -41,7 +41,7 @@ async function start(): Promise<void> {
   const store = new Store(registryPath(config.stateDir), JSON.stringify([config.guildId, config.channelId, config.socketPath]));
   const codex = new CodexClient(config.socketPath);
   const discord = new DiscordAdapter(config, store);
-  const bridge = new Bridge(config, codex, store, discord);
+  const bridge = new Bridge({ config, codex, store, chat: discord });
   const codexEnabled = config.harnesses?.codex?.enabled !== false;
   const runner = bridgeRunner({ start: () => { if (codexEnabled) codex.start(); }, stop: () => codex.stop() }, discord, bridge, store, async () => {
     if (codexEnabled && !existsSync(config.socketPath) && config.socketPath === defaultSocket()) {
@@ -81,7 +81,7 @@ try {
     } else if (Bun.argv[3]==='recover-task-delta') {
       if(![8,9].includes(Bun.argv.length)) throw new Error('Use diswarm board recover-task-delta STOPPED_BRIDGE_STATE PARKED_STAGE STOPPED_NATIVE_DIRECTORY OUTPUT_DIRECTORY [PUBLICATION_RECEIPTS].');
       const {recoverBoardTasks}=await import('./board-task-recovery.js');
-      console.log(JSON.stringify(await recoverBoardTasks(Bun.argv[4]!,Bun.argv[5]!,Bun.argv[6]!,Bun.argv[7]!,Bun.argv[8]),null,2));
+      console.log(JSON.stringify(await recoverBoardTasks({ backup: Bun.argv[4]!, stage: Bun.argv[5]!, changed: Bun.argv[6]!, output: Bun.argv[7]!, receiptFile: Bun.argv[8] }),null,2));
     } else if (Bun.argv[3]==='verify-notes-backup') {
       if (Bun.argv.length!==5) throw new Error('Use diswarm board verify-notes-backup BACKUP_STATE_DIRECTORY.');
       const {verifyNotesBackup}=await import('./board-notes-backup.js');

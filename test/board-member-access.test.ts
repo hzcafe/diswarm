@@ -164,7 +164,7 @@ test('forum recovery excludes suspended creations and edits, holds older work wi
     await deliver(changed);
     await inbox.scan(task);
     expect(f.board.tasks.source(channel, hidden)).toBeFalsy();
-    expect(f.board.tasks.events(0, task.id, true).map((e) => e.text)).not.toContain(changed.content);
+    expect(f.board.tasks.events(0, task.id, { currentDiscussion: true }).map((e) => e.text)).not.toContain(changed.content);
     const later = snow(f.board.memberAccess.status(alice).at + 1, 7);
     const editedLate = {
       ...stored(hidden),

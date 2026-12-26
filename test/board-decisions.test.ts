@@ -65,7 +65,7 @@ function fixture() {
     adapter.connect({ flush: async () => { } } as unknown as Bridge);
   }
   open();
-  const flush = () => new Bridge(config, noCodex, store, adapter, () => { }).flush();
+  const flush = () => new Bridge({ config, codex: noCodex, store, chat: adapter, log: () => { } }).flush();
   const request = async (kind: string, owner: string, fields: Record<string, unknown>) => {
     let response: Panel | undefined; let modal: Modal | undefined; let ack: { flags?: number } | undefined;
     const input = {
@@ -279,14 +279,14 @@ test('new independent boards can publish the same entry number with the same bot
       const { seq } = await f.cli('post', task.id, 'Public board reply');
       const entryKey = 'board-entry:' + parent + ':' + seq;
       let used: string | undefined;
-      const bridge = new Bridge({} as unknown as Config, noCodex, f.store, {
+      const bridge = new Bridge({ config: {} as unknown as Config, codex: noCodex, store: f.store, chat: {
         send: async (_channel, delivery, nonce) => {
           if (delivery.boardTask?.entry === seq) used = nonce;
           return '400';
         },
         createThread: async () => { throw new Error('Unexpected session'); },
         checkThread: async () => { }, edit: async () => { }
-      } satisfies ChatPort);
+      } satisfies ChatPort });
       await bridge.flush();
       expect(f.store.messageId(entryKey)).toBe('400');
       expect(used).toBeDefined();

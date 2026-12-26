@@ -131,7 +131,7 @@ class Blobs {
   async stage(input: Readable, size: number, expected?: string) {
     const dest = join(this.scratch, 'incoming');
     const { size: length, sha } = await writeHashedStream(input, createWriteStream(dest, { flags: 'wx', mode: 0o600 }),
-      Math.min(size, historyCapacity), 'Channel files exceed transfer limits.');
+      { limit: Math.min(size, historyCapacity), tooLarge: 'Channel files exceed transfer limits.' });
     if (size !== length || (expected && sha !== expected)) throw new Error('A channel file changed during export.');
     if (this.staged.has(sha)) {
       await rm(dest);

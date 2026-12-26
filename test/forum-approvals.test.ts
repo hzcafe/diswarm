@@ -34,7 +34,7 @@ async function session() {
     async respond(id: RequestId, result: unknown, error?: RpcFailure) { responses.push({ id, result, error }); }
   });
   const adapter = new DiscordAdapter(config, store);
-  const bridge = new Bridge(config, codex, store, adapter, () => {});
+  const bridge = new Bridge({ config, codex, store, chat: adapter, log: () => {} });
   const chat = gateway(adapter);
   adapter.connect(bridge);
   bridge.start();

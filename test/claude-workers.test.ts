@@ -152,7 +152,7 @@ test('a Review run on Claude uses only read-only tools, confirms them, and compl
   const sent: Delivery[] = [];
   const chat: ChatPort = { createThread: async t => 'session-' + t.id, checkThread: async () => {},
     send: async (_c, d) => { sent.push(d); return crypto.randomUUID(); }, edit: async (_c, _id, d) => { sent.push(d); } };
-  const store = new Store(join(state, 'discordex.sqlite')); const bridge = new Bridge(config, offline(), store, chat, () => {});
+  const store = new Store(join(state, 'discordex.sqlite')); const bridge = new Bridge({ config, codex: offline(), store, chat, log: () => {} });
   const board = new BoardService(store, forum, () => {}, config, async () => true);
   board.listen(state);
   const swarm = new Swarm(bridge, board, { check: async () => {}, publish: async (step, begin, authorize) => {
@@ -210,7 +210,7 @@ test('a Review run on Claude uses only read-only tools, confirms them, and compl
     const binding = store.binding([...seen][0]!)!;
     expect(binding.harness).toMatchObject({ id: 'claude-swarm', nativeId: workerSession(store.db.query<{ id: string }, [string]>('SELECT id FROM board_workers WHERE thread=?').get(binding.threadId)!.id) });
     expect(sent.some(d => d.content.includes('Claude find result'))).toBe(true);
-    await bridge.serial(() => bridge.submit(binding.channelId, 'dm-1', actor, 'Alice', 'Please also check tests'));
+    await bridge.serial(() => bridge.submit({ channelId: binding.channelId, id: 'dm-1', userId: actor, name: 'Alice', text: 'Please also check tests' }));
     await until(() => store.input('dm-1')?.state === 'delivered');
     expect(sent.some(d => d.content.includes('This worker is not running a turn, so the message was not delivered.'))).toBe(true);
 
@@ -372,7 +372,7 @@ test('a Claude implementer edits its checkout, asks Discord for other commands, 
   const chat: ChatPort = { createThread: async t => 'session-' + t.id, checkThread: async () => {},
     send: async (channel, delivery) => { sent.push({ channel, delivery }); return crypto.randomUUID(); },
     edit: async (channel, _id, delivery) => { sent.push({ channel, delivery }); } };
-  const store = new Store(join(state, 'discordex.sqlite')); const bridge = new Bridge(config, offline(), store, chat, () => {});
+  const store = new Store(join(state, 'discordex.sqlite')); const bridge = new Bridge({ config, codex: offline(), store, chat, log: () => {} });
   const board = new BoardService(store, forum, () => {}, config, async () => true);
   board.listen(state);
   const swarm = new Swarm(bridge, board, undefined, sdk.port);
@@ -409,14 +409,14 @@ test('a Claude implementer edits its checkout, asks Discord for other commands, 
     expect((JSON.parse(store.db.query<{ payload: string }, [string]>('SELECT payload FROM outbox WHERE key=?').get('approval:' + card.token)!.payload) as Delivery).buttons?.map(b => b.label))
       .toEqual(['Approve once', 'Decline', 'Cancel turn']);
     await until(() => turnCard()?.includes('Waiting for approval'));
-    await expect(bridge.decide(card.token, 'accept', binding.channelId, other)).rejects.toThrow('approver');
-    await bridge.decide(card.token, 'decline', binding.channelId, actor);
+    await expect(bridge.decide({ token: card.token, action: 'accept', channelId: binding.channelId, userId: other })).rejects.toThrow('approver');
+    await bridge.decide({ token: card.token, action: 'decline', channelId: binding.channelId, userId: actor });
     expect(await curl).toMatchObject({ behavior: 'deny', message: 'Declined from Discord.' });
     const tests = ask(q, 'python3 -m pytest');
     await until(() => approvals().length === 1);
-    await bridge.decide(approvals()[0]!.token, 'accept', binding.channelId, actor);
+    await bridge.decide({ token: approvals()[0]!.token, action: 'accept', channelId: binding.channelId, userId: actor });
     expect(await tests).toMatchObject({ behavior: 'allow' });
-    await expect(bridge.decide(card.token, 'accept', binding.channelId, actor)).rejects.toThrow();
+    await expect(bridge.decide({ token: card.token, action: 'accept', channelId: binding.channelId, userId: actor })).rejects.toThrow();
     await until(() => turnCard()?.includes('Working'));
     // What the worker says between steps shows on its card, as a session's commentary does.
     q.emit({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text: 'The fix is in; running the tests.' }] } });

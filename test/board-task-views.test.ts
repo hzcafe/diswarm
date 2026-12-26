@@ -56,7 +56,7 @@ test('an evidence read checks the selected entry without projecting the rest of 
     const entry = board.post(owner, 'file', {}, task.id, { text: 'Evidence', files: [file] }).seq;
     const other = board.post(owner, 'later', {}, task.id, { text: 'Follow-up' }).seq;
     const inspected = spyOn(board.tasks, 'withdrawn');
-    board.tasks.checkEvidence(task.id, entry, hash, true);
+    board.tasks.checkEvidence(task.id, entry, hash, { scoped: true });
     expect(inspected.mock.calls.map(([, seq]) => seq)).not.toContain(other);
     expect(board.tasks.historyEntry(task.id, other + 1, { currentDiscussion: true })).toBeUndefined();
     expect(board.tasks.historyEntry(task.id, entry, { currentDiscussion: true })?.files).toEqual([file]);

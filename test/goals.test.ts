@@ -53,13 +53,13 @@ function fixture(path = ':memory:') {
   const chat = { checkThread: async () => {}, createThread: async () => 'channel', send: async (_channel: string, delivery: Delivery) => {
     sent.push(delivery); return `message-${sent.length}`;
   }, edit: async (_channel: string, id: string, delivery: Delivery) => { edits.push({ id, delivery }); } };
-  const bridge = new Bridge(config, codex, store, chat, () => {});
+  const bridge = new Bridge({ config, codex, store, chat, log: () => {} });
   cleanup.push(() => store.close()); cleanup.push(() => bridge.stop());
   const goals = new Goals(store, codexGoals(codex));
   const read = () => goals.read(binding, true);
   const version = () => store.goalCard('root')!.version;
-  const action = (type: Parameters<Bridge['goalAction']>[4], input?: Parameters<Bridge['goalAction']>[5], expected = version()) =>
-    bridge.serial(() => bridge.goalAction('channel', 'alice', 'root', expected, type, input));
+  const action = (type: Parameters<Bridge['goalAction']>[0]['action'], input?: Parameters<Bridge['goalAction']>[0]['input'], expected = version()) =>
+    bridge.serial(() => bridge.goalAction({ channelId: 'channel', userId: 'alice', threadId: 'root', version: expected, action: type, input }));
   const tick = async () => { store.db.query('UPDATE outbox SET nextAttempt = 0').run(); await bridge.flush(); };
   return { store, codex, bridge, chat, sent, edits, version, action, tick, read };
 }
@@ -108,12 +108,12 @@ test('another contributor can operate goals, but unauthorized users, channels, a
   const f = fixture(); f.codex.goal = sample();
   const reply = response(async () => 'reply');
   await f.bridge.showGoal('channel', 'alice', reply);
-  await f.bridge.goalAction('channel', 'bob', 'root', f.version(), 'pause');
+  await f.bridge.goalAction({ channelId: 'channel', userId: 'bob', threadId: 'root', version: f.version(), action: 'pause' });
   expect(f.codex.goal.status).toBe('paused');
   f.codex.calls = [];
   await expect(f.bridge.showGoal('channel', 'eve', reply)).rejects.toThrow('not configured');
   await expect(f.bridge.showGoal('index', 'alice', reply)).rejects.toThrow('linked Discord thread');
-  await expect(f.bridge.goalAction('channel', 'alice', 'another-thread', f.version(), 'clear')).rejects.toThrow('different session');
+  await expect(f.bridge.goalAction({ channelId: 'channel', userId: 'alice', threadId: 'another-thread', version: f.version(), action: 'clear' })).rejects.toThrow('different session');
   f.store.saveBinding({ ...binding, cwd: '/private' });
   await expect(f.bridge.showGoal('channel', 'alice', reply)).rejects.toThrow('outside');
   expect(f.codex.calls).toHaveLength(0);
@@ -147,7 +147,7 @@ test('goal action receipts report the persisted status and an already-cleared go
 test('stale buttons and submitted modals cannot overwrite a replaced or edited goal', async () => {
   const f = fixture(); f.codex.goal = sample(); await f.read();
   const old = f.version();
-  expect(f.bridge.goalForm('channel', 'alice', 'root', old, 'budget').goal!.tokenBudget).toBe(10000);
+  expect(f.bridge.goalForm({ channelId: 'channel', userId: 'alice', threadId: 'root', version: old, action: 'budget' }).goal!.tokenBudget).toBe(10000);
   f.codex.goal = sample({ objective: 'A different goal', createdAt: 200 });
   await expect(f.action('budget', { budget: '90000' }, old)).rejects.toThrow('goal changed');
   await expect(f.action('clear', undefined, old)).rejects.toThrow('goal changed');
@@ -215,7 +215,7 @@ test('each command takes over in its own reply and only the latest controls stay
   }, '99'));
   expect(f.version()).toBe(live);
   await expect(f.action('clear', undefined, first)).rejects.toThrow('goal changed');
-  expect(() => f.bridge.goalForm('channel', 'alice', 'root', initial, 'budget')).toThrow('out of date');
+  expect(() => f.bridge.goalForm({ channelId: 'channel', userId: 'alice', threadId: 'root', version: initial, action: 'budget' })).toThrow('out of date');
   await f.action('pause'); await f.tick();
   expect(f.edits.at(-1)).toMatchObject({ id: 'reply-bob', delivery: { card: { subtitle: 'Paused' } } });
 });
@@ -339,7 +339,7 @@ test('goal snapshots discovered during sync appear automatically and reconnects 
   f.codex.connected = false; f.codex.emit('disconnected');
   await f.tick();
   expect(f.edits.at(-1)!.delivery.buttons!.map(b => b.label)).toEqual(['Refresh']);
-  expect(() => f.bridge.goalForm('channel', 'alice', 'root', old, 'budget')).toThrow('out of date');
+  expect(() => f.bridge.goalForm({ channelId: 'channel', userId: 'alice', threadId: 'root', version: old, action: 'budget' })).toThrow('out of date');
   f.codex.connected = true; f.codex.epoch = 'connection-2';
   await f.bridge.codexSessions.sync();
   await expect(f.action('pause', undefined, old)).rejects.toThrow('goal changed');

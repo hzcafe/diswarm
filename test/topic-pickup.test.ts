@@ -37,7 +37,7 @@ async function host(previous?: { dir: string; sdk: ReturnType<typeof fakeSdk> })
   const codex = Object.assign(new EventEmitter(), { epoch: 'codex', connected: false,
     request: async () => { throw new Error('Codex was contacted.'); }, respond: async () => { throw new Error('Codex was contacted.'); } }) as CodexPort;
   const store = new Store(join(dir, 'state.sqlite'));
-  const bridge = new Bridge(config, codex, store, chat, () => {});
+  const bridge = new Bridge({ config, codex, store, chat, log: () => {} });
   const sdk = previous?.sdk ?? fakeSdk();
   const harness = new ClaudeSdkSessions(bridge, sdk.port, { ownerUserId: 'owner' }, () => {});
   bridge.runtimes.register(harness);
@@ -340,7 +340,7 @@ test('losing access before an unsent starter drains keeps it out of subsequent c
   expect(h.board.inThread(topic.post)?.state).toBe('failed');
   expect(h.store.input(topic.post)).toBeUndefined();
   h.denied.clear();
-  await h.bridge.submit(topic.post, 'later', 'owner', 'Owner', 'Fresh input');
+  await h.bridge.submit({ channelId: topic.post, id: 'later', userId: 'owner', name: 'Owner', text: 'Fresh input' });
   await until(() => !!h.sdk.queries[0]?.received.length);
   expect(h.sdk.queries[0]!.received).toHaveLength(1);
   expect(JSON.stringify(h.sdk.queries[0]!.received)).toContain('Fresh input');

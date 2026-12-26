@@ -161,7 +161,7 @@ export abstract class BoardServiceReplies extends BoardServiceWork {
     this.shutdown.signal.throwIfAborted();
     const limits = this.config?.artifacts ?? defaultArtifacts;
     this.memberAccess.assertActor(actor);
-    const receipt = this.tasks.post(actor, request, input, id, entry, (seq, task) => {
+    const receipt = this.tasks.post({ actor, request, input }, id, entry, (seq, task) => {
       const key = `board-entry:${this.tasks.forum}:${seq}`;
       const at = Date.now();
       for (const file of files) retainBoardFile(this.store, { id: key + ':' + file.hash, delivery: key, file, limits, at });
@@ -203,7 +203,8 @@ export abstract class BoardServiceReplies extends BoardServiceWork {
     }
     const prior = await withAccess(() => {
       this.tasks.get(id);
-      const receipt = this.tasks.receipt<{ seq: number }>(actor, request, input);
+      const saved = this.tasks.savedResponse({ actor, request }, input);
+      const receipt: { seq: number } | undefined = saved === undefined ? undefined : JSON.parse(saved);
       return receipt ?? (path ? undefined : this.post(actor, request, input, id, { text, ...condition }, [], this.localSource(actor, options)));
     });
     if (prior) return prior;
@@ -220,7 +221,7 @@ export abstract class BoardServiceReplies extends BoardServiceWork {
       : this.evidence(id, seq, hash, scoped);
   }
   evidence(id: string, seq: number, hash: string, scoped = false): Buffer {
-    this.tasks.checkEvidence(id, seq, hash, scoped);
+    this.tasks.checkEvidence(id, seq, hash, { scoped });
     const bytes = this.store.artifactBlob(hash);
     if (!bytes) throw new Error('The saved evidence has expired');
     return bytes;

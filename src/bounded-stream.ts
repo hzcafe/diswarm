@@ -22,15 +22,21 @@ export async function readBoundedStream(
   }
 }
 
+const uploadTooLarge = () => new Error('Upload exceeds the configured size limit.');
+
 export async function boundedBody(req: Pick<Request, 'headers' | 'body'>, limit: number) {
-  const tooLarge = () => new Error('Upload exceeds the configured size limit.');
-  if (Number(req.headers.get('content-length')) > limit) throw tooLarge();
-  return req.body ? readBoundedStream(req.body, limit, tooLarge) : Buffer.alloc(0);
+  if (Number(req.headers.get('content-length')) > limit) throw uploadTooLarge();
+  return req.body ? readBoundedStream(req.body, limit, uploadTooLarge) : Buffer.alloc(0);
+}
+
+export interface HashedStreamLimit {
+  limit: number;
+  tooLarge: string;
+  observe?: (chunk: Buffer) => void;
 }
 
 export async function writeHashedStream(
-  input: NodeJS.ReadableStream, output: Writable, limit: number, tooLarge: string,
-  observe?: (chunk: Buffer) => void
+  input: NodeJS.ReadableStream, output: Writable, { limit, tooLarge, observe }: HashedStreamLimit
 ) {
   const hash = createHash('sha256');
   let size = 0;

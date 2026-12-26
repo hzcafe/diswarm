@@ -267,7 +267,7 @@ for (const native of [false, true])
             )
             .run();
           await expect(
-            recoverBoardTasks(f.dir, head.stage, head.writer, join(scratch, 'invalid-proof'))
+            recoverBoardTasks({ backup: f.dir, stage: head.stage, changed: head.writer, output: join(scratch, 'invalid-proof') })
           ).rejects.toThrow('managed evidence differs');
           f.store.db
             .query("UPDATE board_managed_requests SET command=? WHERE request='accept-1'")

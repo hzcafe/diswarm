@@ -98,7 +98,7 @@ export class BoardChats {
     return this.access({ member: owner }, agent, { mode: 'write' }, (pair) => {
       const input = { action: 'chat-access', agent, expected, enabled };
       // The generic mutation receipt contains only the generation. Private bodies stay in the chat table.
-      return this.board.tasks.write('discord:' + owner, request, input, () => {
+      return this.board.tasks.write({ actor: 'discord:' + owner, request, input }, () => {
         if (pair.generation !== expected) throw unavailable();
         const generation = pair.generation + 1;
         this.store.db

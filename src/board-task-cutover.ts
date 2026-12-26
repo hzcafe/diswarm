@@ -89,7 +89,7 @@ async function verifySnapshot(stateDir: string, forum: string, stage: string) {
   const { report: manifest } = await readSignedTaskStage(stage, forum, signingKey);
   const initial = inspectSource(snapshot, forum, manifest);
   if (!initial.plan) return { signingKey, manifest, initial, verified: false };
-  const checked = await verifyTaskStage(stage, scratch.path, snapshot, initial.source, initial.plan, signingKey);
+  const checked = await verifyTaskStage(stage, { scratch: scratch.path, db: snapshot, source: initial.source, plan: initial.plan, signingKey });
   if (!isDeepStrictEqual(checked, manifest)) throw new Error('The parked manifest changed during verification.');
   return { signingKey, manifest, initial, verified: true };
 }
@@ -116,9 +116,9 @@ function applyMode(check: LiveCheck, handoff: Park | undefined, blockers: string
   if (mode.kind === 'transfer') {
     if (!ready || !matchesStage(handoff, manifest))
       {throw new Error('Task writer activation refused: ' + (blockers.join(', ') || 'checkpoint changed'));}
-    return { ready, parked: false, handoff: transferWriter(live, forum, mode.ticket, mode.directory) };
+    return { ready, parked: false, handoff: transferWriter(live, forum, { ticket: mode.ticket, directory: mode.directory }) };
   }
-  const receipt = mode.kind === 'park' && verified ? parkWriter(live, forum, mode.generation, manifest, ready) : undefined;
+  const receipt = mode.kind === 'park' && verified ? parkWriter(live, forum, { expectedGeneration: mode.generation, stage: manifest, ready }) : undefined;
   return receipt ? { ready, parked: true, handoff: receipt } : { ready, parked: false, handoff };
 }
 

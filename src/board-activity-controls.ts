@@ -200,14 +200,14 @@ export class ActivityControls {
     )
       {throw stale();}
     if (!mode) return current;
-    return tasks.write(actor, request, { action, target, arg, cursor, boundary: current.boundary }, () =>
+    return tasks.write({ actor, request, input: { action, target, arg, cursor, boundary: current.boundary } }, () =>
       log.setSubscription(actor, task, mode, expected?.revision)
     );
   }
   private read(call: Call, active: ActivityScope[]) {
     const { actor, request, action, target, arg, cursor, panel, direct, reader: { member } } = call;
     if (!panel) throw stale();
-    return this.board.tasks.write(actor, request, { action, target, arg, cursor }, () => {
+    return this.board.tasks.write({ actor, request, input: { action, target, arg, cursor } }, () => {
       const result = this.board.tasks.activity.mark(actor, active, panel, arg === 'all');
       if (member && arg === 'all' && panel.chatHead !== undefined) result.marked += this.board.chats.markAll(member, panel.chatHead);
       if (arg === 'all' && direct) result.marked += direct(true).unread;

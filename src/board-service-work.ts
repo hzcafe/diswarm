@@ -54,7 +54,7 @@ export abstract class BoardServiceWork extends BoardServiceBase {
     const park = this.activeNativeWriter();
     return park
       ? this.managed.history(park, { after, id, currentDiscussion, before })
-      : this.tasks.events(after, id, currentDiscussion, undefined, before);
+      : this.tasks.events(after, id, { currentDiscussion, before });
   }
   async readReplyTip(id: string) {
     const park = this.activeNativeWriter();
@@ -191,7 +191,7 @@ export abstract class BoardServiceWork extends BoardServiceBase {
     return this.transaction(() => this.tasks.createClaimed(actor, request, create, (id) => this.credential(actor, id)));
   }
   takeReady(...[actor, request, owners, id, filter]: ReadyArgs) {
-    return this.tasks.claimReady(actor, request, owners, (task) => this.credential(actor, task), id, filter);
+    return this.tasks.claimReady({ actor, request }, { owners, credential: (task) => this.credential(actor, task), candidate: id, filter });
   }
   async watchLease(...[actor, id, epoch, signal, authorize]: LeaseArgs) {
     if (!Number.isSafeInteger(epoch) || epoch < 1) throw new Error('Supply the epoch returned by claim');

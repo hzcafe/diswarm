@@ -61,7 +61,7 @@ async function setup(enroll?: (board: BoardService) => void) {
   const mf = JSON.parse(await readFile(join(stage.directory, 'manifest.json'), 'utf8'));
   const nativeId = mf.mappings.find((m: { source: string }) => m.source === root.id).upstream as string;
   await cp(join(stage.directory, 'upstream'), changed, { recursive: true });
-  const recovery = () => recoverBoardTasks(backup, stage.directory, changed, output);
+  const recovery = () => recoverBoardTasks({ backup, stage: stage.directory, changed, output });
   const use = async <T>(work: (api: (path: string, body?: unknown, who?: string) => JsonReply, authority: BoardAuthority) => Promise<T>) => {
     const a = await openBoardAuthority(changed);
     try {
@@ -168,10 +168,10 @@ test('reverse a real native fork through a cold registry, preserve receipts, fen
       const notes = service.tasks.events(0, restored.id);
       const privateEntry = notes.find((e) => e.text === 'Host evidence')!.seq;
       expect(() => service.tasks.checkDiscussionEntry(restored, privateEntry)).toThrow('outside');
-      service.tasks.react(owner, 'local-reaction', restored.id, privateEntry, 'eyes', true);
+      service.tasks.react({ actor: owner, request: 'local-reaction' }, restored.id, { entry: privateEntry, emoji: 'eyes', on: true });
       expect(
         service.tasks
-          .events(0, restored.id, true)
+          .events(0, restored.id, { currentDiscussion: true })
           .some((e) => e.hostOnly || e.text === 'A corrected note' || e.text === 'Host evidence')
       ).toBe(false);
       expect(() => service.tasks.reactionGroups(owner, restored.id, privateEntry, true)).toThrow('outside');
@@ -255,7 +255,7 @@ test('a live claim, an unportable audience, or a divergent branch leaves both in
     } finally {
       await different.close();
     }
-    await expect(recoverBoardTasks(x.backup, x.stage.directory, elsewhere, x.output)).rejects.toThrow('diverges');
+    await expect(recoverBoardTasks({ backup: x.backup, stage: x.stage.directory, changed: elsewhere, output: x.output })).rejects.toThrow('diverges');
     expect(await readdir(x.output)).toEqual([]);
     expect(await inputs()).toEqual(before);
   } finally {
@@ -601,7 +601,7 @@ test('only an authenticated, settled publication restores a linked native reply 
     store.delivered(pending, '998');
     store.setMeta('attachments:81:998', JSON.stringify([{ name, hash, id: '997' }]));
     await boardCli(x.backup, exportProof);
-    const recover = (file?: string) => recoverBoardTasks(backup, x.stage.directory, x.changed, x.output, file);
+    const recover = (file?: string) => recoverBoardTasks({ backup, stage: x.stage.directory, changed: x.changed, output: x.output, receiptFile: file });
     await expect(recover()).rejects.toThrow('audience');
     const good = await readFile(proof, 'utf8');
     await writeFile(proof, good.replace('"998"', '"999"'));
@@ -668,7 +668,7 @@ test('a generated full-text file needs its own Discord receipt before a native p
     store.setMeta('attachments:81:805', JSON.stringify([{ name: 'reply.txt', hash, id: '806' }]));
     expect((await status()).state).toBe('delivered');
     await boardCli(x.backup, args);
-    const r = await recoverBoardTasks(backup, x.stage.directory, x.changed, x.output, proof);
+    const r = await recoverBoardTasks({ backup, stage: x.stage.directory, changed: x.changed, output: x.output, receiptFile: proof });
     expect(r.confirmedPublications).toBe(1);
   } finally {
     await board.close();
@@ -734,7 +734,7 @@ test('published corrections retain the original copy, current searchable text, h
     expect(history.map((e) => e.text)).toEqual(['First correction', 'Second correction', 'Definitive correction']);
     const hidden = history[0]!;
     expect(hidden.hostOnly).toBe(true);
-    expect(board.tasks.events(post.entry, task.id, true).some((e) => e.seq === hidden.seq)).toBe(false);
+    expect(board.tasks.events(post.entry, task.id, { currentDiscussion: true }).some((e) => e.seq === hidden.seq)).toBe(false);
     expect(() => board.tasks.checkDiscussionEntry(task, hidden.seq)).toThrow('outside');
     expect(notes({ ...initial, through: hidden.seq })).toContain('Baseline stamp');
     expect(notes({ ...initial, through: hidden.seq })).not.toContain('First correction');
@@ -746,7 +746,7 @@ test('published corrections retain the original copy, current searchable text, h
     });
     const proof = join(x.dir, 'revised.json');
     await boardCli(x.backup, ['publication-receipts', post.origin, '--output', proof]);
-    const result = await recoverBoardTasks(backup, x.stage.directory, x.changed, x.output, proof);
+    const result = await recoverBoardTasks({ backup, stage: x.stage.directory, changed: x.changed, output: x.output, receiptFile: proof });
     expect(result.confirmedEdits).toBe(3);
     const restored = new Store(join(result.directory, 'discordex.sqlite'));
       const service = new BoardService(restored, forum, () => {});

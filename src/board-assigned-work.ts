@@ -140,7 +140,8 @@ export class BoardAssignedWork {
     this.board.transaction(() => this.board.tasks.expire());
     const owners = [actor];
     const receipt = () => {
-      const task = this.board.tasks.receipt<Task>(actor, request, this.board.tasks.claimInput(owners, filter));
+      const saved = this.board.tasks.savedResponse({ actor, request }, this.board.tasks.claimInput(owners, filter));
+      const task: Task | undefined = saved === undefined ? undefined : JSON.parse(saved);
       return task ? this.authorized({ token, actor, id: task.id, mode: 'write' }, () => task) : undefined;
     };
     const prior = receipt();
@@ -262,9 +263,9 @@ export class BoardAssignedWork {
     if (['labels', 'label', 'react', 'reactions'].includes(action))
       {tasks.checkDiscussionEntry(tasks.get(id),edit.entry);}
     if (verb === 'reactions') return tasks.reactionGroups(actor,id,edit.entry,true);
-    if (verb === 'react') return tasks.react(actor,request,id,edit.entry,arg,!remove,true);
+    if (verb === 'react') return tasks.react({ actor, request }, id, { entry: edit.entry, emoji: arg, on: !remove, postScoped: true });
     if (verb === 'labels') return tasks.labels(id,edit.entry);
-    if (verb === 'label') return tasks.label(actor,request,id,edit.entry,edit.changes,edit.expected);
+    if (verb === 'label') return tasks.label({ actor, request }, id, { entry: edit.entry, changes: edit.changes, expected: edit.expected });
     if (verb === 'show') return tasks.get(id);
     if (verb === 'file') return boardFileResponse(this.board.evidence(id, arg, value, true));
     if (isLeaseCommand(command)) {

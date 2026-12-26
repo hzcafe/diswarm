@@ -74,7 +74,7 @@ export async function exportChannel(scope: Scope, archive: Archive | undefined, 
     const path = join(dir.path, 'channel.zip');
     const output = createWriteStream(path, { mode: 0o600 });
     zip.on('error', (e) => output.destroy(e));
-    const writing = writeHashedStream(zip.outputStream, output, historyCapacity, 'The compressed archive exceeds 512 MiB.');
+    const writing = writeHashedStream(zip.outputStream, output, { limit: historyCapacity, tooLarge: 'The compressed archive exceeds 512 MiB.' });
     zip.end();
     const receipt = await writing;
     // The caller owns this descriptor until it hands the stream to the response or closes it on access loss.

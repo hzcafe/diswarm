@@ -32,7 +32,7 @@ function host(startError?: Error) {
     } });
   const chat: ChatPort = { createThread: async t => 'discord/' + t.id, checkThread: async () => {}, send: async () => '1', edit: async () => {} };
   const store = new Store(':memory:');
-  const bridge = new Bridge(config, codex as unknown as CodexPort, store, chat, () => {});
+  const bridge = new Bridge({ config, codex: codex as unknown as CodexPort, store, chat, log: () => {} });
   bridge.start();
   cleanup.push(() => bridge.stop().finally(() => store.close()));
   store.saveBinding({ threadId: 't1', channelId: 'c1', parentThreadId: null, label: 'App', cwd: '/work/app', since: 0, initialTurnId: null, checkpoint: null });
@@ -59,16 +59,16 @@ test('a plan Codex proposes gets the plan review a Claude plan gets, and approvi
   // Auto-accept is a Claude mode, so Codex offers approve and keep planning.
   expect(h.card(review.token).buttons?.map(b => b.label)).toEqual(['Approve plan', 'Keep planning']);
   expect(h.card(review.token).content).toContain('Approving switches this session to its default mode and tells Codex to implement the plan.');
-  await expect(h.bridge.decide(review.token, 'acceptEdits', 'c1', 'owner', undefined, 'i0')).rejects.toThrow('not offered');
-  await expect(h.bridge.decide(review.token, 'accept', 'c1', 'member', undefined, 'i1')).rejects.toThrow();
+  await expect(h.bridge.decide({ token: review.token, action: 'acceptEdits', channelId: 'c1', userId: 'owner', interactionId: 'i0' })).rejects.toThrow('not offered');
+  await expect(h.bridge.decide({ token: review.token, action: 'accept', channelId: 'c1', userId: 'member', interactionId: 'i1' })).rejects.toThrow();
   expect(h.sent('thread/settings/update')).toHaveLength(0);
 
-  await h.bridge.decide(review.token, 'accept', 'c1', 'owner', undefined, 'i2');
+  await h.bridge.decide({ token: review.token, action: 'accept', channelId: 'c1', userId: 'owner', interactionId: 'i2' });
   expect(h.sent('thread/settings/update')[0]!.params).toMatchObject({ threadId: 't1', approvalPolicy: 'on-request', collaborationMode: { mode: 'default' } });
   expect(h.sent('thread/queue/add')[0]!.params).toMatchObject({ threadId: 't1', clientUserMessageId: 'implement-' + review.token, input: [{ type: 'text', text: implementPlan }] });
   expect(h.sent('thread/queue/start')[0]!.params).toEqual({ threadId: 't1', queuedSubmissionId: 'queued-implement-' + review.token });
   expect(h.store.approval(review.token)?.state).toBe('resolved');
-  await expect(h.bridge.decide(review.token, 'accept', 'c1', 'owner', undefined, 'i3')).rejects.toThrow();
+  await expect(h.bridge.decide({ token: review.token, action: 'accept', channelId: 'c1', userId: 'owner', interactionId: 'i3' })).rejects.toThrow();
   expect(h.sent('thread/queue/add')).toHaveLength(1);
 });
 
@@ -76,7 +76,7 @@ test('keeping a Codex plan, new work in the session, or a turn without a plan le
   // Keep planning closes the card and sends nothing.
   let h = host();
   let review = await h.planned('turn-1');
-  await h.bridge.decide(review.token, 'decline', 'c1', 'owner', undefined, 'i1');
+  await h.bridge.decide({ token: review.token, action: 'decline', channelId: 'c1', userId: 'owner', interactionId: 'i1' });
   expect(h.store.approval(review.token)?.state).toBe('resolved');
   expect(h.sent('thread/settings/update')).toHaveLength(0);
   expect(h.sent('thread/queue/add')).toHaveLength(0);
@@ -86,13 +86,13 @@ test('keeping a Codex plan, new work in the session, or a turn without a plan le
   review = await h.planned('turn-1');
   await h.note('turn/started', { turn: { id: 'turn-2', status: 'inProgress' } });
   expect(h.store.approval(review.token)?.state).toBe('expired');
-  await expect(h.bridge.decide(review.token, 'accept', 'c1', 'owner', undefined, 'i2')).rejects.toThrow();
+  await expect(h.bridge.decide({ token: review.token, action: 'accept', channelId: 'c1', userId: 'owner', interactionId: 'i2' })).rejects.toThrow();
 
   // Work the bridge has not heard of yet is found when the plan is approved, and nothing is sent.
   h = host();
   review = await h.planned('turn-1');
   h.state.turns.push({ id: 'turn-2', status: 'completed' });
-  await expect(h.bridge.decide(review.token, 'accept', 'c1', 'owner', undefined, 'i3')).rejects.toThrow('superseded this plan');
+  await expect(h.bridge.decide({ token: review.token, action: 'accept', channelId: 'c1', userId: 'owner', interactionId: 'i3' })).rejects.toThrow('superseded this plan');
   expect(h.store.approval(review.token)?.state).toBe('expired');
   expect(h.sent('thread/queue/add')).toHaveLength(0);
 
@@ -104,7 +104,7 @@ test('keeping a Codex plan, new work in the session, or a turn without a plan le
   expect(h.store.pendingApprovals()).toHaveLength(0);
   review = await h.planned('turn-2');
   h.state.autoStart = true;
-  await h.bridge.decide(review.token, 'accept', 'c1', 'owner', undefined, 'i4');
+  await h.bridge.decide({ token: review.token, action: 'accept', channelId: 'c1', userId: 'owner', interactionId: 'i4' });
   expect(h.sent('thread/queue/start')).toHaveLength(0);
   expect(h.store.approval(review.token)?.state).toBe('resolved');
 });
@@ -125,7 +125,7 @@ test('after a reconnect a Codex plan still waiting in plan mode gets its review 
   await h.bridge.serial(() => h.bridge.codexSessions.sync());
   expect(open()).toHaveLength(1);
   // Keep planning is remembered, so a later reconnect does not ask again.
-  await h.bridge.decide(second.token, 'decline', 'c1', 'owner', undefined, 'i1');
+  await h.bridge.decide({ token: second.token, action: 'decline', channelId: 'c1', userId: 'owner', interactionId: 'i1' });
   await reconnect('e3');
   expect(open()).toHaveLength(0);
 
@@ -146,13 +146,13 @@ test('after a reconnect a Codex plan still waiting in plan mode gets its review 
 test('plan approval survives a competing queue start and expires on transport failure', async () => {
   const raced = host(new RpcError(-32600, 'queue entry already started'));
   const accepted = await raced.planned('turn-1');
-  await raced.bridge.decide(accepted.token, 'accept', 'c1', 'owner', undefined, 'i1');
+  await raced.bridge.decide({ token: accepted.token, action: 'accept', channelId: 'c1', userId: 'owner', interactionId: 'i1' });
   expect(raced.sent('thread/queue/start')).toHaveLength(1);
   expect(raced.store.approval(accepted.token)?.state).toBe('resolved');
 
   const disconnected = host(new Error('lost connection'));
   const uncertain = await disconnected.planned('turn-1');
-  await expect(disconnected.bridge.decide(uncertain.token, 'accept', 'c1', 'owner', undefined, 'i1')).rejects.toThrow('lost connection');
+  await expect(disconnected.bridge.decide({ token: uncertain.token, action: 'accept', channelId: 'c1', userId: 'owner', interactionId: 'i1' })).rejects.toThrow('lost connection');
   expect(disconnected.sent('thread/queue/add')).toHaveLength(1);
   expect(disconnected.store.approval(uncertain.token)?.state).toBe('expired');
 });

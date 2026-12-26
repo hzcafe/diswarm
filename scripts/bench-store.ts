@@ -21,10 +21,10 @@ async function flushMicros(store: Store, rows: number, edits: number, repeats: n
   const config = { stateDir: ':memory:', guildId: 'guild', channelId: 'parent', sessionForumId: 'forum', projectRoots: [],
     allowedUserIds: ['owner'], approverUserIds: ['owner'], autoDiscover: false, socketPath: 'unused' };
   const seen: string[] = [];
-  const bridge = new Bridge(config, new CodexClient(config.socketPath), store, {
+  const bridge = new Bridge({ config, codex: new CodexClient(config.socketPath), store, chat: {
     createThread: unexpected, checkThread: unexpected, send: unexpected,
     async edit(channel, message) { seen.push(channel + '/' + message); }
-  });
+  } });
   const expected = Array.from({ length: edits }, (_, i) => rows - edits + i).map(i => i % 12 + '/m' + i);
   const pending = store.db.query('UPDATE outbox SET pending = 1 WHERE rowid > ?');
   const samples = [];

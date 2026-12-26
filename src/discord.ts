@@ -457,7 +457,7 @@ export class DiscordAdapter implements ChatPort {
           const notes = [...media.notes, ...previews.map(preview => preview.caption)];
           const text = [source.content, ...(notes.length ? [`[Discord media]\n${notes.join('\n')}`] : [])].filter(Boolean).join('\n\n');
           const notice = media.warnings.length ? card(media.warnings.join('\n'), { title: 'Media input', tone: 'warning' }) : undefined;
-          return this.bridge!.submit(channelId, id, source.userId, source.name, text, previews.map(preview => preview.image), notice);
+          return this.bridge!.submit({ channelId, id, userId: source.userId, name: source.name, text, images: previews.map(preview => preview.image), mediaNotice: notice });
         };
         try { return await submit(media.previews); }
         catch (error) {
@@ -656,7 +656,7 @@ export class DiscordAdapter implements ChatPort {
           const packet = storedApproval(approval);
           answers = Object.fromEntries(packet.params.questions!.map((q, i) => [q.id, interaction.fields.getTextInputValue(String(i))]));
         }
-        await bridge.serial(() => bridge.decide(token!, action!, channelId, interaction.user.id, answers, interaction.id));
+        await bridge.serial(() => bridge.decide({ token: token!, action: action!, channelId, userId: interaction.user.id, answers, interactionId: interaction.id }));
         void bridge.flush();
         return;
       }
@@ -834,8 +834,7 @@ export class DiscordAdapter implements ChatPort {
     try {
       if (action === 'steer') responseId = deferred.interaction.responseMessageId ?? (await interaction.fetchReply()).id;
       if (this.closed) throw new Error('Diswarm is shutting down. Try again after it reconnects.');
-      result = await bridge.serial(() => bridge.control(binding.channelId, action, interaction.options.getString('message') ?? undefined,
-        interaction.user.id, interaction.user.username, interaction.id, responseId));
+      result = await bridge.serial(() => bridge.control({ channelId: binding.channelId, action, text: interaction.options.getString('message') ?? undefined, userId: interaction.user.id, name: interaction.user.username, interactionId: interaction.id, responseId }));
     } catch (error) {
       const reason = compactError(error);
       await interaction.editReply(discordEditPayload(turnControlCard(reason, 'warning')));
@@ -882,7 +881,7 @@ export class DiscordAdapter implements ChatPort {
     if (interaction.isButton() && form) {
       // Discord accepts a modal only as the initial response. Cached validation is fast;
       // submission checks the current daemon state again before any mutation.
-      const state = bridge.goalForm(channelId, interaction.user.id, threadId, version, action);
+      const state = bridge.goalForm({ channelId, userId: interaction.user.id, threadId, version, action });
       const budget = textInput('budget', 'Total token budget (optional)', 16, TextInputStyle.Short, false)
         .setPlaceholder('Blank removes the explicit budget; host limits still apply');
       if (action === 'budget' && state.goal?.tokenBudget != null) budget.setValue(String(state.goal.tokenBudget));
@@ -903,8 +902,7 @@ export class DiscordAdapter implements ChatPort {
           input.budget = interaction.fields.getTextInputValue('budget');
           if (action === 'create') input.objective = interaction.fields.getTextInputValue('objective');
         }
-        await bridge.goalAction(channelId, interaction.user.id, threadId, version, action, { ...input, interactionId: interaction.id },
-          newGoalReply ? { id: interaction.id, edit: reply } : undefined);
+        await bridge.goalAction({ channelId, userId: interaction.user.id, threadId, version, action, input: { ...input, interactionId: interaction.id }, reply: newGoalReply ? { id: interaction.id, edit: reply } : undefined });
       });
     } catch (error) {
       if (!newGoalReply) throw error;

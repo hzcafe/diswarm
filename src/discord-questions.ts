@@ -60,7 +60,7 @@ export async function chooseAnswers(bridge: Bridge, i: ButtonInteraction | Modal
   await bridge.serial(() => {
     const { questions, id } = current();
     if (i.customId !== id) throw new Error('Reopen the current questions from the prompt.');
-    return bridge.decide(token, 'answer', channel, actor, answers(i, questions), i.id);
+    return bridge.decide({ token, action: 'answer', channelId: channel, userId: actor, answers: answers(i, questions), interactionId: i.id });
   });
   void bridge.flush();
 }
@@ -107,7 +107,7 @@ export async function replyToCodex(bridge: Bridge, i: ButtonInteraction | ModalS
       return prompt.questions.length === 1 ? answer : (Number(q.id) + 1) + '. ' + answer;
     }).join('\n');
     // The source card is a durable, unique Discord message for the reply, even across two members' taps.
-    const result = await bridge.submit(binding.channelId, message, actor, i.user.username, text);
+    const result = await bridge.submit({ channelId: binding.channelId, id: message, userId: actor, name: i.user.username, text });
     if (result === 'duplicate') throw new Error(stale);
     closeChatQuestions(bridge.store, binding);
   });

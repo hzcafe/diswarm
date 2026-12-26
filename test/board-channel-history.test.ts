@@ -23,12 +23,12 @@ test('the transfer limit counts bytes across chunks and rejects the first chunk 
   const chunks = [Buffer.from('a'), Buffer.from('é')];
   const written: Buffer[] = [];
   const output = () => new Writable({ write(chunk: Buffer, _encoding, done) { written.push(chunk); done(); } });
-  expect(await writeHashedStream(Readable.from(chunks), output(), 3, 'too big')).toEqual({
+  expect(await writeHashedStream(Readable.from(chunks), output(), { limit: 3, tooLarge: 'too big' })).toEqual({
     size: 3, sha: sha(Buffer.from('aé'))
   });
   expect(Buffer.concat(written).toString()).toBe('aé');
   written.length = 0;
-  await expect(writeHashedStream(Readable.from(chunks), output(), 2, 'too big')).rejects.toThrow('too big');
+  await expect(writeHashedStream(Readable.from(chunks), output(), { limit: 2, tooLarge: 'too big' })).rejects.toThrow('too big');
   expect(Buffer.concat(written).toString()).toBe('a');
 });
 

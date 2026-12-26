@@ -129,7 +129,7 @@ export class DiscordApprovalReviews {
 
   private async submit(bridge: Bridge, i: Input, v: Review, action: string) {
     await i.deferUpdate();
-    await bridge.serial(() => bridge.decide(v.token, action, v.channel, v.actor, v.answers, i.id, v.snapshot));
+    await bridge.serial(() => bridge.decide({ token: v.token, action, channelId: v.channel, userId: v.actor, answers: v.answers, interactionId: i.id, privateReview: v.snapshot }));
     this.forget(v);
     await i.editReply({ content: 'Decision submitted.', components: [], allowedMentions: { parse: [] } });
     void bridge.flush();

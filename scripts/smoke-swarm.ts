@@ -245,7 +245,7 @@ function openPilot() {
       return receipt;
     }
   };
-  const bridge: Bridge = new Bridge(config, codex, store, chat);
+  const bridge: Bridge = new Bridge({ config, codex, store, chat });
   late.bridge = bridge;
   codex.on('serverRequest', (packet: ServerRequest) => {
     if (!store.binding(packet.params?.threadId)) return;
@@ -525,7 +525,7 @@ async function checkPair(signal: AbortSignal) {
     assert.equal(request.params.command, codex.command);
     assert(delivery.buttons?.some(b => b.id === `dx:${token}:accept`));
     if(runId) runGuidance=await guidePilotReviewer({adapter:adapter!,store,forum:discord!,task},runId);
-    await bridge.decide(token, 'accept', channelId, fixtureActor, undefined, 'fixture-' + randomUUID());
+    await bridge.decide({ token, action: 'accept', channelId, userId: fixtureActor, interactionId: 'fixture-' + randomUUID() });
   }
   if(managedPair) {
     let after=0;
@@ -786,7 +786,7 @@ async function checkPair(signal: AbortSignal) {
   if(managedPair){
     await boardCli(root,['drain']);const parked=board.writerHandoff()!;
     const seal=JSON.parse(await boardCli(root,['seal-native',parked.ticket]));
-    const restored=await recoverBoardTasks(root,seal.stage,seal.writer,join(cache,'restored-'+root.split('/').at(-1)));
+    const restored=await recoverBoardTasks({ backup: root, stage: seal.stage, changed: seal.writer, output: join(cache,'restored-'+root.split('/').at(-1)) });
     const copy=new Store(registryPath(restored.directory));
     try {
       const receipts=reviewedCommandReceipts(copy.db,forum);

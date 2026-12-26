@@ -44,7 +44,7 @@ async function host(settings: Partial<ClaudeSdkConfig> = {}, overrides: Partial<
     edit: async (_c, _id, d) => { deliveries.push({ delivery: d }); return { approvalReview: d.approvalReview }; } };
   const codex = Object.assign(new EventEmitter(), { epoch: 'codex', connected: false, request: async () => codexContacted(), respond: async () => codexContacted() }) as CodexPort;
   const store = new Store(database ?? join(dir, 'state.sqlite'));
-  const bridge = new Bridge(config, codex, store, chat, () => {});
+  const bridge = new Bridge({ config, codex, store, chat, log: () => {} });
   const sdk = fakeSdk();
   const harness = new ClaudeSdkSessions(bridge, sdk.port, { ownerUserId: 'owner', ...settings }, () => {});
   bridge.runtimes.register(harness);
@@ -55,7 +55,7 @@ async function host(settings: Partial<ClaudeSdkConfig> = {}, overrides: Partial<
     const row = store.db.query<{ payload: string }, [string]>('SELECT payload FROM outbox WHERE key=?').get(key);
     return row ? JSON.parse(row.payload) as Delivery : undefined;
   };
-  const submit = (channel: string, id: string, text: string, actor = 'owner') => bridge.serial(() => bridge.submit(channel, id, actor, 'Alice', text));
+  const submit = (channel: string, id: string, text: string, actor = 'owner') => bridge.serial(() => bridge.submit({ channelId: channel, id, userId: actor, name: 'Alice', text }));
   return { dir, bridge, store, sdk, harness, chat, deliveries, payload, submit };
 }
 
@@ -103,7 +103,7 @@ test('a confirmed limit resumes the original card and goal after reset with a fr
   const verdict = q.options.canUseTool!('Write', { file_path: 'note.md' },
     toolOptions({ signal: new AbortController().signal, toolUseID: 'continued-write' }));
   await until(() => h.store.pendingApprovals().length === 1);
-  await h.bridge.decide(h.store.pendingApprovals()[0]!.token, 'accept', h.binding.channelId, 'owner');
+  await h.bridge.decide({ token: h.store.pendingApprovals()[0]!.token, action: 'accept', channelId: h.binding.channelId, userId: 'owner' });
   expect((await verdict)?.behavior).toBe('allow');
   q.emit({ type: 'result', subtype: 'success', is_error: false, result: 'Finished.', user_message_uuid: wait.token,
     usage: { input_tokens: 2, output_tokens: 3 } });
@@ -141,8 +141,7 @@ test('a goal created from Discord controls uses its interaction as the history b
   const h = await host(autoContinue);
   const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
   await h.bridge.showGoal(b.channelId, 'owner', { id: '700', edit: async () => '701' });
-  await h.bridge.goalAction(b.channelId, 'owner', b.threadId, h.store.goalCard(b.threadId)!.version, 'create',
-    { objective: 'Finish the work', interactionId: '750' });
+  await h.bridge.goalAction({ channelId: b.channelId, userId: 'owner', threadId: b.threadId, version: h.store.goalCard(b.threadId)!.version, action: 'create', input: { objective: 'Finish the work', interactionId: '750' } });
   const q = h.sdk.queries[0]!;
   const uuid = q.received[0]!.uuid!;
   rejected(q);
@@ -150,7 +149,7 @@ test('a goal created from Discord controls uses its interaction as the history b
   await until(() => !!savedWait(h.store));
   expect(savedWait(h.store)?.cursor).toBe('750');
   expect(h.payload('turn:' + b.threadId + ':' + uuid)?.buttons?.[0]?.label).toBe('Cancel');
-  await h.bridge.goalAction(b.channelId, 'owner', b.threadId, h.store.goalCard(b.threadId)!.version, 'clear', { interactionId: '760' });
+  await h.bridge.goalAction({ channelId: b.channelId, userId: 'owner', threadId: b.threadId, version: h.store.goalCard(b.threadId)!.version, action: 'clear', input: { interactionId: '760' } });
   expect(savedWait(h.store)).toBeNull();
   expect(h.store.goalCard(b.threadId)?.goal).toBeNull();
 });
@@ -178,7 +177,7 @@ test('Cancel is owner- and wait-specific, and stop and newer inputs supersede a 
   rateResult(h.query, messageUuid('502'));
   await until(() => !!savedWait(h.store));
   expect(() => h.bridge.cancelContinuation(channel, 'owner', first)).toThrow('no longer pending');
-  expect(await h.bridge.control(channel, 'stop', undefined, 'owner', 'Alice', '600')).toBe('Accepted');
+  expect(await h.bridge.control({ channelId: channel, action: 'stop', userId: 'owner', name: 'Alice', interactionId: '600' })).toBe('Accepted');
   expect(savedWait(h.store)).toBeNull();
   await h.submit(channel, '503', 'Third task');
   rateResult(h.query, messageUuid('503'));
@@ -415,15 +414,15 @@ test('tool permissions become one-time Discord decisions and resolve the SDK cal
   expect(card.content).toContain('Claude wants to write report.md');
   expect(card.content).toContain('report.md');
   expect(h.payload('harness-reply:601')?.content).toBe('Waiting for your response…');
-  await expect(h.bridge.decide(approval.token, 'accept', b.channelId, 'other', undefined, 'i1')).rejects.toThrow();
-  await h.bridge.decide(approval.token, 'accept', b.channelId, 'owner', undefined, 'i2');
+  await expect(h.bridge.decide({ token: approval.token, action: 'accept', channelId: b.channelId, userId: 'other', interactionId: 'i1' })).rejects.toThrow();
+  await h.bridge.decide({ token: approval.token, action: 'accept', channelId: b.channelId, userId: 'owner', interactionId: 'i2' });
   expect(await verdict).toEqual({ behavior: 'allow', toolUseID: 'tool-1' } satisfies PermissionResult);
   expect(h.store.approval(approval.token)?.state).toBe('resolved');
   expect(h.payload('harness-reply:601')?.content).toBe('Working…');
-  await expect(h.bridge.decide(approval.token, 'accept', b.channelId, 'owner', undefined, 'i3')).rejects.toThrow();
+  await expect(h.bridge.decide({ token: approval.token, action: 'accept', channelId: b.channelId, userId: 'owner', interactionId: 'i3' })).rejects.toThrow();
   const declined = ask('tool-2');
   await until(() => h.store.pendingApprovals().length === 1);
-  await h.bridge.decide(h.store.pendingApprovals()[0]!.token, 'decline', b.channelId, 'owner', undefined, 'i4');
+  await h.bridge.decide({ token: h.store.pendingApprovals()[0]!.token, action: 'decline', channelId: b.channelId, userId: 'owner', interactionId: 'i4' });
   expect(await declined).toMatchObject({ behavior: 'deny', toolUseID: 'tool-2' });
 
   // A shell command reads as a Codex command request does: the command and where it runs, not escaped JSON.
@@ -435,12 +434,12 @@ test('tool permissions become one-time Discord decisions and resolve the SDK cal
   expect(command).toContain('**Working directory**\n`' + h.dir + '`');
   expect(command).toContain('**Other input**\n```json\n{\n  "timeout": 60000\n}\n```');
   expect(command).not.toContain('input_preview');
-  await h.bridge.decide(h.store.pendingApprovals()[0]!.token, 'accept', b.channelId, 'owner', undefined, 'i5');
+  await h.bridge.decide({ token: h.store.pendingApprovals()[0]!.token, action: 'accept', channelId: b.channelId, userId: 'owner', interactionId: 'i5' });
   expect(await shell).toEqual({ behavior: 'allow', toolUseID: 'tool-3' });
   // Cancel turn declines the request and ends the turn in one step, as it does on a Codex request. The turn then reads as stopped.
   const cancelled = (q.options.canUseTool as CanUseTool)('Bash', { command: 'rm -rf build' }, { signal: new AbortController().signal, toolUseID: 'tool-9', requestId: 'r-tool-9' });
   await until(() => h.store.pendingApprovals().length === 1);
-  await h.bridge.decide(h.store.pendingApprovals()[0]!.token, 'cancel', b.channelId, 'owner', undefined, 'i9');
+  await h.bridge.decide({ token: h.store.pendingApprovals()[0]!.token, action: 'cancel', channelId: b.channelId, userId: 'owner', interactionId: 'i9' });
   expect(await cancelled).toEqual({ behavior: 'deny', message: 'The user cancelled this turn from Discord.', interrupt: true, toolUseID: 'tool-9' });
   // A new file and an edit read as a diff of the file, as a Codex file change does.
   expect(card.content).toContain('Claude wants to write report.md\n\n**File**\n`report.md`\n\n```diff\n+x\n```');
@@ -449,14 +448,14 @@ test('tool permissions become one-time Discord decisions and resolve the SDK cal
   await until(() => h.store.pendingApprovals().length === 1);
   const edited = h.payload('approval:' + h.store.pendingApprovals()[0]!.token)!.content;
   expect(edited).toContain('**File**\n`src/a.ts`\n\n```diff\n-const a = 1;\n-let b;\n+const a = 2;\n```\n\n**Other input**\n```json\n{\n  "replace_all": true\n}\n```');
-  await h.bridge.decide(h.store.pendingApprovals()[0]!.token, 'decline', b.channelId, 'owner', undefined, 'i6');
+  await h.bridge.decide({ token: h.store.pendingApprovals()[0]!.token, action: 'decline', channelId: b.channelId, userId: 'owner', interactionId: 'i6' });
   await edit;
   // Any other tool shows its input as JSON, escaped once.
   const fetch = (q.options.canUseTool as CanUseTool)('WebFetch', { url: 'https://example.com', prompt: 'Summarise "it"' },
     { signal: new AbortController().signal, toolUseID: 'tool-5', requestId: 'r-tool-5' });
   await until(() => h.store.pendingApprovals().length === 1);
   expect(h.payload('approval:' + h.store.pendingApprovals()[0]!.token)!.content).toContain('"input": {\n    "url": "https://example.com",\n    "prompt": "Summarise \\"it\\""\n  }');
-  await h.bridge.decide(h.store.pendingApprovals()[0]!.token, 'decline', b.channelId, 'owner', undefined, 'i7');
+  await h.bridge.decide({ token: h.store.pendingApprovals()[0]!.token, action: 'decline', channelId: b.channelId, userId: 'owner', interactionId: 'i7' });
   await fetch;
 });
 
@@ -476,8 +475,8 @@ test('a replayed permission ID keeps one live review and a replacement closes th
   expect((await original)?.behavior).toBe('deny');
   first.abort();
   expect(h.store.approval(old.token)?.state).toBe('expired');
-  await expect(h.bridge.decide(old.token, 'accept', binding.channelId, 'owner')).rejects.toThrow();
-  await h.bridge.decide(h.store.pendingApprovals()[0]!.token, 'accept', binding.channelId, 'owner');
+  await expect(h.bridge.decide({ token: old.token, action: 'accept', channelId: binding.channelId, userId: 'owner' })).rejects.toThrow();
+  await h.bridge.decide({ token: h.store.pendingApprovals()[0]!.token, action: 'accept', channelId: binding.channelId, userId: 'owner' });
   expect(await replacement).toEqual({ behavior: 'allow', toolUseID: 'write' });
 });
 
@@ -529,16 +528,16 @@ test('Claude questions use the answer form, plans get a plan review, and suggest
   await h.bridge.flush();
   await until(() => h.store.approval(question.token)?.reviewDelivery === 'ready');
   expect(h.payload('approval:' + question.token)?.buttons?.map(x => x.label)).toContain('Type answer');
-  await expect(h.bridge.decide(question.token, 'answer', b.channelId, 'owner', { 0: 'blue' }, 'i0')).rejects.toThrow('Every question needs an answer.');
+  await expect(h.bridge.decide({ token: question.token, action: 'answer', channelId: b.channelId, userId: 'owner', answers: { 0: 'blue' }, interactionId: 'i0' })).rejects.toThrow('Every question needs an answer.');
   expect(h.store.approval(question.token)?.state).toBe('pending');
-  await expect(h.bridge.decide(question.token, 'answer', b.channelId, 'other', { 0: '1', 1: 'S' }, 'i1')).rejects.toThrow();
+  await expect(h.bridge.decide({ token: question.token, action: 'answer', channelId: b.channelId, userId: 'other', answers: { 0: '1', 1: 'S' }, interactionId: 'i1' })).rejects.toThrow();
   // Option numbers and labels become the option's label; anything else is the user's own answer.
-  await h.bridge.decide(question.token, 'answer', b.channelId, 'owner', { 0: '2', 1: 's, l, XL' }, 'i2');
+  await h.bridge.decide({ token: question.token, action: 'answer', channelId: b.channelId, userId: 'owner', answers: { 0: '2', 1: 's, l, XL' }, interactionId: 'i2' });
   expect(await asked).toEqual({ behavior: 'allow', toolUseID: 'q1', updatedInput: { questions, answers: { 'Which color?': 'Blue', 'Which sizes?': 'S, L, XL' } } });
   expect(h.payload('harness-reply:651')?.content).toBe('Working…');
   const skipped = can('AskUserQuestion', { questions }, toolCall('q2'));
   const second = await pending();
-  await h.bridge.decide(second.token, 'skip', b.channelId, 'owner', undefined, 'i3', second.packet);
+  await h.bridge.decide({ token: second.token, action: 'skip', channelId: b.channelId, userId: 'owner', interactionId: 'i3', privateReview: second.packet });
   expect(await skipped).toMatchObject({ behavior: 'deny', message: 'The user skipped these questions from Discord.' });
 
   const planned = can('ExitPlanMode', { plan: '# Plan\n1. Add hello.txt', planFilePath: '/plans/p.md' }, toolCall('p1'));
@@ -546,11 +545,11 @@ test('Claude questions use the answer form, plans get a plan review, and suggest
   expect(h.payload('approval:' + plan.token)).toMatchObject({ card: { title: 'Plan ready for review' } });
   expect(h.payload('approval:' + plan.token)?.content).toContain('# Plan\n1. Add hello.txt');
   expect(h.payload('approval:' + plan.token)?.buttons?.map(x => x.label)).toEqual(['Approve plan', 'Approve and auto-accept edits', 'Keep planning']);
-  await h.bridge.decide(plan.token, 'acceptEdits', b.channelId, 'owner', undefined, 'i4');
+  await h.bridge.decide({ token: plan.token, action: 'acceptEdits', channelId: b.channelId, userId: 'owner', interactionId: 'i4' });
   expect(await planned).toEqual({ behavior: 'allow', toolUseID: 'p1', updatedInput: { plan: '# Plan\n1. Add hello.txt', planFilePath: '/plans/p.md' },
     updatedPermissions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] });
   const replanned = can('ExitPlanMode', { plan: 'Version 2' }, toolCall('p2'));
-  await h.bridge.decide((await pending()).token, 'decline', b.channelId, 'owner', undefined, 'i5');
+  await h.bridge.decide({ token: (await pending()).token, action: 'decline', channelId: b.channelId, userId: 'owner', interactionId: 'i5' });
   expect(await replanned).toMatchObject({ behavior: 'deny', message: expect.stringContaining('keep planning') });
 
   // Claude's suggested rule is offered for this session only, even when it names a settings file.
@@ -559,17 +558,17 @@ test('Claude questions use the answer form, plans get a plan review, and suggest
   const approval = await pending();
   expect(h.payload('approval:' + approval.token)?.buttons?.map(x => x.label)).toEqual(['Approve once', 'Approve for this session', 'Decline', 'Cancel turn']);
   expect(h.payload('approval:' + approval.token)?.content).toContain('`Bash(npm test:*)`');
-  await h.bridge.decide(approval.token, 'acceptForSession', b.channelId, 'owner', undefined, 'i6');
+  await h.bridge.decide({ token: approval.token, action: 'acceptForSession', channelId: b.channelId, userId: 'owner', interactionId: 'i6' });
   expect(await ruled).toEqual({ behavior: 'allow', toolUseID: 'b1', updatedPermissions: [{ ...rule, destination: 'session' }] });
 
   // Claude keeps a session rule only in its process. The next process, and the next bridge, get it back, as a Codex session keeps its own.
   const folder = { type: 'addDirectories', directories: ['/srv/shared'], destination: 'userSettings' } satisfies PermissionUpdate;
   const shared = can('Read', { file_path: '/srv/shared/notes.md' }, toolCall('r1', { suggestions: [folder, { type: 'addRules', rules: [{ toolName: 'WebFetch' }], behavior: 'allow', destination: 'session' }] }));
-  await h.bridge.decide((await pending()).token, 'acceptForSession', b.channelId, 'owner', undefined, 'i7');
+  await h.bridge.decide({ token: (await pending()).token, action: 'acceptForSession', channelId: b.channelId, userId: 'owner', interactionId: 'i7' });
   await shared;
   // An approval given once is not remembered.
   const once = can('Bash', { command: 'rm -rf build' }, toolCall('b2', { suggestions: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'rm:*' }], behavior: 'allow', destination: 'session' }] }));
-  await h.bridge.decide((await pending()).token, 'accept', b.channelId, 'owner', undefined, 'i8');
+  await h.bridge.decide({ token: (await pending()).token, action: 'accept', channelId: b.channelId, userId: 'owner', interactionId: 'i8' });
   await once;
   q.fail(new Error('process exited'));
   await until(() => !(h.harness as unknown as { lives: Map<string, unknown> }).lives.has(b.threadId));
@@ -608,10 +607,10 @@ test('an MCP server’s request for input in a Claude session gets the same priv
   expect(h.payload('approval:' + asked.token)?.content).toContain('Input requested by `Rooms`. Open the private review for details.');
   expect(h.payload('harness-reply:661')?.content).toBe('Waiting for your response…');
   expect(approvalMenu(JSON.parse(asked.packet)).choices.map(o => o.action)).toEqual(['form', 'decline', 'cancel']);
-  await expect(h.bridge.decide(asked.token, 'form', b.channelId, 'owner', { form: '{"count":"three"}' }, 'i1', asked.packet)).rejects.toThrow('match the requested');
+  await expect(h.bridge.decide({ token: asked.token, action: 'form', channelId: b.channelId, userId: 'owner', answers: { form: '{"count":"three"}' }, interactionId: 'i1', privateReview: asked.packet })).rejects.toThrow('match the requested');
   expect(h.store.approval(asked.token)?.state).toBe('pending');
-  await expect(h.bridge.decide(asked.token, 'form', b.channelId, 'other', { form: '{"count":3}' }, 'i2', asked.packet)).rejects.toThrow();
-  await h.bridge.decide(asked.token, 'form', b.channelId, 'owner', { form: '{"count":3}' }, 'i3', asked.packet);
+  await expect(h.bridge.decide({ token: asked.token, action: 'form', channelId: b.channelId, userId: 'other', answers: { form: '{"count":3}' }, interactionId: 'i2', privateReview: asked.packet })).rejects.toThrow();
+  await h.bridge.decide({ token: asked.token, action: 'form', channelId: b.channelId, userId: 'owner', answers: { form: '{"count":3}' }, interactionId: 'i3', privateReview: asked.packet });
   expect(await form).toEqual({ action: 'accept', content: { count: 3 } });
   expect(h.store.approval(asked.token)?.state).toBe('resolved');
   expect(h.payload('harness-reply:661')?.content).toBe('Working…');
@@ -620,12 +619,12 @@ test('an MCP server’s request for input in a Claude session gets the same priv
   const url = elicit({ serverName: 'Rooms', message: 'Sign in', mode: 'url', url: 'https://example.com/login' }, { signal: new AbortController().signal, requestId: 'e2' });
   const link = await pending();
   expect(approvalMenu(JSON.parse(link.packet)).choices.map(o => o.action)).toEqual(['accept', 'decline', 'cancel']);
-  await h.bridge.decide(link.token, 'accept', b.channelId, 'owner', undefined, 'i4', link.packet);
+  await h.bridge.decide({ token: link.token, action: 'accept', channelId: b.channelId, userId: 'owner', interactionId: 'i4', privateReview: link.packet });
   expect(await url).toEqual({ action: 'accept' });
   const unsafe = elicit({ serverName: 'Rooms', message: 'Sign in', mode: 'url', url: 'http://example.com/login' }, { signal: new AbortController().signal, requestId: 'e3' });
   const plain = await pending();
   expect(approvalMenu(JSON.parse(plain.packet)).choices.map(o => o.action)).toEqual(['decline', 'cancel']);
-  await h.bridge.decide(plain.token, 'decline', b.channelId, 'owner', undefined, 'i5', plain.packet);
+  await h.bridge.decide({ token: plain.token, action: 'decline', channelId: b.channelId, userId: 'owner', interactionId: 'i5', privateReview: plain.packet });
   expect(await unsafe).toEqual({ action: 'decline' });
 
   // A request the server withdraws, or that is open when the process ends, is cancelled and its card closes.
@@ -692,10 +691,10 @@ test('/diswarm goal drives Claude’s /goal: create from the card, follow it to 
   expect(replies.at(-1)?.buttons?.map(x => x.label)).toEqual(['Create goal', 'Refresh']);
   let state = h.store.goalCard(b.threadId)!;
   expect(state.selfChecked).toBe(true);
-  expect(() => h.bridge.goalForm(b.channelId, 'owner', b.threadId, state.version, 'budget')).toThrow('out of date');
-  expect(h.bridge.goalForm(b.channelId, 'owner', b.threadId, state.version, 'create').selfChecked).toBe(true);
+  expect(() => h.bridge.goalForm({ channelId: b.channelId, userId: 'owner', threadId: b.threadId, version: state.version, action: 'budget' })).toThrow('out of date');
+  expect(h.bridge.goalForm({ channelId: b.channelId, userId: 'owner', threadId: b.threadId, version: state.version, action: 'create' }).selfChecked).toBe(true);
 
-  await h.bridge.serial(() => h.bridge.goalAction(b.channelId, 'owner', b.threadId, state.version, 'create', { objective: 'All tests pass', budget: '500' }, reply('1001')));
+  await h.bridge.serial(() => h.bridge.goalAction({ channelId: b.channelId, userId: 'owner', threadId: b.threadId, version: state.version, action: 'create', input: { objective: 'All tests pass', budget: '500' }, reply: reply('1001') }));
   const q = h.sdk.queries[0]!;
   await until(() => q.received.length === 1);
   expect(firstText(q.received[0]!)).toBe('/goal All tests pass');
@@ -730,7 +729,7 @@ test('/diswarm goal drives Claude’s /goal: create from the card, follow it to 
   await until(() => h.payload(h.store.goalCard(b.threadId)!.deliveryKey!)?.content.includes('too many times') === true);
 
   state = h.store.goalCard(b.threadId)!;
-  expect(await h.bridge.serial(() => h.bridge.goalAction(b.channelId, 'owner', b.threadId, state.version, 'clear'))).toContain('Goal cleared');
+  expect(await h.bridge.serial(() => h.bridge.goalAction({ channelId: b.channelId, userId: 'owner', threadId: b.threadId, version: state.version, action: 'clear' }))).toContain('Goal cleared');
   await until(() => q.received.length === 4);
   expect(firstText(q.received[3]!)).toBe('/goal clear');
   expect(h.store.goalCard(b.threadId)?.goal).toBeNull();
@@ -829,7 +828,7 @@ test('when Claude moves a session to its fallback model the card and the session
 test('steer, stop, model and usage use the native SDK controls', async () => {
   const h = await host();
   const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
-  await expect(h.bridge.control(b.channelId, 'stop', undefined, 'owner', 'Alice', 'x0')).rejects.toThrow('This session has no active turn.');
+  await expect(h.bridge.control({ channelId: b.channelId, action: 'stop', userId: 'owner', name: 'Alice', interactionId: 'x0' })).rejects.toThrow('This session has no active turn.');
   await h.submit(b.channelId, '701', 'Refactor');
   const q = h.sdk.queries[0]!;
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('701')] });
@@ -838,10 +837,10 @@ test('steer, stop, model and usage use the native SDK controls', async () => {
   const blocked = (q.options.canUseTool as CanUseTool)('Bash', { command: 'make' }, { signal: new AbortController().signal, toolUseID: 'tb', requestId: 'rb' });
   await until(() => h.store.pendingApprovals().length === 1);
   const blockedToken = h.store.pendingApprovals()[0]!.token;
-  expect(await h.bridge.control(b.channelId, 'steer', 'Use small commits', 'owner', 'Alice', 'x1')).toBe('Accepted');
+  expect(await h.bridge.control({ channelId: b.channelId, action: 'steer', text: 'Use small commits', userId: 'owner', name: 'Alice', interactionId: 'x1' })).toBe('Accepted');
   expect(await blocked).toMatchObject({ behavior: 'deny' });
   expect(h.store.approval(blockedToken)?.state).toBe('expired');
-  expect(await h.bridge.control(b.channelId, 'steer', 'Use small commits', 'owner', 'Alice', 'x1')).toBe('Accepted');
+  expect(await h.bridge.control({ channelId: b.channelId, action: 'steer', text: 'Use small commits', userId: 'owner', name: 'Alice', interactionId: 'x1' })).toBe('Accepted');
   await until(() => q.received.length === 2);
   expect(q.received[1]).toMatchObject({ priority: 'now', message: { content: '[Discord steer: Alice; user ID: owner]\nUse small commits' } });
   // As the real SDK does, the steer aborts the running turn with an empty success and runs as its own turn.
@@ -853,7 +852,7 @@ test('steer, stop, model and usage use the native SDK controls', async () => {
   // Assistant messages without uuids belong to the running turn.
   q.emit({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'git add -p' } }] } });
   await until(() => h.payload('harness-reply:701')?.content === 'Running `git add -p`');
-  expect(await h.bridge.control(b.channelId, 'stop', undefined, 'owner', 'Alice', 'x2')).toBe('Accepted');
+  expect(await h.bridge.control({ channelId: b.channelId, action: 'stop', userId: 'owner', name: 'Alice', interactionId: 'x2' })).toBe('Accepted');
   expect(q.calls).toContain('interrupt');
   q.emit({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['aborted'], user_message_uuids: [steer],
     usage: { input_tokens: 0, output_tokens: 1 }, modelUsage: {}, total_cost_usd: 0.5 });
@@ -863,7 +862,7 @@ test('steer, stop, model and usage use the native SDK controls', async () => {
   q.emit({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', rateLimitType: 'seven_day_opus', utilization: 0.9, resetsAt: 1_900_000_000_000 } });
   await until(() => h.payload('harness-reply:701')?.card?.footer === 'Claude Code SDK · claude-opus-5-5 · Interrupted');
   expect(h.payload('harness-reply:701')?.content).not.toContain('Turn failed');
-  await expect(h.bridge.control(b.channelId, 'stop', undefined, 'owner', 'Alice', 'x3')).rejects.toThrow('This session has no active turn.');
+  await expect(h.bridge.control({ channelId: b.channelId, action: 'stop', userId: 'owner', name: 'Alice', interactionId: 'x3' })).rejects.toThrow('This session has no active turn.');
 
   // An answer for a message this thread does not know lands on no card.
   await h.submit(b.channelId, '702', 'Next');
@@ -968,9 +967,9 @@ test('a Claude goal can be paused, resumed and capped by a token budget that the
   const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
   const goal = () => h.store.goalCard(b.threadId)!.goal!;
   const act = (action: 'pause' | 'resume' | 'budget' | 'clear', input = {}) =>
-    h.bridge.serial(() => h.bridge.goalAction(b.channelId, 'owner', b.threadId, h.store.goalCard(b.threadId)!.version, action, input));
+    h.bridge.serial(() => h.bridge.goalAction({ channelId: b.channelId, userId: 'owner', threadId: b.threadId, version: h.store.goalCard(b.threadId)!.version, action, input }));
   await h.bridge.serial(() => h.bridge.showGoal(b.channelId, 'owner', staticReply('2000')));
-  await h.bridge.serial(() => h.bridge.goalAction(b.channelId, 'owner', b.threadId, h.store.goalCard(b.threadId)!.version, 'create', { objective: 'The build is green' }, staticReply('2001')));
+  await h.bridge.serial(() => h.bridge.goalAction({ channelId: b.channelId, userId: 'owner', threadId: b.threadId, version: h.store.goalCard(b.threadId)!.version, action: 'create', input: { objective: 'The build is green' }, reply: staticReply('2001') }));
   const q = h.sdk.queries[0]!;
   await until(() => q.received.length === 1);
   const goalTurn = q.received[0]!.uuid!;
@@ -1308,7 +1307,7 @@ test('a session’s remembered approvals keep the newest two hundred rules', asy
   const verdict = (q.options.canUseTool as CanUseTool)('Bash', { command: 'cmd-0' }, { signal: new AbortController().signal, toolUseID: 'g1', requestId: 'r1',
     suggestions: [{ type: 'addRules', behavior: 'allow', destination: 'session', rules }] });
   await until(() => h.store.pendingApprovals().length === 1);
-  await h.bridge.decide(h.store.pendingApprovals()[0]!.token, 'acceptForSession', b.channelId, 'owner', undefined, 'i1');
+  await h.bridge.decide({ token: h.store.pendingApprovals()[0]!.token, action: 'acceptForSession', channelId: b.channelId, userId: 'owner', interactionId: 'i1' });
   await verdict;
   const saved = JSON.parse(h.store.getMeta('claude-sdk:session-grants:' + b.threadId)!) as { tools: string[] };
   expect(saved.tools).toHaveLength(200);
@@ -1333,7 +1332,7 @@ test('a Claude message that names a message Diswarm did not send changes no card
 test('the goal card offers a new goal only when none is being pursued, so a goal is never replaced mid-turn', async () => {
   const h = await host();
   const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
-  const create = (objective: string, id: string) => h.bridge.serial(() => h.bridge.goalAction(b.channelId, 'owner', b.threadId, h.store.goalCard(b.threadId)!.version, 'create', { objective }, staticReply(id)));
+  const create = (objective: string, id: string) => h.bridge.serial(() => h.bridge.goalAction({ channelId: b.channelId, userId: 'owner', threadId: b.threadId, version: h.store.goalCard(b.threadId)!.version, action: 'create', input: { objective }, reply: staticReply(id) }));
   await h.bridge.serial(() => h.bridge.showGoal(b.channelId, 'owner', staticReply('1320')));
   await create('The build is green', '1321');
   const q = h.sdk.queries[0]!;

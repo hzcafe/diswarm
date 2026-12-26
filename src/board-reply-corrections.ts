@@ -109,7 +109,7 @@ export class BoardReplyCorrections {
       });}
     return this.board.transaction(() => {
       const { copy, task, tip } = this.sourceReply(member, selection);
-      return this.board.tasks.write(actor, request, input, () => {
+      return this.board.tasks.write({ actor, request, input }, () => {
         // A retransmitted interaction can read its committed receipt under either writer.
         // Only a new mutation needs the source writer.
         this.requireSourceWriter();

@@ -35,7 +35,7 @@ export function changeAdmission(core: WriterCore, park: NativeWriter, { actor, r
     const accepted = prior(ctx, 'admission', { actor, request, command });
     if (accepted !== undefined) return accepted;
     const current = core.admission(ctx.ticket);
-    const next = nextAdmission(current, actor, draining, expected);
+    const next = nextAdmission(current, { actor, draining, expected });
     core.db
       .transaction(() => {
         if (next !== current) refreshCards(ctx);
@@ -60,7 +60,7 @@ function replyEvidence(ctx: Access, id: string, seq: number) {
 }
 export function evidenceFile(core: WriterCore, park: NativeWriter, { id, seq, hash, scope }: EvidenceRequest) {
   return mounted(core, park, async (ctx) => {
-    core.tasks.checkEvidence(id, seq, hash, scope, ctx.partition, ctx.tasks.get(id));
+    core.tasks.checkEvidence(id, seq, hash, { scoped: scope, partition: ctx.partition, task: ctx.tasks.get(id) });
     const evidence = replyEvidence(ctx, id, seq);
     if (evidence) {
       const file = storedManagedFiles.parse(JSON.parse(evidence.files)).find(f => f.artifact.hash === hash);
@@ -136,7 +136,7 @@ export async function sealWriter(core: WriterCore, ticket: string) {
     checkSealable(core, park.ticket);
     const head = nativeCheckpoint(where.writer, undefined, auxiliaryVerifier(core.db, core.forum, park.ticket));
     return {
-      ...core.db.transaction(() => transferWriter(core.db, core.forum, ticket, park.directory, head)).immediate(),
+      ...core.db.transaction(() => transferWriter(core.db, core.forum, { ticket, directory: park.directory, head })).immediate(),
       stage: where.stage,
       writer: where.writer
     };

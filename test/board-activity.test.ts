@@ -159,12 +159,7 @@ test('edits retract and add mentions; native and Board reaction copies give one 
     const change = (on: boolean) =>
       f.board.transaction(
         () =>
-          f.board.tasks.recordReaction(
-            task.id,
-            entry,
-            'gateway',
-            { on, member: 'discord:' + bob, emoji: 'eyes', kind: 'normal', copy: '101' },
-            'gateway'
+          f.board.tasks.recordReaction(task.id, entry, { actor: 'gateway', change: { on, member: 'discord:' + bob, emoji: 'eyes', kind: 'normal', copy: '101' }, via: 'gateway' }
           ),
         false
       );
@@ -176,7 +171,7 @@ test('edits retract and add mentions; native and Board reaction copies give one 
     change(true);
     const react = (who: string, on: boolean) =>
       f.board.transaction(() =>
-        f.board.tasks.react('discord:' + who, crypto.randomUUID(), task.id, entry, 'eyes', on, true)
+        f.board.tasks.react({ actor: 'discord:' + who, request: crypto.randomUUID() }, task.id, { entry, emoji: 'eyes', on, postScoped: true })
       );
     react(alice, true);
     react(bob, true);

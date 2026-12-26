@@ -88,7 +88,7 @@ test('steer and stop show acceptance, rejection, and idle state on the original 
     return { turnId: 'turn' };
   }, respond: async () => {} }) as CodexPort;
   const adapter = new DiscordAdapter(config, store);
-  const bridge = new Bridge(config, codex, store, adapter, () => {});
+  const bridge = new Bridge({ config, codex, store, chat: adapter, log: () => {} });
   adapter['bridge'] = bridge;
   const posts: Payload[] = [];
   const repairs: Array<{ id: string; payload: Payload }> = [];
@@ -191,7 +191,7 @@ test('goal commands render controls on their own public replies and goal updates
   const sent: Delivery[] = []; const edits: Array<{ id: string; delivery: Delivery }> = [];
   const chat = { checkThread: async () => {}, createThread: async () => 'thread', send: async (_channel: string, delivery: Delivery) => { sent.push(delivery); return `goal-${sent.length}`; },
     edit: async (_channel: string, id: string, delivery: Delivery) => { edits.push({ id, delivery }); } };
-  const bridge = new Bridge(config, codex, store, chat, () => {});
+  const bridge = new Bridge({ config, codex, store, chat, log: () => {} });
   adapter['bridge'] = bridge;
   let nextId = 0;
   const interaction = (kind: 'command' | 'button' | 'modal', customId = '', values: Record<string, string> = {}, privateSource = false) => {
@@ -289,7 +289,7 @@ test('usage is an ephemeral Components V2 card and an account read never occupie
     methods.push(method); return await new Promise(resolve => { release = resolve; });
   }, respond: async () => {} }) as CodexPort;
   const adapter = new DiscordAdapter(config, store);
-  const bridge = new Bridge(config, codex, store, adapter, () => {});
+  const bridge = new Bridge({ config, codex, store, chat: adapter, log: () => {} });
   adapter['bridge'] = bridge;
   const seen: { deferred?: { flags?: number }; edited?: Payload } = {};
   const interaction = {
@@ -416,7 +416,7 @@ test('Discord history recovery paginates, filters bot/unauthorized messages, and
   store.saveBinding(binding);
   const codex = Object.assign(new EventEmitter(), { connected: false, epoch: 'offline', request: async () => ({}), respond: async () => {} }) as CodexPort;
   const adapter = new DiscordAdapter(config, store);
-  const bridge = new Bridge(config, codex, store, adapter, () => {});
+  const bridge = new Bridge({ config, codex, store, chat: adapter, log: () => {} });
   const messages = Array.from({ length: 250 }, (_, n) => ({
     id: String(101 + n), guildId: 'guild', channelId: '100', content: `Message ${n}`,
     author: { id: n === 2 ? 'outsider' : 'alice', username: 'Alice', bot: n === 1 },
@@ -568,7 +568,7 @@ test('commands acknowledged during shutdown cannot start work after the store cl
     const codex = Object.assign(new EventEmitter(), { connected: false, epoch: 'one',
       request: async () => { requests++; throw new Error('Unexpected request'); }, respond: async () => {} }) as CodexPort;
     const adapter = new DiscordAdapter(config, store);
-    const bridge = new Bridge(config, codex, store, adapter, () => {});
+    const bridge = new Bridge({ config, codex, store, chat: adapter, log: () => {} });
     adapter['bridge'] = bridge;
     let release!: () => void;
     const acknowledged = new Promise<void>(resolve => { release = resolve; });
@@ -662,7 +662,7 @@ test('startup polling and duplicate deletion events repair an idle thread even w
     since: 0, initialTurnId: null, checkpoint: null });
   const codex = Object.assign(new EventEmitter(), { connected: false, epoch: 'offline',
     request: async () => { throw new Error('Recovery must not call Codex'); }, respond: async () => {} }) as CodexPort;
-  const bridge = new Bridge(f.config, codex, f.store, f.adapter, () => {});
+  const bridge = new Bridge({ config: f.config, codex, store: f.store, chat: f.adapter, log: () => {} });
   try {
     f.adapter.connect(bridge);
     for (let i = 0; i < 100 && f.store.binding('t1')!.channelId === 'deleted'; i++) await Bun.sleep(1);
@@ -920,7 +920,7 @@ test.each(['service', 'network'])('temporary %s upload failure recovers approval
   const responses: unknown[] = [];
   const codex = Object.assign(new EventEmitter(), { connected: true, epoch: 'epoch',
     request: async () => { throw new Error('Unexpected RPC'); }, respond: async (_id: unknown, value: unknown) => { responses.push(value); } }) as CodexPort;
-  const bridge = new Bridge(f.config, codex, f.store, f.adapter, () => {});
+  const bridge = new Bridge({ config: f.config, codex, store: f.store, chat: f.adapter, log: () => {} });
   f.adapter['bridge'] = bridge;
   let rejectReview = true;
   let attachments = new Collection<string, Upload>();
@@ -945,7 +945,7 @@ test.each(['service', 'network'])('temporary %s upload failure recovers approval
     expect(JSON.stringify(payloads.at(-1)!.components)).not.toContain(`dx:${a.token}:accept`);
     expect(JSON.stringify(payloads.at(-1)!.components)).toContain('retrying automatically');
     expect(JSON.stringify(payloads.at(-1)!.components)).not.toContain('/diswarm retry');
-    await expect(bridge.decide(a.token, 'accept', 'thread', 'alice')).rejects.toThrow('not been delivered');
+    await expect(bridge.decide({ token: a.token, action: 'accept', channelId: 'thread', userId: 'alice' })).rejects.toThrow('not been delivered');
     const partial = f.store.db.query<{ pending: number; partial: number; attempts: number; nextAttempt: number }, []>('SELECT pending, partial, attempts, nextAttempt FROM outbox').get()!;
     expect(partial).toMatchObject({ pending: 1, partial: 1, attempts: 1 });
     expect(partial.nextAttempt).toBeGreaterThan(Date.now());
@@ -987,7 +987,7 @@ test('ordinary attachments retry on the same message and replace file references
     { hash, name: 'plan.md', kind: 'file', size: data.length, references: ['/work/docs/plan.md'] },
   ] };
   const codex = Object.assign(new EventEmitter(), { connected: false, epoch: 'e', request: async () => {}, respond: async () => {} }) as CodexPort;
-  const bridge = new Bridge(f.config, codex, f.store, f.adapter, () => {});
+  const bridge = new Bridge({ config: f.config, codex, store: f.store, chat: f.adapter, log: () => {} });
   let fail = true;
   const sent: Payload[] = []; const edited: Payload[] = [];
   const receive = (payload: Payload) => {
@@ -1056,7 +1056,7 @@ test.each([true, false])('a revised send with a lost receipt edits the saved ID 
     request: async () => {}, respond: async () => {} }) as CodexPort;
   let store = new Store(path);
   let adapter = new DiscordAdapter(f.config, store);
-  let bridge = new Bridge(f.config, codex, store, adapter, () => {});
+  let bridge = new Bridge({ config: f.config, codex, store, chat: adapter, log: () => {} });
   const delivery = (text: string): Delivery => ({ content: text, ...(withFile ? { file: { name: 'report.txt', content: text } } : {}) });
   let accepted: { id: string; attachments: Collection<string, Upload> } | undefined;
   const sends: Array<string | undefined> = [];
@@ -1090,7 +1090,7 @@ test.each([true, false])('a revised send with a lost receipt edits the saved ID 
     store = new Store(path);
     adapter = new DiscordAdapter(f.config, store);
     adapter.client.channels.fetch = f.fetchChannel;
-    bridge = new Bridge(f.config, codex, store, adapter, () => {});
+    bridge = new Bridge({ config: f.config, codex, store, chat: adapter, log: () => {} });
     await bridge.flush();
     expect(edits).toHaveLength(1);
     expect(JSON.stringify(edits[0]!.components)).toContain('Updated content');
@@ -1124,7 +1124,7 @@ test('a card coalesced before its first send completes in one request', async ()
   const f = recoveryFixture();
   const codex = Object.assign(new EventEmitter(), { connected: false, epoch: 'epoch',
     request: async () => {}, respond: async () => {} }) as CodexPort;
-  const bridge = new Bridge(f.config, codex, f.store, f.adapter, () => {});
+  const bridge = new Bridge({ config: f.config, codex, store: f.store, chat: f.adapter, log: () => {} });
   const payloads: Payload[] = [];
   f.channels.set('thread', { isThread: () => true, guildId: 'guild', parentId: 'parent',
     send: async (payload: Payload) => {

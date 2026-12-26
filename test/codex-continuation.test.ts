@@ -40,7 +40,7 @@ function host(enabled = true, store = new Store(':memory:')) {
       return {};
     } });
   const chat: ChatPort = { createThread: async t => 'discord/' + t.id, checkThread: async () => {}, send: async () => '1', edit: async () => {} };
-  const bridge = new Bridge(config, codex as unknown as CodexPort, store, chat, () => {});
+  const bridge = new Bridge({ config, codex: codex as unknown as CodexPort, store, chat, log: () => {} });
   bridge.start();
   cleanup.push(() => bridge.stop());
   if (!store.binding('t1')) store.saveBinding({ threadId: 't1', channelId: 'c1', parentThreadId: null, label: 'App', cwd: '/work/app', since: 0, initialTurnId: null, checkpoint: null });
@@ -111,7 +111,7 @@ test('a waiting Codex continuation ends when it is cancelled or when anything el
   await h.fail('turn-1');
   token = h.wait()!.token;
   h.state.status = 'active';
-  await h.bridge.serial(() => h.bridge.submit('c1', '5001', 'owner', 'Alice', 'Never mind, do this instead'));
+  await h.bridge.serial(() => h.bridge.submit({ channelId: 'c1', id: '5001', userId: 'owner', name: 'Alice', text: 'Never mind, do this instead' }));
   expect(h.notice('usage-continuation:' + token)?.content).toBe('A newer message superseded the automatic continuation.');
   expect(h.wait()).toBeNull();
 

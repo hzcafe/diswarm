@@ -206,7 +206,7 @@ export class BoardPlans {
     const [origin] = run.draft;
     const step = known(plan.steps[at]);
     const needs = step.needs.map(n => 'id' in n ? n.id : known(ids.get(known(plan.positions.get(n.key)))));
-    const id = this.board.tasks.createPlanTask(actor,step.text,needs,step.for,origin,step.labels);
+    const id = this.board.tasks.createPlanTask(actor, { text: step.text, needs, assignee: step.for, origin, labels: step.labels });
     const inserted = this.store.db.query('INSERT INTO board_plan_items VALUES (?,?,?,?,?,?)').run(this.forum,actor,name,at,known(run.specs[at]),id);
     run.lastRow = Number(inserted.lastInsertRowid);
     ids.set(at,id);

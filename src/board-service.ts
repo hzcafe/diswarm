@@ -123,7 +123,7 @@ export class BoardService extends BoardServiceRequests {
     this.postAccess = memberCheckedAccess(member => this.memberAccess.status(member), discordAccess);
     const card = { store, forum, card: this.taskCard.bind(this) };
     this.tasks = new TaskBoard(store, forum, (task, detachedPost) => taskCardChanged(card, task, detachedPost),
-      Date.now, (owner, id) => this.decisions.ownsAgent(owner, id));
+      { now: Date.now, ownsAgent: (owner, id) => this.decisions.ownsAgent(owner, id) });
     publicationTable(store);
     this.plans = new BoardPlans(store, this);
     this.browser = new BoardBrowser(store, this);

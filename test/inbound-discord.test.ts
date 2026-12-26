@@ -23,7 +23,7 @@ function fixture(connected = false, dir = mkdtempSync(join(tmpdir(), 'discordex-
   store.saveBinding({ threadId: 't1', channelId: '100', parentThreadId: null, cwd: '/work', label: 'Project', since: 0, initialTurnId: null, checkpoint: null });
   const codex = Object.assign(new EventEmitter(), { connected, epoch: 'one', request: async () => ({}), respond: async () => {} }) as CodexPort;
   const adapter = new DiscordAdapter(config, store);
-  const bridge = new Bridge(config, codex, store, adapter, () => {});
+  const bridge = new Bridge({ config, codex, store, chat: adapter, log: () => {} });
   adapter['bridge'] = bridge;
   const replies: Array<{ content?: string }> = []; const reactions: string[] = [];
   const attachment = { name: 'image.png', contentType: 'image/png', url: 'https://cdn.discordapp.com/attachments/channel/id/image.png', size: 100 };
@@ -282,7 +282,7 @@ test('history recovery is isolated per channel and buffered arrivals keep order 
   let releaseFirst!: () => void; const blockedFirst = new Promise<void>(resolve => { releaseFirst = resolve; });
   const submit = f.bridge.submit.bind(f.bridge);
   const submissions = spyOn(f.bridge, 'submit').mockImplementation(async (...args) => {
-    if (args[1] === '101') { startedFirst(); await blockedFirst; }
+    if (args[0].id === '101') { startedFirst(); await blockedFirst; }
     return submit(...args);
   });
   f.adapter.client.channels.fetch = (async (id: string) => ({ isThread: () => true, guildId: 'guild', parentId: 'parent', archived: false,

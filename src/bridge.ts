@@ -4,14 +4,42 @@ import type { Config } from './config.js';
 import { CodexSessions } from './codex-sessions.js';
 import { ClaudeSdkSessions, claudeSdkPort } from './claude-sdk.js';
 import { capability, sessionKey, SessionHarnesses, type ApprovalResponse } from './session-harness.js';
-import { InactiveBoardPost, invalidDelivery, MissingMessageError, MissingThreadError } from './chat.js';
+import { MissingThreadError } from './chat.js';
 import { Artifacts } from './artifacts.js';
-import { Store, type Approval, type InputState, type SteerStatus } from './store.js';
-import { prepareUploads } from './uploads.js';
-import { deliveryNonce, message, sessionCard } from './render.js';
+import type { Approval, InputState, SteerStatus, Store } from './store.js';
+import { sessionCard } from './render.js';
 import type { GoalAction, GoalInput, GoalReply } from './goals.js';
 import type { ModelControl } from './models.js';
-import { sentMessage, storedApproval, type Binding, type ChatPort, type CodexPort, type Delivery, type InputImage, type Thread, type ThreadDescriptor } from './types.js';
+import { flushDeliveries } from './bridge-delivery.js';
+import type { Binding, ChatPort, CodexPort, Delivery, InputImage, Thread, ThreadDescriptor } from './types.js';
+
+export type BridgeOptions = { config: Config; codex: CodexPort; store: Store; chat: ChatPort; log?: (text: string) => void };
+export type SessionHistory = { parent?: Binding; initialTurnId?: string; checkpoint?: string; channel?: string };
+type Provider = ReturnType<SessionHarnesses['provider']>;
+type GoalTarget = { channelId: string; userId: string; threadId: string; version: string };
+export type GoalFormRequest = GoalTarget & { action: 'create' | 'budget' };
+export type GoalActionRequest = GoalTarget & { action: GoalAction; input?: GoalInput; reply?: GoalReply };
+export type ApprovalDecision = {
+  token: string; action: string; channelId: string; userId: string;
+  answers?: ApprovalResponse['answers']; interactionId?: string; privateReview?: string;
+};
+export type SessionInput = {
+  channelId: string; id: string; userId: string; name: string; text: string;
+  images?: InputImage[]; mediaNotice?: Delivery;
+};
+export type TurnControl = {
+  channelId: string; action: 'steer' | 'stop'; text?: string; userId: string; name: string;
+  interactionId: string; responseId?: string;
+};
+
+function newBinding({ key, id, thread, provider, parent, history, channelId }: {
+  key: string; id: string; thread: ThreadDescriptor; provider: Provider; parent?: Binding; history: SessionHistory; channelId: string;
+}): Binding {
+  return { threadId: key, channelId, cwd: thread.cwd,
+    label: thread.name || basename(thread.cwd) || provider.name, parentThreadId: parent?.threadId ?? null,
+    initialTurnId: history.initialTurnId ?? null, checkpoint: history.checkpoint ?? null,
+    harness: { id, nativeId: thread.id, name: provider.name, owner: provider.owner } };
+}
 
 export class Bridge {
   resumeWorkerBinding?: (binding: Binding) => Promise<Thread | undefined>;
@@ -26,8 +54,14 @@ export class Bridge {
   readonly codexSessions: CodexSessions;
   private readonly artifacts: Artifacts;
 
-  constructor(readonly config: Config, readonly codex: CodexPort, readonly store: Store,
-    private readonly chat: ChatPort, private readonly log: (text: string) => void = console.error) {
+  readonly config: Config;
+  readonly codex: CodexPort;
+  readonly store: Store;
+  private readonly chat: ChatPort;
+  private readonly log: (text: string) => void;
+
+  constructor({ config, codex, store, chat, log = console.error }: BridgeOptions) {
+    this.config = config; this.codex = codex; this.store = store; this.chat = chat; this.log = log;
     this.runtimes = new SessionHarnesses(config.allowedUserIds, thread => this.eligible(thread), log);
     this.codexSessions = new CodexSessions(config, codex, store, this, log);
     if (config.harnesses?.codex?.enabled !== false) this.runtimes.register(this.codexSessions);
@@ -58,7 +92,7 @@ export class Bridge {
       try {
         this.store.skipEditCooldowns();
         await this.flushBatch();
-      } catch (error) { this.log(`Final delivery: ${error}`); }
+      } catch (error) { this.log(`Final delivery: ${String(error)}`); }
     }
   }
   eligible(thread: Pick<Thread, 'cwd'>): boolean {
@@ -68,34 +102,42 @@ export class Bridge {
       return path === '' || (path !== '..' && !path.startsWith('../') && !isAbsolute(path));
     });
   }
-  async bindSession(id: string, thread: ThreadDescriptor, history: { parent?: Binding; initialTurnId?: string; checkpoint?: string; channel?: string } = {}): Promise<Binding> {
+  async bindSession(id: string, thread: ThreadDescriptor, history: SessionHistory = {}): Promise<Binding> {
     if (this.stopped) throw new Error('Diswarm is shutting down.');
     const provider = this.runtimes.provider(id);
     if (!this.eligible(thread)) throw new Error('This project is outside the configured projectRoots');
     const key = sessionKey(id, thread.id);
-    const parent = history.parent && this.store.binding(history.parent.threadId);
-    if (history.parent && (!parent || this.runtimes.enabled(parent) !== provider)) throw new Error('The parent session belongs to a different harness.');
+    const parent = this.parentBinding(history.parent, provider);
     const writer = this.linking.get(key);
     const existing = writer ? await writer : this.store.binding(key);
-    if (existing) {
-      if (this.runtimes.enabled(existing) !== provider || existing.cwd !== thread.cwd || existing.parentThreadId !== (parent?.threadId ?? null))
-        {throw new Error('Session identity or project changed.');}
-      if (!existing.parentThreadId) await this.recoverChannel(existing.channelId);
-      return this.store.binding(key)!;
-    }
+    if (existing) return this.rebind(existing, { thread, provider, parent });
     return shareInFlight(this.linking, key, async () => {
       const channelId = history.channel ?? parent?.channelId ?? await this.chat.createThread({ ...thread, id: key });
       if (this.stopped || this.runtimes.provider(id) !== provider) throw new Error('The harness changed while linking the session.');
-      const binding: Binding = { threadId: key, channelId, cwd: thread.cwd,
-        label: thread.name || basename(thread.cwd) || provider.name, parentThreadId: parent?.threadId ?? null,
-        initialTurnId: history.initialTurnId ?? null, checkpoint: history.checkpoint ?? null,
-        harness: { id, nativeId: thread.id, name: provider.name, owner: provider.owner } };
+      const binding = newBinding({ key, id, thread, provider, parent, history, channelId });
       this.store.db.transaction(() => {
         this.store.saveBinding(binding);
         this.store.enqueue('attached:' + key, channelId, sessionCard(binding, { steer: !!provider.steer, stop: !!provider.stopTurn }));
       })();
       return binding;
     });
+  }
+  private parentBinding(requested: Binding | undefined, provider: Provider) {
+    if (!requested) return undefined;
+    const parent = this.store.binding(requested.threadId);
+    if (!parent || this.runtimes.enabled(parent) !== provider) throw new Error('The parent session belongs to a different harness.');
+    return parent;
+  }
+  private async rebind(existing: Binding, { thread, provider, parent }: { thread: ThreadDescriptor; provider: Provider; parent?: Binding }) {
+    if (this.runtimes.enabled(existing) !== provider || existing.cwd !== thread.cwd || existing.parentThreadId !== (parent?.threadId ?? null))
+      {throw new Error('Session identity or project changed.');}
+    if (!existing.parentThreadId) await this.recoverChannel(existing.channelId);
+    return this.storedBinding(existing.threadId);
+  }
+  private storedBinding(threadId: string): Binding {
+    const binding = this.store.binding(threadId);
+    if (!binding) throw new Error('This session is no longer linked.');
+    return binding;
   }
 
   private goalControls(channelId: string, userId: string, threadId?: string) {
@@ -108,11 +150,11 @@ export class Bridge {
     const { goals, binding } = this.goalControls(channelId, userId);
     await goals.show(binding, reply);
   }
-  goalForm(channelId: string, userId: string, threadId: string, version: string, action: 'create' | 'budget') {
+  goalForm({ channelId, userId, threadId, version, action }: GoalFormRequest) {
     const { goals, binding } = this.goalControls(channelId, userId, threadId);
     return goals.form(binding, version, action);
   }
-  async goalAction(channelId: string, userId: string, threadId: string, version: string, action: GoalAction, input?: GoalInput, reply?: GoalReply) {
+  async goalAction({ channelId, userId, threadId, version, action, input, reply }: GoalActionRequest) {
     const { goals, binding } = this.goalControls(channelId, userId, threadId);
     return goals.act(binding, version, action, input, reply);
   }
@@ -129,7 +171,7 @@ export class Bridge {
     const work = async () => {
       const { models, binding } = this.modelControls(channelId, userId);
       const picker = await models.act(binding, control, value);
-      if (control.action === 'apply') this.store.saveBinding({ ...this.store.binding(binding.threadId)!, model: picker.current.model, reasoningEffort: picker.current.effort });
+      if (control.action === 'apply') this.store.saveBinding({ ...this.storedBinding(binding.threadId), model: picker.current.model, reasoningEffort: picker.current.effort });
       return picker;
     };
     return control.action === 'apply' ? this.serial(work) : work();
@@ -171,7 +213,7 @@ export class Bridge {
     const binding = this.requireBinding(channelId);
     return capability(this.runtimes.require(binding, userId), 'permissionMode').permissionMode(binding, mode);
   }
-  async decide(token: string, action: string, channelId: string, userId: string, answers?: ApprovalResponse['answers'], interactionId?: string, privateReview?: string): Promise<void> {
+  async decide({ token, action, channelId, userId, answers, interactionId, privateReview }: ApprovalDecision): Promise<void> {
     if (!this.config.approverUserIds.includes(userId)) throw new Error('You are not configured as an approver');
     const a = this.store.approval(token);
     if (!a || a.channel !== channelId || a.state !== 'pending') throw new Error('This prompt is no longer active');
@@ -183,7 +225,7 @@ export class Bridge {
     await approvals.decide(binding, a, { actor: userId, action, answers, privateReview,
       receipt: interactionId ? { interaction: interactionId, actor: userId, action } : undefined });
   }
-  async submit(channelId: string, id: string, userId: string, name: string, text: string, images: InputImage[] = [], mediaNotice?: Delivery): Promise<InputState | 'duplicate'> {
+  async submit({ channelId, id, userId, name, text, images = [], mediaNotice }: SessionInput): Promise<InputState | 'duplicate'> {
     if (!this.config.allowedUserIds.includes(userId)) throw new Error('You are not configured to send messages to this session');
     const binding = this.requireBinding(channelId);
     const provider = this.runtimes.require(binding, userId);
@@ -197,10 +239,12 @@ export class Bridge {
     })();
     if (!added) return 'duplicate';
     try { await provider.drain(binding); }
-    catch (error) { this.log(`Submission saved for reconnect: ${error}`); }
-    return this.store.input(id)!.state;
+    catch (error) { this.log(`Submission saved for reconnect: ${String(error)}`); }
+    const input = this.store.input(id);
+    if (!input) throw new Error('The message was not saved.');
+    return input.state;
   }
-  async control(channelId: string, action: 'steer' | 'stop', text: string | undefined, userId: string, name: string, interactionId: string, responseId?: string): Promise<SteerStatus> {
+  async control({ channelId, action, text, userId, name, interactionId, responseId }: TurnControl): Promise<SteerStatus> {
     const binding = this.requireBinding(channelId);
     const provider = this.runtimes.require(binding, userId);
     const request = { actor: userId, name, interactionId, responseId, text };
@@ -227,81 +271,11 @@ export class Bridge {
     this.activeFlush = this.flushBatch().finally(() => { this.activeFlush = undefined; });
     return this.activeFlush;
   }
-  private async flushBatch(): Promise<void> {
-    const failedChannels = new Set<string>();
-    for (const row of this.store.outgoing()) {
-      if (failedChannels.has(row.channel) || !this.store.currentDelivery(row)) continue;
-      try {
-        const source: Delivery = JSON.parse(row.payload);
-        let delivery: Delivery;
-        try { delivery = source.artifactRequest ? await this.artifacts.prepare(row.key, source) : source; }
-        catch (error) {
-          this.log(`Attachment preparation failed: ${error}`);
-          delivery = { ...source, artifactNotes: ['Referenced files could not be prepared.'] };
-        }
-        if (delivery.approvalReview) delivery = prepareUploads(delivery, [], this.config.artifacts).delivery;
-        if (!this.store.currentDelivery(row)) continue;
-        if (row.message) {
-          const receipt = await this.chat.edit(row.channel, row.message, delivery);
-          this.store.delivered(row, row.message, receipt?.approvalReview ?? delivery.approvalReview, receipt?.retryAttachments);
-        }
-        else {
-          const nonceKey = delivery.boardTask?.scopedNonce ? JSON.stringify([row.key,row.channel,delivery.boardTask.id,row.generation]) :
-            row.generation ? `${row.key}:${row.channel}:${row.generation}` : row.key;
-          const nonce = deliveryNonce(nonceKey);
-          const firstSendRevision = this.store.beginSend(row);
-          if (firstSendRevision === undefined) continue;
-          const sent = sentMessage(await this.chat.send(row.channel, delivery, nonce, firstSendRevision !== row.revision, row.firstSendRevision != null));
-          if (sent.needsEdit) this.store.rememberMessage(row, sent.id);
-          else this.store.delivered(row, sent.id, sent.approvalReview ?? delivery.approvalReview, sent.retryAttachments);
-          if (delivery.boardTask) this.chat.boardMessageDelivered?.(row.channel, sent.id);
-        }
-      } catch (error) {
-        if (error instanceof InactiveBoardPost) {
-          this.store.blockDelivery(row, InactiveBoardPost.code);
-          continue;
-        }
-        if (invalidDelivery(error)) {
-          if (this.store.blockDelivery(row, String(error)) && !row.key.startsWith('delivery-warning:')) {
-            const { boardTask, swarmRun, approvalReview, card, buttons } = JSON.parse(row.payload) as Delivery;
-            if (card && approvalReview && row.key === 'approval:' + approvalReview.token) {
-              const approval = this.store.approval(approvalReview.token);
-              if (approval?.state === 'pending' && storedApproval(approval).method === 'harness/permission') {
-                const review = { id: 'dx:review:' + approval.token, label: 'Review privately' };
-                const controls = [...(buttons ?? []).filter(b => b.id !== review.id), review];
-                this.store.revise(row.key, {
-                  ...message('The tool preview could not be displayed. Approve once allows the entire tool call.', undefined, controls),
-                  approvalReview: { token: approval.token, state: 'unavailable' },
-                });
-                continue;
-              }
-            }
-            if (swarmRun || boardTask?.decision || boardTask?.plan || boardTask?.assigned || boardTask?.publication || boardTask?.contributor?.correction) { this.log(`Discord board receipt delivery blocked (${row.key}): ${error}`); continue; }
-            const warning = boardTask
-              ? { content: `Discord rejected the card for task ${boardTask.id}. Its current state is available in /diswarm task list.`, boardTask }
-              : row.key.startsWith('approval:')
-                ? message('Discord rejected the card format. Open the private review to inspect the approval.', undefined,
-                  [{ id: 'dx:review:' + row.key.slice(9), label: 'Review privately' }])
-                : message('Discord could not display a message because it rejected the message format. Other messages can still arrive here.');
-            this.store.enqueue(`delivery-warning:${row.key}:${row.generation}:${row.revision}`, row.channel, warning);
-          }
-          this.log(`Discord delivery blocked (${row.key}): ${error}`);
-          continue;
-        }
-        if (!row.partial) failedChannels.add(row.channel);
-        if (error instanceof MissingMessageError && error.channelId === row.channel && error.messageId === row.message) {
-          const delivery: Delivery=JSON.parse(row.payload);
-          if (delivery.boardTask?.publication || delivery.boardTask?.contributor?.correction) this.store.blockDelivery(row,'The published Discord message was removed.');
-          else this.store.recreateMessage(row);
-        } else {
-          this.store.retry(row);
-          // Awaiting the serial queue here would deadlock a caller that already holds it while flushing.
-          if (error instanceof MissingThreadError && error.channelId === row.channel) {
-            void this.serial(() => this.recoverChannel(row.channel)).catch(() => {});
-          }
-        }
-        this.log(`Discord delivery failed: ${error}`);
-      }
-    }
+  private flushBatch(): Promise<void> {
+    return flushDeliveries({
+      store: this.store, chat: this.chat, artifacts: this.artifacts, config: this.config, log: this.log,
+      // Awaiting the serial queue here would deadlock a caller that already holds it while flushing.
+      recover: channel => { void this.serial(() => this.recoverChannel(channel)).catch(() => {}); },
+    });
   }
 }

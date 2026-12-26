@@ -64,7 +64,7 @@ function fixture() {
   const store = new Store(':memory:'); store.saveBinding({ ...binding });
   const codex = new FakeCodex();
   const chat = { checkThread: async () => {}, createThread: async () => 'new', send: async () => 'sent', edit: async () => {} };
-  const bridge = new Bridge(config, codex, store, chat, () => {});
+  const bridge = new Bridge({ config, codex, store, chat, log: () => {} });
   cleanup.push(() => store.close(), () => bridge.stop());
   const act = (picker: ModelPicker, action: ModelAction, value?: string) => bridge.modelAction('c1', 'alice', control(picker, action), value);
   return { store, codex, bridge, act };

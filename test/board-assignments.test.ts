@@ -340,7 +340,7 @@ test('lease expiry returns a reserved task only to the current assignee',async()
   const {TaskBoard}=await import('../src/board.js');
   const store=new Store(':memory:');
   let now=100;
-  const board=new TaskBoard(store,'forum',()=>{},()=>now);
+  const board=new TaskBoard(store, 'forum', ()=>{}, { now: ()=>now });
   const owner='local:42+owner'; const first='local:42+one'; const next='local:42+two';
   const key='a'.repeat(43);
   try {
@@ -350,8 +350,8 @@ test('lease expiry returns a reserved task only to the current assignee',async()
     now=old.until!;
     expect(()=>board.execute(first,'late',{action:'complete',id:created.id,epoch:old.epoch,token:key})).toThrow('no longer yours');
     expect(board.get(created.id)).toMatchObject({state:'ready',assignee:next});
-    expect(board.claimReady(first,'late-next',[owner],()=>key)).toBeUndefined();
-    expect(board.claimReady(next,'new',[],()=>key)).toMatchObject({id:created.id,epoch:2,holder:next});
+    expect(board.claimReady({ actor: first, request: 'late-next' }, { owners: [owner], credential: ()=>key })).toBeUndefined();
+    expect(board.claimReady({ actor: next, request: 'new' }, { owners: [], credential: ()=>key })).toMatchObject({id:created.id,epoch:2,holder:next});
   } finally {store.close();}
 });
 
@@ -478,7 +478,7 @@ test('filtered ready pages keep assigned priority and FIFO across private posts 
     expect(tasks.map(t=>t.id)).toEqual([...mine,...pool].map(t=>t.id));
     expect(f.board.tasks.list(0,100,{post:'hidden'}).map(t=>t.text)).toEqual(['only visible to others']);
     const [pending]=first.tasks;
-    f.board.transaction(()=>f.board.tasks.label(actor,'relabel',pending!.id,undefined,{role:'other'},{}));
+    f.board.transaction(()=>f.board.tasks.label({ actor, request: 'relabel' }, pending!.id, { changes: {role:'other'}, expected: {} }));
     await expect(f.board.browser.take(alice,'forum',first.token)).rejects.toThrow('no longer');
     expect(f.board.tasks.get(mine[1]!.id).state).toBe('ready');
   } finally {await f.close();}

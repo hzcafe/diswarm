@@ -120,11 +120,10 @@ export async function runWatcher(run: WatchRun, watcher: ManagedWatcher, pull: b
     return 0;
   }
   if (!pull) return 0;
-  return core.watchers.deliver(
-    w,
+  return core.watchers.deliver(w, {
     api,
-    () => core.board.spaceChanged(space.id),
-    (m) => core.watchers.parent(space.id, m, (owner, key) => parentId(authority, owner, key)),
-    (id) => sourceAvailable(authority, identity, w.channel, id)
-  );
+    changed: () => core.board.spaceChanged(space.id),
+    resolveParent: (m) => core.watchers.parent(space.id, m, (owner, key) => parentId(authority, owner, key)),
+    sourceAvailable: (id) => sourceAvailable(authority, identity, w.channel, id)
+  });
 }

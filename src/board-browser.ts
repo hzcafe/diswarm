@@ -225,6 +225,11 @@ export class BoardBrowser {
     const token = this.save(member, channel, { kind: 'page', query, next: page.next ?? undefined, first: candidate });
     return { token, tasks: page.items.map(({ task }) => task), more: page.next !== null };
   }
+  private queueReceipt(actor: string, request: string, query: BrowseRequest) {
+    const saved = this.board.tasks.savedResponse({ actor, request }, this.board.tasks.claimInput(query.owners, query.filter));
+    const task: Task | undefined = saved === undefined ? undefined : JSON.parse(saved);
+    return task;
+  }
   private async withCandidate<T>(member: string, channel: string, token: string,
     apply: (actor:string, task:Task, first:Candidate, query:BrowseRequest) => T) {
     const view = this.load(member,channel,token);
@@ -242,7 +247,7 @@ export class BoardBrowser {
   async take(member: string, channel: string, token: string) {
     return this.withCandidate(member,channel,token,(actor,current,first,query)=>{
       const request = 'queue-'+token;
-      const previous = this.board.tasks.receipt<Task>(actor,request,this.board.tasks.claimInput(query.owners,query.filter));
+      const previous = this.queueReceipt(actor, request, query);
       if (previous) {
         if (!holdsLeaseAtEpoch(current, actor, previous.epoch)) throw unavailable();
         return current;
@@ -255,7 +260,7 @@ export class BoardBrowser {
   }
   async manageLease(member:string, channel:string, token:string, {request,action,result}:{request:string; action:'renew'|'release'|'complete'; result?:string}) {
     return this.withCandidate(member,channel,token,(actor,current,_first,query)=>{
-      const held = this.board.tasks.receipt<Task>(actor,'queue-'+token,this.board.tasks.claimInput(query.owners,query.filter));
+      const held = this.queueReceipt(actor, 'queue-'+token, query);
       if (!held || !holdsLeaseAtEpoch(current, actor, held.epoch)) throw unavailable();
       return this.board.work(actor,request,action,current.id,held.epoch,result);
     });
@@ -287,7 +292,7 @@ export class BoardBrowser {
     if (!scope || JSON.stringify(scope)!==view.scope || !await this.allowed(scope, this.channelPermission(member, 'write'))) throw new Error('The original post is unavailable.');
     return this.board.transaction(()=>{
       if (JSON.stringify(this.scope(this.board.tasks.get(view.id)))!==view.scope) throw new Error('The original post is unavailable.');
-      return this.board.tasks.label('discord:'+member,request,view.id,view.entry,{[key]:value},{[key]:view.before[key] ?? null});
+      return this.board.tasks.label({ actor: 'discord:'+member, request }, view.id, { entry: view.entry, changes: {[key]:value}, expected: {[key]:view.before[key] ?? null} });
     });
   }
 }

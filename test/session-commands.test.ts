@@ -96,9 +96,9 @@ function sessionCommands() {
       throw new Error(`Unexpected Codex method ${method}`);
     }, respond: async () => {} }) as CodexPort;
   const created: string[] = [];
-  const bridge = new Bridge(config, codex, store, { checkThread: async () => {},
+  const bridge = new Bridge({ config, codex, store, chat: { checkThread: async () => {},
     createThread: async thread => { created.push(thread.id); return '456'; },
-    edit: async () => {}, send: async () => 'message' });
+    edit: async () => {}, send: async () => 'message' } });
   adapter.connect(bridge);
   store.saveBinding({ threadId: 'linked', channelId: '123', cwd: '/work', label: 'Linked', parentThreadId: null,
     initialTurnId: null, checkpoint: null });

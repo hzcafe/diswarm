@@ -42,8 +42,11 @@ export function intent(ctx: Access, { actor, request, command }: RequestKey & { 
 }
 export function prior<K extends keyof Receipts>(ctx: Access, _kind: K, { actor, request, command }: RequestKey): Receipts[K] | undefined {
   const { core } = ctx;
-  const source = core.tasks.receipt<Receipts[K]>(actor, request, command);
-  if (source !== undefined) return source;
+  const source = core.tasks.savedResponse({ actor, request }, command);
+  if (source !== undefined) {
+    const saved: Receipts[K] = JSON.parse(source);
+    return saved;
+  }
   const key: [string, string, string, string] = [core.forum, ctx.ticket, actor, request];
   const row = core.db.query<{ digest: string; response: string }, typeof key>(
     'SELECT digest,response FROM board_managed_requests WHERE forum=? AND ticket=? AND actor=? AND request=?'

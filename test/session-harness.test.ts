@@ -29,7 +29,7 @@ async function host(daemon?: CodexPort) {
     edit: async (_c, _id, d) => { deliveries.push(d); return { approvalReview: d.approvalReview }; } };
   const codex = daemon ?? Object.assign(new EventEmitter(), { epoch: 'codex', connected: false, request: async () => neverCodex(), respond: async () => neverCodex() }) as CodexPort;
   const store = new Store(join(dir, 'state.sqlite'));
-  const bridge = new Bridge(config, codex, store, chat, () => {});
+  const bridge = new Bridge({ config, codex, store, chat, log: () => {} });
   bridge.start();
   cleanup.push(() => bridge.stop().finally(() => store.close()));
   return { dir, bridge, store, deliveries, created };
@@ -66,12 +66,12 @@ test('Codex and Claude share the session commands, keep separate inboxes and sur
   expect(codex.harness).toMatchObject({ id: 'codex', nativeId: id });
   const claude = await bridge.linkSession('claude-sdk/' + id, 'owner');
   expect(claude.channelId).not.toBe(codex.channelId);
-  await bridge.serial(() => bridge.submit(claude.channelId, '1001', 'owner', 'Alice', 'Claude input'));
-  await bridge.serial(() => bridge.submit(codex.channelId, '1002', 'other', 'Bob', 'native input'));
+  await bridge.serial(() => bridge.submit({ channelId: claude.channelId, id: '1001', userId: 'owner', name: 'Alice', text: 'Claude input' }));
+  await bridge.serial(() => bridge.submit({ channelId: codex.channelId, id: '1002', userId: 'other', name: 'Bob', text: 'native input' }));
   expect(queued).toEqual(['1002']);
   const q = sdk.queries[0]!;
   await until(() => q.received.length === 1);
-  await expect(bridge.submit(claude.channelId, '1003', 'other', 'Bob', 'not mine')).rejects.toThrow('owner');
+  await expect(bridge.submit({ channelId: claude.channelId, id: '1003', userId: 'other', name: 'Bob', text: 'not mine' })).rejects.toThrow('owner');
 
   const permission: unknown = { signal: new AbortController().signal, toolUseID: 'r1' };
   void (q.options.canUseTool as CanUseTool)('Read', { file_path: 'a.md' }, permission as Parameters<CanUseTool>[2]);
@@ -111,12 +111,12 @@ test('a registered runtime publishes turn responses and gets only the controls i
   expect(again.channelId).toBe(b.channelId);
   expect(created).toEqual(['example/one']);
   await expect(bridge.linkSession('example/one', 'other')).rejects.toThrow('unavailable');
-  await expect(bridge.control(b.channelId, 'steer', 'wrong control', 'owner', 'Alice', 'one')).rejects.toThrow('unavailable');
-  await expect(bridge.control(b.channelId, 'stop', undefined, 'other', 'Bob', 'two')).rejects.toThrow('owner');
-  expect(await bridge.control(b.channelId, 'stop', undefined, 'owner', 'Alice', 'three')).toBe('Accepted');
+  await expect(bridge.control({ channelId: b.channelId, action: 'steer', text: 'wrong control', userId: 'owner', name: 'Alice', interactionId: 'one' })).rejects.toThrow('unavailable');
+  await expect(bridge.control({ channelId: b.channelId, action: 'stop', userId: 'other', name: 'Bob', interactionId: 'two' })).rejects.toThrow('owner');
+  expect(await bridge.control({ channelId: b.channelId, action: 'stop', userId: 'owner', name: 'Alice', interactionId: 'three' })).toBe('Accepted');
   expect((await bridge.usage(b.channelId, 'owner')).content).toBe('Example usage');
   expect((await bridge.usage('parent', 'owner')).content).toBe('Example usage');
-  expect((await bridge.submit(b.channelId, '4', 'owner', 'Alice', 'hi'))).toBe('delivered');
+  expect((await bridge.submit({ channelId: b.channelId, id: '4', userId: 'owner', name: 'Alice', text: 'hi' }))).toBe('delivered');
   const turn = { turnId: 'native-turn' };
   store.publishResponse(b, turn, { status: 'working', text: 'Reviewing.' });
   await bridge.flush();
@@ -128,7 +128,7 @@ test('a registered runtime publishes turn responses and gets only the controls i
   expect(deliveries.at(-1)).toMatchObject({ content: 'Review complete.', card: { footer: 'Example · native-model · Complete' } });
   unregister(); unregister();
   expect(calls).toEqual(['start', 'example/one', 'owner', 'closed']);
-  await expect(bridge.submit(b.channelId, '5', 'owner', 'Alice', 'offline')).rejects.toThrow('disabled');
+  await expect(bridge.submit({ channelId: b.channelId, id: '5', userId: 'owner', name: 'Alice', text: 'offline' })).rejects.toThrow('disabled');
   expect(store.input('5')).toBeUndefined();
 });
 

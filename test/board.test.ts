@@ -42,7 +42,7 @@ test('an unavailable board socket leaves session approval routing usable', async
     store.saveBinding({ threadId: 'session', channelId: 'thread', parentThreadId: null, cwd: dir, label: 'Session', initialTurnId: null, checkpoint: null });
     await adapter['interact']({ guildId: 'guild', channelId: 'thread', user: { id: 'alice' },
       customId: 'dx:request:accept', isChatInputCommand: () => false, isButton: () => true, isModalSubmit: () => false, deferUpdate: async () => {} } as unknown as Interaction);
-    expect(decisions).toEqual([['request','accept','thread','alice',undefined]]);
+    expect(decisions).toEqual([[{ token: 'request', action: 'accept', channelId: 'thread', userId: 'alice' }]]);
   } finally { log.mockRestore(); await adapter.close(); store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -330,7 +330,7 @@ test('leases fence stale work, dependencies become ready atomically, and event r
   const dir = mkdtempSync(join(tmpdir(), 'board-'));
   const path = join(dir, 'db.sqlite');
   let store = new Store(path); let now = 1000;
-  const open = () => new TaskBoard(store, 'forum', () => { }, () => now);
+  const open = () => new TaskBoard(store, 'forum', () => { }, { now: () => now });
   try {
     let board = open();
     const first = board.execute('alice', 'a', { action: 'create', text: 'Review', needs: [], channel: 'post' });

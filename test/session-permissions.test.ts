@@ -15,7 +15,7 @@ test('only an approver can privately inspect or change mode in a linked post, ev
     approverUserIds: [owner], stateDir: '/unused', projectRoots: ['/work'], socketPath: '/unused', autoDiscover: false,
     harnesses: { codex: { enabled: false } } };
   const adapter = new DiscordAdapter(config, store);
-  const bridge = new Bridge(config, new CodexClient(config.socketPath), store, adapter, () => {});
+  const bridge = new Bridge({ config, codex: new CodexClient(config.socketPath), store, chat: adapter, log: () => {} });
   const sdk = fakeSdk();
   const allowedTools = ['Bash', ...Array.from({ length: 90 }, (_, n) => 'Read(./src/long/path/to/project-' + n + '/**/*.ts)')];
   bridge.runtimes.register(new ClaudeSdkSessions(bridge, sdk.port, { ownerUserId: owner, allowedTools }, () => {}));

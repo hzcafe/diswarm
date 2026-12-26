@@ -79,13 +79,12 @@ export class DiscordBoardReactions {
       if (action==='clear') {
         // The Gateway identifies the affected memberships, but supplies no moderator identity.
         for (const mark of this.board.tasks.reactions.copy(target.id,target.entry,message)) {
-          if (!emoji || mark.emoji===emoji) this.board.tasks.recordReaction(target.id,target.entry,'discord',{...mark,on:false},'gateway');
+          if (!emoji || mark.emoji===emoji) this.board.tasks.recordReaction(target.id, target.entry, { actor: 'discord', change: {...mark,on:false}, via: 'gateway' });
         }
       } else if (actor && emoji) {
         if(action==='add' && this.board.memberAccess.status(data.user_id!).suspended)return;
         const kind=data.type===1 || data.burst ? 'burst':'normal';
-        this.board.tasks.recordReaction(target.id,target.entry,action==='add' ? actor : 'discord',
-          {member:actor,copy:message,kind,emoji,on:action==='add'},'gateway');
+        this.board.tasks.recordReaction(target.id, target.entry, { actor: action==='add' ? actor : 'discord', change: {member:actor,copy:message,kind,emoji,on:action==='add'}, via: 'gateway' });
       }
     },false);
   }
@@ -112,11 +111,11 @@ export class DiscordBoardReactions {
           const {id,entry}=current;
           const incoming=new Set(marks.map(identity));
           for (const old of this.board.tasks.reactions.copy(id,entry,message)) {
-            if (!incoming.has(identity(old))) this.board.tasks.recordReaction(id,entry,'discord',{...old,on:false},'snapshot');
+            if (!incoming.has(identity(old))) this.board.tasks.recordReaction(id, entry, { actor: 'discord', change: {...old,on:false}, via: 'snapshot' });
           }
           for (const mark of marks) {
             if(this.board.memberAccess.allowsSnapshotAdd(mark.member.slice(8),message))
-              {this.board.tasks.recordReaction(id,entry,'discord',{...mark,on:true},'snapshot');}
+              {this.board.tasks.recordReaction(id, entry, { actor: 'discord', change: {...mark,on:true}, via: 'snapshot' });}
           }
           if (missing && current.native) this.board.removeMessage(channel,message);
         },false);

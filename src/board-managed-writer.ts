@@ -53,7 +53,7 @@ export class ManagedTaskWriter {
   }
   history(park: NativeWriter, { after, id, currentDiscussion = false, before }: HistoryQuery) {
     return mounted(this.core, park, async (ctx) =>
-      this.core.tasks.events(after, id, currentDiscussion, ctx.partition, before, id ? ctx.tasks.get(id) : undefined)
+      this.core.tasks.events(after, id, { currentDiscussion, partition: ctx.partition, before, task: id ? ctx.tasks.get(id) : undefined })
     );
   }
   read(park: NativeWriter, id: string) {

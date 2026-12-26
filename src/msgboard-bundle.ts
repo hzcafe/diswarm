@@ -328,10 +328,10 @@ export async function prepareHistory(dir: string, forum: string, source: string)
       let crc = 0;
       const target = join(scratch.path, isManifest ? 'manifest.json' : name.slice(6));
       const { size, sha } = await writeHashedStream(src, createWriteStream(target, { flags: 'wx', mode: 0o600 }),
-        entry.uncompressedSize, 'ZIP member exceeds its declared size.', chunk => {
+        { limit: entry.uncompressedSize, tooLarge: 'ZIP member exceeds its declared size.', observe: chunk => {
           crc = crc32(chunk, crc);
           if (isManifest) chunks.push(chunk);
-        });
+        } });
       requireValid(size === entry.uncompressedSize && crc === entry.crc32, 'ZIP member integrity check failed.');
       if (isManifest) manifestBytes = Buffer.concat(chunks, size);
       else requireValid(sha === name.slice(6), 'File checksum differs from its name.');

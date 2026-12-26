@@ -106,7 +106,7 @@ export abstract class BoardServiceBase {
   discussionLines(
     id: string, channel: string, snapshot: ReturnType<TaskBoard['snapshotDiscussion']>, guidance?: ReadonlyMap<number, string>
   ) {
-    return this.tasks.discussionLines(id, channel, snapshot, this.discussionPartition(), guidance);
+    return this.tasks.discussionLines(id, channel, snapshot, { partition: this.discussionPartition(), guidance });
   }
   checkOpen() {
     this.shutdown.signal.throwIfAborted();

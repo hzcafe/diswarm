@@ -66,14 +66,14 @@ test('offline staging verifies journal, task graph, receipts, paused states and 
     const { discussion, ...previous } = manifest;
     expect(discussion.copies).toHaveLength(0);
     await writeFile(join(old, 'manifest.json'), JSON.stringify({ ...previous, format: 2 }));
-    const fallback = await recoverBoardTasks(source, old, oldFork, join(dir, 'old-recoveries'));
+    const fallback = await recoverBoardTasks({ backup: source, stage: old, changed: oldFork, output: join(dir, 'old-recoveries') });
     expect(fallback.tasks).toBe(8);
     expect(fallback.originalDiscussionCopies).toBe(0);
     const oldManifest = join(old, 'manifest.json');
     await writeFile(oldManifest, JSON.stringify({ ...previous, format: 2, extra: true }));
-    await expect(recoverBoardTasks(source, old, oldFork, join(dir, 'old-recoveries'))).rejects.toThrow('checkpoint changed');
+    await expect(recoverBoardTasks({ backup: source, stage: old, changed: oldFork, output: join(dir, 'old-recoveries') })).rejects.toThrow('checkpoint changed');
     await writeFile(oldManifest, JSON.stringify({ ...previous, format: 3, discussion: { copies: null } }));
-    await expect(recoverBoardTasks(source, old, oldFork, join(dir, 'old-recoveries'))).rejects.toThrow('Use a sealed task stage');
+    await expect(recoverBoardTasks({ backup: source, stage: old, changed: oldFork, output: join(dir, 'old-recoveries') })).rejects.toThrow('Use a sealed task stage');
     const untouched = await readFile(db);
     const original = await readFile(manifestFile);
     await writeFile(manifestFile, JSON.stringify({ ...manifest, requestReceipts: 0 }));
@@ -132,11 +132,7 @@ test('independent native authorities cannot preserve a short remaining lease or 
   const dir = await mkdtemp(join(tmpdir(), 'dx-lease-'));
   const store = new Store(':memory:');
   let now = 1000;
-  const board = new TaskBoard(
-    store,
-    '7',
-    () => {},
-    () => now
+  const board = new TaskBoard(store, '7', () => {}, { now: () => now }
   );
   const actor = 'local:11+worker';
     const token = randomBytes(32).toString('base64url');
@@ -178,12 +174,12 @@ test('edited incoming and settled outgoing replies reproduce sealed discussion f
   try {
     const board = new TaskBoard(store, forum, () => {});
     const entry = store.db.transaction(() => {
-      board.restoreFact(task, actor, 1000, { type: 'message.posted', text: 'Review' });
-      board.restoreFact(task, actor, 1001, { type: 'task.created', needs: [], channel, recordAfter: '100' });
+      board.restoreFact(task, { actor, at: 1000, fact: { type: 'message.posted', text: 'Review' } });
+      board.restoreFact(task, { actor, at: 1001, fact: { type: 'task.created', needs: [], channel, recordAfter: '100' } });
       const source = { channel, message: '101' };
-      board.restoreFact(task, actor, 1002, { type: 'message.replied', source, text: 'Draft' });
-      board.restoreFact(task, actor, 1003, { type: 'message.edited', source: { ...source, editedAt: 1003 }, text: 'Ready' });
-      return board.restoreFact(task, actor, 1004, { type: 'message.replied', text: 'Reviewed', replyTo: '101' });
+      board.restoreFact(task, { actor, at: 1002, fact: { type: 'message.replied', source, text: 'Draft' } });
+      board.restoreFact(task, { actor, at: 1003, fact: { type: 'message.edited', source: { ...source, editedAt: 1003 }, text: 'Ready' } });
+      return board.restoreFact(task, { actor, at: 1004, fact: { type: 'message.replied', text: 'Reviewed', replyTo: '101' } });
     })();
     store.enqueue('board-entry:' + forum + ':' + entry, channel, {
       content: 'Reviewed', card: { title: 'Reply', subtitle: actor },
@@ -206,8 +202,8 @@ test('a source is refused when an enrollment recorded by the native writer names
   try {
     const board = new TaskBoard(store, forum, () => {});
     store.db.transaction(() => {
-      board.restoreFact(task, actor, 1000, { type: 'message.posted', text: 'Review' });
-      board.restoreFact(task, actor, 1001, { type: 'task.created', needs: [], channel: null });
+      board.restoreFact(task, { actor, at: 1000, fact: { type: 'message.posted', text: 'Review' } });
+      board.restoreFact(task, { actor, at: 1001, fact: { type: 'task.created', needs: [], channel: null } });
     })();
     store.db.exec(`CREATE TABLE board_agents(
       forum TEXT NOT NULL, agent TEXT NOT NULL, owner TEXT NOT NULL, name TEXT NOT NULL, digest TEXT NOT NULL,
@@ -278,7 +274,7 @@ test('stage the current Discord discussion with stable reply targets, cold evide
       .run(id, 'board-entry:' + forum + ':' + seq);
   settle(entry.seq, '200');
   db.setMeta('attachments:' + post + ':200', JSON.stringify([{ hash: digest, name: file.name, id: '201' }]));
-  b.tasks.react(actor, 'initial-reaction', task.id, entry.seq, 'heart', true);
+  b.tasks.react({ actor, request: 'initial-reaction' }, task.id, { entry: entry.seq, emoji: 'heart', on: true });
   const missed = b.post(actor, 'incomplete', 'incomplete', task.id, { text: 'File never delivered', files: [file] }, [
     { ...file, data: bytes }
   ]);
@@ -336,7 +332,7 @@ test('stage the current Discord discussion with stable reply targets, cold evide
     }
     db.db.query('DELETE FROM artifact_blobs WHERE hash=?').run(digest);
     // The cached blob expires after parking. Recovery still accepts the verified source hash and leaves the cache empty.
-    const recovered = await recoverBoardTasks(source, stage.directory, fork, join(dir, 'recoveries'));
+    const recovered = await recoverBoardTasks({ backup: source, stage: stage.directory, changed: fork, output: join(dir, 'recoveries') });
     const s = new Store(join(recovered.directory, 'discordex.sqlite'));
       const bridge = new BoardService(s, forum, () => {});
     try {
@@ -349,7 +345,7 @@ test('stage the current Discord discussion with stable reply targets, cold evide
         { emoji: 'heart', me: true, count: 1 },
         { emoji: 'eyes', me: true, count: 1 }
       ]);
-      expect(bridge.tasks.events(0, task.id, true).filter((e) => e.text === 'Candidate')).toHaveLength(1);
+      expect(bridge.tasks.events(0, task.id, { currentDiscussion: true }).filter((e) => e.text === 'Candidate')).toHaveLength(1);
       expect(
         s.db.query('SELECT message,pending FROM outbox WHERE key=?').get('board-entry:' + forum + ':' + entry.seq)
       ).toEqual({ message: '200', pending: 0 });
@@ -384,11 +380,11 @@ test('stage the current Discord discussion with stable reply targets, cold evide
     } finally {
       await outsider.close();
     }
-    await expect(recoverBoardTasks(source, stage.directory, denied, join(dir, 'rejections'))).rejects.toThrow(
+    await expect(recoverBoardTasks({ backup: source, stage: stage.directory, changed: denied, output: join(dir, 'rejections') })).rejects.toThrow(
       'original delivery audience'
     );
     await writeFile(join(fork, 'local', 'board', 'attachments', proof.files[0].native), Buffer.alloc(bytes.length, 17));
-    await expect(recoverBoardTasks(source, stage.directory, fork, join(dir, 'recoveries'))).rejects.toThrow(
+    await expect(recoverBoardTasks({ backup: source, stage: stage.directory, changed: fork, output: join(dir, 'recoveries') })).rejects.toThrow(
       'parked discussion file'
     );
   } finally {

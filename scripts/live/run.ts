@@ -51,7 +51,7 @@ function scratch(config: (dir: string) => Partial<Config>, codex: CodexPort = no
   const partial: Partial<Config> = { stateDir: dir, guildId: 'guild', channelId: 'parent', projectRoots: [work], allowedUserIds: [owner], approverUserIds: [owner],
     autoDiscover: false, socketPath: '/unused', ...config(work) };
   const settings = partial as Config;
-  let store = new Store(file); let bridge = new Bridge(settings, codex, store, chat, () => {});
+  let store = new Store(file); let bridge = new Bridge({ config: settings, codex, store, chat, log: () => {} });
   bridge.start();
   const delivery = (key: string) => {
     const row = store.db.query<{ payload: string }, [string]>('SELECT payload FROM outbox WHERE key LIKE ? ORDER BY rowid DESC LIMIT 1').get(key);
@@ -79,7 +79,7 @@ function scratch(config: (dir: string) => Partial<Config>, codex: CodexPort = no
     /** Stop the bridge and start a new one on the same state, as a restart does. */
     async restart() {
       await bridge.stop(); store.close();
-      store = new Store(file); bridge = new Bridge(settings, codex, store, chat, () => {}); bridge.start();
+      store = new Store(file); bridge = new Bridge({ config: settings, codex, store, chat, log: () => {} }); bridge.start();
     },
     async close() {
       await bridge.stop().catch(() => {}); store.close();
@@ -103,10 +103,10 @@ async function claudeSession(claudeSdk: Record<string, unknown> = {}) {
     /** Send a message as the Discord user. Returns the key of the card that answers it. */
     async say(text: string) {
       const id = String(++next);
-      await s.bridge.serial(() => s.bridge.submit(binding.channelId, id, owner, 'Tester', text));
+      await s.bridge.serial(() => s.bridge.submit({ channelId: binding.channelId, id, userId: owner, name: 'Tester', text }));
       return { id, card: 'harness-reply:' + id };
     },
-    control: (action: 'steer' | 'stop', text?: string) => s.bridge.control(binding.channelId, action, text, owner, 'Tester', action + '-' + ++next, 'response-' + next) };
+    control: (action: 'steer' | 'stop', text?: string) => s.bridge.control({ channelId: binding.channelId, action, text, userId: owner, name: 'Tester', interactionId: action + '-' + ++next, responseId: 'response-' + next }) };
 }
 const finished = (d: Delivery) => /· (Complete|Failed|Interrupted)$/.test(d.card?.footer ?? '');
 
@@ -196,7 +196,7 @@ const claudeChecks: Record<string, () => Promise<void>> = {
       for (const label of ['Approve once', 'Decline', 'Cancel turn']) expectThat(buttons.includes(label), 'The request lacks "' + label + '": ' + buttons.join(', '));
       expectThat(request.content.includes('```sh\ntouch ' + marker + '\n```') && request.content.includes('**Working directory**\n`' + c.work + '`'), 'The request does not show the command and its directory:\n' + request.content);
       if (buttons.includes('Approve for this session')) expectThat(request.content.includes('for the rest of this session and after a restart'), 'The session note is missing:\n' + request.content);
-      await c.bridge.decide(approval.token, 'accept', c.channel, owner, undefined, 'interaction-1');
+      await c.bridge.decide({ token: approval.token, action: 'accept', channelId: c.channel, userId: owner, interactionId: 'interaction-1' });
       await c.watch(card, finished);
       expectThat(existsSync(marker) && c.status(c.delivery(card)) === 'Complete', 'Approving did not run the command.');
     } finally { await c.close(); }
@@ -206,9 +206,9 @@ const claudeChecks: Record<string, () => Promise<void>> = {
     try {
       const version = () => c.store.goalCard(c.thread)!.version;
       await c.bridge.serial(() => c.bridge.showGoal(c.channel, owner, editableReply('1')));
-      await c.bridge.serial(() => c.bridge.goalAction(c.channel, owner, c.thread, version(), 'create', { objective: 'Three separate Bash commands have each run `sleep 6`, one after another, and then the file done.txt exists' }, editableReply('2')));
+      await c.bridge.serial(() => c.bridge.goalAction({ channelId: c.channel, userId: owner, threadId: c.thread, version: version(), action: 'create', input: { objective: 'Three separate Bash commands have each run `sleep 6`, one after another, and then the file done.txt exists' }, reply: editableReply('2') }));
       await until(() => c.all().some(d => d.key.startsWith('turn:') && d.content.includes('Running')), 'the goal turn to run a command');
-      const receipt = await c.bridge.serial(() => c.bridge.goalAction(c.channel, owner, c.thread, version(), 'pause'));
+      const receipt = await c.bridge.serial(() => c.bridge.goalAction({ channelId: c.channel, userId: owner, threadId: c.thread, version: version(), action: 'pause' }));
       expectThat(receipt === 'Goal paused. Claude stops at its next tool boundary.', 'Unexpected pause receipt: ' + receipt);
       await until(() => c.all().some(d => d.key.startsWith('turn:') && c.status(d) === 'Interrupted'), 'the goal turn to stop');
       await sleep(4000);
@@ -391,7 +391,7 @@ const codexChecks: Record<string, () => Promise<void>> = {
       await Promise.race([first, sleep(120_000)]);
       const binding = await s.bridge.linkSession(thread, owner);
       expectThat(s.bridge.runtimes.status(owner).join() === 'Codex: connected', 'Unexpected status line: ' + s.bridge.runtimes.status(owner).join());
-      const state = await s.bridge.serial(() => s.bridge.submit(binding.channelId, '9401', owner, 'Tester', 'Reply with the single word: ready'));
+      const state = await s.bridge.serial(() => s.bridge.submit({ channelId: binding.channelId, id: '9401', userId: owner, name: 'Tester', text: 'Reply with the single word: ready' }));
       expectThat(state === 'queued', 'The message was not accepted: ' + state);
       const turn = await until(() => s.all().find(d => d.key.startsWith('turn:') && finished(d)), 'the turn to end');
       if (s.status(turn) === 'Complete') expectThat(/ready/i.test(turn.content), 'Unexpected answer: ' + turn.content);

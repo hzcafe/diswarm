@@ -110,8 +110,8 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
       const message = '400';
     const first = f.store.outgoing().find((r) => r.key === key)!;
     const initial: Delivery = JSON.parse(first.payload);
-    f.board.tasks.label('discord:' + alice, 'mark', task.id, entry, { annotation: 'withdrawn label value' }, {});
-    f.board.tasks.react('discord:' + bob, 'react', task.id, entry, 'heart', true);
+    f.board.tasks.label({ actor: 'discord:' + alice, request: 'mark' }, task.id, { entry, changes: { annotation: 'withdrawn label value' }, expected: {} });
+    f.board.tasks.react({ actor: 'discord:' + bob, request: 'react' }, task.id, { entry, emoji: 'heart', on: true });
     const child = f.post(
       task.id,
       { text: 'child keeps its parent', source: { channel: '90', message: '402', replyTo: message } },
@@ -231,7 +231,7 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
     for (const seq of [entry, correction])
       {await expect(f.board.readEvidence(task.id, seq, hash, true)).rejects.toThrow(/removed|No such/);}
     expect((await f.board.readEvidence(task.id, entry, hash, false)).toString()).toBe(data.toString());
-    const visible = f.board.tasks.events(child - 1, task.id, true)[0];
+    const visible = f.board.tasks.events(child - 1, task.id, { currentDiscussion: true })[0];
     expect(visible).toMatchObject({ seq: child, source: { replyTo: message }, text: 'child keeps its parent' });
     expect((await f.run('reply-tip', neighbor.id)).text).toBe('Elsewhere');
     expect((await f.mobile('caption')).content).not.toContain('updated caption');
@@ -375,11 +375,11 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
     try {
       await replay({ store: db, board: archive });
       await expect(archive.readEvidence(task.id, entry, hash, true)).rejects.toThrow(/removed|No such/);
-      expect(archive.tasks.events(child - 1, task.id, true)[0]).toMatchObject({
+      expect(archive.tasks.events(child - 1, task.id, { currentDiscussion: true })[0]).toMatchObject({
         seq: child,
         source: { replyTo: message }
       });
-      expect(archive.tasks.events(later.seq - 1, task.id, true)[0]).toMatchObject({
+      expect(archive.tasks.events(later.seq - 1, task.id, { currentDiscussion: true })[0]).toMatchObject({
         seq: later.seq,
         source: laterSource
       });
@@ -456,7 +456,7 @@ async function checkPublicationAndTampering(
     raw.close();
   }
   await expect(checkTaskCutover(f.dir, forum, altered)).rejects.toThrow('file-free placeholder');
-  await expect(recoverBoardTasks(f.dir, altered, fork, join(scratch, 'invalid-recovery'))).rejects.toThrow(
+  await expect(recoverBoardTasks({ backup: f.dir, stage: altered, changed: fork, output: join(scratch, 'invalid-recovery') })).rejects.toThrow(
     'file-free placeholder'
   );
 }
@@ -806,7 +806,7 @@ test('managed author controls preserve staged and new replies, scoped evidence, 
         AND json_type(command,'$.text')='null')`).run(forum, ticket, forum, ticket);
       expect(removed.changes).toBe(1);
     }
-    await expect(recoverBoardTasks(missing, head.stage, head.writer, join(scratch, 'missing-output')))
+    await expect(recoverBoardTasks({ backup: missing, stage: head.stage, changed: head.writer, output: join(scratch, 'missing-output') }))
       .rejects.toThrow('correction differs');
     const altered = join(scratch, 'altered-registry');
     await mkdir(altered);
@@ -819,7 +819,7 @@ test('managed author controls preserve staged and new replies, scoped evidence, 
     } finally {
       bad.close();
     }
-    await expect(recoverBoardTasks(altered, head.stage, head.writer, join(scratch, 'refused'))).rejects.toThrow(
+    await expect(recoverBoardTasks({ backup: altered, stage: head.stage, changed: head.writer, output: join(scratch, 'refused') })).rejects.toThrow(
       'correction differs'
     );
     const recovered =

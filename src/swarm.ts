@@ -195,7 +195,7 @@ export class Swarm {
     if (spec.candidate) return spec.candidate;
     const pair = this.review(reviewer.id);
     if (pair?.reviewer !== reviewer.id || !pair.hash) return;
-    const entry = this.board.tasks.receipt<{ seq: number }>(principal(pair.implementer), pair.implementer + '-candidate', { hash: pair.hash });
+    const entry = this.candidateEntry(pair.implementer, pair.hash);
     if (!entry) throw new Error('The prerequisite review is missing its candidate receipt.');
     return { entry: entry.seq, hash: pair.hash, revision: spec.revision };
   }
@@ -502,11 +502,14 @@ export class Swarm {
       await this.finish(j, 'fail', 'The board could not retain the candidate patch for independent review.');
     }
   }
+  private candidateEntry(implementer: string, hash: string | null) {
+    const saved = this.board.tasks.savedResponse({ actor: principal(implementer), request: implementer + '-candidate' }, { hash });
+    const entry: { seq: number } | undefined = saved === undefined ? undefined : JSON.parse(saved);
+    return entry;
+  }
   private reserveReviewer(j: Job, spec: LaunchSpec, review: Review) {
     const candidate = JSON.parse(review.candidate!) as ReviewCandidate;
-    const receiptMatches = Boolean(j.ticket) || this.board.tasks.receipt<{ seq: number }>(
-      principal(j.id), j.id + '-candidate', { hash: review.hash }
-    )?.seq === candidate.entry;
+    const receiptMatches = Boolean(j.ticket) || this.candidateEntry(j.id, review.hash)?.seq === candidate.entry;
     if (!receiptMatches || candidate.hash !== review.hash || candidate.revision !== spec.revision ||
         (candidate.base ?? candidate.revision) !== (spec.checkoutRevision ?? spec.revision))
       {return this.finish(j, 'fail', j.ticket ? 'The accepted patch has a different checkout base.'
@@ -738,11 +741,7 @@ export class Swarm {
     let submission = spec.candidate;
     if (!submission && review?.reviewer === j.id) {
       const hash = review.hash!;
-      const receipt = this.board.tasks.receipt<{ seq: number }>(
-        principal(review.implementer),
-        review.implementer + '-candidate',
-        { hash }
-      );
+      const receipt = this.candidateEntry(review.implementer, hash);
       if (!receipt) return this.finish(j, 'fail', 'The original candidate entry is unavailable for review.');
       submission = { entry: receipt.seq, revision: spec.revision, hash };
     }

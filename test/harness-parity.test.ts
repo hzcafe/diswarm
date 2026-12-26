@@ -55,7 +55,7 @@ function harnesses(codexSettings: NonNullable<Config['harnesses']>['codex'] = {}
     } });
   const chat: ChatPort = { createThread: async t => 'discord/' + t.id, checkThread: async () => {}, send: async () => '1', edit: async () => {} };
   const store = new Store(':memory:');
-  const bridge = new Bridge(config, codex as unknown as CodexPort, store, chat, () => {});
+  const bridge = new Bridge({ config, codex: codex as unknown as CodexPort, store, chat, log: () => {} });
   cleanup.push(() => bridge.stop().finally(() => store.close()));
   const sdk = fakeSdk();
   const claude = new ClaudeSdkSessions(bridge, sdk.port, { ownerUserId: 'owner' }, () => {});
@@ -383,7 +383,7 @@ async function sideBySide(autoContinueAtUsageLimit = false) {
     } });
   const chat: ChatPort = { createThread: async t => 'discord/' + t.id, checkThread: async () => {}, send: async () => '1', edit: async () => {} };
   const store = new Store(':memory:');
-  const bridge = new Bridge(config, codex as unknown as CodexPort, store, chat, () => {});
+  const bridge = new Bridge({ config, codex: codex as unknown as CodexPort, store, chat, log: () => {} });
   cleanup.push(() => bridge.stop().finally(() => store.close()));
   const sdk = fakeSdk();
   bridge.runtimes.register(new ClaudeSdkSessions(bridge, sdk.port, { ownerUserId: 'owner', autoContinueAtUsageLimit }, () => {}));
@@ -408,7 +408,7 @@ test('the same steps read the same on a Codex card and a Claude card', async () 
   const codexCard = () => h.card('turn:t1:T1'); const claudeCard = () => h.card('harness-reply:101');
   const both = async (label: string) => { await Bun.sleep(30); steps.push([label, codexCard(), claudeCard()]); };
 
-  await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '101', 'owner', 'Alice', 'Fix it'));
+  await h.bridge.serial(() => h.bridge.submit({ channelId: h.claudeChannel, id: '101', userId: 'owner', name: 'Alice', text: 'Fix it' }));
   const q = h.sdk.queries[0]!; const u = messageUuid('101');
   const claude = (message: Record<string, unknown> & { type: string }) => q.emit({ parent_tool_use_id: null, user_message_uuids: [u], ...message });
   await h.note('turn/started', { turn: { id: 'T1', status: 'inProgress' } });
@@ -464,10 +464,10 @@ test('the same steps read the same on a Codex card and a Claude card', async () 
 test('controls answer in the same words on both harnesses, and the declared differences still hold', async () => {
   const h = await sideBySide();
   const on = (channel: string) => ({
-    stop: (user = 'owner') => h.said(() => h.bridge.control(channel, 'stop', undefined, user, 'Alice', 'stop-' + channel + user)),
-    steer: () => h.said(() => h.bridge.control(channel, 'steer', 'go left', 'owner', 'Alice', 'steer-' + channel)),
+    stop: (user = 'owner') => h.said(() => h.bridge.control({ channelId: channel, action: 'stop', userId: user, name: 'Alice', interactionId: 'stop-' + channel + user })),
+    steer: () => h.said(() => h.bridge.control({ channelId: channel, action: 'steer', text: 'go left', userId: 'owner', name: 'Alice', interactionId: 'steer-' + channel })),
     mode: (mode: string, user = 'owner') => h.said(() => h.bridge.permissionMode(channel, user, mode)),
-    message: (user: string) => h.said(() => h.bridge.submit(channel, 'm-' + channel + user, user, 'Eve', 'hi')),
+    message: (user: string) => h.said(() => h.bridge.submit({ channelId: channel, id: 'm-' + channel + user, userId: user, name: 'Eve', text: 'hi' })),
     usage: () => h.bridge.usage(channel, 'owner').then(d => d.content),
   });
   const codex = on(h.codexChannel); const claude = on(h.claudeChannel);
@@ -521,7 +521,7 @@ test('a command, an edit and a question are asked the same way on both harnesses
     return open('t1')!;
   };
   await h.note('turn/started', { turn: { id: 'T1', status: 'inProgress' } });
-  await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '201', 'owner', 'Alice', 'Go'));
+  await h.bridge.serial(() => h.bridge.submit({ channelId: h.claudeChannel, id: '201', userId: 'owner', name: 'Alice', text: 'Go' }));
   const q = h.sdk.queries[0]!;
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('201')] });
   const claudeThread = h.store.bindings().find(b => b.channelId === h.claudeChannel)!.threadId;
@@ -537,8 +537,8 @@ test('a command, an edit and a question are asked the same way on both harnesses
   const claudeCommand = await claudeAsks('Bash', { command: 'git push origin main' }, 'b1', 'Push the fix');
   expect(card(codexCommand.token)).toEqual({ title: 'Approval needed', buttons: ['Approve once', 'Decline', 'Cancel turn'], content: 'Push the fix\n\n' + shell });
   expect(card(claudeCommand.approval.token)).toEqual(card(codexCommand.token));
-  await h.bridge.decide(codexCommand.token, 'accept', h.codexChannel, 'owner', undefined, 'i1');
-  await h.bridge.decide(claudeCommand.approval.token, 'accept', h.claudeChannel, 'owner', undefined, 'i2');
+  await h.bridge.decide({ token: codexCommand.token, action: 'accept', channelId: h.codexChannel, userId: 'owner', interactionId: 'i1' });
+  await h.bridge.decide({ token: claudeCommand.approval.token, action: 'accept', channelId: h.claudeChannel, userId: 'owner', interactionId: 'i2' });
   // whenADecisionIsFinal: submitted on Codex until the daemon confirms, closed at once on Claude; then both read the same.
   expect(card(codexCommand.token)).toMatchObject({ title: 'Response submitted', buttons: [], content: 'Push the fix\n\n' + shell + '\n\nDecision submitted; waiting for Codex.' });
   await h.note('serverRequest/resolved', { requestId: 1 });
@@ -574,12 +574,12 @@ test('a failure, a stop, a long answer and an empty answer end the same way on b
   /** One turn on each side, ended as given. Returns the Codex card and the Claude card. */
   const ends = async (codex: object, claude: object, stop = false) => {
     const id = String(700 + ++n); const raw: unknown = { id: 'T' + n, ...codex }; const turn = raw as Turn;
-    await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, id, 'owner', 'Alice', 'Go'));
+    await h.bridge.serial(() => h.bridge.submit({ channelId: h.claudeChannel, id, userId: 'owner', name: 'Alice', text: 'Go' }));
     await h.note('turn/started', { turn: { id: turn.id, status: 'inProgress' } });
     for (let i = 0; i < 200 && h.sdk.queries[0]?.received.length !== n; i++) await Bun.sleep(5);
     const q = h.sdk.queries[0]!;
     q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid(id)] });
-    if (stop) expect(await h.bridge.control(h.claudeChannel, 'stop', undefined, 'owner', 'Alice', 'stop-' + id)).toBe('Accepted');
+    if (stop) expect(await h.bridge.control({ channelId: h.claudeChannel, action: 'stop', userId: 'owner', name: 'Alice', interactionId: 'stop-' + id })).toBe('Accepted');
     h.turns.push(turn);
     await h.note('turn/completed', { turn });
     q.emit({ type: 'result', user_message_uuids: [messageUuid(id)], usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, total_cost_usd: 0, ...claude });
@@ -606,7 +606,7 @@ test('a failure, a stop, a long answer and an empty answer end the same way on b
 test('a message sent while a turn runs is accepted the same way; when it is read is the declared difference', async () => {
   const h = await sideBySide();
   const cards = (channel: string) => h.store.db.query<{ n: number }, [string]>('SELECT count(*) n FROM outbox WHERE channel = ?').get(channel)!.n;
-  const send = (channel: string, id: string) => h.bridge.serial(() => h.bridge.submit(channel, id, 'owner', 'Alice', 'Go'));
+  const send = (channel: string, id: string) => h.bridge.serial(() => h.bridge.submit({ channelId: channel, id, userId: 'owner', name: 'Alice', text: 'Go' }));
   await send(h.codexChannel, '800');
   await send(h.claudeChannel, '801');
   h.status.type = 'active';
@@ -634,7 +634,7 @@ test('a usage limit announces the same wait on both harnesses; where it shows is
     const d = JSON.parse(h.store.db.query<{ payload: string }, [string]>('SELECT payload FROM outbox WHERE key LIKE ? ORDER BY rowid DESC LIMIT 1').get(like)!.payload) as Delivery;
     return [d.content.replace(/<t:\d+:R>/, '<t:when:R>'), (d.buttons ?? []).map(b => b.label)];
   };
-  await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '901', 'owner', 'Alice', 'Go'));
+  await h.bridge.serial(() => h.bridge.submit({ channelId: h.claudeChannel, id: '901', userId: 'owner', name: 'Alice', text: 'Go' }));
   await h.note('turn/started', { turn: { id: 'T1', status: 'inProgress' } });
   const q = h.sdk.queries[0]!; const reset = Math.floor(Date.now() / 1000) + 600;
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('901')] });
@@ -652,7 +652,7 @@ test('a usage limit announces the same wait on both harnesses; where it shows is
   expect(h.card('turn:t1:T1')).toEqual(['Turn failed: You have hit your usage limit.', 'Failed']);
   expect(h.card('harness-reply:901')![1]).toBe('Usage limited');
   // A stop while the continuation waits calls it off on both.
-  const stop = (channel: string) => h.said(() => h.bridge.control(channel, 'stop', undefined, 'owner', 'Alice', 'stop-' + channel));
+  const stop = (channel: string) => h.said(() => h.bridge.control({ channelId: channel, action: 'stop', userId: 'owner', name: 'Alice', interactionId: 'stop-' + channel }));
   expect([await stop(h.codexChannel), await stop(h.claudeChannel)]).toEqual(['Accepted', 'Accepted']);
   await Bun.sleep(30);
   expect(shown('usage-continuation:%')).toEqual(['Automatic continuation cancelled.', []]);
@@ -674,7 +674,7 @@ test('a goal reads the same on both harnesses apart from who checks it and what 
       return d && [d.card?.subtitle, d.content.replace(/ · \d+s\b/g, ' · <elapsed>'), (d.buttons ?? []).map(b => b.label).join(' | ')];
     };
     const act = async (action: string, input = {}, to?: ReturnType<typeof goalReply>) => {
-      steps.push(action, await h.said(() => h.bridge.serial(() => h.bridge.goalAction(channel, 'owner', thread, h.store.goalCard(thread)!.version, action as never, input, to))));
+      steps.push(action, await h.said(() => h.bridge.serial(() => h.bridge.goalAction({ channelId: channel, userId: 'owner', threadId: thread, version: h.store.goalCard(thread)!.version, action: action as never, input, reply: to }))));
       await Bun.sleep(30);
       steps.push(goalCard());
     };
@@ -708,7 +708,7 @@ test('a goal reads the same on both harnesses apart from who checks it and what 
 
 test('sub-agents show in the session’s thread under their own name on both harnesses; how one is announced is the declared difference', async () => {
   const h = await sideBySide();
-  await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '950', 'owner', 'Alice', 'Go'));
+  await h.bridge.serial(() => h.bridge.submit({ channelId: h.claudeChannel, id: '950', userId: 'owner', name: 'Alice', text: 'Go' }));
   await h.note('turn/started', { turn: { id: 'T1', status: 'inProgress' } });
   const q = h.sdk.queries[0]!; const u = [messageUuid('950')];
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: u });
@@ -741,7 +741,7 @@ test('sub-agents show in the session’s thread under their own name on both har
 test('the same words and pictures reach both agents; a slash command in a message is the declared difference', async () => {
   const h = await sideBySide();
   const picture = { type: 'image' as const, url: 'data:image/png;base64,iVBORw0KGgo=' };
-  const send = (channel: string, id: string, text: string, images = [picture]) => h.bridge.serial(() => h.bridge.submit(channel, id, 'owner', 'Alice', text, images));
+  const send = (channel: string, id: string, text: string, images = [picture]) => h.bridge.serial(() => h.bridge.submit({ channelId: channel, id, userId: 'owner', name: 'Alice', text, images }));
   h.status.type = 'active';
   await send(h.codexChannel, '960', 'Look at this');
   await send(h.claudeChannel, '961', 'Look at this');
@@ -798,7 +798,7 @@ test('an approval for the session is offered on both harnesses; how long it last
   // privateReviewOnCodexRequests: the session-wide choice sits behind the private review there.
   expect(shown(open('t1')!.token).buttons).toEqual(['Approve once', 'Decline', 'Cancel turn', 'Review privately']);
 
-  await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '990', 'owner', 'Alice', 'Go'));
+  await h.bridge.serial(() => h.bridge.submit({ channelId: h.claudeChannel, id: '990', userId: 'owner', name: 'Alice', text: 'Go' }));
   const q = h.sdk.queries[0]!;
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('990')] });
   const thread = h.store.bindings().find(b => b.channelId === h.claudeChannel)!.threadId;
@@ -810,21 +810,21 @@ test('an approval for the session is offered on both harnesses; how long it last
   expect(card.buttons).toEqual(['Approve once', 'Approve for this session', 'Decline', 'Cancel turn']);
   // howLongForThisSessionLasts: the card says the rule outlives a restart, and the grant is stored with the linked session.
   expect(card.content).toEndWith('Approve for this session also allows, for the rest of this session and after a restart: `Bash(git push:*)`');
-  await h.bridge.decide(open(thread)!.token, 'acceptForSession', h.claudeChannel, 'owner', undefined, 'i9');
+  await h.bridge.decide({ token: open(thread)!.token, action: 'acceptForSession', channelId: h.claudeChannel, userId: 'owner', interactionId: 'i9' });
   expect(await answer).toMatchObject({ behavior: 'allow' });
   expect(JSON.parse(h.store.getMeta('claude-sdk:session-grants:' + thread)!)).toEqual({ tools: ['Bash(git push:*)'], directories: [] });
 });
 
 test('a steer and a stop on a running turn are acknowledged the same way; what a steer does to the turn is the declared difference', async () => {
   const h = await sideBySide();
-  await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '995', 'owner', 'Alice', 'Go'));
+  await h.bridge.serial(() => h.bridge.submit({ channelId: h.claudeChannel, id: '995', userId: 'owner', name: 'Alice', text: 'Go' }));
   const running: Turn = { id: 'T1', status: 'inProgress', items: [] };
   h.turns.push(running);
   await h.note('turn/started', { turn: { id: 'T1', status: 'inProgress' } });
   const q = h.sdk.queries[0]!;
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('995')] });
   const control = (channel: string, action: 'steer' | 'stop', text?: string) =>
-    h.said(() => h.bridge.control(channel, action, text, 'owner', 'Alice', action + channel + (text ?? ''), 'response-' + channel));
+    h.said(() => h.bridge.control({ channelId: channel, action, text, userId: 'owner', name: 'Alice', interactionId: action + channel + (text ?? ''), responseId: 'response-' + channel }));
   q.emit({ type: 'assistant', parent_tool_use_id: null, user_message_uuids: [messageUuid('995')], message: { id: 'm1', content: [{ type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'sleep 60' } }] } });
   await Bun.sleep(20);
   expect(await control(h.codexChannel, 'steer', 'go left')).toBe('Accepted');
@@ -849,7 +849,7 @@ test('a steer and a stop on a running turn are acknowledged the same way; what a
 
 test('the usage card has the same sections on both harnesses; the cost line is the declared difference', async () => {
   const h = await sideBySide();
-  await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '996', 'owner', 'Alice', 'Go'));
+  await h.bridge.serial(() => h.bridge.submit({ channelId: h.claudeChannel, id: '996', userId: 'owner', name: 'Alice', text: 'Go' }));
   await h.note('turn/started', { turn: { id: 'T1', status: 'inProgress' } });
   const q = h.sdk.queries[0]!;
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('996')] });
@@ -880,7 +880,7 @@ test('a plan and an MCP question are reviewed on the same cards; how a plan is a
   await h.note('item/completed', { turnId: 'P1', item: turn.items![0] });
   h.turns.push(turn);
   await h.note('turn/completed', { turn });
-  await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '997', 'owner', 'Alice', 'Plan it'));
+  await h.bridge.serial(() => h.bridge.submit({ channelId: h.claudeChannel, id: '997', userId: 'owner', name: 'Alice', text: 'Plan it' }));
   const q = h.sdk.queries[0]!;
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', permissionMode: 'plan', user_message_uuids: [messageUuid('997')] });
   const thread = h.store.bindings().find(b => b.channelId === h.claudeChannel)!.threadId;

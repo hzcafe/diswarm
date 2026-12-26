@@ -29,7 +29,7 @@ async function host(overrides: Partial<Config> = {}) {
   const chat: ChatPort = { createThread: async t => 'discord/' + t.id, checkThread: async () => {}, send: async () => '1', edit: async () => {} };
   const codex = Object.assign(new EventEmitter(), { epoch: 'codex', connected: false, request: async () => { throw new Error('unused'); }, respond: async () => {} }) as unknown as CodexPort;
   const store = new Store(join(dir, 'state.sqlite'));
-  const bridge = new Bridge(config, codex, store, chat, () => {});
+  const bridge = new Bridge({ config, codex, store, chat, log: () => {} });
   const sdk = fakeSdk();
   const harness = new ClaudeSdkSessions(bridge, sdk.port, { ownerUserId: 'owner' }, () => {});
   bridge.runtimes.register(harness);
@@ -84,14 +84,14 @@ test('steering a Claude session declines its open permission request instead of 
   const sid = '0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b0c';
   h.sdk.sessions.push({ sessionId: sid, summary: 'Work', lastModified: 1, cwd: h.dir });
   const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
-  await h.bridge.serial(() => h.bridge.submit(b.channelId, '701', 'owner', 'Alice', 'Deploy'));
+  await h.bridge.serial(() => h.bridge.submit({ channelId: b.channelId, id: '701', userId: 'owner', name: 'Alice', text: 'Deploy' }));
   const q = h.sdk.queries[0]!;
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('701')] });
   const permission: unknown = { signal: new AbortController().signal, toolUseID: 'tool-1' };
   const verdict = (q.options.canUseTool as CanUseTool)('Bash', { command: 'make deploy' }, permission as Parameters<CanUseTool>[2]);
   await until(() => h.store.pendingApprovals().length === 1);
   const token = h.store.pendingApprovals()[0]!.token;
-  expect(await h.bridge.control(b.channelId, 'steer', 'Use staging', 'owner', 'Alice', 'interaction-1')).toBe('Accepted');
+  expect(await h.bridge.control({ channelId: b.channelId, action: 'steer', text: 'Use staging', userId: 'owner', name: 'Alice', interactionId: 'interaction-1' })).toBe('Accepted');
   expect(await verdict).toMatchObject({ behavior: 'deny' });
   expect(h.store.approval(token)?.state).toBe('expired');
   await until(() => q.received.length === 2);

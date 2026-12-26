@@ -6,7 +6,7 @@ export async function* messagesAfter(
   while (active()) {
     const page = await channel.messages.fetch({ after, limit: 100, cache });
     const start = BigInt(after);
-    const ordered = [...page.values()].sort((a, b) => Number(BigInt(a.id) - BigInt(b.id)));
+    const ordered = [...page.values()].toSorted((a, b) => Number(BigInt(a.id) - BigInt(b.id)));
     for (const message of ordered) {
       if (BigInt(message.id) <= start) continue;
       after = message.id;

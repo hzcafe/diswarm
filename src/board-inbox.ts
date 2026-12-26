@@ -287,7 +287,7 @@ export class BoardInbox {
     const request = `discord-message:${msg.id}:${editedAt ?? 0}`;
     const source = replySource(msg, editedAt);
     const input = { action: 'discord-post', task: task.id, source };
-    if (this.board.tasks.receipt(actor, request, input)) return undefined;
+    if (this.board.tasks.savedResponse({ actor, request }, input) !== undefined) return undefined;
     const { files, notices } = await inboundAttachments(msg, { writer, config: this.config, downloadSlot: this.downloadSlot });
     if (!previous && !msg.content.trim() && !files.length && !notices.length) return undefined;
     const entry = replyEntry(msg, source, { files, notices });

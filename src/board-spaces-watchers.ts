@@ -65,15 +65,15 @@ export function installWatcher(core: SpaceCore, ...[reader, name, path, input, e
     core.archives.requireOpen(scope.space.id,path);
     const spec = watchSpec(input);
     await core.check(reader, 'write');
-    const w = core.watchers.install(
-      scope.space.id,
-      path,
+    const w = core.watchers.install({
+      space: scope.space.id,
+      channel: path,
       spec,
-      scope.who.member,
-      scope.who.actor,
-      digestRequest(request),
+      member: scope.who.member,
+      approver: scope.who.actor,
+      request: digestRequest(request),
       expected
-    );
+    });
     if (w.state === 'installing') await runWatcher({ core, space: scope.space, authority: scope.authority }, w, false);
     return watchView(currentWatcher(core, w.gen));
   });
@@ -103,6 +103,6 @@ export function remindWatcher(core: SpaceCore, ...[reader, name, path, gen, dela
     const spec: WatchSpec = JSON.parse(w.spec);
     if (spec.event !== 'message.posted')
       {throw new Error('Only a message.posted watcher responds to reminders.');}
-    return core.watchers.remind(w, scope.who.actor, digestRequest(request), text, delay, api);
+    return core.watchers.remind(w, { actor: scope.who.actor, request: digestRequest(request), text, when: delay }, api);
   });
 }

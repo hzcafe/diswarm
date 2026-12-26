@@ -185,9 +185,9 @@ export abstract class BoardServiceRoutes extends BoardServiceReplies {
     list: ({ filter }, [after]) => this.listTasks(filter, after),
     reactions: ({ actor, edit }, [id]) => this.tasks.reactionGroups(actor, id, edit.entry),
     react: ({ actor, request, options, edit }, [id, emoji]) =>
-      this.transaction(() => this.tasks.react(actor, request, id, edit.entry, emoji, !options.remove), false),
+      this.transaction(() => this.tasks.react({ actor, request }, id, { entry: edit.entry, emoji, on: !options.remove }), false),
     labels: ({ edit }, [id]) => this.tasks.labels(id, edit.entry),
-    label: ({ actor, request, edit }, [id]) => this.transaction(() => this.tasks.label(actor, request, id, edit.entry, edit.changes, edit.expected)),
+    label: ({ actor, request, edit }, [id]) => this.transaction(() => this.tasks.label({ actor, request }, id, { entry: edit.entry, changes: edit.changes, expected: edit.expected })),
     show: (_, [id]) => this.readTask(id),
     history: (_, [id, after]) => this.history(after, id),
     wait: ({ signal }, [after, id]) => this.wait(after, signal, id),
