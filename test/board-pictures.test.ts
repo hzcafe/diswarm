@@ -35,8 +35,8 @@ test('worker pictures survive restart, original upload retries and concurrent ed
     f.post(task.id, { text: 'Saw this' }, actor);
     f.board.act(task.owner, 'assign', { action: 'assign', id: task.id, assignee: actor });
     const first = await open(guest);
-    expect(first.embeds[0].thumbnail.url).toBe('attachment://picture.png');
-    const pattern = first.files[0].attachment;
+    expect(first.embeds[0]!.thumbnail!.url).toBe('attachment://picture.png');
+    const pattern = first.files[0]!.attachment;
     expect((await sharp(pattern).metadata()).width).toBe(56);
     expect(first.controls.some((b: { label?: string }) => b.label === 'Change picture')).toBe(false);
     expect(
@@ -50,10 +50,10 @@ test('worker pictures survive restart, original upload retries and concurrent ed
       await writeFile(path, bytes);
       await worker('picture', 'set', '--file', path, '--request-id', 'set-' + format);
       const card = await open(guest);
-      expect(card.embeds[0].thumbnail.url).toBe('attachment://picture.' + format);
-      expect(card.files[0].attachment.equals(bytes)).toBe(true);
+      expect(card.embeds[0]!.thumbnail!.url).toBe('attachment://picture.' + format);
+      expect(card.files[0]!.attachment.equals(bytes)).toBe(true);
     }
-    const stale = await owner({ submit: unused.modal.custom_id, fields: { pattern: 'remove' } });
+    const stale = await owner({ submit: unused.modal!.custom_id, fields: { pattern: 'remove' } });
     expect(stale.content).toContain('changed');
     const pic = await worker('participant', task.id, 'me');
     const response = await boardSocketRequest(f.dir, await agentCredential(key, false), {
@@ -71,8 +71,8 @@ test('worker pictures survive restart, original upload retries and concurrent ed
     expect((await stat(out)).mode & 0o777).toBe(0o600);
     expect((await readFile(out)).equals(await readFile(path))).toBe(true);
     const fresh = await operator({ button: (await open(operator)).control('Change picture') });
-    const result = await operator({ submit: fresh.modal.custom_id, fields: { pattern: '4294967295' } });
-    expect(result.files[0].attachment.equals(pattern)).toBe(false);
+    const result = await operator({ submit: fresh.modal!.custom_id, fields: { pattern: '4294967295' } });
+    expect(result.files[0]!.attachment.equals(pattern)).toBe(false);
     await f.restart();
     await worker('picture', 'set', '--file', path, '--request-id', 'set-png');
     const old = await worker('participant', task.id, 'me');
@@ -81,7 +81,7 @@ test('worker pictures survive restart, original upload retries and concurrent ed
     const current = await open(owner);
       const modal = await owner({ button: current.control('Change picture') });
     const restored = await owner({
-      submit: modal.modal.custom_id,
+      submit: modal.modal!.custom_id,
       upload: {
         name: 'custom',
         url: 'https://cdn.discordapp.com/test',
@@ -89,7 +89,7 @@ test('worker pictures survive restart, original upload retries and concurrent ed
         contentType: 'image/png'
       }
     });
-    expect(restored.files[0].attachment.equals(await readFile(path))).toBe(true);
+    expect(restored.files[0]!.attachment.equals(await readFile(path))).toBe(true);
     for (const invalid of [
       Buffer.from('<svg/>'),
       Buffer.from('89504e470d0a1a0a', 'hex'),
@@ -166,10 +166,10 @@ test('withdrawing the originating channel blocks a pending upload, cached pictur
     await worker('picture', 'set', '--file', file);
     const changed = await lane();
     expect(changed.files).toHaveLength(1);
-    expect(changed.files[0].attachment.equals(bytes)).toBe(true);
+    expect(changed.files[0]!.attachment.equals(bytes)).toBe(true);
     const detail = await member({ select: changed.control('Open a message'), values: ['0'] });
-    expect(detail.files[0].attachment.equals(bytes)).toBe(true);
-    expect(detail.embeds[0].author.icon_url).toBe('attachment://' + detail.files[0].name);
+    expect(detail.files[0]!.attachment.equals(bytes)).toBe(true);
+    expect(detail.embeds[0]!.author!.icon_url).toBe('attachment://' + detail.files[0]!.name);
     const latest = await worker('space', 'message', space, path, first.id);
     expect(latest.id).toBe(first.id);
     expect(latest.author).toBe(before.author);
@@ -189,7 +189,7 @@ test('withdrawing the originating channel blocks a pending upload, cached pictur
     const card = await rosterProfile(guest, space, path, actor);
       const modal = await guest({ button: card.control('Change picture') });
     const rejected = await guest({
-      submit: modal.modal.custom_id,
+      submit: modal.modal!.custom_id,
       upload: { name: 'pilot', size: 30, url: 'https://cdn.discordapp.com/test', contentType: 'image/png' }
     });
     expect(rejected.content).toMatch(/unavailable/i);

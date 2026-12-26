@@ -50,7 +50,7 @@ export async function verifyForumComposer({ board, config, rest, owner, guest, p
   const body = 'Composer proof ' + proof.task;
   const form = await user({ button: (await lane()).control('Write') });
   const first = await user({
-    submit: form.modal.custom_id,
+    submit: form.modal!.custom_id,
     fields: { body, name: alias, avatar: url },
     selectedFields: { as: ['custom'] },
     id: 'pilot-composer-human'
@@ -62,10 +62,10 @@ export async function verifyForumComposer({ board, config, rest, owner, guest, p
     )
   );
   const picker = await user({ button: first.control('Write') });
-  const opts = picker.modal.components.find((x: { component?: { custom_id: string } }) => x.component?.custom_id === 'as').component.options;
-  assert(opts.some((o: { value: string }) => o.value === 'profile:' + alias));
+  const opts = picker.modal!.components.find((x: { component?: { custom_id: string } }) => x.component?.custom_id === 'as')!.component!.options;
+  assert(opts!.some((o: { value: string }) => o.value === 'profile:' + alias));
   const selection = await user({
-    submit: picker.modal.custom_id,
+    submit: picker.modal!.custom_id,
     fields: { body: body + ' again' },
     selectedFields: { as: ['profile:' + alias] },
     id: 'pilot-composer-again'
@@ -120,13 +120,13 @@ export async function verifyForumComposer({ board, config, rest, owner, guest, p
     )
   });
   assert(
-    !privateForm.modal.components.some((c: { component?: { options?: Array<{ value: string }> } }) =>
+    !privateForm.modal!.components.some((c: { component?: { options?: Array<{ value: string }> } }) =>
       c.component?.options?.some((o) => o.value === 'profile:' + alias)
     )
   );
   await spaces.revoke(founder, proof.board, guestGrant.id, 'composer-withdraw-member');
   const denied = await viewer({
-    submit: privateForm.modal.custom_id,
+    submit: privateForm.modal!.custom_id,
     fields: { body: 'Withdrawn ' + body, name: alias },
     selectedFields: { as: ['custom'] }
   });

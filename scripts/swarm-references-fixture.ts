@@ -78,10 +78,10 @@ export async function verifyForumReferences({ board, store, config, rest, post, 
   const channel = await phone({ select, values: ['0'] });
   assert(channel.content.includes(destination));
   const back = await phone({ button: channel.control('Source message') });
-  assert.equal(back.embeds[0].description, body);
+  assert.equal(back.embeds[0]!.description, body);
   const reply = await phone({ select, values: ['1'] });
   const download = await phone({ select: reply.control('Download a file'), values: ['0'] });
-  assert.deepEqual(Buffer.from(download.files[0].attachment), patch);
+  assert.deepEqual(Buffer.from(download.files[0]!.attachment), patch);
   const links = (await cli('references', name, source, id)).items;
   assert.deepEqual(
     links.map((r: { path: string; message?: string }) => [r.path, r.message]),

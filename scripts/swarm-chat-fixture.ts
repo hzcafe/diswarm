@@ -2,13 +2,38 @@ import { boardCommands, credentialCommands } from './board-cli-fixture.js';
 import assert from 'node:assert/strict';
 import { randomUUID, createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { MessageFlags, Routes, type REST, type APIMessage } from 'discord.js';
+import { MessageFlags, Routes, type REST, type APIEmbed, type APIMessage } from 'discord.js';
 import type { BoardService } from '../src/board-service.js';
 import { interactDecisions } from '../src/discord-decisions.js';
 import { interactAgentChat } from '../src/discord-agent-chat.js';
 import type { Store } from '../src/store.js';
 
 type ChatInput = Parameters<typeof interactAgentChat>[0];
+type ChatOption = { label: string; value: string; description?: string; default?: boolean };
+type ChatControl = {
+  type: number;
+  custom_id: string;
+  label?: string;
+  placeholder?: string;
+  style?: number;
+  disabled?: boolean;
+  url?: string;
+  options?: ChatOption[];
+};
+type ChatField = { type: number; custom_id: string; label?: string; value?: string; placeholder?: string; required?: boolean; options?: ChatOption[] };
+type ChatModal = {
+  custom_id: string;
+  title: string;
+  components: Array<{ type: number; label?: string; description?: string; components?: ChatField[]; component?: ChatField }>;
+};
+type ChatFile = { name?: string | null; attachment: Buffer };
+type ChatPayload = {
+  content?: string | null;
+  embeds?: APIEmbed[];
+  files?: ChatFile[];
+  flags?: number;
+  components?: Array<{ toJSON: () => { components: ChatControl[] } }>;
+};
 export function chatDevice({ invoke, guild, forum, channel, owner, parent = forum }: {
   invoke: (input: ChatInput) => Promise<void>;
   guild: string;
@@ -35,7 +60,7 @@ export function chatDevice({ invoke, guild, forum, channel, owner, parent = foru
       id?: string;
     } = {}
   ) => {
-    let reply: any; let modal: any; let flags: number | undefined;
+    let reply: ChatPayload | undefined; let modal: ChatModal | undefined; let flags: number | undefined;
     const input = {
       id: options.id ?? randomUUID(),
       channelId: channel,
@@ -70,19 +95,19 @@ export function chatDevice({ invoke, guild, forum, channel, owner, parent = foru
       deferUpdate: async () => {
         input.deferred = true;
       },
-      reply: async (v: any) => {
+      reply: async (v: ChatPayload) => {
         reply = v;
         flags = v.flags;
       },
-      editReply: async (v: any) => {
+      editReply: async (v: ChatPayload) => {
         reply = v;
       },
-      showModal: async (v: any) => {
+      showModal: async (v: { toJSON: () => ChatModal }) => {
         modal = v.toJSON();
       }
     };
     await invoke(input as unknown as ChatInput);
-    const controls = (reply?.components ?? []).flatMap((row: any) => row.toJSON().components);
+    const controls = (reply?.components ?? []).flatMap((row) => row.toJSON().components);
     return {
       content: reply?.content ?? '',
       embeds: reply?.embeds ?? [],
@@ -91,9 +116,9 @@ export function chatDevice({ invoke, guild, forum, channel, owner, parent = foru
       modal,
       controls,
       control(label: string) {
-        const b = controls.find((c: any) => c.label === label || c.placeholder === label);
+        const b = controls.find((c) => c.label === label || c.placeholder === label);
         assert(b, 'Missing ' + label + ' on ' + reply?.content);
-        return b.custom_id as string;
+        return b.custom_id;
       }
     };
   };
@@ -126,12 +151,12 @@ export async function verifyForumChat({ board, store, dir, rest, guild, forum, c
     const agentText = 'Private agent note ' + randomUUID();
     const id = randomUUID();
   const editor = await mobile({ button: enabled.control('Save a draft') });
-  const saved = await mobile({ submit: editor.modal.custom_id, body: human });
+  const saved = await mobile({ submit: editor.modal!.custom_id, body: human });
   assert.deepEqual((await worker('chat-read')).items, []);
   const compose = await mobile({ button: saved.control('Write a message') });
-  assert.equal(compose.modal.components[0].components[0].value, human);
-  await mobile({ submit: compose.modal.custom_id, body: human, id });
-  await mobile({ submit: compose.modal.custom_id, body: human, id });
+  assert.equal(compose.modal!.components[0]!.components![0]!.value, human);
+  await mobile({ submit: compose.modal!.custom_id, body: human, id });
+  await mobile({ submit: compose.modal!.custom_id, body: human, id });
   const heard = await worker('chat-wait', '0', '--wait-seconds', '20');
   assert.deepEqual(
     heard.items.map((m: { author: string; body: string }) => [m.author, m.body]),
@@ -141,7 +166,7 @@ export async function verifyForumChat({ board, store, dir, rest, guild, forum, c
   assert.deepEqual(await worker('chat-send', agentText, '--request-id', 'chat-reply'), sent);
   const read = await mobile({ agent });
   assert.equal(read.embeds.length, 2);
-  assert.equal(read.embeds[1].description, agentText);
+  assert.equal(read.embeds[1]!.description, agentText);
   const seen = await mobile({ button: read.control('Mark page read') });
   assert(seen.content.includes('0 unread'));
   const question = 'Private receipt choice ' + randomUUID();
@@ -167,9 +192,9 @@ export async function verifyForumChat({ board, store, dir, rest, guild, forum, c
   assert(detail.content.includes('Answer goes to your private chat'));
   assert(detail.content.includes(human));
   const choice = detail.controls.find((c: { placeholder?: string }) => c.placeholder === 'Choose an answer');
-  const reply = await inbox({ select: choice.custom_id, values: ['0'] });
-  assert.equal(reply.modal.title, 'Send answer to private agent chat');
-  const submit = { submit: reply.modal.custom_id, body: note, id: randomUUID() };
+  const reply = await inbox({ select: choice!.custom_id, values: ['0'] });
+  assert.equal(reply.modal!.title, 'Send answer to private agent chat');
+  const submit = { submit: reply.modal!.custom_id, body: note, id: randomUUID() };
   const confirmed = await inbox(submit);
   assert(confirmed.content.includes('private agent chat'));
   assert.equal((await inbox(submit)).content, confirmed.content);

@@ -175,12 +175,12 @@ test('mobile invitation pages preserve the viewer and cursor across new enrollme
     }
     const detail = await show(alice, pool.id);
     expect(detail.content.length).toBeLessThanOrEqual(2000);
-    expect(detail.content).toContain(ids[7]);
-    expect(detail.content).not.toContain(ids[8]);
+    expect(detail.content).toContain(ids[7]!);
+    expect(detail.content).not.toContain(ids[8]!);
     const next = detail.control('More enrolled agents');
     const second = await phone(alice)({ button: next });
-    expect(second.content).toContain(ids[8]);
-    expect(second.content).not.toContain(ids[7]);
+    expect(second.content).toContain(ids[8]!);
+    expect(second.content).not.toContain(ids[7]!);
     f.access(async () => false);
     expect((await phone(alice)({ button: next })).content).toContain('unavailable');
   } finally {

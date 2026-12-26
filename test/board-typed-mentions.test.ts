@@ -220,7 +220,7 @@ test('phone offers its recipient picker on a shared name, and withdrawn visibili
     const page = await phone({ command: 'space', strings: { board: name, path } });
     const composer = await phone({ button: page.control('Write') });
     const published = await phone({
-      submit: composer.modal.custom_id,
+      submit: composer.modal!.custom_id,
       fields: { body: '@Co Owner please check' }
     });
     expect(published.content).toContain('No recipient resolved for @Co Owner');

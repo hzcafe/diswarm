@@ -36,12 +36,12 @@ test('owner and operator presence pages check current authority, distinguish qui
     const worker = credentialCommands(f.run, key);
     const list = await mobile({ command: 'presence' });
     expect(list.flags).toBe(MessageFlags.Ephemeral);
-    expect(list.controls[0].options.map((v: { value: string }) => v.value)).toEqual([agent]);
+    expect(list.controls[0]!.options!.map((v: { value: string }) => v.value)).toEqual([agent]);
     const page = await mobile({ select: list.control('Choose an agent'), values: [agent] });
     expect(page.content).toContain('No observation');
     expect((await device(f, bob)({ button: page.control('Refresh') })).content).toContain('your own');
     expect((await device(f, bob)({ command: 'presence', agent })).content).toContain('unavailable');
-    expect((await ops({ command: 'presence' })).controls[0].options.map((v: { value: string }) => v.value)).toEqual([agent, twin]);
+    expect((await ops({ command: 'presence' })).controls[0]!.options!.map((v: { value: string }) => v.value)).toEqual([agent, twin]);
     const root = f.root('Shared task', '81');
       const other = f.root('Another post', '82');
     const assign = (to: string | null) =>
@@ -123,7 +123,7 @@ test('an older held wait cannot replace a newer poll; a private chat remains own
     await worker('activity-poll', task.id, '--cursor', initial.checkpoint);
     const current = (await worker('presence')).poll;
     const composer = await phone({ button: (await phone({ agent })).control('Write a message') });
-    await phone({ submit: composer.modal.custom_id, body: 'Private backlog text' });
+    await phone({ submit: composer.modal!.custom_id, body: 'Private backlog text' });
     expect((await wait).items[0].body).toBe('Private backlog text');
     expect((await worker('presence')).poll).toEqual(current);
     await worker('chat-read', '0');
@@ -160,10 +160,10 @@ test('agent presence paginates enrollments independently of post grants and coal
       if (owner === alice) ids.push(agent);
     }
     const page = await phone({ command: 'presence' });
-    expect(page.controls[0].options.map((o: { value: string }) => o.value)).toEqual(ids.slice(0, 20));
+    expect(page.controls[0]!.options!.map((o: { value: string }) => o.value)).toEqual(ids.slice(0, 20));
     const next = await phone({ button: page.control('Next agents') });
-    expect(next.controls[0].options.map((o: { value: string }) => o.value)).toEqual(ids.slice(20));
-    expect((await phone({ button: next.control('First page') })).controls[0].options[0].value).toEqual(ids[0]);
+    expect(next.controls[0]!.options!.map((o: { value: string }) => o.value)).toEqual(ids.slice(20));
+    expect((await phone({ button: next.control('First page') })).controls[0]!.options![0]!.value).toEqual(ids[0]!);
     const first = await phone({ select: page.control('Choose an agent'), values: [ids[0]!] });
     expect(first.content).toContain('No observation');
     const worker = (...args: string[]) => f.run(...args, '--credential-file', join(f.dir, 'k0'));

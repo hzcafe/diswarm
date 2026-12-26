@@ -52,8 +52,8 @@ test('a multi-Board invitation checks every authority before spending a slot and
     expect((await phone({ button: old })).content).toContain('changed');
     const oph = await staff({ command: 'invitations', strings: { id } });
     const priv = await staff({ button: oph.control('Starting channels') });
-    expect(priv.embeds[0].description).toContain('Unavailable channels on this page · 2');
-    expect(priv.embeds[0].description).not.toContain('scope');
+    expect(priv.embeds[0]!.description).toContain('Unavailable channels on this page · 2');
+    expect(priv.embeds[0]!.description).not.toContain('scope');
     await access('beta', 'invite-read', 'scope');
     const card = (await home()).control('Activate invitation');
     expect((await phone({ button: card })).content).toContain('unavailable');
@@ -108,7 +108,7 @@ test('a channel manager can enroll their worker on the managed path and remove i
       state: 'pending' as const
     };
     await expect(f.board.enrollmentInvites.change(alice, legacy)).rejects.toThrow('changed');
-    expect(edited.embeds[0].description).toContain('owned');
+    expect(edited.embeds[0]!.description).toContain('owned');
     const current = await phone({ command: 'invitations', strings: { id } });
     expect((await phone({ button: current.control('Activate invitation') })).content).toContain('Active');
     const { agent } = await f.run('enrollment', 'join', 'worker', '--invite-file', src, '--credential-file', key);

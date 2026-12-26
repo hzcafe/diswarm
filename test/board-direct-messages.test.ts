@@ -22,14 +22,14 @@ test('two members open one pair on Discord, see their readers and mark through t
   try {
     const buttons = await a({ command: 'dm' });
     const contacts = await a({ button: buttons.control('Start conversation') });
-    expect(contacts.controls[0].options.length).toBe(4);
+    expect(contacts.controls[0]!.options!.length).toBe(4);
     const first = await a({ select: contacts.control('Choose a recipient'), values: ['0'] });
     expect(first.content).toContain('<@' + bob + '>');
     expect(first.content).toContain('Additional readers · <@' + admin + '>');
     const draft = await a({ button: first.control('Write') });
-    const content = { submit: draft.modal.custom_id, fields: { body: 'The smaller GIF', reply: '' }, id: 'same-send' };
+    const content = { submit: draft.modal!.custom_id, fields: { body: 'The smaller GIF', reply: '' }, id: 'same-send' };
     const sent = await a(content);
-    expect(sent.embeds[0].description).toBe('The smaller GIF');
+    expect(sent.embeds[0]!.description).toBe('The smaller GIF');
     await a(content);
     const incoming = await b({ command: 'dm', strings: { with: alice } });
     expect(incoming.content).toContain('1 unread');
@@ -245,7 +245,7 @@ test('mobile upload needs a private audience preview and a second tap, and prese
     expect(reads).toBe(0);
     const sent = await phone({ button: preview.control('Share fixture.png') });
     const opened = await phone({ button: sent.control('File #1 · fixture.png') });
-    expect(Buffer.from(opened.files[0].attachment)).toEqual(Buffer.from([1, 0, 255]));
+    expect(Buffer.from(opened.files[0]!.attachment)).toEqual(Buffer.from([1, 0, 255]));
     await phone({ button: preview.control('Share fixture.png') });
     expect(reads).toBe(1);
     const d = f.board.directMessages!;

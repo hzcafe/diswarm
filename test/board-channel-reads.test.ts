@@ -87,7 +87,7 @@ test('channel, thread and board acknowledgements advance only to the displayed h
     const again = await mobile({ button: th.control('Mark thread read') });
     expect(again.content).toContain('1 reply for me');
     const exact = await mobile({ button: again.control('Open first unread reply') });
-    expect(exact.embeds[0].description).toBe('second reply');
+    expect(exact.embeds[0]!.description).toBe('second reply');
     await b().followThread(peer, board, path, root.id, true);
     expect((await b().unread(peer, board, path, root.id)).forMe).toBe(0);
     await post('third reply', root.id);

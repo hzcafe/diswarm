@@ -31,7 +31,7 @@ export async function chooseStartingChannel(
 ) {
   const pick = async (card: Awaited<ReturnType<typeof phone>>, label: string, option: string) => {
     const menu = card.controls.find((c: { placeholder?: string }) => c.placeholder === label);
-    const item = menu?.options.find((o: { label: string }) => o.label === option);
+    const item = menu?.options!.find((o: { label: string }) => o.label === option);
     assert(item, 'Missing ' + option + ' in ' + label + ' ' + JSON.stringify(card.embeds));
     return phone({ select: card.control(label), values: [item.value] });
   };
@@ -41,7 +41,7 @@ export async function chooseStartingChannel(
   const paths = await pick(boards, 'Named Boards', board);
   const access = await pick(paths, 'Choose a channel', path);
   const edited = await phone({ button: access.control(rights === 'read' ? 'Invite to read' : 'Invite to write') });
-  assert(edited.embeds[0]?.description.includes(path));
+  assert(edited.embeds[0]?.description!.includes(path));
   return edited;
 }
 

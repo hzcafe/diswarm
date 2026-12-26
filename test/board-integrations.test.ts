@@ -77,12 +77,12 @@ test('a reviewed installation owns its queue across restart and a withdrawn or r
     const home = await phone({ command: 'space', strings: { board: name, path: lane } });
     const list = await phone({ button: home.control('Integrations') });
     const form = await phone({ button: list.control('Add integration') });
-    const preview = await phone({ submit: form.modal.custom_id, fields: { ...spec } });
+    const preview = await phone({ submit: form.modal!.custom_id, fields: { ...spec } });
     expect(JSON.stringify(preview.embeds)).toContain(spec.destination);
     const approve = preview.control('Approve integration');
     const active = await phone({ button: approve });
     const inspect = await phone({ select: active.control('Inspect an installation'), values: ['0'] });
-    const grant = JSON.parse(inspect.files[0].attachment).grant;
+    const grant = JSON.parse(inspect.files[0]!.attachment.toString()).grant;
     expect(grant).toMatch(/^g\d+$/);
     const worker = await connect(spec.key);
     await expect(openBoardConnection(f.dir, name, lane, x.file)).rejects.toThrow();

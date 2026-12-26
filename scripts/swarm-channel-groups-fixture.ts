@@ -53,14 +53,14 @@ export async function verifyForumChannelGroups({ board, store, config, rest, pos
   type Reply = Awaited<ReturnType<typeof first>>;
   const pick = (reply: Reply, label: string, text: string) => {
     const menu = reply.controls.find((c: { placeholder?: string }) => c.placeholder === label);
-    const choice = menu?.options.find((o: { label: string }) => o.label === text);
+    const choice = menu?.options!.find((o: { label: string }) => o.label === text);
     assert(choice, 'Missing ' + text + ' in ' + label + ' on ' + reply.content);
-    return { select: menu.custom_id as string, values: [choice.value as string] };
+    return { select: menu!.custom_id, values: [choice.value] };
   };
   const later = await first(pick(more, 'Choose a channel', path));
   const layout = await first({ button: flat.control('My channels') });
   const form = await first({ button: layout.control('New group') });
-  const created = await first({ submit: form.modal.custom_id, fields: { name: title } });
+  const created = await first({ submit: form.modal!.custom_id, fields: { name: title } });
   const organizer = await first({ button: later.control('Organize channel') });
   const move = pick(organizer, 'Move to group', title);
   await first(move);

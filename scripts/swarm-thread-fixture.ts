@@ -45,7 +45,7 @@ export async function verifyForumThread({ board, config, rest, owner, guest, pro
     const device = phone(member);
     const page = await device({ command: 'space', strings: { board: name, path } });
     const choices = page.controls.find((c: { placeholder?: string }) => c.placeholder === 'Open a message');
-    const option = choices.options.find((o: { label: string }) => o.label.startsWith(protocol.reply + ' ·'));
+    const option = choices!.options!.find((o: { label: string }) => o.label.startsWith(protocol.reply + ' ·'));
     assert(option);
     const source = await device({ select: page.control('Open a message'), values: [option.value] });
     const discussion = await device({ button: source.control('Open thread') });
@@ -56,14 +56,14 @@ export async function verifyForumThread({ board, config, rest, owner, guest, pro
   const ownerForm = await openFileDiscussion(owner);
   const body = 'Checked the attached patch for ' + task;
   const input = {
-    submit: ownerForm.modal.custom_id,
+    submit: ownerForm.modal!.custom_id,
     fields: { body },
     selectedFields: { as: ['self'] },
     id: 'thread-mobile-proof'
   };
   const ownerDevice = phone(owner);
   const mobile = await ownerDevice(input);
-  assert.equal(mobile.embeds[0].description, body);
+  assert.equal(mobile.embeds[0]!.description, body);
   await ownerDevice(input);
   const first = await cli('thread', name, path, protocol.reply);
   const human = first.items.find((r: { text: string }) => r.text === body);
@@ -94,7 +94,7 @@ export async function verifyForumThread({ board, config, rest, owner, guest, pro
   assert.equal(threads.items.find((i: { id: string }) => i.id === evidence)?.replies, 3);
   await spaces.revoke({ member: owner }, name, guestGrant.id, 'thread-withdraw-guest');
   const denied = await phone(guest)({
-    submit: guestForm.modal.custom_id,
+    submit: guestForm.modal!.custom_id,
     fields: { body: 'Withdrawn ' + body },
     selectedFields: { as: ['self'] }
   });

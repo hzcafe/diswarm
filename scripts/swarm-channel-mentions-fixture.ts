@@ -75,7 +75,7 @@ export async function verifyForumChannelMentions({ board, store, config, rest, p
     const pick = () => phone({ select: list.control('Open a mention'), values: ['0'] });
     const opened = await pick();
     const saved = await phone({ select: opened.control('Download a file'), values: ['0'] });
-    assert.equal(createHash('sha256').update(saved.files[0].attachment).digest('hex'), sha256);
+    assert.equal(createHash('sha256').update(saved.files[0]!.attachment).digest('hex'), sha256);
     assert((await inbox()).content.includes('Read'));
     await send('/messages/' + message + '/edit', { text: marker });
     assert((await pick()).content.includes('changed or is unavailable'));

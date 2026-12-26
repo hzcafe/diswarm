@@ -27,20 +27,20 @@ test('Discord and the worker CLI keep the exact parent, canonical root, particip
     const one = await cliReply(root.id, 'I checked it', 'first');
     const page = await phone({ command: 'space', strings: { board: name, path } });
     const threads = await phone({ button: page.control('Threads') });
-    expect(threads.embeds[0].title).toContain('1 reply · 2 participants');
+    expect(threads.embeds[0]!.title).toContain('1 reply · 2 participants');
     const thread = await phone({ select: threads.control('Choose a thread'), values: ['0'] });
     const selected = await phone({ select: thread.control('Open a thread message'), values: ['1'] });
     expect(selected.control('Reply to #' + one.id)).toBeTruthy();
     const replies = await phone({ button: selected.control('Open thread') });
     const form = await phone({ button: replies.control('Reply to #' + one.id) });
     const request = {
-      submit: form.modal.custom_id,
+      submit: form.modal!.custom_id,
       fields: { body: 'Thanks', name: 'editor' },
       selectedFields: { as: ['custom'] },
       id: 'mobile-reply'
     };
     const ack = await phone(request);
-    expect(ack.embeds[0].description).toBe('Thanks');
+    expect(ack.embeds[0]!.description).toBe('Thanks');
     const second = (await run('thread', name, path, root.id)).items[1];
     expect(second.replyTo).toBe(one.id);
     expect((await run('message', name, path, second.id)).thread).toBe(root.id);

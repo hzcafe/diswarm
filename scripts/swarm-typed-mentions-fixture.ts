@@ -48,7 +48,7 @@ export async function verifyForumTypedMentions({ board, store, config, rest, pos
   const compose = await phone({ button: channel.control('Write') });
   const send = () =>
     phone({
-      submit: compose.modal.custom_id,
+      submit: compose.modal!.custom_id,
       id: 'typed-worker-post',
       fields: { body: marker + ' @' + workerName + ' ' + hash }
     });

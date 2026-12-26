@@ -65,7 +65,7 @@ export async function verifyForumGuests({ board, config, post, manager, owner, p
       }
     });
     const button = card.control(label);
-    assert((await ui({ button })).embeds[0]?.description.includes('Confirmed'));
+    assert((await ui({ button })).embeds[0]?.description!.includes('Confirmed'));
     return button;
   };
   await spaces.channel(founder, name, second, false, 'guest-retained-channel');

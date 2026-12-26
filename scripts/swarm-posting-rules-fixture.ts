@@ -42,7 +42,7 @@ export async function verifyForumPostingRules({ board, config, channel, owner, a
     const start = await phone({ button: channelView.control('Posting rules') });
     const form = await phone({ button: start.control('Add or replace rule') });
     const preview = await phone({
-      submit: form.modal.custom_id,
+      submit: form.modal!.custom_id,
       fields: {
         id: 'private-draft',
         source: 'all',
@@ -53,7 +53,7 @@ export async function verifyForumPostingRules({ board, config, channel, owner, a
     });
     const sample = await phone({ button: preview.control('Try a message') });
     const simulated = await phone({
-      submit: sample.modal.custom_id,
+      submit: sample.modal!.custom_id,
       fields: { source: 'api', kind: 'post', body: 'Draft: ' + marker }
     });
     assert(simulated.content.includes('Declined'));
@@ -69,7 +69,7 @@ export async function verifyForumPostingRules({ board, config, channel, owner, a
       const current = await phone({ command: 'space', strings: { board: name, path: lane } });
       const home = await phone({ button: current.control('Posting rules') });
       const dialog = await phone({ button: home.control('Add or replace rule') });
-      const check = await phone({ submit: dialog.modal.custom_id, fields });
+      const check = await phone({ submit: dialog.modal!.custom_id, fields });
       const saved = await phone({ button: check.control('Apply this change') });
       assert(saved.content.includes('Saved revision ' + expected));
     };

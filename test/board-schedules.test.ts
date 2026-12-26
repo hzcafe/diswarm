@@ -204,7 +204,7 @@ test('mobile schedules have a stable preview and receipt, an exact thread audien
     const pending = await device({ button: thread.control('Schedules') });
     const form = await device({ button: pending.control('Schedule a message') });
     const preview = await device({
-      submit: form.modal.custom_id,
+      submit: form.modal!.custom_id,
       fields: { body: 'review reminder', first: '10m', every: '1d', end: '3 sends' }
     });
     expect(JSON.stringify(preview.embeds)).toContain('3 sends');

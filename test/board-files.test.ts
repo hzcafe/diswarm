@@ -55,7 +55,7 @@ test('mobile Files stores a private upload, shares one version and rejects old b
     expect(page.content).not.toContain('private/');
     const download = {button:page.control('Download 1')};
     await f.restart();
-    expect((await reader(download)).files[0].attachment.toString()).toBe(text);
+    expect((await reader(download)).files[0]!.attachment.toString()).toBe(text);
     expect((await owner({button:shared.control('Withdraw all shares')})).content).toContain('1');
     expect((await reader(download)).files).toEqual([]);
     expect((await owner(share)).content).toContain('unavailable');
@@ -70,7 +70,7 @@ test('mobile Files stores a private upload, shares one version and rejects old b
     await owner({button:update.control('Share here')});
     expect((await reader(older)).files).toEqual([]);
     const current = {button:(await reader(open)).control('Download 1')};
-    expect((await reader(current)).files[0].attachment.toString()).toBe(text);
+    expect((await reader(current)).files[0]!.attachment.toString()).toBe(text);
     f.board.unlink('80');
     f.board.act('discord:'+alice,'new',{action:'link',id:task.id,channel:'80',recordAfter:'450'});
     expect((await reader(current)).files).toEqual([]);
@@ -250,8 +250,8 @@ test('Discord paging lists only the requested folder and only explicit shares fo
     const more = await visitor({button:view.control('Next')});
     expect(more.content).toContain('6.txt');
     expect(more.content).not.toContain('5.txt');
-    expect((await visitor({button:more.control('Download 1')})).files[0].attachment.toString()).toBe('6');
-    expect((await phone(f,alice,forum)({command:'files'})).controls.some((item:{label:string})=>item.label==='Shared here')).toBe(false);
+    expect((await visitor({button:more.control('Download 1')})).files[0]!.attachment.toString()).toBe('6');
+    expect((await phone(f,alice,forum)({command:'files'})).controls.some((item)=>item.label==='Shared here')).toBe(false);
   } finally { await f.close(); }
 });
 
@@ -385,7 +385,7 @@ test('the same scoped file survives writer cutover and a cold restart without en
     const page = await reopened({ command:'files' });
     const shared = await reopened({button:page.control('Shared here')});
     expect(shared.content).toContain('file.txt');
-    expect((await reopened({button:shared.control('Download 1')})).files[0].attachment.toString()).toBe('secret bytes');
+    expect((await reopened({button:shared.control('Download 1')})).files[0]!.attachment.toString()).toBe('secret bytes');
     expect((await reader({command:'files'})).content).not.toContain('file.txt');
     await f.board.files!.withdraw(a,entry.version,'withdraw');
     expect((await worker('shared','88')).items).toEqual([]);

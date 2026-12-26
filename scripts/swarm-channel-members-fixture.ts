@@ -90,7 +90,7 @@ export async function verifyForumChannelMembers({ board, store, config, rest, po
     assert.equal((await leave()).version, 4);
     assert.equal((await leave()).version, 4);
     const add = await phone({ button: (await open()).control('Add member') });
-    const confirm = await phone({ submit: add.modal.custom_id, fields: { target } });
+    const confirm = await phone({ submit: add.modal!.custom_id, fields: { target } });
     const invited = await phone({ button: confirm.control('Confirm add') });
     assert(invited.content.includes(agent));
     const roster = await cli('members', name, lane);

@@ -47,9 +47,9 @@ export async function rosterProfile(
   const info = await phone({ button: lane.control('Channel info') });
   const roster = await phone({ button: info.control('Members') });
   const menu = roster.controls.find((c: { placeholder?: string }) => c.placeholder === 'Open participant profile');
-  const option = menu?.options.find((o: { label: string }) => o.label === actor);
+  const option = menu?.options!.find((o: { label: string }) => o.label === actor);
   assert(option, 'Participant missing from the roster');
-  return phone({ select: menu.custom_id, values: [option.value] });
+  return phone({ select: menu!.custom_id, values: [option.value] });
 }
 
 export async function verifyForumProfiles({ board, config, viewer, proof, patch, owner, rest }: {
@@ -115,7 +115,7 @@ export async function verifyForumProfiles({ board, config, viewer, proof, patch,
   );
   const privateCard = await rosterProfile(guest, proof.board, proof.path, target);
   const details = await guest({ button: privateCard.control('Download details') });
-  const partial = JSON.parse(details.files[0].attachment.toString());
+  const partial = JSON.parse(details.files[0]!.attachment.toString());
   assert.equal(partial.runtime.fields.model, 'declared-model');
   assert.deepEqual(
     partial.activity.channels.map((r: { channel: string }) => r.channel),
@@ -132,8 +132,8 @@ export async function verifyForumProfiles({ board, config, viewer, proof, patch,
   );
   const ownerCard = await rosterProfile(admin, proof.board, proof.path, target);
   const modal = await admin({ button: ownerCard.control('Edit runtime') });
-  const cleared = await admin({ submit: modal.modal.custom_id, body: 'null' });
-  assert(cleared.embeds[0] && !cleared.embeds[0].description.includes('declared-model'));
+  const cleared = await admin({ submit: modal.modal!.custom_id, body: 'null' });
+  assert(cleared.embeds[0] && !cleared.embeds[0].description!.includes('declared-model'));
   const replay = await worker(
     'runtime',
     'set',
@@ -160,11 +160,11 @@ export async function verifyForumProfiles({ board, config, viewer, proof, patch,
     output
   );
   assert((await readFile(output)).equals(patch));
-  const first = privateCard.files[0].attachment as Buffer;
+  const first = privateCard.files[0]!.attachment;
   const seed = 47021;
   await worker('picture', 'pattern', String(seed));
   const patterned = await admin({ button: ownerCard.control('Refresh') });
-  const second = patterned.files[0].attachment as Buffer;
+  const second = patterned.files[0]!.attachment;
   assert(!first.equals(second));
   // Only these two disposable generated patterns are sent to the authorized task post.
   const posted = (await rest.post(Routes.channelMessages(proof.channel), {
@@ -185,7 +185,7 @@ export async function verifyForumProfiles({ board, config, viewer, proof, patch,
   assert(file?.content_type && file.size === first.length);
   const modalPicture = await admin({ button: patterned.control('Change picture') });
   const uploaded = await admin({
-    submit: modalPicture.modal.custom_id,
+    submit: modalPicture.modal!.custom_id,
     upload: {
       name: file.filename,
       url: file.url,
@@ -194,13 +194,13 @@ export async function verifyForumProfiles({ board, config, viewer, proof, patch,
     },
     fields: { pattern: '' }
   });
-  assert((uploaded.files[0].attachment as Buffer).equals(first));
+  assert(uploaded.files[0]!.attachment.equals(first));
   const uploadPath = join(config.stateDir, 'pilot-replacement.png');
   await writeFile(uploadPath, second, { flag: 'wx', mode: 0o600 });
   const replace = await worker('picture', 'set', '--file', uploadPath, '--request-id', 'picture-replacement');
   const replaced = await guest({ button: privateCard.control('Refresh') });
-  assert((replaced.files[0].attachment as Buffer).equals(second));
-  const stale = await admin({ submit: modalPicture.modal.custom_id, fields: { pattern: 'remove' } });
+  assert(replaced.files[0]!.attachment.equals(second));
+  const stale = await admin({ submit: modalPicture.modal!.custom_id, fields: { pattern: 'remove' } });
   assert.match(stale.content, /changed/i);
   const saved = join(config.stateDir, 'profile-picture.png');
   const pictureDownload = await worker('space', 'picture', proof.board, 'me', '--output', saved);
@@ -232,9 +232,9 @@ export async function verifyForumProfiles({ board, config, viewer, proof, patch,
     firstUpload: file.id
   };
   const forumCard = await admin({ command: 'directory', strings: { profile: target } });
-  assert(forumCard.embeds[0]?.description.includes(proof.agent));
+  assert(forumCard.embeds[0]?.description!.includes(proof.agent));
   const forumData = JSON.parse(
-    (await admin({ button: forumCard.control('Download details') })).files[0].attachment.toString()
+    (await admin({ button: forumCard.control('Download details') })).files[0]!.attachment.toString()
   );
   assert(!forumData.activity.channels.some((r: { channel: string }) => r.channel === hidden || r.channel === proof.path));
   await spaces.revoke(founder, proof.board, limited.id, 'profile-withdraw-reader');

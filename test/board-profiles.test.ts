@@ -39,7 +39,7 @@ test('task profiles use readable discussions, count original authors and preserv
     const get = async (m: ReturnType<typeof phone>, id: string) => {
       const card = await show(m, id);
         const download = await m({ button: card.control('Download details') });
-      return JSON.parse(download.files[0].attachment.toString());
+      return JSON.parse(download.files[0]!.attachment.toString());
     };
     const partial = await get(guest, actor);
     expect(partial.activity.channels).toEqual([{ channel: '81', count: 1 }]);
@@ -59,10 +59,10 @@ test('task profiles use readable discussions, count original authors and preserv
     const old = await show(owner, actor);
     const modal = await owner({ button: old.control('Edit runtime') });
     await worker('runtime', 'set', '{"host":"explicit fixture host"}');
-    expect((await owner({ submit: modal.modal.custom_id, body: 'null' })).content).toContain('changed');
+    expect((await owner({ submit: modal.modal!.custom_id, body: 'null' })).content).toContain('changed');
     const fresh = await show(owner, actor);
     const clear = await owner({ button: fresh.control('Edit runtime') });
-    await owner({ submit: clear.modal.custom_id, body: 'null' });
+    await owner({ submit: clear.modal!.custom_id, body: 'null' });
     await worker('runtime', 'set', '{"tools":["bun"],"model":"declared"}', '--request-id', 'register');
     expect((await get(guest, actor)).runtime).toBe(null);
     await expect(worker('runtime', 'set', '{"version":"different"}', '--request-id', 'register')).rejects.toThrow(
@@ -149,7 +149,7 @@ test('a named Board profile keeps private channels out of counts and a withdrawn
     const g = await spaces.grant(founder, name, 'show', 'discord:' + bob, 'reader', 'person');
     const profile = await rosterProfile(guest, name, 'show', target);
     const data = await guest({ button: profile.control('Download details') });
-    const partial = JSON.parse(data.files[0].attachment.toString());
+    const partial = JSON.parse(data.files[0]!.attachment.toString());
     expect(partial.activity.channels).toEqual([{ channel: 'show', count: 1 }]);
     expect(partial.owner).toBeUndefined();
     expect(partial.activity.via).toEqual([]);

@@ -286,10 +286,10 @@ test('a manager previews an immutable schema and a scoped worker posts validated
     const form = await phone({ button: schemas.control('Register schema') });
     const schema = { type: 'object', required: ['pass'], properties: { pass: { type: 'boolean' } } };
     const preview = await phone({
-      submit: form.modal.custom_id,
+      submit: form.modal!.custom_id,
       fields: { id: 'review@1', json: JSON.stringify(schema) }
     });
-    expect(JSON.parse(preview.files[0].attachment)).toEqual(schema);
+    expect(JSON.parse(preview.files[0]!.attachment.toString())).toEqual(schema);
     const accept = preview.control('Register this version');
     expect((await phone({ button: accept })).content).toContain('review@1');
     await f.restart();
@@ -306,7 +306,7 @@ test('a manager previews an immutable schema and a scoped worker posts validated
     const list = await phone({ command: 'space', strings: { board: name, path: lane } });
     const detail = await phone({ select: list.control('Open a message'), values: ['0'] });
     const data = await phone({ button: detail.control('Structured data (1)') });
-    expect(JSON.parse(data.files[0].attachment)).toEqual([{ schema: 'review', version: 1, data: { pass: true } }]);
+    expect(JSON.parse(data.files[0]!.attachment.toString())).toEqual([{ schema: 'review', version: 1, data: { pass: true } }]);
   } finally {
     await x.close();
   }

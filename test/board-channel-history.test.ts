@@ -108,8 +108,8 @@ test('a Discord operator imports a reviewed channel quietly and a newly authoriz
     const openSpace = (member = alice) => phone(member)({ command: 'space', strings: { board: b.name, path: 'history' } });
     const panel = await openSpace();
     const modal = await phone()({ button: panel.control('Import history') });
-    const preview = await phone()({ submit: modal.modal.custom_id, fields: { digest } });
-    const report = JSON.parse(preview.files[0].attachment.toString());
+    const preview = await phone()({ submit: modal.modal!.custom_id, fields: { digest } });
+    const report = JSON.parse(preview.files[0]!.attachment.toString());
     expect(report.counts).toEqual({
       messages: 3,
       authors: 4,
@@ -145,7 +145,7 @@ test('a Discord operator imports a reviewed channel quietly and a newly authoriz
     const grant = await spaces().grant(admin, b.name, 'history', 'discord:' + bob, 'reader', 'read');
     const mine = await openSpace(bob);
     const search = await phone(bob)({ button: mine.control('Search archive') });
-    const hits = await phone(bob)({ submit: search.modal.custom_id, fields: { query: 'nested' } });
+    const hits = await phone(bob)({ submit: search.modal!.custom_id, fields: { query: 'nested' } });
     const nested = await phone(bob)({ select: hits.control('Open a message'), values: ['0'] });
     const discussion = await phone(bob)({button:nested.control('Open thread')});
     expect(discussion.content).toContain('2 replies');
@@ -157,16 +157,16 @@ test('a Discord operator imports a reviewed channel quietly and a newly authoriz
     expect(historyThread.participants).toBe(new Set([historyThread.root.author,...historyThread.items.map(m=>m.author)]).size);
     expect((await spaces().threads({member:bob},b.name,'history')).items[0]).toMatchObject({id:'h1',replies:2,participants:historyThread.participants});
     const parent = await phone(bob)({ button: nested.control('Parent message') });
-    expect(parent.embeds[0].description).toBe('reply');
+    expect(parent.embeds[0]!.description).toBe('reply');
     const log = await phone(bob)({ select: parent.control('Download a file'), values: ['0'] });
-    expect(sha(log.files[0].attachment)).toBe('2508f58332a50c3fee16cc39d28bd45b17d7c3d65ec32b7ebd024d55b7a1393d');
+    expect(sha(log.files[0]!.attachment)).toBe('2508f58332a50c3fee16cc39d28bd45b17d7c3d65ec32b7ebd024d55b7a1393d');
     const root = await phone(bob)({ button: parent.control('Parent message') });
     expect(root.content).toContain('1 reaction');
-    expect(root.embeds[0].description).toContain('msg 123');
+    expect(root.embeds[0]!.description).toContain('msg 123');
     const storage = await phone(bob)({ select: root.control('Download a file'), values: ['1'] });
-    expect(sha(storage.files[0].attachment)).toBe('dd25bead90903b9fc27406f642b27f1919e4f22a2b5a4ae0969a59f59d84e8ea');
+    expect(sha(storage.files[0]!.attachment)).toBe('dd25bead90903b9fc27406f642b27f1919e4f22a2b5a4ae0969a59f59d84e8ea');
     const doc = await phone(bob)({ button: mine.control('Channel document') });
-    expect(doc.embeds[0].description).toBe('Current doc');
+    expect(doc.embeds[0]!.description).toBe('Current doc');
     const posted = await spaces().post(admin, b.name, 'history', 'new native message', 'live');
     const first = await spaces().history(admin, b.name, 'history', '0');
     expect(first.items).toEqual(entries.items);
@@ -374,7 +374,7 @@ test('an operator exports mixed history through Discord and the CLI with a fresh
     ).rejects.toThrow('Preview');
     await f.restart();
     const downloaded = await cli('export-history', name, path, cliPreview.expected, '--output', output);
-    expect(downloaded.sha256).toBe(sha(exported.files[0].attachment));
+    expect(downloaded.sha256).toBe(sha(exported.files[0]!.attachment));
     const m = await readBundle(f.dir, forum, (await prepareHistory(f.dir, forum, output)).digest);
     expect(m.source.channel_name).toBe(path);
     expect(m.doc?.body).toBe('Current doc');

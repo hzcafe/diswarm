@@ -88,9 +88,9 @@ test('private phone and worker recheck source, exact destination and edits on ta
     const choose = await phone(bob)({ button: (await open(bob)).control('Links in message') });
     const select = choose.control('Open a linked destination');
     const reached = await phone(bob)({ select, values: ['1'] });
-    expect(reached.embeds[0].description).toBe('the reviewed result');
+    expect(reached.embeds[0]!.description).toBe('the reviewed result');
     const returned = await phone(bob)({ button: reached.control('Source message') });
-    expect(returned.embeds[0].description).toBe(text);
+    expect(returned.embeds[0]!.description).toBe(text);
     const chan = await phone(bob)({ select, values: ['0'] });
     expect(chan.content).toContain(dest);
     expect(chan.control('Source message')).toBeTruthy();

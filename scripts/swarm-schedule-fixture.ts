@@ -28,7 +28,7 @@ export async function verifyForumSchedule({ board, config, channel, owner, agent
     const marker = 'Private scheduled review ' + task + ' ' + sha;
   const home = await phone({ command: 'space', strings: { board: name } });
   const form = await phone({ button: home.control('Create channel') });
-  const target = await phone({ submit: form.modal.custom_id, fields: { path: lane, audience: 'private' } });
+  const target = await phone({ submit: form.modal!.custom_id, fields: { path: lane, audience: 'private' } });
   const grant = await board.spaces!.grant(
     { member: owner },
     name,
@@ -56,7 +56,7 @@ export async function verifyForumSchedule({ board, config, channel, owner, agent
     const schedules = await phone({ button: target.control('Schedules') });
     const compose = await phone({ button: schedules.control('Schedule a message') });
     const preview = await phone({
-      submit: compose.modal.custom_id,
+      submit: compose.modal!.custom_id,
       fields: { body: marker, first: '1m', delivery: 'board' }
     });
     assert(JSON.stringify(preview.embeds).includes('Board only'));

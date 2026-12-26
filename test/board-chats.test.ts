@@ -8,7 +8,6 @@ import { fixture, alice, bob, config, forum } from './board-navigation-fixture.j
 
 type Option = { value: string };
 type Control = { label?: string; custom_id: string; options?: Option[] };
-type Embed = { description: string; footer: { text: string } };
 
 test('owner opt-in, chat from the Inbox, private exchange and separate answers through Discord and the agent socket', async () => {
   const f = fixture();
@@ -26,8 +25,8 @@ test('owner opt-in, chat from the Inbox, private exchange and separate answers t
     await f.board.decisions.link(alice, agent, '81', 'link');
     const proposal = await worker('propose', task.id, 'question', 'Which preview?', 'First', 'Last');
     const fromItem = 'dx:chat:open:' + (await f.board.decisions.inspect(alice, proposal.id)).agentId;
-    expect((await mobile()).controls[0].options.map((o: Option) => o.value)).toEqual([agent]);
-    expect((await other()).controls[0].options.map((o: Option) => o.value)).toEqual([twin.agent]);
+    expect((await mobile()).controls[0]!.options!.map((o: Option) => o.value)).toEqual([agent]);
+    expect((await other()).controls[0]!.options!.map((o: Option) => o.value)).toEqual([twin.agent]);
     await expect(worker('chat-read')).rejects.toThrow('unavailable');
     const initial = await mobile({ button: fromItem });
     expect(initial.flags).toBe(MessageFlags.Ephemeral);
@@ -50,10 +49,10 @@ test('owner opt-in, chat from the Inbox, private exchange and separate answers t
     expect((await elsewhere({ button: fromInbox.control('Write a message') })).content).toContain('unavailable');
     f.access(async () => true);
     const compose = await mobile({ button: opened.control('Write a message') });
-    expect(compose.modal.title).toContain('Reviewer');
+    expect(compose.modal!.title).toContain('Reviewer');
     await f.restart();
-    const send = { submit: compose.modal.custom_id, body: 'Private design draft', id: 'lost-response' };
-    expect((await mobile(send)).embeds[0].description).toBe(send.body);
+    const send = { submit: compose.modal!.custom_id, body: 'Private design draft', id: 'lost-response' };
+    expect((await mobile(send)).embeds[0]!.description).toBe(send.body);
     expect((await mobile(send)).embeds).toHaveLength(1);
     expect((await mobile({ ...send, body: 'Changed draft' })).content).toContain('different chat message');
     expect((await worker('chat-read')).items).toMatchObject([
@@ -78,19 +77,19 @@ test('owner opt-in, chat from the Inbox, private exchange and separate answers t
     await expect(f.run('chat-send', 'Spoof', '--profile', agent)).rejects.toThrow('credential-file');
     await expect(f.run('chat-read', '--credential-file', twinFile)).rejects.toThrow('unavailable');
     expect((await other({ button: opened.control('Write a message') })).content).toContain('unavailable');
-    expect((await phone(alice, '82')({ submit: compose.modal.custom_id, body: 'Wrong place' })).content).toContain(
+    expect((await phone(alice, '82')({ submit: compose.modal!.custom_id, body: 'Wrong place' })).content).toContain(
       'unavailable'
     );
     await worker('chat-send', 'Another private line');
     await worker('chat-send', 'A final private line');
     const recent = await mobile({ agent });
-    expect(recent.embeds.map((e: Embed) => e.description)).toEqual([
+    expect(recent.embeds.map((e) => e.description)).toEqual([
       'My private suggestion',
       'Another private line',
       'A final private line'
     ]);
     const older = await mobile({ button: recent.control('Older messages') });
-    expect(older.embeds.map((e: Embed) => e.description)).toEqual(['Private design draft']);
+    expect(older.embeds.map((e) => e.description)).toEqual(['Private design draft']);
     const readPage = await mobile({ button: recent.control('Mark page read') });
     expect(readPage.content).toContain('0 unread');
     const pending = await mobile({ button: readPage.control('Write a message') });
@@ -98,7 +97,7 @@ test('owner opt-in, chat from the Inbox, private exchange and separate answers t
     expect(closed.embeds).toHaveLength(1);
     await expect(worker('chat-read')).rejects.toThrow('unavailable');
     await mobile({ button: closed.control('Restore agent access') });
-    expect((await mobile({ submit: pending.modal.custom_id, body: 'stale submission' })).content).toContain(
+    expect((await mobile({ submit: pending.modal!.custom_id, body: 'stale submission' })).content).toContain(
       'unavailable'
     );
     expect((await worker('chat-read', '3')).items[0].body).toBe('A final private line');
@@ -130,7 +129,7 @@ test('Activity shows private unread chats and its captured read-all preserves a 
     const link = buttons.find((btn: Control) => btn.label === 'Agent chats · 1 unread')!.custom_id;
     const list = await mobile(alice)({ button: link });
     expect(list.flags).toBe(MessageFlags.Ephemeral);
-    expect(list.controls[0].options).toHaveLength(1);
+    expect(list.controls[0]!.options).toHaveLength(1);
     await a('chat-send', 'Concurrent arrival');
     await f.restart();
     const after = await activity(buttons.find((btn: Control) => btn.label === 'Mark all read')!.custom_id);
@@ -228,32 +227,32 @@ test('saved drafts are private to the owner and agent, with conflict recovery an
     const enabled = await phone({ button: opened.control('Enable chat') });
     const original = await phone({ button: enabled.control('Save a draft') });
     const save = (id: string, body: string) => phone({ submit: id, body });
-    const saved = await save(original.modal.custom_id, 'device one');
-    const stale = await save(original.modal.custom_id, 'device two');
+    const saved = await save(original.modal!.custom_id, 'device one');
+    const stale = await save(original.modal!.custom_id, 'device two');
     expect(stale.content).toContain('changed on another device');
-    expect(stale.embeds[0].description).toBe('device two');
+    expect(stale.embeds[0]!.description).toBe('device two');
     expect((await worker('chat-read')).items).toHaveLength(0);
     expect((await phone({ agent: twin })).control('Save a draft')).toBeTruthy();
     await f.restart();
     const openedAgain = await phone({ agent });
     const edit = await phone({ button: openedAgain.control('Edit saved draft') });
-    expect(edit.modal.components[0].components[0].value).toBe('device one');
+    expect(edit.modal!.components[0]!.components![0]!.value).toBe('device one');
     const compose = await phone({ button: saved.control('Write a message') });
-    const newer = await save(edit.modal.custom_id, 'next draft');
-    const sent = await save(compose.modal.custom_id, 'sent from first device');
+    const newer = await save(edit.modal!.custom_id, 'next draft');
+    const sent = await save(compose.modal!.custom_id, 'sent from first device');
     expect(sent.control('Edit saved draft')).toBeTruthy();
     const current = await phone({ button: newer.control('Write a message') });
-    expect(current.modal.components[0].components[0].value).toBe('next draft');
-    const cleared = await save(current.modal.custom_id, 'next draft');
+    expect(current.modal!.components[0]!.components![0]!.value).toBe('next draft');
+    const cleared = await save(current.modal!.custom_id, 'next draft');
     expect(cleared.control('Save a draft')).toBeTruthy();
     for (const n of [3, 4, 5]) await worker('chat-send', 'message ' + n);
     const newest = await phone({ agent });
-    expect(newest.embeds.map((e: Embed) => e.description)).toEqual(['message 3', 'message 4', 'message 5']);
+    expect(newest.embeds.map((e) => e.description)).toEqual(['message 3', 'message 4', 'message 5']);
     const older = await phone({ button: newest.control('Older messages') });
     await f.restart();
     const restored = await phone({ agent });
     expect(restored.embeds).toEqual(older.embeds);
-    expect(restored.embeds.map((e: Embed) => e.description)).toEqual(['sent from first device', 'next draft']);
+    expect(restored.embeds.map((e) => e.description)).toEqual(['sent from first device', 'next draft']);
     await phone({ button: restored.control('Latest messages') });
     expect((await phone({ agent })).embeds).toEqual(newest.embeds);
     f.access(async () => false);
@@ -414,9 +413,9 @@ test('large multi-choice answers stay readable on Discord and keep adjacent hist
       'large'
     );
     const history = await phone({ agent });
-    expect(history.embeds.map((e: Embed) => e.description.length)).toEqual([1800, answer.text.length]);
+    expect(history.embeds.map((e) => e.description!.length)).toEqual([1800, answer.text.length]);
     const older = await phone({ button: history.control('Older messages') });
-    expect(older.embeds.map((e: Embed) => e.footer.text.split(' · ')[0])).toEqual([
+    expect(older.embeds.map((e) => e.footer!.text.split(' · ')[0])).toEqual([
       'Message 2',
       'Message 3',
       'Message 4'
@@ -425,10 +424,10 @@ test('large multi-choice answers stay readable on Discord and keep adjacent hist
     const picker = list.controls.find((c: Control) =>
       c.options?.some((option: Option) => option.value === String(question.id))
     );
-    const card = await phone({ select: picker.custom_id, values: [String(question.id)] });
+    const card = await phone({ select: picker!.custom_id, values: [String(question.id)] });
     expect(card.content.length).toBeLessThanOrEqual(2000);
     expect(card.content).toContain('Saved in your private chat at message 6');
-    const rendered = [card.content, ...card.embeds.map((e: Embed) => e.description)].join('\n');
+    const rendered = [card.content, ...card.embeds.map((e) => e.description)].join('\n');
     for (let n = 1; n <= 5; n++) expect(rendered).toContain('Chat evidence · Message ' + n);
   } finally {
     await f.close();

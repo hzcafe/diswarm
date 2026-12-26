@@ -299,7 +299,7 @@ test('Discord routes the private Board picker and fences its controls by member,
     expect((await phone(alice, '82')({ select: pick, values: ['0'] })).content).toContain('unavailable');
     expect((await phone(alice, '81', 'other')({ select: pick, values: ['0'] })).content).toContain('not configured');
     const history = await phone()({ select: pick, values: ['0'] });
-    expect(history.embeds[0].description).toBe('For the research team');
+    expect(history.embeds[0]!.description).toBe('For the research team');
     const grant = await f.board.spaces!.grant(admin, board.name, 'docs', 'discord:' + bob, 'reader', 'give-read');
     const mine = await phone(bob)({ command: 'space', strings: { board: board.name, path: 'docs' } });
     expect(mine.controls.some((c: { label?: string }) => c.label === 'Write')).toBe(false);

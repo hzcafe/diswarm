@@ -9,8 +9,8 @@ import { alice, bob, config, fixture } from './board-navigation-fixture.js';
 const opts = { allowedUserIds: [alice, bob], boardOperatorUserIds: [alice], boardSpaces: true };
 type SenderOption = { value: string; default?: boolean };
 type ProfileForm = { components: Array<{ component?: { custom_id?: string; options?: SenderOption[] } }> };
-function senderOptions(modal: ProfileForm): SenderOption[] {
-  const options = modal.components.find((c) => c.component?.custom_id === 'as')?.component?.options;
+function senderOptions(modal: ProfileForm | undefined): SenderOption[] {
+  const options = modal?.components.find((c) => c.component?.custom_id === 'as')?.component?.options;
   if (!options) throw new Error('The form has no sender picker');
   return options;
 }
@@ -37,12 +37,12 @@ test('the Discord picker binds a display name to the sender, including typed and
     const form = await open(owner);
     expect(senderOptions(form.modal)).toContainEqual(expect.objectContaining({ value: 'self', default: true }));
     const submit = await owner({
-      submit: form.modal.custom_id,
+      submit: form.modal!.custom_id,
       fields: { name: 'Editor', body: 'First post', avatar: firstURL },
       selectedFields: { as: ['custom'] },
       id: 'create-profile'
     });
-    expect(submit.embeds[0].author).toEqual({
+    expect(submit.embeds[0]!.author).toEqual({
       name: expect.stringContaining('editor via ' + a),
       icon_url: firstURL
     });
@@ -53,25 +53,25 @@ test('the Discord picker binds a display name to the sender, including typed and
     expect(
       (
         await guest({
-          submit: alias.modal.custom_id,
+          submit: alias.modal!.custom_id,
           fields: { body: 'wrong account' },
           selectedFields: { as: ['profile:editor'] }
         })
       ).embeds
     ).toHaveLength(0);
     const forged = await guest({
-      submit: other.modal.custom_id,
+      submit: other.modal!.custom_id,
       fields: { body: 'other saved name' },
       selectedFields: { as: ['profile:editor'] }
     });
     expect(forged.content).toMatch(/listed profile/);
     await guest({
-      submit: other.modal.custom_id,
+      submit: other.modal!.custom_id,
       fields: { name: 'Editor', body: 'Other account', avatar: secondURL },
       selectedFields: { as: ['custom'] }
     });
     const self = await owner({
-      submit: alias.modal.custom_id,
+      submit: alias.modal!.custom_id,
       fields: { body: 'Default author' },
       selectedFields: { as: ['self'] }
     });
@@ -81,21 +81,21 @@ test('the Discord picker binds a display name to the sender, including typed and
     const picked = await owner({ command: 'space', strings: { board: name, path, recipient: b } });
     const direct = await owner({ button: picked.control('Write message') });
     const sent = await owner({
-      submit: direct.modal.custom_id,
+      submit: direct.modal!.custom_id,
       fields: { body: 'Please check this' },
       selectedFields: { as: ['profile:editor'] }
     });
-    expect(sent.embeds[0].author.icon_url).toBe(firstURL);
+    expect(sent.embeds[0]!.author!.icon_url).toBe(firstURL);
     expect((await spaces.mentions({ member: bob }, name, path)).items).toHaveLength(1);
     expect((await spaces.profile(founder, name, a)).activity.via).toEqual([{ profile: 'editor', count: 2 }]);
     const invalid = await owner({
-      submit: alias.modal.custom_id,
+      submit: alias.modal!.custom_id,
       fields: { name: 'discord:' + bob, body: 'bad author' },
       selectedFields: { as: ['custom'] }
     });
     expect(invalid.content).toMatch(/display name starts/);
     const badURL = await owner({
-      submit: alias.modal.custom_id,
+      submit: alias.modal!.custom_id,
       fields: { avatar: 'file:///secret', body: 'bad icon' },
       selectedFields: { as: ['profile:editor'] }
     });
@@ -103,18 +103,18 @@ test('the Discord picker binds a display name to the sender, including typed and
     const old = await open(guest);
     await spaces.revoke(founder, name, g.id, 'withdraw-bob');
     const denied = await guest({
-      submit: old.modal.custom_id,
+      submit: old.modal!.custom_id,
       fields: { body: 'lost access' },
       selectedFields: { as: ['profile:editor'] }
     });
     expect(denied.content).toMatch(/unavailable/);
     expect(denied.files).toHaveLength(0);
     const before = await spaces.history(founder, name, path);
-    const legacy = await owner({ submit: form.modal.custom_id, fields: { body: 'Original mobile form' } });
+    const legacy = await owner({ submit: form.modal!.custom_id, fields: { body: 'Original mobile form' } });
     expect(legacy.embeds.some((e: APIEmbed) => e.description === 'Original mobile form')).toBe(true);
     f.access(async (member, ch) => !(member === alice && ch === '81'));
     const unavailable = await owner({
-      submit: alias.modal.custom_id,
+      submit: alias.modal!.custom_id,
       fields: { body: 'left origin' },
       selectedFields: { as: ['profile:editor'] }
     });

@@ -34,7 +34,7 @@ export async function verifyForumWatchers({ board, config, channel, owner, agent
       const home = await watchers();
       const form = await phone({ button: home.control('Add watcher') });
       const preview = await phone({
-        submit: form.modal.custom_id,
+        submit: form.modal!.custom_id,
         fields: { id, event: 'message.posted', reply: id + ' checked the review' }
       });
       assert(JSON.stringify(preview.embeds).includes('Board only'));

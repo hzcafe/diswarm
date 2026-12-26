@@ -43,12 +43,12 @@ export async function verifyForumRecipientPicker({ board, store, config, rest, p
   const channel = await phone({ command: 'space', strings: { board: name, path: lane } });
   const list = await phone({ button: channel.control('Mention someone') });
   const firstSearch = await phone({ button: list.control('Search recipients') });
-  const results = await phone({ submit: firstSearch.modal.custom_id, fields: { query: workerName } });
+  const results = await phone({ submit: firstSearch.modal!.custom_id, fields: { query: workerName } });
   const pick = await phone({ select: results.control('Choose a recipient'), values: ['0'] });
   assert(pick.content.includes(workerName));
   const compose = await phone({ button: pick.control('Write message') });
   const send = () =>
-    phone({ submit: compose.modal.custom_id, id: 'known-picker-submit', fields: { body: marker + ' ' + sha256 } });
+    phone({ submit: compose.modal!.custom_id, id: 'known-picker-submit', fields: { body: marker + ' ' + sha256 } });
   await send();
   const [received] = (await cli('mentions', name, lane)).items;
   assert.equal(received.reason, 'direct');
@@ -100,7 +100,7 @@ export async function verifyForumRecipientPicker({ board, store, config, rest, p
   assert.equal(createHash('sha256').update(actual).digest('hex'), sha256);
   await spaces.memberChange(reader, name, lane, target, false, { expected: 1, request: 'picker-left' });
   const stale = await phone({
-    submit: compose.modal.custom_id,
+    submit: compose.modal!.custom_id,
     id: 'new-stale-picker',
     fields: { body: marker + ' stale' }
   });
