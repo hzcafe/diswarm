@@ -3,19 +3,10 @@ import { SnowflakeUtil } from 'discord.js';
 import type { Database } from 'bun:sqlite';
 import type { BoardEventRow, BoardHistoryFact } from './board.js';
 import type { Store } from './store.js';
+import type { Search, SearchPosition } from './board-search-query.js';
 
-export type SearchSort = 'newest' | 'oldest' | 'relevance';
-export interface SearchQuery {
-  text: string;
-  sort: SearchSort;
-}
-export interface SearchPosition {
-  through: number;
-  at: number;
-  entry: number;
-  score: number;
-  clock: number;
-}
+export { compileSearch, searchQuery, type Search, type SearchPosition, type SearchQuery, type SearchSort } from './board-search-query.js';
+
 export interface SearchScope {
   id: string;
   channel: string | null;
@@ -39,92 +30,60 @@ export interface SearchHit {
   files: string[];
 }
 
-export function searchQuery(text: unknown, sort: unknown = 'newest'): SearchQuery {
-  if (typeof text !== 'string' || !text.trim() || text.length > 500)
-    {throw new Error('Supply a Board search of 1–500 characters.');}
-  if (sort !== 'newest' && sort !== 'oldest' && sort !== 'relevance')
-    {throw new Error('Choose newest, oldest or relevance.');}
-  return { text: text.trim(), sort };
-}
-function date(value: string, clock: number) {
-  const day = 86_400_000;
-  const relative = /^(\d{1,5})([hdw])$/.exec(value);
-  if (relative) return clock - Number(relative[1]) * { h: 3_600_000, d: day, w: 7 * day }[relative[2]!]!;
-  let start = Math.floor(clock / day) * day;
-  if (value === 'yesterday') start -= day;
-  else if (value !== 'today') {
-    start = Date.parse(value + 'T00:00:00Z');
-    if (
-      !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
-      !Number.isFinite(start) ||
-      new Date(start).toISOString().slice(0, 10) !== value
-    )
-      {throw new Error('Use a UTC date, today, yesterday, or a relative age such as 7d.');}
-  }
-  return start;
-}
-
-function flag(options: Record<string, string>, message: string) {
-  const values = new Map(Object.entries(options));
-  return (name: string) => {
-    const sql = values.get(name);
-    if (!sql) throw new Error(message);
-    return sql;
-  };
-}
-const flags = new Map(Object.entries({
-  is: flag({ root: 'd.isRoot=1', reply: 'd.isRoot=0', edited: '(d.revision!=d.entry OR d.edited=1)' },
-    'Use is:root, is:reply or is:edited.'),
-  by: flag({
-    agent: "(d.actor LIKE 'agent:%' OR d.actor LIKE 'swarm:%')", person: "d.actor LIKE 'discord:%'", local: "d.actor LIKE 'local:%'" },
-    'Use by:person, by:agent or by:local.'),
-  has: flag({
-    file: "d.files!='[]'", link: "(instr(lower(d.body),'http://')>0 OR instr(lower(d.body),'https://')>0)", mention: "d.mentions!='[]'" },
-    'Use has:file, has:link, has:mention or has:replies.')
-}));
-export function compileSearch(query: SearchQuery, position?: SearchPosition) {
-  const clock = position?.clock ?? Date.now();
-  const terms: string[] = []; const bindings: Array<string | number> = []; const conditions: string[] = [];
-  const add = (sql: string, ...args: Array<number | string>) => {
-    conditions.push(sql);
-    bindings.push(...args);
-  };
-  let replies = false; let channel = false;
-  for (const match of query.text.matchAll(/(?:([a-z]+):("[^"]*"|\S+)|"([^"]*)"|(\S+))/gi)) {
-    const op = match[1]?.toLowerCase() ?? ''; const value = (match[2] ?? '').replace(/^"|"$/g, '');
-    const expression = flags.get(op);
-    if (op === 'from') add('d.actor=?', value);
-    else if (op === 'in') {
-      channel = true;
-      add('scope.channel=?', value.replace(/^<#(\d+)>$/, '$1'));
-    } else if (op === 'to' || op === 'mentions') {
-      const id = value.replace(/^(?:discord:|<@!?)(\d+)>?$/, '$1');
-      if (!/^\d{1,20}$/.test(id)) throw new Error('Use a Discord member ID with to: or mentions:.');
-      add('EXISTS (SELECT 1 FROM json_each(d.mentions) WHERE value=?)', id);
-    } else if (op === 'before' || op === 'after' || op === 'on') {
-      const instant = date(value, clock);
-      const start = op === 'on' ? Math.floor(instant / 86400000) * 86400000 : instant;
-      if (op !== 'before') add('d.at>=?', start);
-      if (op !== 'after') add('d.at<?', start + (op === 'on' ? 86400000 : 0));
-    } else if (op === 'has' && value === 'replies') replies = true;
-    else if (expression) add(expression(value));
-    else {
-      const words = (match[3] ?? match[0]).match(/[\p{L}\p{N}\p{M}]+/gu);
-      if (words?.length) terms.push('"' + words.join(' ') + '"' + (match[3] === undefined ? '*' : ''));
-    }
-  }
-  const fts = terms.join(' AND ');
-  if (fts) add('board_search_fts MATCH ?', fts);
-  if (!conditions.length && !replies) throw new Error('Supply a word, quoted phrase or search filter.');
-  return { sort: query.sort, position, clock, bindings, channel, replies, fts,
-    where: conditions.map(sql => ' AND ' + sql).join(''),
-    ftsJoin: fts ? ' JOIN board_search_fts ON board_search_fts.rowid=d.entry ' : ' ' };
-}
-type Search = ReturnType<typeof compileSearch>;
 const scopeTable = `WITH scope AS MATERIALIZED (
   SELECT json_extract(value,'$.id') AS id,json_extract(value,'$.channel') AS channel,json_extract(value,'$.after') AS boundary FROM json_each(?))`;
 const inScope = '(d.isRoot OR (d.entry>scope.boundary AND (d.origin IS NULL OR d.origin=scope.channel)))';
 type SearchFact = Extract<BoardHistoryFact, { type: 'message.posted' | 'message.replied' | 'message.edited' | 'message.deleted' }>;
+type SearchBody = { text: string; files: string; mentions: string };
+function searchBody(fact: Exclude<SearchFact, { type: 'message.deleted' }>): SearchBody {
+  const text = fact.text;
+  const files = JSON.stringify((fact.files ?? []).map((f) => f.name));
+  const mentions = JSON.stringify([...new Set([...text.matchAll(/<@!?(\d{1,20})>/g)].map((m) => m[1]))]);
+  return { text, files, mentions };
+}
+const sourceTime = (message: string | undefined, at: number) =>
+  message !== undefined && /^\d{15,20}$/.test(message) ? SnowflakeUtil.timestampFrom(message) : at;
+
+const replyFilter = ` AND EXISTS (SELECT 1 FROM board_search_docs child WHERE child.forum=d.forum AND child.root=d.root
+        AND child.isRoot=0 AND child.entry>scope.boundary AND child.revision<=? AND (child.origin IS NULL OR child.origin=scope.channel)
+        AND (d.isRoot=1 OR child.replyTo=d.message OR child.replyTo=outbox.message))`;
+const copyJoin = (channel: string) => ` LEFT JOIN outbox ON outbox.channel=${channel} AND outbox.key=CASE WHEN d.isRoot
+      THEN 'board:'||d.forum||':'||d.root||':'||${channel} ELSE 'board-entry:'||d.forum||':'||d.entry END `;
+
+type PagePlan = { relevance: boolean; oldest: boolean; score: string; snippet: string; order: string };
+function pagePlan({ sort, fts }: Search): PagePlan {
+  const relevance = sort === 'relevance' && Boolean(fts); const oldest = sort === 'oldest';
+  // Count highlighted spans in this document. bm25 would fold corpus statistics, hidden posts included, into the score.
+  const score = relevance
+    ? "length(CAST(highlight(board_search_fts,0,'',char(1)) AS BLOB))-length(CAST(d.body AS BLOB))"
+    : '0';
+  const snippet = fts ? "snippet(board_search_fts,0,?,?,'…',20)" : 'substr(d.body,1,180)';
+  const direction = oldest ? 'ASC' : 'DESC';
+  const order = (relevance ? 'score DESC,' : '') + 'at ' + direction + ',entry ' + direction;
+  return { relevance, oldest, score, snippet, order };
+}
+
+function seekClause({ relevance, oldest, score }: PagePlan, position: SearchPosition | undefined, params: Array<string | number>) {
+  if (!position) return '';
+  if (relevance) {
+    params.push(position.score, position.at, position.entry);
+    return ' AND (' + score + ',d.at,d.entry)<(?,?,?)';
+  }
+  params.push(position.at, position.entry);
+  return ' AND (d.at,d.entry)' + (oldest ? '>' : '<') + '(?,?)';
+}
+
+function highlighted(marked: string, mark: string) {
+  const highlights: Array<[number, number]> = [];
+  let snippet = '';
+  for (const [i, chunk] of marked.split(mark).entries()) {
+    const start = snippet.length;
+    snippet += chunk.slice(0, 220 - start);
+    if (i % 2 && start < snippet.length) highlights.push([start, snippet.length]);
+    if (snippet.length >= 220) break;
+  }
+  return { snippet, highlights };
+}
 
 export class BoardSearch {
   private initialized = false;
@@ -185,7 +144,7 @@ export class BoardSearch {
   private latest() {
     return this.store.db
       .query<{ seq: number }, [string]>('SELECT COALESCE(MAX(seq),0) AS seq FROM board_events WHERE forum=?')
-      .get(this.forum)!.seq;
+      .get(this.forum)?.seq ?? 0;
   }
   async catchUp(checkOpen: () => void) {
     const last = this.latest();
@@ -197,28 +156,30 @@ export class BoardSearch {
     }
   }
   private project(db: Database, row: BoardEventRow, fact: SearchFact) {
+    if (fact.type === 'message.deleted') this.remove(db, row, fact);
+    else if (fact.revises !== undefined) {
+      if (!fact.hostOnly) this.revise(db, row, { ...searchBody(fact), revises: fact.revises });
+    } else this.insert(db, row, fact);
+  }
+  private remove(db: Database, row: BoardEventRow, fact: Extract<SearchFact, { type: 'message.deleted' }>) {
     const source = fact.source;
-    if (fact.type === 'message.deleted') {
-      if (fact.revises !== undefined)
-        {db.query('DELETE FROM board_search_docs WHERE forum=? AND root=? AND entry=?').run(this.forum,row.root,fact.revises);}
-      else if (source) {db.query('DELETE FROM board_search_docs WHERE forum=? AND root=? AND origin=? AND message=?').run(
-        this.forum,
-        row.root,
-        source.channel,
-        source.message
-      );}
-      return;
-    }
-    const text = fact.text ?? '';
-      const files = JSON.stringify((fact.files ?? []).map((f) => f.name));
-    const mentions = JSON.stringify([...new Set([...text.matchAll(/<@!?(\d{1,20})>/g)].map((m) => m[1]))]);
-    if (fact.revises !== undefined) {
-      if (fact.hostOnly) return;
-      db.query(
-        'UPDATE board_search_docs SET revision=?, body=?, files=?, mentions=?, edited=1 WHERE forum=? AND root=? AND entry=?'
-      ).run(row.seq, text, files, mentions, this.forum, row.root, fact.revises);
-      return;
-    }
+    if (fact.revises !== undefined)
+      {db.query('DELETE FROM board_search_docs WHERE forum=? AND root=? AND entry=?').run(this.forum,row.root,fact.revises);}
+    else if (source) {db.query('DELETE FROM board_search_docs WHERE forum=? AND root=? AND origin=? AND message=?').run(
+      this.forum,
+      row.root,
+      source.channel,
+      source.message
+    );}
+  }
+  private revise(db: Database, row: BoardEventRow, { text, files, mentions, revises }: SearchBody & { revises: number }) {
+    db.query(
+      'UPDATE board_search_docs SET revision=?, body=?, files=?, mentions=?, edited=1 WHERE forum=? AND root=? AND entry=?'
+    ).run(row.seq, text, files, mentions, this.forum, row.root, revises);
+  }
+  private insert(db: Database, row: BoardEventRow, fact: Exclude<SearchFact, { type: 'message.deleted' }>) {
+    const source = fact.source;
+    const { text, files, mentions } = searchBody(fact);
     db.query(
       `INSERT INTO board_search_docs(entry,forum,root,at,actor,revision,isRoot,origin,message,replyTo,body,files,mentions,edited)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(forum,root,origin,message) DO UPDATE SET revision=excluded.revision,
@@ -227,7 +188,7 @@ export class BoardSearch {
       row.seq,
       this.forum,
       row.root,
-      source && /^\d{15,20}$/.test(source.message) ? SnowflakeUtil.timestampFrom(source.message) : row.at,
+      sourceTime(source?.message, row.at),
       row.actor,
       row.seq,
       Number(fact.type === 'message.posted'),
@@ -265,29 +226,16 @@ export class BoardSearch {
   }
 
   page(search: Search, scopes: SearchScope[]) {
-    const { sort, position, clock, fts } = search;
+    const { position, clock, fts } = search;
     const latest = this.prepare(); const through = position?.through ?? latest;
     const params: Array<string | number> = [JSON.stringify(scopes), this.forum, through, ...search.bindings];
     let where = ' WHERE d.forum=? AND d.revision<=? AND ' + inScope + search.where;
     if (search.replies) {
-      where += ` AND EXISTS (SELECT 1 FROM board_search_docs child WHERE child.forum=d.forum AND child.root=d.root
-        AND child.isRoot=0 AND child.entry>scope.boundary AND child.revision<=? AND (child.origin IS NULL OR child.origin=scope.channel)
-        AND (d.isRoot=1 OR child.replyTo=d.message OR child.replyTo=outbox.message))`;
+      where += replyFilter;
       params.push(through);
     }
-    const relevance = sort === 'relevance' && Boolean(fts); const oldest = sort === 'oldest';
-    // Count highlighted spans in this document. bm25 would fold corpus statistics, hidden posts included, into the score.
-    const score = relevance
-      ? "length(CAST(highlight(board_search_fts,0,'',char(1)) AS BLOB))-length(CAST(d.body AS BLOB))"
-      : '0';
+    const plan = pagePlan(search);
     const mark = crypto.randomUUID();
-    const snippet = fts ? "snippet(board_search_fts,0,?,?,'…',20)" : 'substr(d.body,1,180)';
-    const direction = oldest ? 'ASC' : 'DESC';
-    const order = (relevance ? 'score DESC,' : '') + 'at ' + direction + ',entry ' + direction;
-    const copyJoin = (
-      channel: string
-    ) => ` LEFT JOIN outbox ON outbox.channel=${channel} AND outbox.key=CASE WHEN d.isRoot
-      THEN 'board:'||d.forum||':'||d.root||':'||${channel} ELSE 'board-entry:'||d.forum||':'||d.entry END `;
     const matches = ' FROM board_search_docs d' + search.ftsJoin + 'JOIN scope ON scope.id=d.root' +
       (search.replies ? copyJoin('scope.channel') : '') + where;
     const count = this.store.db
@@ -295,40 +243,24 @@ export class BoardSearch {
         { n: number },
         Array<number | string>
       >(scopeTable + ' SELECT COUNT(*) AS n FROM (SELECT 1' + matches + ' LIMIT 1001)')
-      .get(...params)!.n;
-    let seek = '';
-    if (position) {
-      if (relevance) {
-        seek = ' AND (' + score + ',d.at,d.entry)<(?,?,?)';
-        params.push(position.score, position.at, position.entry);
-      } else {
-        seek = ' AND (d.at,d.entry)' + (oldest ? '>' : '<') + '(?,?)';
-        params.push(position.at, position.entry);
-      }
-    }
+      .get(...params)?.n ?? 0;
+    const seek = seekClause(plan, position, params);
     // Compute excerpts only for the returned page. A common prefix can match thousands of messages.
     const rows = this.store.db
       .query<Omit<SearchHit, 'files' | 'highlights'> & { score: number; fileJson: string }, Array<number | string>>(
         scopeTable +
           `, selected AS MATERIALIZED (
-      SELECT d.entry,d.at,scope.channel,${score} AS score ${matches}${seek} ORDER BY ${order} LIMIT 6)
+      SELECT d.entry,d.at,scope.channel,${plan.score} AS score ${matches}${seek} ORDER BY ${plan.order} LIMIT 6)
       SELECT d.root AS task,d.entry AS entry,d.revision,d.actor,d.at AS at,s.channel,COALESCE(d.message,outbox.message) AS message,s.score AS score,
-      ${snippet} AS snippet,d.files AS fileJson FROM selected s JOIN board_search_docs d ON d.entry=s.entry ${copyJoin('s.channel')}
+      ${plan.snippet} AS snippet,d.files AS fileJson FROM selected s JOIN board_search_docs d ON d.entry=s.entry ${copyJoin('s.channel')}
       ${fts ? 'JOIN board_search_fts ON board_search_fts.rowid=s.entry WHERE board_search_fts MATCH ?' : ''}
-      ORDER BY ${order}`
+      ORDER BY ${plan.order}`
       )
       .all(...params, ...(fts ? [mark, mark, fts] : []));
     const { items, next } = cursorPage(rows, 5, ({ at, entry, score }) => ({ through, at, entry, score, clock }));
-    const hits: SearchHit[] = items.map(({ score, fileJson, snippet: marked, ...hit }) => {
-      const highlights: Array<[number, number]> = [];
-      let snippet = '';
-      for (const [i, chunk] of marked.split(mark).entries()) {
-        const start = snippet.length;
-        snippet += chunk.slice(0, 220 - start);
-        if (i % 2 && start < snippet.length) highlights.push([start, snippet.length]);
-        if (snippet.length >= 220) break;
-      }
-      return { ...hit, snippet, highlights, files: JSON.parse(fileJson) as string[] };
+    const hits = items.map(({ score: _score, fileJson, snippet, ...hit }): SearchHit => {
+      const files: string[] = JSON.parse(fileJson);
+      return { ...hit, ...highlighted(snippet, mark), files };
     });
     return {
       hits,

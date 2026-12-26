@@ -56,30 +56,45 @@ export function nativeRevision(actor: string, command: Revision) {
   return { action: 'edit', body: { revision, text, discordEvidence } } as const;
 }
 
-export function matchesNativeRevision(
-  command: Revision, actor: string, row: JournalChange, message: MessageView | undefined, forum: string
-) {
+export type NativeRevisionEvidence = {
+  actor: string; row: JournalChange; message: MessageView | undefined; forum: string;
+};
+type RevisionShape = {
+  command: Revision; row: JournalChange; message: MessageView; forum: string;
+  by: MessageView['by']; deleted: boolean; text: string; attachments: Array<ReturnType<typeof nativeAttachment>>;
+};
+
+function matchesJournalRow({ command, row, message, by, deleted }: RevisionShape) {
   const payload = journalPayload(row);
+  return row.event_type === (deleted ? 'message.deleted' : 'message.edited') &&
+    row.idx > command.revision &&
+    message.noSync && !payload.from && String(payload.id) === command.target &&
+    matchesFields(payload, { thread: message.thread, by });
+}
+
+function matchesMessage({ command, row, message, forum, by, deleted, text, attachments }: RevisionShape) {
+  return matchesFields(message, {
+    revision: row.idx, deleted, by, id: command.target, re: command.root,
+    channel: 'tasks/' + forum, text: deleted ? '' : text, attachments
+  });
+}
+
+export function matchesNativeRevision(command: Revision, { actor, row, message, forum }: NativeRevisionEvidence) {
+  if (!message) return false;
   const { action, body } = nativeRevision(actor, command);
   const deleted = action === 'delete';
-  const by = boardAuthor(actor);
+  const text = body.text ?? '';
   const attachments = deleted ? [] : command.files.map(nativeAttachment);
-  if (
-    !message ||
-    row.event_type !== (deleted ? 'message.deleted' : 'message.edited') ||
-    row.idx <= command.revision ||
-    !message.noSync || payload.from || String(payload.id) !== command.target ||
-    !matchesFields(payload, { thread: message.thread, by }) ||
-    !matchesFields(message, {
-      revision: row.idx, deleted, by, id: command.target, re: command.root,
-      channel: 'tasks/' + forum, text: deleted ? '' : body.text, attachments
-    })
-  ) return false;
-  if (deleted) return true;
+  const shape = { command, row, message, forum, by: boardAuthor(actor), deleted, text, attachments };
+  if (!matchesJournalRow(shape) || !matchesMessage(shape)) return false;
+  return deleted || matchesEdit(shape, body.discordEvidence);
+}
+
+function matchesEdit({ row, message, text, attachments }: RevisionShape, evidence?: { observation: string }) {
   return !!message.editedAt && Date.parse(message.editedAt) === row.created_at &&
-    matchesFields(payload, {
-      text: body.text,
-      attachments: body.discordEvidence && attachments,
-      discordObservation: body.discordEvidence?.observation
+    matchesFields(journalPayload(row), {
+      text,
+      attachments: evidence && attachments,
+      discordObservation: evidence?.observation
     });
 }

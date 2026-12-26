@@ -57,8 +57,7 @@ export async function interactCorrection(
           member,
           action + '-' + token,
           selection,
-          draft.revision,
-          action === 'confirm' ? null : text!
+          { revision: draft.revision, text: action === 'confirm' ? null : text! }
         );
         await input.editReply({
           content: (action === 'save' ? 'Correction' : 'Withdrawal') + ' recorded at entry ' + change.seq + '.',

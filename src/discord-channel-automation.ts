@@ -63,7 +63,7 @@ export const channelAutomations = [
     if (action === 'submit-wake-watcher') {
       const delay = value('delay'); const text = value('body');
       const [, , path] = channel;
-      const preview = scheduleDraft(text, delay, '', '', 'board');
+      const preview = scheduleDraft({ text, first: delay, repeat: '', end: '', delivery: 'board' });
       if (!/^\d+(?:\.\d+)?[smhd]$/.test(delay)) throw new Error('Use a relative delay such as 30m.');
       const confirm = save({ watcher: generation, reminder: { delay, text, request: 'wake:' + request } });
       return show('Confirm reminder for `' + w.spec.id + '`', [row(button('Schedule reminder', 'apply-wake-watcher', confirm), goBack)], [
@@ -140,9 +140,10 @@ export const channelAutomations = [
     if (!rights.can.includes('post')) throw new Error('Posting permission is required.');
     if (panel.message) await spaces.message(...channel, panel.message);
     const [reader] = channel;
-    const draft = scheduleDraft(
-      value('body'), value('first').trim(), value('every').trim(), value('end').trim(), value('delivery').trim().toLowerCase()
-    );
+    const draft = scheduleDraft({
+      text: value('body'), first: value('first').trim(), repeat: value('every').trim(),
+      end: value('end').trim(), delivery: value('delivery').trim().toLowerCase()
+    });
     const token = save({ message: panel.message, scheduleDraft: draft });
     const destination = channelLabel(channel[2]) + (panel.message ? ' · reply in thread of #' + panel.message : ' · new thread');
     const end = draft.times ? draft.times + ' sends'

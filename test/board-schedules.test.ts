@@ -300,7 +300,7 @@ test('disabling named Boards suspends timed delivery, reopening catches up once,
   try {
     await f.board.spaces!.create(owner, name);
     const { scheduleDraft } = await import('../src/board-schedule-form.js');
-    const make = (text: string, first: string) => scheduleDraft(text, first, '', '', 'board');
+    const make = (text: string, first: string) => scheduleDraft({ text, first, repeat: '', end: '', delivery: 'board' });
     const scheduled = await f.board.spaces!.schedule(owner, name, lane, undefined, make('catch up', '1s'), 'overdue');
     options.boardSpaces = false;
     await f.restart();
@@ -433,7 +433,7 @@ test('a saved scheduling confirmation reconciles interrupted writes even when an
   try {
     const { f, owner, name, lane, call } = x;
     const { scheduleDraft } = await import('../src/board-schedule-form.js');
-    const draft = scheduleDraft('overlapping confirmations', '1h', '', '', 'board');
+    const draft = scheduleDraft({ text: 'overlapping confirmations', first: '1h', repeat: '', end: '', delivery: 'board' });
     const create = () => f.board.spaces!.schedule(owner, name, lane, undefined, draft, 'confirmed');
     f.access(
       async (user, _post, mode) =>

@@ -70,7 +70,7 @@ export async function uploadIds(dir: string) {
   const ids = entries
     .map((entry) => entry.name)
     .filter((name) => fileId.test(name))
-    .sort();
+    .toSorted();
   if (
     entries.some((entry) => !entry.isFile()) ||
     ids.length * 4 !== entries.length ||
@@ -101,50 +101,58 @@ export function nativeFileName(name: unknown): name is string {
   );
 }
 
-export async function verifiedNativeUpload(dir: string, native: BoardAuthority, id: string, actor: (id: string) => string) {
-  if (!fileId.test(id)) throw invalid('invalid native upload ID');
-  const path = join(dir, 'local', 'board', 'attachments', id);
-  const bytes = await bounded(path, nativeFileLimit);
+const mediaType = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/;
+type UploadMeta = { id: string; size: number; uploadedBy: string; name: string; type: string };
+function isUploadMeta(meta: Record<string, unknown> | null, id: string, size: number): meta is UploadMeta {
+  return meta?.id === id && meta.size === size && typeof meta.uploadedBy === 'string' &&
+    nativeFileName(meta.name) && typeof meta.type === 'string' && mediaType.test(meta.type);
+}
+
+async function localMeta(path: string, id: string, size: number) {
   const meta: Record<string, unknown> | null = JSON.parse((await bounded(path + '.json', 8192)).toString());
   if (
-    meta?.id !== id ||
-    meta.size !== bytes.length ||
-    typeof meta.uploadedBy !== 'string' ||
-    !nativeFileName(meta.name) ||
-    typeof meta.type !== 'string' ||
-    !/^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/.test(meta.type) ||
+    !isUploadMeta(meta, id, size) ||
     (await bounded(path + '.type', 255)).toString() !== meta.type ||
     (await bounded(path + '.json.type', 255)).toString() !== 'application/json'
   )
     {throw invalid('file metadata differs from the local blob');}
+  return meta;
+}
+
+async function readBackMatches(response: Response, meta: UploadMeta, digest: string) {
+  const disposition = response.headers.get('content-disposition') ?? '';
+  return response.ok &&
+    response.headers.get('content-length') === String(meta.size) &&
+    response.headers.get('content-type') === meta.type &&
+    disposition.endsWith("filename*=UTF-8''" + encodeURIComponent(meta.name)) &&
+    sha256Hex(new Uint8Array(await response.arrayBuffer())) === digest;
+}
+
+export async function verifiedNativeUpload(dir: string, native: BoardAuthority, id: string, actor: (id: string) => string) {
+  if (!fileId.test(id)) throw invalid('invalid native upload ID');
+  const path = join(dir, 'local', 'board', 'attachments', id);
+  const bytes = await bounded(path, nativeFileLimit);
+  const meta = await localMeta(path, id, bytes.length);
   const owner = actor(meta.uploadedBy);
   if (boardPrincipal(owner) !== meta.uploadedBy) throw invalid('the original uploader is not a principal');
   const response = await native.request(owner, '/attachments/' + id);
   const digest = sha256Hex(bytes);
-  if (
-    !response.ok ||
-    response.headers.get('content-length') !== String(meta.size) ||
-    response.headers.get('content-type') !== meta.type ||
-    !response.headers.get('content-disposition')?.endsWith("filename*=UTF-8''" + encodeURIComponent(meta.name)) ||
-    sha256Hex(new Uint8Array(await response.arrayBuffer())) !== digest
-  )
-    {throw invalid('uploader read-back differs from the local blob');}
+  if (!(await readBackMatches(response, meta, digest))) throw invalid('uploader read-back differs from the local blob');
   return { owner, name: meta.name, type: meta.type, bytes, digest };
 }
 export function matchesNativeUpload(file: Awaited<ReturnType<typeof verifiedNativeUpload>>, expected: Pick<Artifact, 'name' | 'hash' | 'size'>) {
   return file.name === expected.name && file.digest === expected.hash && file.bytes.length === expected.size;
 }
 
+export type UploadInventory = { db: Database; forum: string; origin: string };
 export async function recoverUploads(
   dir: string,
   native: BoardAuthority,
-  db: Database,
-  forum: string,
-  origin: string,
+  { db, forum, origin }: UploadInventory,
   actor: (id: string) => string
 ) {
   const ids = await uploadIds(dir);
-    const sum = createHash('sha256');
+  const sum = createHash('sha256');
   let total = 0;
   const put = db.query(
     'INSERT INTO board_native_files(forum,authority,id,owner,name,type,size,sha256,bytes) VALUES(?,?,?,?,?,?,?,?,?)'
@@ -158,6 +166,7 @@ export async function recoverUploads(
   return { uploads: ids.length, uploadBytes: total, inventorySha256: sum.digest('hex') };
 }
 
+export type FileLinkTarget = { task: string; message: string; entry: number };
 type CopyBinding = Pick<DiscussionCopy, 'native' | 'task' | 'entry' | 'revision' | 'post' | 'message' | 'boundary' | 'direction'>;
 
 export class RecoveredDiscussion {
@@ -175,7 +184,7 @@ export class RecoveredDiscussion {
     const file = this.db.query<Pick<FileRow, 'name' | 'type' | 'size' | 'sha256' | 'bytes'>, string[]>(
       'SELECT name,type,size,sha256,bytes FROM board_native_files WHERE forum=? AND authority=? AND id=? AND owner=?'
     ).get(this.forum, this.origin, attachment.id, actor);
-    if (!file || !matchesFields(file, { name: attachment.name, type: attachment.type, size: attachment.size })) return;
+    if (!file || !matchesFields(file, { name: attachment.name, type: attachment.type, size: attachment.size })) return undefined;
     this.db.query('INSERT OR IGNORE INTO artifact_blobs(hash,content,touchedAt) VALUES(?,?,?)')
       .run(file.sha256, file.bytes, at);
     return { name: file.name, bytes: file.bytes, digest: file.sha256 };
@@ -201,26 +210,14 @@ export class RecoveredDiscussion {
     this.db.query('UPDATE board_native_file_links SET live=0 WHERE forum=? AND authority=? AND message=?').run(this.forum, this.origin, native);
   }
   linkFiles(
-    task: string,
-    message: string,
-    entry: number,
+    { task, message, entry }: FileLinkTarget,
     attachments: readonly Attachment[],
     discordIds?: ReadonlyArray<string | undefined>
   ) {
     if (!attachments.length) return;
-    const row = this.db
-      .query<
-        { fact: string },
-        [string, string, number]
-      >('SELECT fact FROM board_events WHERE forum=? AND root=? AND seq=?')
-      .get(this.forum, task, entry);
-    const fact: BoardEntry | undefined = row ? JSON.parse(row.fact) : undefined;
-    const files = fact?.files;
+    const fact = this.journalEntry(task, entry);
     for (const [index, a] of attachments.entries()) {
-      const file = files?.[index];
-      const discordId =
-        discordIds?.[index] ??
-        (files && file ? discordFileId(file, index, files, fact?.source?.attachmentIds) : undefined);
+      const discordId = discordIds?.[index] ?? journalDiscordId(fact, index);
       const linked = this.db.query(
         `INSERT INTO board_native_file_links(forum,authority,id,message,task,entry,live,discord_id)
          SELECT forum,authority,id,?,?,?,1,? FROM board_native_files
@@ -230,18 +227,24 @@ export class RecoveredDiscussion {
       if (!linked.changes) throw invalid('journal attachment differs from the upload inventory');
     }
   }
+  private journalEntry(task: string, entry: number): BoardEntry | undefined {
+    const row = this.db
+      .query<{ fact: string }, [string, string, number]>('SELECT fact FROM board_events WHERE forum=? AND root=? AND seq=?')
+      .get(this.forum, task, entry);
+    return row ? JSON.parse(row.fact) : undefined;
+  }
+}
+
+function journalDiscordId(fact: BoardEntry | undefined, index: number) {
+  const files = fact?.files;
+  const file = files?.[index];
+  return files && file ? discordFileId(file, index, files, fact.source?.attachmentIds) : undefined;
 }
 
 // Retain the archival owner record. Withdraw a peer's reference when the
 // original Discord message disappears or an accepted edit drops its attachment.
-export function refreshRecoveredCopy(
-  db: Database,
-  forum: string,
-  channel: string,
-  message: string,
-  remaining: Artifact[],
-  sourceIds?: string[]
-) {
+export type RecoveredCopy = { channel: string; message: string; remaining: Artifact[]; sourceIds?: string[] };
+export function refreshRecoveredCopy(db: Database, forum: string, { channel, message, remaining, sourceIds }: RecoveredCopy) {
   if (!hasTable(db, 'board_native_discussion_copies'))
     {return;}
   ensureDiscordFileIds(db);
@@ -268,19 +271,9 @@ export function hasRecoveredMemberFiles(db: Database, forum: string) {
 
 // An upload ID is scoped to its authority. Equal bytes from two different
 // uploaders, and references in deleted messages, confer no rights on each other.
-export function readRecoveredFile(
-  db: Database,
-  forum: string,
-  origin: string,
-  id: string,
-  actor: string,
-  host: boolean
-) {
-  if (
-    !/^[0-9a-f]{64}$/.test(origin) ||
-    !fileId.test(id) ||
-    !hasTable(db, 'board_native_files')
-  )
+export type RecoveredFileRead = { origin: string; id: string; actor: string; host: boolean };
+export function readRecoveredFile(db: Database, forum: string, { origin, id, actor, host }: RecoveredFileRead) {
+  if (!/^[0-9a-f]{64}$/.test(origin) || !fileId.test(id) || !hasTable(db, 'board_native_files'))
     {throw unavailable();}
   const file = db
     .query<FileRow, [string, string, string, string, number]>(

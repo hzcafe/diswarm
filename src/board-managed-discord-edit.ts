@@ -39,7 +39,7 @@ export interface EditEvidence { row: JournalChange; message: MessageView; forum:
 export function discordEditFact(c: DiscordEdit, { actor, task, previous }: EditAuthor, { row, message, forum }: EditEvidence) {
   const prior = observedReply(c, actor, task, previous);
   const files = c.files.map((f) => f.artifact);
-  if (!prior || !isLaterEdit(c, prior) || !keepsEvidence(c, prior, files) || !matchesNativeRevision(c, actor, row, message, forum))
+  if (!prior || !isLaterEdit(c, prior) || !keepsEvidence(c, prior, files) || !matchesNativeRevision(c, { actor, row, message, forum }))
     {throw new Error('The native edit differs from the recorded Discord author, revision or evidence.');}
   return {
     type: 'message.edited' as const,
@@ -71,9 +71,7 @@ export function recoveredDiscordEdit(replay: ReplyReplay, c: DiscordEdit, receip
         {throw new Error('The revised Discord evidence differs from the verified native upload.');}
     }
     copies.linkFiles(
-      task.id,
-      m.id,
-      seq,
+      { task: task.id, message: m.id, entry: seq },
       m.attachments,
       c.files.map((f) => f.artifact.discordId)
     );

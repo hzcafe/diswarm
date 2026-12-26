@@ -119,7 +119,7 @@ function stagedMatches(staged: DiscussionCopy, { row, delivery }: OriginalCopy, 
 }
 
 function stagedOrigin({ store, forum, task, selection, copy, message }: Binding, staged: DiscussionCopy): Origin {
-  const frozen = replyTip(store.db, forum, task, forum, selection.entry);
+  const frozen = replyTip(store.db, forum, task, { selected: selection.entry });
   const settled = settledFiles(store, selection.channel, message, copy.delivery);
   if (!stagedMatches(staged, copy, frozen)) throw invalid();
   const files = staged.files.map((f, i) => {
@@ -208,7 +208,7 @@ export function authorBinding(store: Store, forum: string, ctx: BindingContext, 
 
 function latestCopy(binding: Binding, { files, target, initial }: Origin) {
   const { store, forum, ctx, task, selection, actor, copy, message } = binding;
-  const tip = replyTip(store.db, forum, task, historyPartition(forum, ctx.ticket), selection.entry);
+  const tip = replyTip(store.db, forum, task, { partition: historyPartition(forum, ctx.ticket), selected: selection.entry });
   if (tip.actor !== actor || tip.entry !== selection.entry) throw new UnavailableReply();
   const { before, revision, delivered } = tip.revision === initial
     ? { before: copy.delivery, revision: Number(target), delivered: copy.row.delivered }
@@ -230,7 +230,7 @@ export function verifiedCorrection(command: AuthorCorrection, { actor, row, mess
     !authorDelivery(before, forum, command.selection, actor.slice(8)) ||
     command.id !== command.selection.task ||
     !isDeepStrictEqual(before.artifacts ?? [], command.files.map(file => file.artifact)) ||
-    !matchesNativeRevision(command, actor, row, message, forum)
+    !matchesNativeRevision(command, { actor, row, message, forum })
   )
     {throw invalid();}
   const fact: BoardFact = command.text === null

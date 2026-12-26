@@ -53,7 +53,7 @@ function previousRevision(journal: Database, { row, message }: ReplyReplay) {
 function recoveryMatches({ replay, command, receipt, delivery }: Recovery, copy: { revision: number }, previous: number) {
   const { store, board, task, actor } = replay;
   const { selection } = command;
-  const prior = replyTip(store.db, board.forum, task, board.forum, selection.entry);
+  const prior = replyTip(store.db, board.forum, task, { selected: selection.entry });
   return copy.revision === command.previous &&
     command.revision === previous &&
     !prior.removed && matchesFields(prior, { actor, entry: selection.entry, revision: command.previous }) &&
@@ -101,14 +101,12 @@ function relink({ replay, command }: Recovery, task: Task, { seq, settled }: Ret
   const { selection } = command;
   copies.revise(message.id, seq);
   if (command.text === null) {
-    refreshRecoveredCopy(store.db, board.forum, selection.channel, command.message, []);
+    refreshRecoveredCopy(store.db, board.forum, { channel: selection.channel, message: command.message, remaining: [] });
     board.activity.removed(task.id, selection.entry);
     return;
   }
   copies.linkFiles(
-    task.id,
-    message.id,
-    seq,
+    { task: task.id, message: message.id, entry: seq },
     message.attachments,
     command.files.map(
       (artifact) => settled.find((u) => sameNamedFile(u, artifact.artifact))?.id

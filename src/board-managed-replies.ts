@@ -51,7 +51,7 @@ export function nativeReplyTip(
   const native = last ? String(last.idx) : context.root;
   const selected = last ? context.entryOf(native, last.event_id) : 'root';
   if (selected === undefined) throw new Error('The latest native reply is outside the mapped task discussion.');
-  const tip = replyTip(store.db, forum, task, context.partition, selected);
+  const tip = replyTip(store.db, forum, task, { partition: context.partition, selected });
   return { tip, condition: { entry: tip.entry, native } };
 }
 export function discordObservationMatches(

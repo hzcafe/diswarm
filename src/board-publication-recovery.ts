@@ -74,7 +74,7 @@ export function recoverPublishedReply(replay: ReplyReplay, copy: PublishedCopy, 
   const artifacts = restoredArtifacts(replay, base);
   if (
     !isDeepStrictEqual(artifacts, d.artifacts ?? []) ||
-    publicationDigest(binding, actor, event, m.text, m.attachments, artifacts, parent) !== copy.digest
+    publicationDigest(binding, actor, { event, text: m.text, attachments: m.attachments, artifacts, replyTo: parent }) !== copy.digest
   )
     {throw invalidReply();}
   const entry = board.restoreFact(task.id, actor, at, {

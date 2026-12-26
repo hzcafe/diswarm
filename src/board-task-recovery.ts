@@ -464,7 +464,7 @@ class ReverseProjection {
         const attachments = e.payload.attachments ?? [];
         if (!isDeepStrictEqual(attachments, m.attachments))
           {throw incompatible('the journal and message disagree on attachments');}
-        this.copies.linkFiles(root, m.id, entry, attachments);
+        this.copies.linkFiles({ task: root, message: m.id, entry }, attachments);
         this.messages.set(m.id, published ?? { entry, task: root });
         if (managed?.command.action !== 'post' && Object.keys(e.payload.labels).length)
           {add({ type: 'message.labeled', entry, changes: planLabels(e.payload.labels) });}
@@ -705,7 +705,7 @@ async function replay(
     const confirmedEdits = Array.from(publications.values()).reduce((n, c) => n + (c.edits?.length ?? 0), 0);
     const publicationDigest = confirmedEdits ? sha256Json([...publications.values()]) : null;
     const projection = new ReverseProjection(store, source, range.nativeOrigin, raw, mappings, discussion, publications, history);
-    const uploads = await recoverUploads(fork, native, store.db, source.forum, range.nativeOrigin, projection.actor);
+    const uploads = await recoverUploads(fork, native, { db: store.db, forum: source.forum, origin: range.nativeOrigin }, projection.actor);
     if (discussion) {
       store.db
         .exec(`CREATE TABLE IF NOT EXISTS board_native_discussion_copies(forum TEXT NOT NULL,authority TEXT NOT NULL,
@@ -722,9 +722,7 @@ async function replay(
         }
         projection.copies.record(c);
         projection.copies.linkFiles(
-          c.task,
-          c.native,
-          c.revision,
+          { task: c.task, message: c.native, entry: c.revision },
           c.files.map(stagedAttachment),
           c.files.map((f) => f.discordId)
         );

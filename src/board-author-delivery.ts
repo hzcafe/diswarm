@@ -4,7 +4,7 @@ import { card } from './render.js';
 import type { Delivery, UploadedFile } from './types.js';
 
 type DeliveryTask = NonNullable<Delivery['boardTask']>;
-type AuthorDelivery = Delivery & {
+export type AuthorDelivery = Delivery & {
   boardTask: DeliveryTask & { contributor: NonNullable<DeliveryTask['contributor']>; entry: number };
   card: NonNullable<Delivery['card']> & { footer: string };
 };

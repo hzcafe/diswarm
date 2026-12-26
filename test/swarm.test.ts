@@ -827,7 +827,7 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
   };
   const controls = async (id: string, channel: string, mode: string, nonce: string) => {
     const task = await board.readTask(id);
-    const button = boardCard(forum, task, swarm, true, true, false).buttons?.find((b) =>
+    const button = boardCard(forum, task, swarm, { shareFiles: true, managed: true, draining: false }).buttons?.find((b) =>
       b.id.startsWith('dx:board:' + mode + ':')
     );
     expect(button).toBeDefined();
@@ -1359,7 +1359,7 @@ for (const writer of ['source', 'native'])
         const update = async (entry: number, body: string | null) => {
           const selection = { task: c.id, channel: right, boundary: c.recordAfter!, entry };
           const tip = await f.board.corrections.read(actor, selection);
-          await f.board.corrections.change(actor, crypto.randomUUID(), selection, tip.revision, body);
+          await f.board.corrections.change(actor, crypto.randomUUID(), selection, { revision: tip.revision, text: body });
         };
         const revised = 'Verify the trailing newline in the reviewed patch';
         const entryNumber = (response: string) => Number(response.match(/entry (\d+)\./)![1]);

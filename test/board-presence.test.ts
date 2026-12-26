@@ -9,7 +9,7 @@ import { alice, bob, config, fixture, forum } from './board-navigation-fixture.j
 
 const operator = '333333333333333333';
 const poll = (signal?: AbortSignal) =>
-  boardSocketRequest('/unused', undefined, { args: ['chat-wait', '0'], profile: 'operator', request: 'stable' }, signal);
+  boardSocketRequest('/unused', undefined, { args: ['chat-wait', '0'], profile: 'operator', request: 'stable' }, { signal });
 const setup = () => fixture(undefined, { boardOperatorUserIds: [operator], allowedUserIds: [alice, bob, operator] });
 function device(f: ReturnType<typeof setup>, member: string) {
   const cfg = { ...config, allowedUserIds: [alice, bob, operator], boardOperatorUserIds: [operator] };
