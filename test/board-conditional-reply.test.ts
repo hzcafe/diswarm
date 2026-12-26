@@ -3,7 +3,9 @@ import { join } from 'node:path';
 import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { BoardService, boardCli } from '../src/board-service.js';
+import type { Interaction } from 'discord.js';
 import { DiscordAdapter } from '../src/discord.js';
+import type { Delivery } from '../src/types.js';
 import { activateTaskWriter, checkTaskCutover } from '../src/board-task-cutover.js';
 import { recoverBoardTasks } from '../src/board-task-recovery.js';
 import { stageBoardTasks } from '../src/board-task-stage.js';
@@ -11,9 +13,14 @@ import { Store } from '../src/store.js';
 import { fixture, alice, bob, config, forum } from './board-navigation-fixture.js';
 
 type Fixture = ReturnType<typeof fixture>;
-async function mobile(f: Fixture, channel: string, user = alice, customId?: string, body?: string) {
-  let result: any; let flags: number | undefined;
-  const interaction: any = {
+type Field = { value?: string; data?: { custom_id?: string } };
+type Panel = { content?: string; custom_id?: string; allowedMentions?: unknown; components?: Array<{ components: Field[] }>; flags?: number };
+type Submission = { customId?: string; body?: string };
+type NativeReply = Parameters<NonNullable<Parameters<BoardService['deliverNativeCards']>[2]>>[1];
+async function mobile(f: Fixture, channel: string, user = alice, { customId, body }: Submission = {}): Promise<Panel> {
+  let result: Panel | undefined; let flags: number | undefined;
+  const interaction = {
+    deferred: undefined as boolean | undefined,
     id: crypto.randomUUID(),
     guildId: '6',
     commandName: 'diswarm',
@@ -28,27 +35,31 @@ async function mobile(f: Fixture, channel: string, user = alice, customId?: stri
     isFromMessage: () => true,
     options: { getSubcommandGroup: () => 'task', getSubcommand: () => 'reply' },
     fields: { getTextInputValue: () => body },
-    deferReply: async (v: any) => {
+    deferReply: async (v: { flags?: number }) => {
       flags = v.flags;
       interaction.deferred = true;
     },
     deferUpdate: async () => {
       interaction.deferred = true;
     },
-    reply: async (v: any) => {
+    reply: async (v: Panel) => {
       result = v;
     },
-    showModal: async (v: any) => {
+    showModal: async (v: { toJSON(): Panel }) => {
       result = v.toJSON();
     },
-    editReply: async (v: any) => {
+    editReply: async (v: Panel) => {
       result = v;
     }
   };
-  await (new DiscordAdapter(config, f.store, f.board) as any).interact(interaction);
+  await new DiscordAdapter(config, f.store, f.board)['interact'](interaction as unknown as Interaction);
   return { ...result, flags };
 }
-const compose = (v: any) => v.components[0].components[0].data.custom_id as string;
+const compose = (v: Panel) => {
+  const id = v.components?.[0]?.components[0]?.data?.custom_id;
+  if (id === undefined) throw new Error('Missing compose control in ' + JSON.stringify(v));
+  return id;
+};
 
 for (const native of [false, true])
   {test(
@@ -79,15 +90,15 @@ for (const native of [false, true])
         let ticket: string | undefined;
         if (native) {
           const oldPanel = await mobile(f, '90', bob);
-          const openDraft = await mobile(f, '90', bob, compose(oldPanel));
+          const openDraft = await mobile(f, '90', bob, { customId: compose(oldPanel) });
           for (const row of f.store.outgoing()) f.store.delivered(row, '105');
           await f.run('drain');
           const stage = await stageBoardTasks(f.dir, forum, join(scratch, 'stage'), 'live');
           ticket = (await checkTaskCutover(f.dir, forum, stage.directory, 0)).handoff!.ticket;
           await activateTaskWriter(f.dir, forum, stage.directory, ticket);
-          const changed = await mobile(f, '90', bob, openDraft.custom_id, 'Written before handoff');
+          const changed = await mobile(f, '90', bob, { customId: openDraft.custom_id, body: 'Written before handoff' });
           expect(changed.content).toContain('First observed');
-          expect((await mobile(f, '90', bob, compose(changed))).components[0].components[0].value).toBe(
+          expect((await mobile(f, '90', bob, { customId: compose(changed) })).components?.[0]?.components[0]?.value).toBe(
             'Written before handoff'
           );
         }
@@ -97,9 +108,9 @@ for (const native of [false, true])
         const initial = await mobile(f, '90', bob);
         expect(initial.flags).toBe(64);
         expect(initial.content).toContain(tip.text);
-        expect(await mobile(f, '90', alice, compose(initial))).not.toHaveProperty('custom_id');
-        expect(await mobile(f, '91', bob, compose(initial))).not.toHaveProperty('custom_id');
-        const modal = await mobile(f, '90', bob, compose(initial));
+        expect(await mobile(f, '90', alice, { customId: compose(initial) })).not.toHaveProperty('custom_id');
+        expect(await mobile(f, '91', bob, { customId: compose(initial) })).not.toHaveProperty('custom_id');
+        const modal = await mobile(f, '90', bob, { customId: compose(initial) });
         const brief = await f.run('reply-tip', other.id);
         expect(brief.text).toBe(other.text);
         await f.run('post', other.id, 'Unrelated update', '--after', String(brief.entry));
@@ -138,23 +149,23 @@ for (const native of [false, true])
         }
         const winner = await f.run(...args);
         const text = 'My draft with @everyone and a second line\nkept exactly.';
-        const conflict = await mobile(f, '90', bob, modal.custom_id, text);
+        const conflict = await mobile(f, '90', bob, { customId: modal.custom_id, body: text });
         expect(conflict.content).toContain('Worker reply');
         expect(conflict.content).toContain('Review it');
         expect(conflict.allowedMentions).toEqual({ parse: [] });
         const token = compose(conflict);
         // If Discord lost the edited conflict panel, the original button still reopens the submitted text.
-        expect((await mobile(f, '90', bob, compose(initial))).components[0].components[0].value).toBe(text);
+        expect((await mobile(f, '90', bob, { customId: compose(initial) })).components?.[0]?.components[0]?.value).toBe(text);
         await f.restart();
         f.access(async () => false);
-        expect((await mobile(f, '90', bob, token)).content).toContain('unavailable');
+        expect((await mobile(f, '90', bob, { customId: token })).content).toContain('unavailable');
         await expect(f.run('reply-tip', task.id, '--credential-file', key)).rejects.toThrow('unavailable');
         f.access(async () => true);
-        const revised = await mobile(f, '90', bob, token);
-        expect(revised.components[0].components[0].value).toBe(text);
-        const posted = await mobile(f, '90', bob, revised.custom_id, text);
+        const revised = await mobile(f, '90', bob, { customId: token });
+        expect(revised.components?.[0]?.components[0]?.value).toBe(text);
+        const posted = await mobile(f, '90', bob, { customId: revised.custom_id, body: text });
         expect(posted.content).toMatch(/Reply recorded at entry \d+/);
-        expect(await mobile(f, '90', bob, revised.custom_id, text)).toMatchObject({ content: posted.content });
+        expect(await mobile(f, '90', bob, { customId: revised.custom_id, body: text })).toMatchObject({ content: posted.content });
         expect(await f.run(...args)).toEqual(winner);
         const current = await f.run('reply-tip', task.id);
         const binary = (process.env.DISWARM_ACCEPTANCE_BINARY ?? process.env.DISCORDEX_ACCEPTANCE_BINARY);
@@ -196,19 +207,19 @@ for (const native of [false, true])
           reason: expect.objectContaining({ message: expect.stringContaining('discussion changed') })
         });
         const history = await f.run('history', task.id);
-        expect(history.filter((e: any) => e.text === text)).toMatchObject([{ seq: current.entry, after: winner.seq }]);
-        expect(history.filter((e: any) => e.text === 'Worker reply')).toMatchObject([
+        expect(history.filter((e: { text: string }) => e.text === text)).toMatchObject([{ seq: current.entry, after: winner.seq }]);
+        expect(history.filter((e: { text: string }) => e.text === 'Worker reply')).toMatchObject([
           { seq: winner.seq, after: original }
         ]);
         expect(f.store.inputs()).toHaveLength(0);
         const channel = { parent: { type: 15, guildId: '6' } };
-        const deliveryChannel = (payload: any) =>
-          (DiscordAdapter.prototype as any).deliveryChannel.call(
+        const deliveryChannel = (payload: Delivery): Promise<unknown> =>
+          DiscordAdapter.prototype['deliveryChannel'].call(
             {
               board: f.board,
               config,
               channel: async () => channel
-            },
+            } as unknown as DiscordAdapter,
             '90',
             payload
           );
@@ -227,7 +238,7 @@ for (const native of [false, true])
         expect(await deliveryChannel(delivery)).toBe(channel);
         if (ticket) {
           let next = 210;
-          const sent: any[] = [];
+          const sent: NativeReply[] = [];
           const deliver = () =>
             f.board.deliverNativeCards(
               async () => {},
@@ -238,7 +249,7 @@ for (const native of [false, true])
               }
             );
           while (await deliver()) {}
-          expect(sent.filter((p) => p.boardTask.contributor)).toMatchObject([
+          expect(sent.filter((p) => p.boardTask?.contributor)).toMatchObject([
             { boardTask: { contributor: { member: bob, recordAfter: '100' } } }
           ]);
           const head = await f.run('seal-native', ticket);
@@ -270,7 +281,7 @@ for (const native of [false, true])
             async () => true
           );
           recovered.listen(restore.directory);
-          const run = (...args: string[]) => boardCli(restore.directory, args).then(JSON.parse);
+          const run = (...cliArgs: string[]) => boardCli(restore.directory, cliArgs).then(JSON.parse);
           expect(await run('history', task.id)).toEqual(history);
           expect(await run(...args)).toEqual(winner);
           expect(await run('reply-tip', task.id)).toMatchObject({ entry: history.at(-1).seq });
@@ -316,7 +327,7 @@ for (const native of [false, true])
             channel: '90',
             recordAfter: '1002'
           });
-          expect((await mobile(f, '90', bob, token)).content).toContain('again');
+          expect((await mobile(f, '90', bob, { customId: token })).content).toContain('again');
           expect(await f.run('reply-tip', task.id)).toMatchObject({ text: task.text });
           await expect(f.run('post', task.id, 'wrong adoption', '--after', String(latest.entry))).rejects.toThrow(
             'discussion changed'

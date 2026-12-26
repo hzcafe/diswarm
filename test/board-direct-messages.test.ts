@@ -1,3 +1,4 @@
+import type { REST } from 'discord.js';
 import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
@@ -44,8 +45,8 @@ test('two members open one pair on Discord, see their readers and mark through t
     const list = await phone(admin)({ button: observe.control('Observed conversations') });
     const read = await phone(admin)({ select: list.control('Open conversation'), values: ['0'] });
     expect(read.content).toContain('Read-only observer');
-    expect(read.controls.some((c: any) => c.label === 'Write')).toBe(false);
-    expect(read.embeds.map((x: any) => x.description)).toEqual(['The smaller GIF', 'After the page opened']);
+    expect(read.controls.some((c: { label?: string }) => c.label === 'Write')).toBe(false);
+    expect(read.embeds.map((x: { description?: string }) => x.description)).toEqual(['The smaller GIF', 'After the page opened']);
     await expect(
       f.board.directMessages!.send({ member: admin }, pair.id, view.version, 'observer', 'impersonate')
     ).rejects.toThrow('unavailable');
@@ -73,7 +74,7 @@ test('a conversation with a hundred operators fits one Discord message and pages
       const lines = page.content.split('\n').slice(1);
       expect(lines.length).toBeLessThanOrEqual(12);
       for (const line of lines) seen.add(line);
-      if (!page.controls.some((c: any) => c.label === 'More readers')) break;
+      if (!page.controls.some((c: { label?: string }) => c.label === 'More readers')) break;
       page = await a({ button: page.control('More readers') });
     }
     expect(seen.size).toBe(102);
@@ -102,8 +103,8 @@ test('peer messaging uses enrolled workers, current owner consent and read-only 
     const other = await d().open({ member: bob }, id);
     expect(other).toEqual(pair);
     expect((await d().view({ member: alice }, pair.id)).participant).toBe(false);
-    expect((await d().view({ member: bob }, pair.id)).readers.sort()).toEqual(
-      [id, human(alice), human(bob), human(admin)].sort()
+    expect((await d().view({ member: bob }, pair.id)).readers.toSorted()).toEqual(
+      [id, human(alice), human(bob), human(admin)].toSorted()
     );
     await expect(d().mark({ member: alice }, pair.id, rev, 1)).rejects.toThrow('unavailable');
     await expect(d().send({ member: alice }, pair.id, rev, 'bad', 'pretend')).rejects.toThrow('unavailable');
@@ -116,7 +117,7 @@ test('peer messaging uses enrolled workers, current owner consent and read-only 
     await d().permission(alice, agent, { expected: 2, enabled: true, request: 'restore' });
     await expect(cli('send', pair.id, rev, 'Stale')).rejects.toThrow('audience changed');
     const after = await cli('read', pair.id);
-    expect(after.items.map((m: any) => m.body)).toEqual(['Reviewed patch']);
+    expect(after.items.map((m: { body: string }) => m.body)).toEqual(['Reviewed patch']);
     await d().send({ member: bob }, pair.id, after.version, 'reply', 'Thank you', 1);
     expect((await cli('read', pair.id, '1')).items[0]).toMatchObject({
       replyTo: 1,
@@ -143,7 +144,7 @@ test('the pilot sends the reviewed binary once, downloads it privately from Disc
       f.board,
       f.store,
       { ...config, ...opts, stateDir: f.dir },
-      { get: async () => [{ id: '1', content: 'public' }] } as any,
+      { get: async () => [{ id: '1', content: 'public' }] } as unknown as REST,
       '81',
       alice,
       agent,
@@ -197,7 +198,7 @@ test('Activity clears only the captured incoming DMs with the same audience, and
     }
     await held();
     await dm.send({ member: bob }, id, version, 'respond', 'Reply to writer');
-    expect((await pending).items.map((m: any) => m.body)).toEqual(['Reply to writer']);
+    expect((await pending).items.map((m: { body: string }) => m.body)).toEqual(['Reply to writer']);
     const denial = cli('wait', id, '3', '--wait-seconds', '10').then(
       () => null,
       (e) => String(e)

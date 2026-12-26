@@ -4,9 +4,11 @@ import { join } from 'node:path';
 import { MessageFlags } from 'discord.js';
 import { fixture, alice, bob, forum } from './board-navigation-fixture.js';
 
-function control(panel: any, label: string): string {
-  const buttons = panel.components.flatMap((r: any) => r.toJSON().components);
-  const button = buttons.find((b: any) => b.label === label);
+type PanelButton = { label?: string; custom_id: string };
+type Panel = { components: Array<{ toJSON(): { components: PanelButton[] } }> };
+function control(panel: Panel, label: string): string {
+  const buttons = panel.components.flatMap((r) => r.toJSON().components);
+  const button = buttons.find((b) => b.label === label);
   if (!button) throw new Error('Missing ' + label + ' in ' + JSON.stringify(panel));
   return button.custom_id;
 }

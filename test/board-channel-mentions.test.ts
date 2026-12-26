@@ -182,7 +182,7 @@ test('scheduled group delivery selects the members present when the runner dispa
     } while (Date.now() < deadline);
     expect(delivered).toMatchObject({ state: 'done', sent: 1 });
     expect((await b().mentions(writer, name, path)).items).toMatchObject([
-      { message: delivered!.last, reason: 'humans', seen: false }
+      { message: delivered?.last, reason: 'humans', seen: false }
     ]);
   } finally {
     await f.close();

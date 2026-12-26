@@ -22,7 +22,7 @@ test('managed evidence revisions keep native edit and file permissions across re
     const reader = 'discord:333';
     const outsider = 'discord:444';
   let board = await openBoardAuthority(dir);
-  async function post(actor: string, path: string, body: object, status: number, can?: string) {
+  async function post(actor: string, path: string, body: object, { status, can }: { status: number; can?: string }) {
     const r = await board.request(actor, path, {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...(can ? { 'x-board-can': can } : {}) },
@@ -54,45 +54,44 @@ test('managed evidence revisions keep native edit and file permissions across re
     const a = await upload(author, 'initial.txt');
       const b = await upload(author, 'revised.txt');
       const hidden = await upload(outsider, 'private.txt');
-    const { message: root } = await post(author, '/messages', { channel: 'tasks/7', text: 'Root', noSync: true }, 201);
+    const { message: root } = await post(author, '/messages', { channel: 'tasks/7', text: 'Root', noSync: true }, { status: 201 });
     const { message: reply } = await post(
       author,
       '/messages',
       { re: root.id, text: 'Before', attachments: [a], noSync: true },
-      201
+      { status: 201 }
     );
     const edit = '/messages/' + reply.id + '/edit';
     const body = { text: '', revision: reply.revision, discordEvidence: { attachments: [b], observation } };
-    await post(author, edit, body, 400);
+    await post(author, edit, body, { status: 400 });
     await board.close();
     board = await openBoardAuthority(dir, { canAct: async () => true, evidenceEdits: true });
     expect((await peer(a)).status).toBe(200);
     expect((await peer(b)).status).toBe(404);
-    await post(reader, edit, body, 403);
+    await post(reader, edit, body, { status: 403 });
     await post(
       author,
       edit,
       { ...body, discordEvidence: { attachments: [hidden], observation } },
-      404,
-      'tasks/7=read,post'
+      { status: 404, can: 'tasks/7=read,post' }
     );
-    await post(author, edit, { text: '', revision: reply.revision }, 400);
-    await post(author, edit, { text: '', discordEvidence: body.discordEvidence }, 400);
-    await post(author, edit, body, 200);
-    await post(author, edit, body, 409);
+    await post(author, edit, { text: '', revision: reply.revision }, { status: 400 });
+    await post(author, edit, { text: '', discordEvidence: body.discordEvidence }, { status: 400 });
+    await post(author, edit, body, { status: 200 });
+    await post(author, edit, body, { status: 409 });
     expect((await peer(a)).status).toBe(404);
     expect(await (await peer(b)).text()).toBe('revised.txt');
     const current = async () => (await (await board.request(author, '/messages/' + root.id)).json()).replies[0];
     let saved = await current();
     expect(saved).toMatchObject({ id: reply.id, text: '', attachments: [{ id: b }] });
-    await post(author, edit, { text: 'Caption', revision: saved.revision }, 200);
+    await post(author, edit, { text: 'Caption', revision: saved.revision }, { status: 200 });
     saved = await current();
     expect(saved).toMatchObject({ id: reply.id, text: 'Caption', attachments: [{ id: b }] });
     await post(
       author,
       edit,
       { ...body, revision: saved.revision, discordEvidence: { attachments: [], observation } },
-      200
+      { status: 200 }
     );
     await board.close();
     board = await openBoardAuthority(dir, { canAct: async () => true, evidenceEdits: true });
@@ -165,12 +164,30 @@ test('the native sync API attributes a removal to the registered observer throug
   }
 });
 
+type FakeAttachment = { name: string; url: string; size: number };
+type FakeMessage = {
+  id: string;
+  content: string;
+  channelId: string;
+  guildId: string;
+  author: { id: string; bot: boolean };
+  channel: ThreadChannel;
+  type: MessageType;
+  attachments: Map<string, FakeAttachment>;
+  editedTimestamp?: number;
+  reference?: { channelId: string; messageId: string } | null;
+  partial?: boolean;
+  fetch?: () => Promise<never>;
+};
+const asMessage = (fake: FakeMessage) => fake as unknown as Message;
+
 test('native task discussion records Discord evidence and exact replies once through reconnect, sealing and cold rollback', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dx-forum-ingress-'));
   const member = '888888888888888888';
-  const config = { guildId: '3', boardForumId: '7', allowedUserIds: [member, '78'] } as Config;
+  const configFields: Partial<Config> = { guildId: '3', boardForumId: '7', allowedUserIds: [member, '78'] };
+  const config = configFields as Config;
   let state = join(root, 'state');
-  const visible = new Map<string, Message>();
+  const visible = new Map<string, FakeMessage>();
   const fetched: string[] = [];
   const thread = {
     isThread: () => true,
@@ -180,7 +197,7 @@ test('native task discussion records Discord evidence and exact replies once thr
         if (!query.message) return new Map([...visible].filter(([id]) => BigInt(id) > BigInt(query.after!)));
         fetched.push(query.message);
         const message = visible.get(query.message);
-        if (message) return message;
+        if (message) return asMessage(message);
         throw Object.assign(new Error('Unknown message'), { code: 10008, status: 404 });
       }
     }
@@ -190,18 +207,17 @@ test('native task discussion records Discord evidence and exact replies once thr
     parentId: '7',
     messages: { fetch: async () => new Map() }
   } as unknown as ThreadChannel;
-  const message = (id: string, content: string, author = member, editedTimestamp?: number): Message =>
-    ({
-      id,
-      content,
-      channelId: '90',
-      guildId: '3',
-      author: { id: author, bot: false },
-      channel: thread,
-      type: MessageType.Default,
-      attachments: new Map(),
-      editedTimestamp
-    }) as unknown as Message;
+  const message = (id: string, content: string, author = member, editedTimestamp?: number): FakeMessage => ({
+    id,
+    content,
+    channelId: '90',
+    guildId: '3',
+    author: { id: author, bot: false },
+    channel: thread,
+    type: MessageType.Default,
+    attachments: new Map(),
+    editedTimestamp
+  });
   const open = () => {
     const store = new Store(join(state, 'discordex.sqlite'));
     const board = new BoardService(
@@ -230,7 +246,7 @@ test('native task discussion records Discord evidence and exact replies once thr
     store.close();
   };
   const run = boardCommands(() => state);
-  const receive = (msg: Message) => adapter['receive'](msg);
+  const receive = (msg: FakeMessage) => adapter['receive'](asMessage(msg));
   const pending = () =>
     store.db.query('SELECT forum,channel,boundary,message FROM board_pending_messages ORDER BY message').all();
   const data = Buffer.from('Member discussion fixture\n');
@@ -257,7 +273,7 @@ test('native task discussion records Discord evidence and exact replies once thr
       channel: '89',
       recordAfter: '80'
     });
-    const stagedMessage = { ...message('82', 'Before transfer'), channelId: '89', channel: stagedThread } as Message;
+    const stagedMessage: FakeMessage = { ...message('82', 'Before transfer'), channelId: '89', channel: stagedThread };
     await receive(stagedMessage);
     // Older bridge facts kept attachment IDs on the source, without a per-file Discord ID.
     const oldSource = { channel: '89', message: '83' };
@@ -288,11 +304,11 @@ test('native task discussion records Discord evidence and exact replies once thr
     const stage = await stageBoardTasks(state, '7', join(root, 'stages'), 'live');
     const { ticket } = (await checkTaskCutover(state, '7', stage.directory, 0)).handoff!;
     const park = await activateTaskWriter(state, '7', stage.directory, ticket);
-    const stagedEdit = {
+    const stagedEdit: FakeMessage = {
       ...stagedMessage,
       content: 'Correction to the original task',
       editedTimestamp: 900
-    } as Message;
+    };
     await receive(stagedEdit);
     expect((await run('history', stagedTask.id)).at(-1)).toMatchObject({
       type: 'message.edited',
@@ -331,12 +347,12 @@ test('native task discussion records Discord evidence and exact replies once thr
     store.db.exec('DROP TRIGGER interrupt_discord');
     await close();
     ({ store, board, inbox, adapter } = open());
-    const reply = {
+    const reply: FakeMessage = {
       ...message('402', 'Read the attached evidence'),
       reference: { channelId: '90', messageId: '400' },
       type: MessageType.Reply,
       attachments: new Map([['410', { name: 'evidence.txt', url, size: data.length }]])
-    } as unknown as Message;
+    };
     visible.set('402', reply);
     await inbox.catchUp();
     await receive(original);
@@ -358,14 +374,14 @@ test('native task discussion records Discord evidence and exact replies once thr
     expect(downloads).toBe(1);
     expect(pending()).toEqual([]);
     expect(store.db.query('SELECT message,payload,delivered FROM board_managed_replies ORDER BY entry').all()).toEqual(
-      ['400', '402'].map((message) => ({ message, payload: null, delivered: 1 }))
+      ['400', '402'].map((id) => ({ message: id, payload: null, delivered: 1 }))
     );
     const cut = board.snapshotDiscussion(task);
     expect([...board.discussionLines(task.id, '90', cut)].map((line) => JSON.parse(line).message)).toEqual([
       '400',
       '402'
     ]);
-    const correction = { ...reply, content: 'Corrected evidence caption', editedTimestamp: 1010 } as Message;
+    const correction: FakeMessage = { ...reply, content: 'Corrected evidence caption', editedTimestamp: 1010 };
     visible.set('402', correction);
     store.db.exec(
       "CREATE TRIGGER interrupt_edit BEFORE UPDATE OF response ON board_managed_requests WHEN NEW.request='discord-message:402:1010' BEGIN SELECT RAISE(ABORT,'lost edit acknowledgement'); END"
@@ -376,8 +392,8 @@ test('native task discussion records Discord evidence and exact replies once thr
     ({ store, board, inbox, adapter } = open());
     await inbox.catchUp();
     await receive(correction);
-    await receive({ ...reply, content: 'Out-of-order correction', editedTimestamp: 500 } as Message);
-    const finalCaption = { ...correction, content: 'Second correction', editedTimestamp: 1011 } as Message;
+    await receive({ ...reply, content: 'Out-of-order correction', editedTimestamp: 500 });
+    const finalCaption: FakeMessage = { ...correction, content: 'Second correction', editedTimestamp: 1011 };
     await receive(finalCaption);
     visible.set('402', finalCaption);
     let live = await run('history', task.id);
@@ -404,14 +420,14 @@ test('native task discussion records Discord evidence and exact replies once thr
     expect(pending()).toEqual([]);
     // Lose the native deletion after the platform mapping commits. After the restart the removal finishes on
     // the same reply, which Discord has already removed and whose only remaining evidence is the local receipt.
-    const gone = { ...reply, id: '404', content: 'Time-limited evidence', reference: null } as Message;
+    const gone: FakeMessage = { ...reply, id: '404', content: 'Time-limited evidence', reference: null };
     await receive(gone);
     const goneEntry = (await run('history', task.id)).at(-1);
-    const child = {
+    const child: FakeMessage = {
       ...message('406', 'Follow-up on the withdrawn evidence'),
       reference: { channelId: '90', messageId: '404' },
       type: MessageType.Reply
-    } as unknown as Message;
+    };
     await receive(child);
     const cutBeforeRemoval = board.snapshotDiscussion(task);
     const file = (seq: number, name: string, digest = hash) =>
@@ -480,13 +496,13 @@ test('native task discussion records Discord evidence and exact replies once thr
     expect(board.discussionSource('90', '400')?.type).toBe('message.replied');
     await inbox.remove('89', '404');
     const missing = Object.assign(new Error('Unknown message'), { code: 10008, status: 404 });
-    await inbox.receive({
+    await inbox.receive(asMessage({
       ...stagedEdit,
       partial: true,
       fetch: async () => {
         throw missing;
       }
-    } as unknown as Message);
+    }));
     expect(board.discussionSource('89', '82')).toMatchObject({ type: 'message.deleted' });
     expect(pending()).toEqual([]);
     live = await run('history', task.id);
@@ -511,11 +527,11 @@ test('native task discussion records Discord evidence and exact replies once thr
     } finally {
       verifyDb.close();
     }
-    const replacement = {
+    const replacement: FakeMessage = {
       ...finalCaption,
       editedTimestamp: 1100,
       attachments: new Map([['411', { name: 'evidence.txt', url, size: data.length }]])
-    } as unknown as Message;
+    };
     const receipt = (stamp: number) =>
       store.db
         .query<
@@ -544,7 +560,7 @@ test('native task discussion records Discord evidence and exact replies once thr
     await expect(file(entries[1].seq, 'withdrawn-identical.txt')).rejects.toThrow('removed');
     await file(sameSeq, 'new-identical.txt');
     expect(await readFile(join(root, 'new-identical.txt'))).toEqual(data);
-    const multi = {
+    const multi: FakeMessage = {
       ...replacement,
       content: '',
       editedTimestamp: 1101,
@@ -553,7 +569,7 @@ test('native task discussion records Discord evidence and exact replies once thr
         ['413', { name: 'evidence.txt', url, size: data.length }],
         ['412', { name: 'evidence.txt', url: url2, size: second.length }]
       ])
-    } as unknown as Message;
+    };
     const upstream = join(state, 'board', 'task-writers', '7', park.directory!, 'upstream');
     store.db.exec(
       "CREATE TRIGGER lose_upload BEFORE DELETE ON board_pending_discord_upload WHEN OLD.discord_id='412' BEGIN SELECT RAISE(ABORT,'lost upload acknowledgement'); END"
@@ -586,7 +602,7 @@ test('native task discussion records Discord evidence and exact replies once thr
     ]);
     await file(multiSeq, 'multi-second.txt', hash2);
     expect(await readFile(join(root, 'multi-second.txt'))).toEqual(second);
-    const fileRemoved = { ...multi, editedTimestamp: 1111, attachments: new Map() } as unknown as Message;
+    const fileRemoved: FakeMessage = { ...multi, editedTimestamp: 1111, attachments: new Map() };
     await receive(fileRemoved);
     expect((await run('history', task.id)).at(-1)).toMatchObject({
       type: 'message.edited',
@@ -594,14 +610,14 @@ test('native task discussion records Discord evidence and exact replies once thr
       source: { message: '402', replyTo: '400', editedAt: 1111 }
     });
     await expect(file(multiSeq, 'withdrawn-second.txt', hash2)).rejects.toThrow('removed');
-    const returned = {
+    const returned: FakeMessage = {
       ...multi,
       content: 'Current evidence',
       editedTimestamp: 1120,
       attachments: new Map([['412', { name: 'evidence.txt', url: url2, size: second.length }]])
-    } as unknown as Message;
+    };
     await receive(returned);
-    const latest = { ...returned, content: 'Current caption', editedTimestamp: 1121 } as Message;
+    const latest: FakeMessage = { ...returned, content: 'Current caption', editedTimestamp: 1121 };
     await receive(latest);
     visible.set('402', latest);
     await receive(replacement);
@@ -617,13 +633,13 @@ test('native task discussion records Discord evidence and exact replies once thr
       .map((l) => JSON.parse(l))
       .find((e) => e.message === '402');
     expect(snapshot.files).toMatchObject([{ name: 'evidence.txt', hash: hash2 }]);
-    const legacyEdit = {
+    const legacyEdit: FakeMessage = {
       ...stagedMessage,
       id: '83',
       content: 'Edited evidence',
       editedTimestamp: 1001,
       attachments: new Map([['420', { name: 'legacy.txt', url, size: data.length }]])
-    } as unknown as Message;
+    };
     await receive(legacyEdit);
     const oldRevision = store.db
       .query<
@@ -642,7 +658,7 @@ test('native task discussion records Discord evidence and exact replies once thr
     await receive(edited);
     await inbox.remove('90', '402');
     expect(pending()).toEqual(
-      ['400', '402'].map((message) => ({ forum: '7', channel: '90', boundary: '100', message }))
+      ['400', '402'].map((id) => ({ forum: '7', channel: '90', boundary: '100', message: id }))
     );
     expect(fetched).toEqual(['400', '402', '404', '402']);
     visible.set('400', edited);
@@ -715,19 +731,20 @@ test('native task discussion records Discord evidence and exact replies once thr
     ).toEqual([child.content, edited.content]);
     expect(board.discussionSource('90', '406')?.replyTo).toBe('404');
     const unknown = stageProof.discussion.copies.find((copy: { message: string }) => copy.message === '84').files[0];
+    const liveIds: string[] = [retained.native, unknown.native];
     expect(
       store.db
         .query<{ id: string }, []>('SELECT id FROM board_native_file_links WHERE live=1 ORDER BY id')
         .all()
         .map((row) => row.id)
-    ).toEqual([retained.native, unknown.native].sort());
+    ).toEqual(liveIds.toSorted());
     // Reopen an older recovered link table before a same-content replacement on the source writer.
     store.db.exec('ALTER TABLE board_native_file_links DROP COLUMN discord_id');
     await receive({
       ...legacyEdit,
       editedTimestamp: 1002,
       attachments: new Map([['421', { name: 'legacy.txt', url, size: data.length }]])
-    } as unknown as Message);
+    });
     expect(
       store.db.query('SELECT discord_id,live FROM board_native_file_links WHERE id=?').get(retained.native)
     ).toEqual({ discord_id: '420', live: 0 });
@@ -736,7 +753,7 @@ test('native task discussion records Discord evidence and exact replies once thr
       id: '84',
       editedTimestamp: 1003,
       attachments: new Map([['432', { name: 'legacy.txt', url, size: data.length }]])
-    } as unknown as Message);
+    });
     expect(
       store.db.query('SELECT discord_id,live FROM board_native_file_links WHERE id=?').get(unknown.native)
     ).toEqual({ discord_id: null, live: 0 });

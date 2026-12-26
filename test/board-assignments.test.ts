@@ -5,16 +5,26 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/store.js';
 import { BoardService } from '../src/board-service.js';
+import type { Interaction } from 'discord.js';
 import { DiscordAdapter } from '../src/discord.js';
 import type { Config } from '../src/config.js';
 import type { DecisionAccess } from '../src/board-decisions.js';
 import { runBoardWorker } from '../src/board-worker.js';
 
 const alice = '111111111111111111'; const bob = '222222222222222222';
-const config = {guildId:'guild',boardForumId:'forum',allowedUserIds:[alice,bob]} as Config;
+const configFields: Partial<Config> = {guildId:'guild',boardForumId:'forum',allowedUserIds:[alice,bob]};
+const config = configFields as Config;
+type Option = { value: string };
+type Control = { label?: string; custom_id: string; options?: Option[] };
+type Row = { toJSON(): { components: Control[] } };
+type Reply = { content?: string; custom_id?: string; components: Row[] };
+type Form = { content?: string; custom_id: string; components: Array<{ components: Array<{ required?: boolean }> }> };
+const firstControl = (reply: Reply) => reply.components[0]!.toJSON().components[0]!;
+const buttonId = (message: Reply, name: string) => message.components[0]!.toJSON().components.find((x) => x.label === name)!.custom_id;
+const allowAll: DecisionAccess = async () => true;
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(),'board-assign-')); const db = join(dir,'board.sqlite');
-  let store = new Store(db); let access: DecisionAccess = async () => true;
+  let store = new Store(db); let access: DecisionAccess = allowAll;
   const start = () => {
     const board = new BoardService(store,'forum',()=>{},{projectRoots:[dir]},(...args)=>access(...args));
     board.listen(dir); return board;
@@ -23,16 +33,16 @@ function fixture() {
   const run = boardCommands(dir);
   let seq = 100;
   const mobile = async (kind:'open'|'pick'|'page', post:string, opt:{ user?:string; control?:string; choice?:string; request?:string }={}) => {
-    let reply:any;
+    let reply: Reply | undefined;
     const member = opt.user ?? alice;
-    const interaction:any = {commandName:'diswarm',guildId:'guild',channelId:post,channel:{id:post,parentId:'forum',guildId:'guild',isThread:()=>true},
+    const interaction = {deferred: undefined as boolean | undefined, commandName:'diswarm',guildId:'guild',channelId:post,channel:{id:post,parentId:'forum',guildId:'guild',isThread:()=>true},
       id:opt.request??String(++seq),user:{id:member},isChatInputCommand:()=>kind==='open',isButton:()=>kind==='page',isStringSelectMenu:()=>kind==='pick',isModalSubmit:()=>false,
       customId:opt.control,values:[opt.choice],options:{getSubcommandGroup:()=>'task',getSubcommand:()=>'assign'},
       deferUpdate:async()=>{interaction.deferred=true;},deferReply:async()=>{interaction.deferred=true;},
-      followUp:async(v:any)=>{reply=v;},editReply:async(v:any)=>{reply=v;},reply:async(v:any)=>{reply=v;}};
+      followUp:async(v:Reply)=>{reply=v;},editReply:async(v:Reply)=>{reply=v;},reply:async(v:Reply)=>{reply=v;}};
     const adapter = new DiscordAdapter(config,store,board);
-    await (adapter as any).interact(interaction);
-    return reply;
+    await adapter['interact'](interaction as unknown as Interaction);
+    return reply!;
   };
   return {dir,run,mobile,get board(){return board;},get store(){return store;},
     access(fn: DecisionAccess) {access=fn;},
@@ -46,7 +56,7 @@ function fixture() {
     async close() { await board.close(); store.close(); rmSync(dir,{recursive:true,force:true}); }
   };
 }
-const control = (reply:any) => reply.components[0].toJSON().components[0].custom_id;
+const control = (reply: Reply) => firstControl(reply).custom_id;
 test('assigned profiles take priority over older trusted work, reassignment preserves a lease and wakes the next eligible worker',async()=>{
   const f=fixture(); const run=(profile:string,...args:string[])=>f.run(...args,'--profile',profile);
   try {
@@ -87,8 +97,8 @@ test('a Discord assignment is independent of an Inbox grant, binds the exact own
     await f.board.decisions.link(alice,a.agent,'1010','link');
     await expect(a.run('show',task.id)).rejects.toThrow('unavailable');
     const menu=await f.mobile('open','1010');
-    const opts=menu.components[0].toJSON().components[0].options;
-    expect(opts.map((o:any)=>o.value)).toEqual(['pool','discord:'+alice,a.actor,sibling.actor]);
+    const opts=firstControl(menu).options!;
+    expect(opts.map((o)=>o.value)).toEqual(['pool','discord:'+alice,a.actor,sibling.actor]);
     expect((await f.mobile('pick','1010',{control:control(menu),choice:foreign.actor})).content).toContain('belonging');
     expect((await f.mobile('pick','1010',{control:control(menu),choice:a.actor,user:bob})).content).toContain('creator');
     expect((await f.mobile('pick','1010',{control:control(menu),choice:a.actor})).content).toContain(a.actor);
@@ -256,19 +266,19 @@ test('two phones cannot lift each other’s holds with stale controls and comple
   const f=fixture(); const adapter=new DiscordAdapter(config,f.store,f.board);
   let seq=200;
   const thread={id:'1000',parentId:'forum',guildId:'guild',isThread:()=>true};
+  const task=f.adopt(thread.id);
   const click=async (customId:string,user=alice,fields?:Record<string,string>)=>{
-    let response:any;
-    await (adapter as any).interact({id:String(++seq),customId,guildId:'guild',channelId:thread.id,channel:thread,user:{id:user},
+    let response: Form | undefined;
+    await adapter['interact']({id:String(++seq),customId,guildId:'guild',channelId:thread.id,channel:thread,user:{id:user},
       isChatInputCommand:()=>false,isButton:()=>fields===undefined,isModalSubmit:()=>fields!==undefined,isFromMessage:()=>true,
-      deferUpdate:async()=>{},showModal:async(v:any)=>{response=v.toJSON();},reply:async(v:any)=>{response=v;},followUp:async(v:any)=>{response=v;},
-      fields:{getTextInputValue:(id:string)=>fields![id]??''}});
-    return response;
+      deferUpdate:async()=>{},showModal:async(v:{toJSON():Form})=>{response=v.toJSON();},reply:async(v:Form)=>{response=v;},followUp:async(v:Form)=>{response=v;},
+      fields:{getTextInputValue:(id:string)=>fields![id]??''}} as unknown as Interaction);
+    return response!;
   };
   const button=(label:string)=>{
     const card=JSON.parse(f.store.outgoing().find(row=>JSON.parse(row.payload).boardTask?.id===task.id)!.payload);
-    return card.buttons.find((b:any)=>b.label===label).id;
+    return card.buttons.find((b:{label:string;id:string})=>b.label===label).id;
   };
-  const task=f.adopt(thread.id);
   try {
     const gate=await f.run('create','Dependency');
     f.board.act(task.owner,'needs',{action:'needs',id:task.id,needs:[gate.id]});
@@ -288,7 +298,7 @@ test('two phones cannot lift each other’s holds with stale controls and comple
     expect(f.board.tasks.get(task.id).state).toBe('ready');
     await click(button('Claim'),bob);
     const result=await click(button('Complete'),bob);
-    expect(result.components[0].components[0].required).toBe(false);
+    expect(result.components[0]!.components[0]!.required).toBe(false);
     expect((await click(result.custom_id,alice,{reason:'unverified'})).content).toContain('no longer yours');
     await click(result.custom_id,bob,{reason:'Accepted the turquoise version'});
     expect(f.board.tasks.get(task.id)).toMatchObject({state:'completed',result:'Accepted the turquoise version',holder:'discord:'+bob});
@@ -356,8 +366,8 @@ test('socket label edits, plan filters and ready claims survive replay and a reb
     const plan=await run('lead','plan','release','--file',file);
     expect((await run('lead','show',plan.tasks[0].id)).labels).toEqual({role:'review',lane:'ship'});
     const opts=['--label','role=review','--label','lane=media','--label','lane=ship','--label','board.task=ready'];
-    expect((await run('lead','list',...opts,'--by',ready.owner,'--state','ready')).map((t:any)=>t.id)).toEqual([ready.id,plan.tasks[0].id]);
-    expect((await run('lead','list','--for','pool','--label','lane=media')).map((t:any)=>t.id)).toEqual([ready.id]);
+    expect((await run('lead','list',...opts,'--by',ready.owner,'--state','ready')).map((t:{id:string})=>t.id)).toEqual([ready.id,plan.tasks[0].id]);
+    expect((await run('lead','list','--for','pool','--label','lane=media')).map((t:{id:string})=>t.id)).toEqual([ready.id]);
     const held=await run('worker','claim','--ready','--from',ready.owner,...opts,'--request-id','next');
     expect(held.id).toBe(plan.tasks[0].id);
     const reply=await run('worker','post',ready.id,'Evidence attached');
@@ -494,34 +504,33 @@ test('the mobile claim receipt renews, releases and finishes unlinked tasks usin
   const checks:string[]=[];
   const owner='local:'+process.getuid!()+'+operator';
   const interact=async(command:string,customId?:string,modal=false)=>{
-    let response:any;
-    const input:any={guildId:'guild',channelId:'forum',channel:{id:'forum',isThread:()=>false},commandName:'diswarm',
+    let response: Reply | undefined;
+    const input={deferred: undefined as boolean | undefined, guildId:'guild',channelId:'forum',channel:{id:'forum',isThread:()=>false},commandName:'diswarm',
       user:{id:alice},id:crypto.randomUUID(),isChatInputCommand:()=>!customId,isButton:()=>!!customId&&!modal,
       isModalSubmit:()=>modal,isFromMessage:()=>modal,customId,options:{getSubcommandGroup:()=>'task',getSubcommand:()=>command,
         getInteger:()=>null,getBoolean:()=>true,getString:(key:string)=>key==='from'?owner:null},
       fields:{getTextInputValue:()=> 'Checked the final image'},
-      showModal:async(v:any)=>{response=v.toJSON();},deferUpdate:async()=>{input.deferred=true;},
-      deferReply:async(v:any)=>{checks.push(String(v.flags));input.deferred=true;},
-      editReply:async(v:any)=>{response=v;},reply:async(v:any)=>{response=v;},followUp:async(v:any)=>{response=v;}};
-    await (new DiscordAdapter(config,f.store,f.board) as any).interact(input);
-    return response;
+      showModal:async(v:{toJSON():Reply})=>{response=v.toJSON();},deferUpdate:async()=>{input.deferred=true;},
+      deferReply:async(v:{flags?:number})=>{checks.push(String(v.flags));input.deferred=true;},
+      editReply:async(v:Reply)=>{response=v;},reply:async(v:Reply)=>{response=v;},followUp:async(v:Reply)=>{response=v;}};
+    await new DiscordAdapter(config,f.store,f.board)['interact'](input as unknown as Interaction);
+    return response!;
   };
-  const button=(message:any,name:string)=>message.components[0].toJSON().components.find((x:any)=>x.label===name).custom_id;
   try {
     const pending=await f.run('create','Examine media','--profile','operator');
     const open=await interact('list');
-    const first=await interact('list',button(open,'Take next'));
-    const oldComplete=await interact('list',button(first,'Complete'));
+    const first=await interact('list',buttonId(open,'Take next'));
+    const oldComplete=await interact('list',buttonId(first,'Complete'));
     await f.restart();
-    const renewed=await interact('list',button(first,'Renew'));
+    const renewed=await interact('list',buttonId(first,'Renew'));
     expect(renewed.content).toContain('epoch 1');
-    const released=await interact('list',button(first,'Release'));
+    const released=await interact('list',buttonId(first,'Release'));
     expect(released.content).toContain('ready');
-    const again=await interact('list',button(released,'Open ready queue'));
-    const second=await interact('list',button(again,'Take next'));
+    const again=await interact('list',buttonId(released,'Open ready queue'));
+    const second=await interact('list',buttonId(again,'Take next'));
     expect(second.content).toContain('epoch 2');
     expect((await interact('list',oldComplete.custom_id,true)).content).toContain('no longer');
-    const final=await interact('list',button(second,'Complete'));
+    const final=await interact('list',buttonId(second,'Complete'));
     expect((await interact('list',final.custom_id,true)).content).toContain('completed');
     expect(f.board.tasks.get(pending.id)).toMatchObject({state:'completed',epoch:2,result:'Checked the final image'});
     expect(checks).toEqual(['64']);

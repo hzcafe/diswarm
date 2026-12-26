@@ -13,6 +13,7 @@ import { alice, bob, config, fixture, forum } from './board-navigation-fixture.j
 const base = Date.UTC(2026, 0, 12);
   const operator = '333333333333333333';
 const cfg = { ...config, allowedUserIds: [alice, bob, operator], boardOperatorUserIds: [alice, operator] };
+const source = (id: string, channel = '81') => ({ channel, message: id });
 const iso = (n: number) => new Date(n).toISOString();
 const snow = (ms: number, ordinal = 0) => String((BigInt(ms) - 1420070400000n) * 4194304n + BigInt(ordinal));
 const file = (name: string, discordId: string, size: number) => ({
@@ -30,7 +31,7 @@ test('operator analytics measures the original author and clock, resolved addres
   const report = (member = operator, end = base + 86400000) => f.run('analytics', member, iso(base), iso(end));
   const device = (member: string) =>
     chatDevice(
-      (i) => (new DiscordAdapter(cfg, f.store, f.board) as any).interact(i),
+      (i) => new DiscordAdapter(cfg, f.store, f.board)['interact'](i),
       cfg.guildId,
       forum,
       forum,
@@ -50,7 +51,6 @@ test('operator analytics measures the original author and clock, resolved addres
     f.access(async (member, id) => !(member === operator && id === '82'));
     now = base;
     const target = '@[' + agentActor + ']';
-      const source = (id: string, channel = '81') => ({ channel, message: id });
     const original = snow(now);
       const early = file('one.txt', snow(now, 10), 17);
     f.post(task.id, { text: 'wrong ' + target, source: source(original), files: [early] });
@@ -184,7 +184,7 @@ test('DMs use current owner consent, preserve Unicode metrics and pair each addr
     expect(data.messages).toMatchObject({
       messages: 4,
       words: 6,
-      characters: [...'Café isn’t 東京 🙂SecondHiLater'].length
+      characters: Array.from('Café isn’t 東京 🙂SecondHiLater').length
     });
     expect(data.responses).toMatchObject({
       requests: 3,
@@ -234,7 +234,7 @@ test('named Board reports keep each native thread, private grant, published uplo
     const f = fixture(undefined, conf);
   const phone = (member: string) =>
     chatDevice(
-      (i) => (new DiscordAdapter(conf, f.store, f.board) as any).interact(i),
+      (i) => new DiscordAdapter(conf, f.store, f.board)['interact'](i),
       conf.guildId,
       forum,
       forum,
@@ -258,7 +258,7 @@ test('named Board reports keep each native thread, private grant, published uplo
     await spaces.grant(owner, name, path, 'agent:' + agent, 'writer', 'agent-writer');
     const { openBoardConnection } = await import('../src/board-connect.js');
     connection = await openBoardConnection(f.dir, name, path, key);
-    const api = async (endpoint: string, options: RequestInit) => {
+    const api = async (endpoint: string, options: Omit<RequestInit, 'headers'> & { headers?: Record<string, string> }) => {
       const response = await fetch(connection!.url + endpoint, {
         ...options,
         headers: { ...options.headers, authorization: 'Bearer ' + connection!.token }
@@ -340,8 +340,8 @@ test('a writer cutover retains the readable history and includes a native reply 
     f.post(task.id, { text: 'Visible source reply' });
     for (const row of f.store.outgoing()) f.store.delivered(row, '800');
     const read = () => f.run('analytics', alice, ...window);
-    const source = await read();
-    expect(source.messages.messages).toBe(2);
+    const sourceReport = await read();
+    expect(sourceReport.messages.messages).toBe(2);
     const profile=()=>f.board.analytics.profile(alice,forum,'discord:'+alice);
     expect((await profile()).activity.count).toBe(2);
     await f.run('drain');
@@ -350,7 +350,7 @@ test('a writer cutover retains the readable history and includes a native reply 
     const stage = await stageBoardTasks(f.dir, forum, join(scratch, 'stages'), 'live');
     const ticket = (await checkTaskCutover(f.dir, forum, stage.directory, 0)).handoff!.ticket;
     await activateTaskWriter(f.dir, forum, stage.directory, ticket);
-    expect((await read()).messages).toEqual(source.messages);
+    expect((await read()).messages).toEqual(sourceReport.messages);
     expect((await profile()).activity.count).toBe(2);
     await f.run('post', task.id, 'Visible native reply', '--request-id', 'new-native');
     const both = await read();

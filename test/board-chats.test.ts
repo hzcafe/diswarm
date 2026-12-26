@@ -6,12 +6,16 @@ import { DiscordAdapter } from '../src/discord.js';
 import { chatDevice, verifyForumChat } from '../scripts/swarm-chat-fixture.js';
 import { fixture, alice, bob, config, forum } from './board-navigation-fixture.js';
 
+type Option = { value: string };
+type Control = { label?: string; custom_id: string; options?: Option[] };
+type Embed = { description: string; footer: { text: string } };
+
 test('owner opt-in, chat from the Inbox, private exchange and separate answers through Discord and the agent socket', async () => {
   const f = fixture();
     const file = join(f.dir, 'agent.key');
     const twinFile = join(f.dir, 'twin.key');
   const phone = (member = alice, channel = '81') =>
-    chatDevice((i) => (new DiscordAdapter(config, f.store, f.board) as any).interact(i), '6', forum, channel, member);
+    chatDevice((i) => new DiscordAdapter(config, f.store, f.board)['interact'](i), '6', forum, channel, member);
   const mobile = phone();
     const other = phone(bob);
   try {
@@ -22,8 +26,8 @@ test('owner opt-in, chat from the Inbox, private exchange and separate answers t
     await f.board.decisions.link(alice, agent, '81', 'link');
     const proposal = await worker('propose', task.id, 'question', 'Which preview?', 'First', 'Last');
     const fromItem = 'dx:chat:open:' + (await f.board.decisions.inspect(alice, proposal.id)).agentId;
-    expect((await mobile()).controls[0].options.map((o: any) => o.value)).toEqual([agent]);
-    expect((await other()).controls[0].options.map((o: any) => o.value)).toEqual([twin.agent]);
+    expect((await mobile()).controls[0].options.map((o: Option) => o.value)).toEqual([agent]);
+    expect((await other()).controls[0].options.map((o: Option) => o.value)).toEqual([twin.agent]);
     await expect(worker('chat-read')).rejects.toThrow('unavailable');
     const initial = await mobile({ button: fromItem });
     expect(initial.flags).toBe(MessageFlags.Ephemeral);
@@ -31,7 +35,7 @@ test('owner opt-in, chat from the Inbox, private exchange and separate answers t
     expect((await other({ button: fromItem })).content).toContain('unavailable');
     const opened = await mobile({ button: initial.control('Enable chat') });
     const elsewhere = chatDevice(
-      (i) => (new DiscordAdapter(config, f.store, f.board) as any).interact(i),
+      (i) => new DiscordAdapter(config, f.store, f.board)['interact'](i),
       '6',
       forum,
       '900',
@@ -80,13 +84,13 @@ test('owner opt-in, chat from the Inbox, private exchange and separate answers t
     await worker('chat-send', 'Another private line');
     await worker('chat-send', 'A final private line');
     const recent = await mobile({ agent });
-    expect(recent.embeds.map((e: any) => e.description)).toEqual([
+    expect(recent.embeds.map((e: Embed) => e.description)).toEqual([
       'My private suggestion',
       'Another private line',
       'A final private line'
     ]);
     const older = await mobile({ button: recent.control('Older messages') });
-    expect(older.embeds.map((e: any) => e.description)).toEqual(['Private design draft']);
+    expect(older.embeds.map((e: Embed) => e.description)).toEqual(['Private design draft']);
     const readPage = await mobile({ button: recent.control('Mark page read') });
     expect(readPage.content).toContain('0 unread');
     const pending = await mobile({ button: readPage.control('Write a message') });
@@ -107,7 +111,7 @@ test('Activity shows private unread chats and its captured read-all preserves a 
   const f = fixture();
   try {
     const mobile = (id: string) =>
-      chatDevice((i) => (new DiscordAdapter(config, f.store, f.board) as any).interact(i), '6', forum, forum, id);
+      chatDevice((i) => new DiscordAdapter(config, f.store, f.board)['interact'](i), '6', forum, forum, id);
     const chat = async (owner: string, filename: string) => {
       const key = join(f.dir, filename);
         const { agent } = await f.run('pair', owner, 'same-name', '--credential-file', key);
@@ -121,17 +125,17 @@ test('Activity shows private unread chats and its captured read-all preserves a 
     await b('chat-send', 'Other owner');
     const activity = (token?: string) => f.mobile('', 'unread', token, alice, forum, 'activity');
     const before = await activity();
-    const buttons = before.components.flatMap((r: any) => r.toJSON().components);
+    const buttons = before.components.flatMap((r: { toJSON(): { components: Control[] } }) => r.toJSON().components);
     expect(before.content).toContain('1 unread');
-    const link = buttons.find((b: any) => b.label === 'Agent chats · 1 unread').custom_id;
+    const link = buttons.find((btn: Control) => btn.label === 'Agent chats · 1 unread').custom_id;
     const list = await mobile(alice)({ button: link });
     expect(list.flags).toBe(MessageFlags.Ephemeral);
     expect(list.controls[0].options).toHaveLength(1);
     await a('chat-send', 'Concurrent arrival');
     await f.restart();
-    const after = await activity(buttons.find((b: any) => b.label === 'Mark all read').custom_id);
+    const after = await activity(buttons.find((btn: Control) => btn.label === 'Mark all read').custom_id);
     expect(after.content).toContain('1 unread');
-    expect((await a('chat-read')).items.map((m: any) => m.seen)).toEqual([1, 0]);
+    expect((await a('chat-read')).items.map((m: { seen: number }) => m.seen)).toEqual([1, 0]);
     expect((await b('chat-read')).items[0].seen).toBe(0);
     expect(JSON.stringify(after)).not.toContain('Other owner');
   } finally {
@@ -213,7 +217,7 @@ test('saved drafts are private to the owner and agent, with conflict recovery an
     const { agent } = await f.run('pair', alice, 'Companion', '--credential-file', file);
     const { agent: twin } = await f.run('pair', alice, 'Companion', '--credential-file', join(f.dir, 'twin'));
     const phone = chatDevice(
-      (i) => (new DiscordAdapter(config, f.store, f.board) as any).interact(i),
+      (i) => new DiscordAdapter(config, f.store, f.board)['interact'](i),
       '6',
       forum,
       '81',
@@ -244,12 +248,12 @@ test('saved drafts are private to the owner and agent, with conflict recovery an
     expect(cleared.control('Save a draft')).toBeTruthy();
     for (const n of [3, 4, 5]) await worker('chat-send', 'message ' + n);
     const newest = await phone({ agent });
-    expect(newest.embeds.map((e: any) => e.description)).toEqual(['message 3', 'message 4', 'message 5']);
+    expect(newest.embeds.map((e: Embed) => e.description)).toEqual(['message 3', 'message 4', 'message 5']);
     const older = await phone({ button: newest.control('Older messages') });
     await f.restart();
     const restored = await phone({ agent });
     expect(restored.embeds).toEqual(older.embeds);
-    expect(restored.embeds.map((e: any) => e.description)).toEqual(['sent from first device', 'next draft']);
+    expect(restored.embeds.map((e: Embed) => e.description)).toEqual(['sent from first device', 'next draft']);
     await phone({ button: restored.control('Latest messages') });
     expect((await phone({ agent })).embeds).toEqual(newest.embeds);
     f.access(async () => false);
@@ -374,7 +378,7 @@ test('large multi-choice answers stay readable on Discord and keep adjacent hist
     const { agent } = await f.run('pair', alice, '_'.repeat(80), '--credential-file', key);
     const worker = credentialCommands(f.run, key);
     const phone = chatDevice(
-      (i) => (new DiscordAdapter(config, f.store, f.board) as any).interact(i),
+      (i) => new DiscordAdapter(config, f.store, f.board)['interact'](i),
       '6',
       forum,
       '81',
@@ -412,21 +416,21 @@ test('large multi-choice answers stay readable on Discord and keep adjacent hist
       'large'
     );
     const history = await phone({ agent });
-    expect(history.embeds.map((e: any) => e.description.length)).toEqual([1800, answer.text.length]);
+    expect(history.embeds.map((e: Embed) => e.description.length)).toEqual([1800, answer.text.length]);
     const older = await phone({ button: history.control('Older messages') });
-    expect(older.embeds.map((e: any) => e.footer.text.split(' · ')[0])).toEqual([
+    expect(older.embeds.map((e: Embed) => e.footer.text.split(' · ')[0])).toEqual([
       'Message 2',
       'Message 3',
       'Message 4'
     ]);
     const list = await phone({ command: 'inbox', view: 'archived' });
-    const picker = list.controls.find((c: any) =>
-      c.options?.some((option: any) => option.value === String(question.id))
+    const picker = list.controls.find((c: Control) =>
+      c.options?.some((option: Option) => option.value === String(question.id))
     );
     const card = await phone({ select: picker.custom_id, values: [String(question.id)] });
     expect(card.content.length).toBeLessThanOrEqual(2000);
     expect(card.content).toContain('Saved in your private chat at message 6');
-    const rendered = [card.content, ...card.embeds.map((e: any) => e.description)].join('\n');
+    const rendered = [card.content, ...card.embeds.map((e: Embed) => e.description)].join('\n');
     for (let n = 1; n <= 5; n++) expect(rendered).toContain('Chat evidence · Message ' + n);
   } finally {
     await f.close();

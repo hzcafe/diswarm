@@ -4,6 +4,9 @@ import type { REST } from 'discord.js';
 import { alice, bob, config, fixture, forum } from './board-navigation-fixture.js';
 import { verifyForumChannelArchive } from '../scripts/swarm-channel-archive-fixture.js';
 import { prepareHistory } from '../src/msgboard-bundle.js';
+import type { openBoardAuthority } from '../src/board-authority.js';
+
+type BoardAuthority = Awaited<ReturnType<typeof openBoardAuthority>>;
 
 const options = { boardSpaces: true, boardOperatorUserIds: [alice] };
   const owner = { member: alice };
@@ -195,6 +198,15 @@ test('a pending send survives archive, reopening and runner restart before deliv
   }
 }, 20000);
 
+async function postHistory(native: Pick<BoardAuthority, 'request'>, n: number) {
+  const r = await native.request('discord:' + alice, '/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ channel: 'history', text: String(n), noSync: true })
+  });
+  if (!r.ok) throw new Error(await r.text());
+}
+
 test('a late native channel retains its original creator across multiple index pages and Boards', async () => {
   const f = fixture(undefined, options);
     const name = 'paged origin';
@@ -206,14 +218,7 @@ test('a late native channel retains its original creator across multiple index p
     const { openBoardAuthority } = await import('../src/board-authority.js');
     const native = await openBoardAuthority(join(f.dir, 'board', 'spaces', forum, space.id));
     try {
-      for (let n = 0; n < 515; n++) {
-        const r = await native.request('discord:' + alice, '/messages', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ channel: 'history', text: String(n), noSync: true })
-        });
-        if (!r.ok) throw new Error(await r.text());
-      }
+      for (let n = 0; n < 515; n++) await postHistory(native, n);
     } finally {
       await native.close();
     }

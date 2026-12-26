@@ -13,7 +13,7 @@ import { displayReferences } from '../src/references.js';
 import type { Binding, Delivery } from '../src/types.js';
 
 const cleanup: Array<() => void> = [];
-afterEach(() => { for (const fn of cleanup.splice(0).reverse()) fn(); });
+afterEach(() => { for (const fn of cleanup.splice(0).toReversed()) fn(); });
 function fixture(options: Partial<ArtifactConfig> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'discordex-artifacts-'));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));

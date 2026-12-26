@@ -128,12 +128,12 @@ test('delegation checks quote grants, changed sources, human drafts, grant and c
     expect((await get()).sources[0].text).toContain('Restricted quote');
     const moved = await helper.run(...move);
     expect((await helper.run(...move)).orderVersion).toBe(moved.orderVersion);
-    expect((await list()).items.map((x: any) => x.id)).toEqual([privateItem.id, normal.id]);
+    expect((await list()).items.map((x: { id: unknown }) => x.id)).toEqual([privateItem.id, normal.id]);
     const latest = await helper.run('inbox', 'list', 'all', '0', 'latest', 'asc');
-    expect(latest.items.map((x: any) => x.id)).toEqual([normal.id, privateItem.id]);
+    expect(latest.items.map((x: { id: unknown }) => x.id)).toEqual([normal.id, privateItem.id]);
     for (const sort of ['manual', 'agent', 'channel']) {
       const page = await helper.run('inbox', 'list', 'all', '0', sort, 'desc');
-      expect(page.items.map((x: any) => x.id)).toEqual([normal.id, privateItem.id]);
+      expect(page.items.map((x: { id: unknown }) => x.id)).toEqual([normal.id, privateItem.id]);
     }
     await expect(helper.run('inbox', 'list', 'all', '0', 'invalid')).rejects.toThrow();
     await f.restart();

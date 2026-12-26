@@ -32,10 +32,10 @@ test('the transfer limit counts bytes across chunks and rejects the first chunk 
   expect(Buffer.concat(written).toString()).toBe('a');
 });
 
+const message = (id: number, reply_to: number | null) => ({
+  id, reply_to, seq: id, thread_id: 999, sender_id: 1, body: '', created_at: 1, edited_at: null, attachments: []
+});
 test('archived threads use reply ancestry across out-of-order messages and reject a broken chain', () => {
-  const message = (id: number, reply_to: number | null) => ({
-    id, reply_to, seq: id, thread_id: 999, sender_id: 1, body: '', created_at: 1, edited_at: null, attachments: []
-  });
   const messages = [message(7, 3), message(9, 3), message(3, 1), message(1, null), message(2, null)];
   const { root } = archiveThreads(messages);
   expect(messages.map(m => root(m.id))).toEqual([1, 1, 1, 1, 2]);
@@ -51,9 +51,9 @@ test('a real msgboard ZIP validates reply graphs, link scope and bytes before it
     expect(a).toEqual(b);
     const m = await readBundle(dir, forum, a.digest);
     const links = linkedFiles(m);
-    expect(links(m.messages[0]!.body)).toEqual([m.attachments.find((a) => a.filename === 'screen.png')!.id, 's1']);
+    expect(links(m.messages[0]!.body)).toEqual([m.attachments.find((att) => att.filename === 'screen.png')!.id, 's1']);
     expect(links('https://foreign.example/v1/storage/alice/design.png `/v1/storage/alice/unknown`')).toEqual([]);
-    expect(links('[' + 'design](' + m.source.board_url + '/v1/storage/alice/design.png)')).toEqual(['s1']);
+    expect(links('[design](' + m.source.board_url + '/v1/storage/alice/design.png)')).toEqual(['s1']);
     const cyclic = structuredClone(m);
     cyclic.messages[0]!.reply_to = cyclic.messages[1]!.id;
     expect(() => channelManifest(cyclic)).toThrow('cyclic');
@@ -77,7 +77,7 @@ test('a bundle keeps its ID when its ZIP is stored uncompressed and its manifest
       Array.isArray(value)
         ? value.map(reordered)
         : value && typeof value === 'object'
-          ? Object.fromEntries(Object.entries(value).reverse().map(([key, item]) => [key, reordered(item)]))
+          ? Object.fromEntries(Object.entries(value).toReversed().map(([key, item]) => [key, reordered(item)]))
           : value;
     const respaced = JSON.stringify(reordered(m), null, 4);
     expect(respaced).not.toBe(JSON.stringify(m));
@@ -98,15 +98,15 @@ test('a Discord operator imports a reviewed channel quietly and a newly authoriz
   const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] });
   const gate = { ...config, boardSpaces: true, boardOperatorUserIds: [alice] };
   const phone = (owner = alice) =>
-    chatDevice((i) => (new DiscordAdapter(gate, f.store, f.board) as any).interact(i), '6', forum, '81', owner);
+    chatDevice((i) => new DiscordAdapter(gate, f.store, f.board)['interact'](i), '6', forum, '81', owner);
   const admin = { member: alice };
   try {
     const b = await f.board.spaces!.create(admin, 'archive');
     const spaces = () => f.board.spaces!;
     await spaces().channel(admin, b.name, 'history', false, 'channel');
     const { digest } = await prepareHistory(f.dir, forum, zip);
-    const open = (member = alice) => phone(member)({ command: 'space', strings: { board: b.name, path: 'history' } });
-    const panel = await open();
+    const openSpace = (member = alice) => phone(member)({ command: 'space', strings: { board: b.name, path: 'history' } });
+    const panel = await openSpace();
     const modal = await phone()({ button: panel.control('Import history') });
     const preview = await phone()({ submit: modal.modal.custom_id, fields: { digest } });
     const report = JSON.parse(preview.files[0].attachment.toString());
@@ -141,15 +141,15 @@ test('a Discord operator imports a reviewed channel quietly and a newly authoriz
       'board_decisions'
     ])
       {expect(f.store.db.query('SELECT COUNT(*) AS n FROM ' + table).get()).toEqual({ n: 0 });}
-    expect((await open(bob)).content).toContain('unavailable');
+    expect((await openSpace(bob)).content).toContain('unavailable');
     const grant = await spaces().grant(admin, b.name, 'history', 'discord:' + bob, 'reader', 'read');
-    const mine = await open(bob);
+    const mine = await openSpace(bob);
     const search = await phone(bob)({ button: mine.control('Search archive') });
     const hits = await phone(bob)({ submit: search.modal.custom_id, fields: { query: 'nested' } });
     const nested = await phone(bob)({ select: hits.control('Open a message'), values: ['0'] });
     const discussion = await phone(bob)({button:nested.control('Open thread')});
     expect(discussion.content).toContain('2 replies');
-    expect(discussion.controls.map((c:any)=>c.label)).not.toContain('Reply to #h3');
+    expect(discussion.controls.map((c: { label?: string })=>c.label)).not.toContain('Reply to #h3');
     const historyThread = await spaces().thread({member:bob},b.name,'history','h3');
     expect(historyThread.root.id).toBe('h1');
     expect((await spaces().thread({member:bob},b.name,'history','h2','latest')).items).toEqual(historyThread.items);
@@ -287,7 +287,7 @@ test('an operator exports mixed history through Discord and the CLI with a fresh
     const path = 'work/art';
   const gate = { ...config, boardSpaces: true, boardOperatorUserIds: [alice] };
   const phone = chatDevice(
-    (i) => (new DiscordAdapter(gate, f.store, f.board) as any).interact(i),
+    (i) => new DiscordAdapter(gate, f.store, f.board)['interact'](i),
     '6',
     forum,
     '81',
@@ -334,19 +334,19 @@ test('an operator exports mixed history through Discord and the CLI with a fresh
     const parent = await post('/messages', { re: root.id, text: 'native reply' });
     await post('/messages', { re: parent.id, text: 'native nested reply' });
     await post('/messages/' + root.id + '/reactions', { emoji: 'eyes' });
-    const open = () => phone({ command: 'space', strings: { board: name, path } });
-    const preview = await phone({ button: (await open()).control('Export history') });
+    const openSpace = () => phone({ command: 'space', strings: { board: name, path } });
+    const preview = await phone({ button: (await openSpace()).control('Export history') });
     expect(preview.content).toContain('6 messages');
     const click = preview.control('Download ZIP');
     await post('/messages/' + root.id + '/edit', { text: 'native final' });
     const stale = await phone({ button: click });
     expect(stale.content).toContain('Preview the current export');
     expect(stale.files).toEqual([]);
-    const current = await phone({ button: (await open()).control('Export history') });
+    const current = await phone({ button: (await openSpace()).control('Export history') });
     const exported = await phone({ button: current.control('Download ZIP') });
     expect(exported.files[0]?.name).toBe('channel-history.zip');
     const small = chatDevice(
-      (i) => (new DiscordAdapter({ ...gate, artifacts: { ...defaultArtifacts, maxFileBytes: 1 } }, f.store, f.board) as any).interact(i),
+      (i) => new DiscordAdapter({ ...gate, artifacts: { ...defaultArtifacts, maxFileBytes: 1 } }, f.store, f.board)['interact'](i),
       '6', forum, '81', alice
     );
     const overLimit = await small({ button: current.control('Download ZIP') });
@@ -457,7 +457,7 @@ test('a reverse transfer omits the skipped document and its files and preserves 
     expect(names).toContain('diswarm.discord:' + alice);
     expect(names).toContain('diswarm.discord:' + alice + '-1');
     expect(m.messages.at(-1)!.sender_id).not.toBe(m.reactions[0]!.principal_id);
-    const included = input.attachments.find((f) => f.filename === 'screen.png')!;
+    const included = input.attachments.find((att) => att.filename === 'screen.png')!;
     const includedPath = join(copy, included.sha256);
       const saved = await readFile(includedPath);
     await rm(includedPath);

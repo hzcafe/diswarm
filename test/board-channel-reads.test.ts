@@ -1,3 +1,4 @@
+import type { REST } from 'discord.js';
 import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
@@ -137,9 +138,9 @@ test('an imported archive adds no unread posts and a Board acknowledgement spans
     expect((await b.history(peer, board, archive)).items.length).toBeGreaterThan(0);
     expect((await b.unread(peer, board, archive)).unread).toBe(0);
     for (let i = 0; i < 14; i++) {
-      const path = 'review/' + String(i).padStart(2, '0');
-      await b.channel(owner, board, path, false, path);
-      await b.post(owner, board, path, 'pending', path + '-post');
+      const channelPath = 'review/' + String(i).padStart(2, '0');
+      await b.channel(owner, board, channelPath, false, channelPath);
+      await b.post(owner, board, channelPath, 'pending', channelPath + '-post');
     }
     const all = await b.unread(peer, board);
       const next = await b.unread(peer, board, undefined, undefined, all.next!);
@@ -165,7 +166,7 @@ test('the private read-position fixture verifies the same patch and keeps actor 
       f.board,
       f.store,
       { ...config, ...options, stateDir: f.dir },
-      { get: async () => [{ id: '1', content: 'public' }] } as any,
+      { get: async () => [{ id: '1', content: 'public' }] } as unknown as REST,
       '81',
       alice,
       board,

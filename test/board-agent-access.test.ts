@@ -1,3 +1,4 @@
+import type { AutocompleteInteraction } from 'discord.js';
 import { DiscordAdapter } from '../src/discord.js';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
@@ -171,7 +172,7 @@ test('private lists page by enrollment, autocomplete enforces ownership, and a s
         respond: async (v: typeof choices) => {
           choices = v;
         }
-      } as any,
+      } as unknown as AutocompleteInteraction,
       f.board,
       config.guildId
     );
@@ -218,7 +219,7 @@ test('private lists page by enrollment, autocomplete enforces ownership, and a s
     // The gateway reads this persisted marker to choose which controls survive a writer transfer.
     f.store.setMeta('board-source-handoff:' + forum, JSON.stringify({ state: 'native' }));
     const adapter = new DiscordAdapter({ ...config, ...options }, f.store, f.board);
-    const gateway = chatDevice((input) => (adapter as any).interact(input), config.guildId, forum, forum, alice);
+    const gateway = chatDevice((input) => adapter['interact'](input), config.guildId, forum, forum, alice);
     const visibility = await gateway({ command: 'agent-access', agent });
     expect(visibility.content).toContain(agent);
     const rotate = await gateway({ command: 'rotate', strings: { request: r.request } });
