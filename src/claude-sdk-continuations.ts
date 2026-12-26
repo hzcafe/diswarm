@@ -97,7 +97,7 @@ export class ClaudeContinuations {
     const settled = typeof cut.since === 'number' && Date.now() - cut.since >= restartSettledMs;
     const attempt = settled ? 1 : cut.attempt + 1;
     const wait = this.settings.autoContinueAfterRestart && attempt <= maxUsageContinuations
-      ? this.waits.schedule(binding, cut.inputId, cut.cursor, Date.now() + restartDelayMs, attempt, 'restart') : undefined;
+      ? this.waits.schedule(binding, { inputId: cut.inputId, cursor: cut.cursor, resetsAt: Date.now() + restartDelayMs, attempt, reason: 'restart' }) : undefined;
     // The card can already say the turn failed, for example when the setting was turned on while Diswarm was stopped.
     if (wait) this.store.reopenResponse(cut.inputId);
     this.core.publish(binding, cut.inputId, wait
@@ -127,7 +127,7 @@ export class ClaudeContinuations {
   scheduleLimitedTurn(live: Live, binding: Binding): boolean {
     const turn = live.limitedTurn;
     if (!turn || !live.resetsAt || live.latest?.uuid !== turn.uuid) return false;
-    const wait = this.waits.schedule(binding, turn.inputId, live.latest.cursor, live.resetsAt, turn.attempt);
+    const wait = this.waits.schedule(binding, { inputId: turn.inputId, cursor: live.latest.cursor, resetsAt: live.resetsAt, attempt: turn.attempt });
     if (!wait) return false;
     live.limitedTurn = undefined;
     this.core.publish(binding, turn.inputId, { status: 'usageLimited', cancelContinuation: wait.token,

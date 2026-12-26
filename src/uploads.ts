@@ -15,48 +15,62 @@ export function withoutGeneratedFile(delivery: Delivery): Delivery {
     ? delivery.content.replace(/\n\nFull text (?:attached|below)\.$/, '') : delivery.content };
 }
 
+interface UploadPass { delivery: Delivery; notes: string[]; omitGenerated: boolean; limits: ArtifactConfig }
+
+const tooLarge = (file: Delivery['file'], limits: ArtifactConfig) => !!file && Buffer.byteLength(file.content) > Math.min(limits.maxFileBytes, limits.maxTotalBytes);
+
+function omitGeneratedFile(pass: UploadPass, value: Delivery): Delivery {
+  if (value.approvalReview || value.file?.requiredForActions) pass.notes.push(oversizedReviewNotice);
+  else pass.notes.push(`${value.file?.name}: exceeds the attachment size limit. Full text is available in the local Codex session.`);
+  pass.omitGenerated = true;
+  pass.delivery = withoutGeneratedFile(pass.delivery);
+  return withoutGeneratedFile(value);
+}
+
+function presentWithin(pass: UploadPass, selected: UploadFile[]): Delivery {
+  let presented = presentDelivery(pass.delivery, selected);
+  if (presented.content.length > 3400) {
+    let bounded = card(presented.content, presented.card ?? { title: 'Diswarm' });
+    if (pass.omitGenerated) bounded = withoutGeneratedFile(bounded);
+    presented = { ...presented, content: bounded.content, file: presented.file ?? bounded.file };
+  }
+  return tooLarge(presented.file, pass.limits) ? omitGeneratedFile(pass, presented) : presented;
+}
+
+function acceptedFiles(pass: UploadPass, presented: Delivery, selected: UploadFile[]): UploadFile[] {
+  const { limits, notes } = pass;
+  let remaining = limits.maxTotalBytes - (presented.file ? Buffer.byteLength(presented.file.content) : 0);
+  const accepted: UploadFile[] = [];
+  for (const file of selected) {
+    if (accepted.length >= limits.maxFiles) { notes.push('Additional files omitted: attachment count limit.'); break; }
+    // Retained Discord attachments have empty buffers, but still count toward the budget.
+    const size = Math.max(file.size, file.data.length);
+    if (size > limits.maxFileBytes || size > remaining) {
+      notes.push(`${file.name}: exceeds the attachment size limit.`); continue;
+    }
+    accepted.push(file); remaining -= size;
+  }
+  return accepted;
+}
+
+function uploadFiles(presented: Delivery, selected: UploadFile[]): UploadFile[] {
+  if (!presented.file) return [...selected];
+  const data = Buffer.from(presented.file.content);
+  return [{ name: presented.file.name, data, size: data.length, kind: 'file', hash: sha256Hex(data) }, ...selected];
+}
+
 /** Apply upload limits before committing any attachment reference replacements. */
 export function prepareUploads(delivery: Delivery, artifacts: UploadFile[] = [], limits: ArtifactConfig = defaultArtifacts) {
-  const notes = [...delivery.artifactNotes ?? []];
-  let omitGenerated = false;
-  const omit = (value: Delivery) => {
-    if (value.approvalReview || value.file!.requiredForActions) notes.push(oversizedReviewNotice);
-    else notes.push(`${value.file!.name}: exceeds the attachment size limit. Full text is available in the local Codex session.`);
-    omitGenerated = true;
-    delivery = withoutGeneratedFile(delivery);
-    return withoutGeneratedFile(value);
-  };
+  const pass: UploadPass = { delivery, notes: [...delivery.artifactNotes ?? []], omitGenerated: false, limits };
   // An oversized generated transcript is dropped before anything parses it.
-  if (delivery.file && Buffer.byteLength(delivery.file.content) > Math.min(limits.maxFileBytes, limits.maxTotalBytes)) omit(delivery);
+  if (tooLarge(delivery.file, limits)) omitGeneratedFile(pass, delivery);
   let selected = artifacts;
   // Rewriting can grow the response file and its share of the upload budget.
   // Only remove candidates; repeat from the original text until every label has a file.
   for (;;) {
-    let presented = presentDelivery(delivery, selected);
-    if (presented.content.length > 3400) {
-      let bounded = card(presented.content, presented.card ?? { title: 'Diswarm' });
-      if (omitGenerated) bounded = withoutGeneratedFile(bounded);
-      presented = { ...presented, content: bounded.content, file: presented.file ?? bounded.file };
-    }
-    if (presented.file && Buffer.byteLength(presented.file.content) > Math.min(limits.maxFileBytes, limits.maxTotalBytes)) presented = omit(presented);
-    let remaining = limits.maxTotalBytes - (presented.file ? Buffer.byteLength(presented.file.content) : 0);
-    const accepted: UploadFile[] = [];
-    for (const file of selected) {
-      if (accepted.length >= limits.maxFiles) { notes.push('Additional files omitted: attachment count limit.'); break; }
-      // Retained Discord attachments have empty buffers, but still count toward the budget.
-      const size = Math.max(file.size, file.data.length);
-      if (size > limits.maxFileBytes || size > remaining) {
-        notes.push(`${file.name}: exceeds the attachment size limit.`); continue;
-      }
-      accepted.push(file); remaining -= size;
-    }
+    const presented = presentWithin(pass, selected);
+    const accepted = acceptedFiles(pass, presented, selected);
     if (accepted.length !== selected.length) { selected = accepted; continue; }
-    const files = [...selected];
-    if (presented.file) {
-      const data = Buffer.from(presented.file.content);
-      files.unshift({ name: presented.file.name, data, size: data.length, kind: 'file',
-        hash: sha256Hex(data) });
-    }
-    return { delivery: { ...presented, artifactNotes: [...new Set(notes)] }, files };
+    return { delivery: { ...presented, artifactNotes: [...new Set(pass.notes)] }, files: uploadFiles(presented, selected) };
   }
 }

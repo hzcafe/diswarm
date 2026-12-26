@@ -249,12 +249,12 @@ export class RunParticipation {
     if (task.state !== 'ready' || task.review || task.assignee)
       {throw new Error('This task is not available to claim.');}
     const posts = JSON.stringify(this.posts(i));
-    await this.launch(i.launcher, 'join-' + i.id, i.channel, i.task, task.epoch, i.version, 'pair', i.run, (job) => {
+    await this.launch({ actor: i.launcher, request: 'join-' + i.id, channel: i.channel, task: i.task, epoch: task.epoch, version: i.version, mode: 'pair', run: i.run, attach: (job) => {
       checkIdentity();
       const current = this.current(i);
       if (!current.accepted || !this.active(current) || JSON.stringify(this.posts(i)) !== posts) throw unavailable();
       this.db.query('INSERT INTO board_run_guests VALUES(?,?,?,NULL)').run(job, i.id, Date.now() + heartbeatMs);
-    });
+    } });
   }
   private claimedJob(request: WorkRequest, fresh: Invitation): GuestJob {
     const { action, worker, hash } = request;

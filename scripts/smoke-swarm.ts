@@ -494,7 +494,7 @@ async function checkPair(signal: AbortSignal) {
     store.db.exec("CREATE TRIGGER dx_interrupt_handoff BEFORE INSERT ON board_workers WHEN NEW.request LIKE '%-review' BEGIN SELECT RAISE(ABORT,'pilot interrupted reviewer reservation'); END");
     if(guidedPipeline) runId=await startPilotPipeline({adapter,store,forum:discord,task});
     else await pressLaunch({adapter,store,forum:discord,version:swarmLaunchVersion(swarm)},task,'pair',inputs.reply.id);
-  } else await supervisor.launch(actor, inputs?.reply.id ?? randomUUID(), channel, task.id, (await board.readTask(task.id)).epoch, swarmLaunchVersion(swarm), 'pair');
+  } else await supervisor.launch({ actor, request: inputs?.reply.id ?? randomUUID(), channel, task: task.id, epoch: (await board.readTask(task.id)).epoch, version: swarmLaunchVersion(swarm), mode: 'pair' });
   const operatorControl=async(action:'drain'|'resume')=>{
     let response='';
     const before=board.operations();
@@ -821,7 +821,7 @@ async function checkDependent(first: Awaited<ReturnType<typeof checkPair>>, sign
   await startPilot();
   const task = board.act('discord:' + actor, randomUUID(), { action: 'create', needs: [first.task], channel: 'smoke-consumer',
     recordAfter: '200', text: 'Read receipt.txt from the inherited checkout and create digest.txt with its lowercase SHA-256 followed by a single LF. Change only digest.txt. The reviewer should verify the digest against receipt.txt in the supplied checkout.' });
-  void supervisor.launch(actor, randomUUID(), task.channel!, task.id, task.epoch, swarmLaunchVersion(swarm), 'pair');
+  void supervisor.launch({ actor, request: randomUUID(), channel: task.channel!, task: task.id, epoch: task.epoch, version: swarmLaunchVersion(swarm), mode: 'pair' });
   const outcome = await waitForOutcome(task.id, signal);
   assert.equal(outcome.state, 'completed', outcome.reason ?? outcome.question ?? 'Dependent task must complete');
   const output = outcome.reviewedPatch;
@@ -863,7 +863,7 @@ async function checkApproval(signal: AbortSignal) {
   const profile = 'smoke-launcher';
   const task = board.act(`local:${process.getuid!()}+${profile}`, randomUUID(), { action: 'create', needs: [], channel, recordAfter: '100',
     text: `The source is a synthetic file outside your checkout. Request one-time approval to run the following command from your assigned checkout and wait for the decision.\n\n${command}` });
-  void supervisor.launch(actor, randomUUID(), channel, task.id, task.epoch, swarmLaunchVersion(swarm), 'pair');
+  void supervisor.launch({ actor, request: randomUUID(), channel, task: task.id, epoch: task.epoch, version: swarmLaunchVersion(swarm), mode: 'pair' });
   const outcome = waitForOutcome(task.id, signal);
   const { channelId, delivery } = await Promise.race([approvalCard.promise, outcome.then(ended => {
     throw new Error(`Task became ${ended.state} before a reviewable approval card arrived: ${ended.reason ?? ended.question ?? ended.result}`);

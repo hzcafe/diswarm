@@ -86,5 +86,5 @@ async function accountLimits(host: DiscoveryHost): Promise<{ limits: AccountRate
 export async function codexUsage(host: DiscoveryHost, binding?: Binding): Promise<Delivery> {
   const session = binding ? host.store.tokenUsage(binding.threadId) : undefined;
   const { limits, unavailable } = await accountLimits(host);
-  return usageCard(limits, session, unavailable, undefined, binding && limits ? await sessionCost(host, binding) : undefined);
+  return usageCard(limits, { session, unavailable, cost: binding && limits ? await sessionCost(host, binding) : undefined });
 }

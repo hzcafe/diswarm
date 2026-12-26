@@ -436,7 +436,7 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
     await click(other); await click(actor, 'stale');
     expect(board.tasks.get(task.id).state).toBe('ready');
     await click(actor); await click(actor);
-    expect(() => supervisor.launch(actor, 'other', 'other-post', another.id, 0, version)).toThrow('slots');
+    expect(() => supervisor.launch({ actor, request: 'other', channel: 'other-post', task: another.id, epoch: 0, version })).toThrow('slots');
     if (lostSession) await waitFor('message.replied', e => e.text.includes('startup is unconfirmed'));
     else if (unsent) {
       await waitFor('message.replied', e => e.text.includes('delivery is unconfirmed'));
@@ -449,14 +449,14 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
     if (scenario !== 'review') await restart();
     if (scenario === 'unsent-cancel') {
       await codex.missingHistory.promise;
-      expect(() => supervisor.launch(actor, 'next', 'other-post', another.id, 0, version)).toThrow('slots');
+      expect(() => supervisor.launch({ actor, request: 'next', channel: 'other-post', task: another.id, epoch: 0, version })).toThrow('slots');
       codex.workers.get('owned')!.status = { type: 'idle' };
       codex.emit('notification', { method: 'thread/status/changed', params: { threadId: 'owned', status: { type: 'idle' } } });
       await waitFor('message.replied', e => e.text.includes('slot was released'));
       expect(codex.inputs).toBe(0);
       expect(codex.interrupt).toBe(0);
       expect(board.tasks.get(task.id).state).toBe('canceled');
-      void supervisor.launch(actor, 'next', 'other-post', another.id, 0, version);
+      void supervisor.launch({ actor, request: 'next', channel: 'other-post', task: another.id, epoch: 0, version });
       await codex.reviewStarted.promise;
       expect(codex.inputs).toBe(1);
       return;
@@ -564,7 +564,7 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
           expect(copies).toBe(0);
           expect(readFileSync(destination, 'utf8')).toBe('registered revision');
           expect(store.db.query('SELECT interaction FROM discord_approval_decisions WHERE token=?').get(prompt.token)).toBeNull();
-          expect(() => supervisor.launch(actor, 'next', 'other-post', another.id, 0, version)).toThrow('slots');
+          expect(() => supervisor.launch({ actor, request: 'next', channel: 'other-post', task: another.id, epoch: 0, version })).toThrow('slots');
         } finally { acknowledgement.resolve(); }
         await waitFor('message.replied', e => e.text.includes('interrupted'));
         expect(board.tasks.events(0, task.id).some(e => e.files?.length)).toBe(false);
@@ -575,7 +575,7 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
         expect(store.resolveApproval(codex.epoch, 44)).toBeUndefined();
         await bridge.codexSessions.serverRequest({ ...request, id: 45, params: { ...request.params, turnId: 'manual-turn', itemId: 'status', command: 'git status --short' } });
         expect(store.resolveApproval(codex.epoch, 45)?.state).toBe('pending');
-        void supervisor.launch(actor, 'next', 'other-post', another.id, 0, version);
+        void supervisor.launch({ actor, request: 'next', channel: 'other-post', task: another.id, epoch: 0, version });
         expect(board.tasks.get(another.id).state).toBe('claimed');
       };
       if (scenario === 'cancel') {
@@ -708,7 +708,7 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
           store.db.query("UPDATE board_tasks SET view=json_remove(view,'$.reviewedPatch') WHERE id=?").run(task.id);
           board.act(task.owner, 'link-B', { action: 'link', id: dependent.id, channel: 'dependent-post', recordAfter: '200' });
           await restart();
-          void supervisor.launch(actor, 'launch-B', 'dependent-post', dependent.id, 0, version, 'pair');
+          void supervisor.launch({ actor, request: 'launch-B', channel: 'dependent-post', task: dependent.id, epoch: 0, version, mode: 'pair' });
           const implementerBrief = await codex.resumed.promise;
           const cwd = codex.workers.get('resumed-reviewer')!.cwd;
           const base = gitText('-C', cwd, 'rev-parse', 'HEAD');
@@ -1314,7 +1314,7 @@ for (const writer of ['source', 'native'])
 
         await expect(
           Promise.resolve().then(() =>
-            f.swarm.launch(actor, 'outside', hidden, b.id, b.epoch, swarmLaunchVersion(config.swarm!), 'pair')
+            f.swarm.launch({ actor, request: 'outside', channel: hidden, task: b.id, epoch: b.epoch, version: swarmLaunchVersion(config.swarm!), mode: 'pair' })
           )
         ).rejects.toThrow(/run/);
         const shown = await phone(left, { button: 'dx:run:view:' + id, public: true, member: other });
@@ -1772,14 +1772,14 @@ for (const writer of ['source', 'native'])
                 async () => true
               );
               const recoveredBridge = new Bridge({ config: recoveredConfig, codex, store: archive, chat, log: () => {} });
-              const recoveredRuns = new SwarmRuns(
-                recoveredBridge,
-                recoveredBoard,
-                () => {
+              const recoveredRuns = new SwarmRuns({
+                bridge: recoveredBridge,
+                board: recoveredBoard,
+                launch: () => {
                   throw new Error('A completed run dispatched work');
                 },
-                () => {}
-              );
+                wakeWorkers: () => {}
+              });
               try {
                 const target = recoveredBoard.scopedTask(c.id);
                   const guidance = recoveredRuns.guidanceEntries(implementer.id, c.id);
@@ -1793,15 +1793,12 @@ for (const writer of ['source', 'native'])
                 ]);
                 expect(
                   (
-                    await recoveredRuns.guide(
-                      actor,
-                      right,
-                      second,
-                      0,
-                      Number(draft.split(':').at(-1)),
-                      submission.nonce,
-                      note
-                    )
+                    await recoveredRuns.guide({ member: actor, channel: right }, second, {
+                      position: 0,
+                      after: Number(draft.split(':').at(-1)),
+                      interaction: submission.nonce,
+                      text: note
+                    })
                   ).seq
                 ).toBe(entryNumber(accepted.text));
                 expect(
@@ -1812,12 +1809,8 @@ for (const writer of ['source', 'native'])
                 ).toEqual(auditEntries);
                 expect(
                   await recoveredRuns.steer(
-                    actor,
-                    'pilot-launcher',
-                    right,
-                    uncertain.split(':').at(-1)!,
-                    'cold-replay',
-                    body,
+                    { member: actor, name: 'pilot-launcher', channel: right },
+                    { token: uncertain.split(':').at(-1)!, interaction: 'cold-replay', text: body },
                     async () => true
                   )
                 ).toBe('Accepted');
@@ -2893,10 +2886,10 @@ for (const writer of ['source', 'native'] as const)
           };
           if(neutral){
             const reads=listReads;
-            expect(await f.swarm.runs.modelChoices(other,channel,'model','',null)).toEqual([]);
+            expect(await f.swarm.runs.modelChoices({member:other,channel},'model','',null)).toEqual([]);
             expect(listReads).toBe(reads);
-            expect(await f.swarm.runs.modelChoices(actor,channel,'model','model',null)).toEqual([{name:'Review Model',value:'review-model'}]);
-            expect(await f.swarm.runs.modelChoices(actor,channel,'effort','hi',choice.model)).toEqual([{name:'high',value:'high'}]);
+            expect(await f.swarm.runs.modelChoices({member:actor,channel},'model','model',null)).toEqual([{name:'Review Model',value:'review-model'}]);
+            expect(await f.swarm.runs.modelChoices({member:actor,channel},'effort','hi',choice.model)).toEqual([{name:'high',value:'high'}]);
             await rejectInvalidChoices();
             disconnectStart=true;
           }

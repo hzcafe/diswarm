@@ -68,14 +68,14 @@ async function showTaskForm(control: TaskControl, interaction: ButtonInteraction
 
 const formReason = (interaction: ControlInput) => interaction.isButton() ? undefined : interaction.fields.getTextInputValue('reason');
 
-async function launchWorker({ host, board, interaction, channelId, id, epoch, state, task }: TaskControl, mode: Parameters<NonNullable<DiscordHost['swarm']>['launch']>[6]) {
+async function launchWorker({ host, board, interaction, channelId, id, epoch, state, task }: TaskControl, mode: Parameters<NonNullable<DiscordHost['swarm']>['launch']>[0]['mode']) {
   const swarm = host.swarm;
   if (!swarm) throw new Error('Swarm launches are disabled');
   if (!host.config.swarm?.launcherUserIds.includes(interaction.user.id)) throw new Error('Only a configured swarm launcher can start a worker');
   if (task.state === 'ready' && task.epoch === epoch) await host.boardInbox?.scan(task);
   if (closing(host) || board.inThread(channelId)?.recordAfter !== task.recordAfter)
     {throw new Error('This task post is no longer active');}
-  await swarm.launch(interaction.user.id, interaction.id, channelId, id, epoch, state, mode);
+  await swarm.launch({ actor: interaction.user.id, request: interaction.id, channel: channelId, task: id, epoch, version: state, mode });
 }
 
 function holdTask({ board, interaction, actor, id, epoch, state, holdVersion }: TaskControl, modal: ModalSubmitInteraction) {

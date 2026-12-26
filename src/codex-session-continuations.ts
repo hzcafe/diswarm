@@ -106,7 +106,7 @@ export class CodexContinuations {
     if (reset.worker) return;
     const { resetsAt } = reset;
     if (!connectedAt(this.host.codex, epoch)) return;
-    const wait = resetsAt === undefined ? undefined : this.waits.schedule(binding, turn.id, this.inputCursor(binding.threadId), resetsAt, attempt);
+    const wait = resetsAt === undefined ? undefined : this.waits.schedule(binding, { inputId: turn.id, cursor: this.inputCursor(binding.threadId), resetsAt, attempt });
     if (!wait) { notice('Usage limit reached. No automatic continuation is scheduled. Send a message to continue.'); return; }
     this.host.store.enqueue(this.continuationKey(wait), binding.channelId, message(
       `Usage limit reached. Continuing automatically <t:${Math.ceil(wait.resetsAt / 1000)}:R> (attempt ${wait.attempt} of ${maxUsageContinuations}).`,

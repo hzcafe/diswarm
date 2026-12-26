@@ -1,18 +1,3 @@
 {
-  "scripts typescript(no-explicit-any)": 7,
-  "src eslint(complexity)": 31,
-  "src eslint(max-depth)": 6,
-  "src eslint(max-lines-per-function)": 10,
-  "src eslint(max-lines)": 2,
-  "src eslint(max-params)": 18,
-  "src eslint(no-shadow)": 2,
-  "src eslint(no-unused-vars)": 6,
-  "src typescript(consistent-return)": 11,
-  "src typescript(no-floating-promises)": 2,
-  "src typescript(no-non-null-assertion)": 32,
-  "src typescript(no-unnecessary-condition)": 5,
-  "src typescript(no-unnecessary-type-assertion)": 3,
-  "src typescript(no-unsafe-type-assertion)": 8,
-  "src unicorn(consistent-function-scoping)": 1,
-  "src unicorn(no-useless-fallback-in-spread)": 1
+  "scripts typescript(no-explicit-any)": 7
 }

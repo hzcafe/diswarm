@@ -285,8 +285,10 @@ test('the swarm treats both worker providers alike: it names a provider only to 
   // Both launchers implement every member of `WorkerLauncher`, so a difference in behavior can only come from
   // code that asks which provider it has. These are the places that do, and what each is for.
   const allowed: Record<string, number> = {
-    'swarm.ts': 5,      // build the Claude launcher, route a spec to its launcher, route a run's model, and two note wordings
-    'swarm-runs.ts': 2, // the value and the name of a model option
+    'swarm-core.ts': 2,     // build the Claude launcher and route a spec to its launcher
+    'swarm-advance.ts': 1,  // route a run's model
+    'swarm-dispatch.ts': 2, // two note wordings
+    'swarm-run-core.ts': 2, // the value and the name of a model option
   };
   const harnessModules = ['claude-workers.ts', 'claude-sdk.ts', 'codex-sessions.ts', 'worker-launcher.ts', 'swarm-provider.ts', 'config.ts', 'harness-config.ts', 'models.ts'];
   const harnessModule = (name: string) => harnessModules.includes(name) || /^(claude-worker|claude-sdk|codex-session)-/.test(name);
@@ -300,7 +302,7 @@ test('the swarm treats both worker providers alike: it names a provider only to 
 });
 
 test('every worker-job stage the swarm writes is a move its stage table allows', () => {
-  const source = readFileSync(join(import.meta.dir, '../src/swarm.ts'), 'utf8');
+  const source = readFileSync(join(import.meta.dir, '../src/swarm-job-stages.ts'), 'utf8');
   const stages = Object.keys(jobStages);
   const writes = [...source.matchAll(/SET stage='(\w+)'([^"`]*)/g)].map(m => ({ to: m[1]!, from: /stage='(\w+)'/.exec(m[2]!)?.[1] }));
   expect(writes.length).toBeGreaterThanOrEqual(7);

@@ -383,7 +383,7 @@ test('a Claude implementer edits its checkout, asks Discord for other commands, 
   try {
     await board.createTask('discord:' + actor, post, { action: 'create', channel: post, recordAfter: post, text: 'Fix add() in calc.py.', needs: [] }, false);
     const task = board.inThread(post)!;
-    await swarm.launch(actor, 'launch-1', post, task.id, task.epoch, swarmLaunchVersion(config.swarm!), 'launch');
+    await swarm.launch({ actor, request: 'launch-1', channel: post, task: task.id, epoch: task.epoch, version: swarmLaunchVersion(config.swarm!), mode: 'launch' });
     await until(() => sdk.queries[0]?.received.length && job()?.turn);
     const j = job()!; const q = sdk.queries[0]!;
     expect(j.thread).toBe('claude-swarm/' + workerSession(j.id));

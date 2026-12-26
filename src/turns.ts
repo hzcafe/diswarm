@@ -28,6 +28,27 @@ function mergeLiveSnapshot(state: TurnState, snapshot: Item[]): Item[] {
   return items;
 }
 
+function upsertItem(state: TurnState, item: Item): void {
+  const items = state.turn.items ??= [];
+  const index = items.findIndex(i => i.id === item.id);
+  if (index < 0) items.push(item); else items[index] = item;
+}
+
+type ReconcileSource = 'history' | 'started' | 'completed';
+
+// An empty list on a completion notification predating itemsView did not mean the history was empty.
+function authoritativeSnapshot(turn: Turn, source: ReconcileSource): Item[] | undefined {
+  const snapshot = fullTurnItems(turn);
+  if (!snapshot || source === 'started') return undefined;
+  return source !== 'completed' || turn.itemsView === 'full' || snapshot.length ? snapshot : undefined;
+}
+
+function applySnapshot(state: TurnState, turn: Turn, snapshot: Item[]): Item[] {
+  if (turn.status === 'inProgress') return mergeLiveSnapshot(state, snapshot);
+  state.completedItemIds = snapshot.map(item => item.id);
+  return snapshot;
+}
+
 export function closeChatQuestions(store: Store, binding: Binding) {
   if (!binding.checkpoint || binding.parentThreadId) return;
   const state = store.turnState(binding.threadId, binding.checkpoint);
@@ -60,28 +81,19 @@ export class TurnCards {
     if (state.turn.status !== 'inProgress' && !(completed && item.type === 'agentMessage')) return;
     const wasCompleted = state.completedItemIds.includes(item.id);
     if (wasCompleted && !completed) return;
-    const items = state.turn.items ??= [];
-    const index = items.findIndex(i => i.id === item.id);
-    if (index < 0) items.push(item); else items[index] = item;
-    if (completed && !wasCompleted) state.completedItemIds.push(item.id);
-    // A replayed completion is older than the activity now shown.
-    if (!wasCompleted && item.type !== 'userMessage') state.lastItemId = item.id;
+    upsertItem(state, item);
+    if (!wasCompleted) {
+      if (completed) state.completedItemIds.push(item.id);
+      // A replayed completion is older than the activity now shown.
+      if (item.type !== 'userMessage') state.lastItemId = item.id;
+    }
     this.publish(binding, state);
   }
-  reconcile(binding: Binding, turn: Turn, source: 'history' | 'started' | 'completed' = 'history'): void {
+  reconcile(binding: Binding, turn: Turn, source: ReconcileSource = 'history'): void {
     const state = this.state(binding, turn.id);
     if (state.turn.status !== 'inProgress' && (source === 'started' || turn.status === 'inProgress')) return;
-    const snapshot = fullTurnItems(turn);
-    let items = state.turn.items;
-    // An empty list on a completion notification predating itemsView did not mean the history was empty.
-    if (snapshot && source !== 'started' && (source !== 'completed' || turn.itemsView === 'full' || snapshot.length)) {
-      if (turn.status === 'inProgress') {
-        items = mergeLiveSnapshot(state, snapshot);
-      } else {
-        items = snapshot;
-        state.completedItemIds = snapshot.map(item => item.id);
-      }
-    }
+    const snapshot = authoritativeSnapshot(turn, source);
+    const items = snapshot ? applySnapshot(state, turn, snapshot) : state.turn.items;
     state.turn = { ...state.turn, ...turn, items };
     this.publish(binding, state);
   }

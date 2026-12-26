@@ -56,7 +56,7 @@ export async function autocompleteRun(input: AutocompleteInteraction, runs: Swar
   return autocompleteWithin(input, 1800, async () => {
     if (!runs || !runAutocompletes(input, config)) return [];
     const focused = input.options.getFocused(true);
-    return runs.modelChoices(input.user.id, input.channelId, focused.name, focused.value, input.options.getString('model'));
+    return runs.modelChoices({ member: input.user.id, channel: input.channelId }, focused.name, focused.value, input.options.getString('model'));
   });
 }
 
@@ -118,12 +118,8 @@ const steerOutcomes: Record<string, string> = {
 async function sendSteer(input: ModalSubmitInteraction, scope: RunScope, run: string) {
   const { runs, member, channel, sessionAccess } = scope;
   const outcome = await runs.steer(
-    member,
-    input.user.username,
-    channel,
-    run,
-    input.id,
-    input.fields.getTextInputValue('instruction'),
+    { member, name: input.user.username, channel },
+    { token: run, interaction: input.id, text: input.fields.getTextInputValue('instruction') },
     sessionAccess
   );
   await scope.reply(steerOutcomes[outcome] ?? 'Delivery is unconfirmed. Diswarm will check for acknowledgement in the original turn.');
@@ -140,11 +136,11 @@ async function sendGuidance(input: ModalSubmitInteraction, scope: RunScope) {
   const { run, offset, tip } = guidancePosition(scope);
   const text = input.fields.getTextInputValue('note');
   try {
-    const receipt = await runs.guide(member, channel, run, offset, tip, input.id, text);
+    const receipt = await runs.guide({ member, channel }, run, { position: offset, after: tip, interaction: input.id, text });
     await reply(`Guidance recorded at task entry ${receipt.seq}. Each worker reads the guidance present when it takes the task.`);
   } catch (error) {
     if (!(error instanceof ReplyConflict)) throw error;
-    const saved = await runs.preserveGuidance(member, channel, run, offset, text);
+    const saved = await runs.preserveGuidance({ member, channel }, run, offset, text);
     const retry = discordButton('dx:run:draft:' + saved.token, 'Review saved guidance', ButtonStyle.Primary);
     const current = saved.latest ? compact(escapeMarkdown(saved.latest), 600) : 'Open the task post for details.';
     await reply('The task discussion changed at entry ' + saved.after + '. Your draft is saved.\n' + current,
@@ -209,7 +205,7 @@ async function participationStage(input: RunInput, scope: RunScope, action?: str
     await reply('Review report', { components: [], files: reportFiles(id, report) });
   } else if (input.isChatInputCommand() && action === 'invite') {
     const required = (name: string) => input.options.getString(name, true);
-    const invitation = await runs.invite(member, channel, required('id'), required('task'), required('agent'), input.id);
+    const invitation = await runs.invite({ member, channel }, required('id'), { task: required('task'), agent: required('agent'), request: input.id });
     await reply('Invitation ' + invitation + ' is available in **Join run** for this task.');
   } else if (control === 'accept' || control === 'withdraw') {
     await runs.participation.manage(member, channel, requiredRun(run), control === 'accept' ? 'accept' : 'revoke');
@@ -233,7 +229,7 @@ async function startRun(input: ChatInputCommandInteraction, { runs, member, chan
   const start: RunStart = mode === 'start'
     ? { mode, tasks: taskList(input), agent: input.options.getString('agent') ?? undefined }
     : { mode };
-  return runs.start(member, input.id, channel, start, {
+  return runs.start({ actor: member, request: input.id, channel }, start, {
     slots: input.options.getInteger('workers') ?? undefined,
     minutes: input.options.getInteger('minutes') ?? undefined,
     limits: runLimits(input.options.getInteger('budget-tokens'), input.options.getString('budget-usd')),
@@ -248,15 +244,12 @@ async function commandRun(input: ChatInputCommandInteraction, scope: RunScope, a
   if (action !== 'area' && action !== 'add') throw new Error('Unknown run command.');
   const id = input.options.getString('id', true);
   if (action === 'area') {
-    await runs.addReviewArea(
-      member,
-      input.id,
-      channel,
-      id,
-      input.options.getString('path', true),
-      input.options.getString('focus', true)
-    );
-  } else await runs.add(member, input.id, channel, id, taskList(input));
+    await runs.addReviewArea({ member, channel }, id, {
+      request: input.id,
+      path: input.options.getString('path', true),
+      focus: input.options.getString('focus', true)
+    });
+  } else await runs.add({ member, channel }, id, { request: input.id, tasks: taskList(input) });
   return id;
 }
 
@@ -272,7 +265,7 @@ async function showRun(input: RunInput, scope: RunScope, action?: string) {
   const target = input.isChatInputCommand()
     ? { id: await commandRun(input, scope, action ?? ''), page: 0, confirm: false }
     : await controlRun(scope);
-  const view = await scope.runs.view(scope.member, scope.channel, target.id, target.page, scope.sessionAccess);
+  const view = await scope.runs.view({ member: scope.member, channel: scope.channel }, target.id, target.page, scope.sessionAccess);
   const { content, components } = runPanel(view, target.confirm);
   await scope.reply(content, { components });
 }

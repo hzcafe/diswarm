@@ -13,7 +13,7 @@ export async function temporaryDirectory(prefix: string) {
         return true;
       } catch (error) {
         owned = true;
-        const { code } = error as NodeJS.ErrnoException;
+        const code = error instanceof Error && 'code' in error ? error.code : undefined;
         if (code === 'EEXIST' || code === 'ENOTEMPTY') return false;
         throw error;
       }

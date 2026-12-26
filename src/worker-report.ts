@@ -13,7 +13,7 @@ export function readWorkerReport(text: string) {
 }
 
 export function outputSchema(report: z.ZodObject): Record<string, unknown> {
-  const { $schema, ...schema } = report.toJSONSchema({
+  const { $schema: _schema, ...schema } = report.toJSONSchema({
     override({ jsonSchema }) {
       // Zod adds JS safe-integer bounds to every integer. Keep those checks on the host.
       if (jsonSchema.minimum === Number.MIN_SAFE_INTEGER) delete jsonSchema.minimum;

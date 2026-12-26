@@ -75,7 +75,7 @@ export function codexWorkers(bridge: Pick<Bridge, 'codex' | 'codexSessions'>): W
     start: async (thread, r) => (await codex.request<{ turn: Turn }>('turn/start', {
       threadId: thread.id,
       clientUserMessageId: r.clientId,
-      ...(r.selection ?? {}),
+      ...r.selection,
       cwd: r.spec.cwd,
       runtimeWorkspaceRoots: [r.spec.cwd],
       permissions: workerProfile(r.spec),
