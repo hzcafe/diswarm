@@ -1,12 +1,12 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import { ComponentType, MessageFlags } from 'discord.js';
+import { ComponentType, MessageFlags, type Interaction } from 'discord.js';
 import { Bridge } from '../src/bridge.js';
 import { DiscordAdapter } from '../src/discord.js';
 import { Store } from '../src/store.js';
 import { modelKey, modelPickerPayload, parseModelControl, type ModelAction, type ModelControl, type ModelOption, type ModelPicker } from '../src/models.js';
 import type { Config } from '../src/config.js';
-import type { Binding, CodexPort, Thread } from '../src/types.js';
+import type { Binding, CodexPort, JsonObject, Thread } from '../src/types.js';
 
 const config: Config = { guildId: 'guild', channelId: 'index', sessionForumId: '300000000000000001', allowedUserIds: ['alice', 'bob'], approverUserIds: ['alice'],
   autoDiscover: false, projectRoots: ['/work'], socketPath: '/unused', stateDir: '/unused' };
@@ -18,20 +18,20 @@ class FakeCodex extends EventEmitter implements CodexPort {
   connected = true; epoch = 'first';
   thread: Thread & { modelProvider: string } = { id: 't1', cwd: '/work/project', model: 'model-a', reasoningEffort: 'xhigh', modelProvider: 'openai', status: { type: 'idle' } };
   models = [model('model-a'), model('model-b', ['low', 'medium'], 'medium'), { ...model('hidden'), hidden: true }];
-  calls: Array<{ method: string; params: any }> = [];
+  calls: Array<{ method: string; params: JsonObject }> = [];
   pageSize = 100;
   afterWrite?: () => Promise<void>;
-  async request<T = any>(method: string, params: any = {}): Promise<T> {
+  async request<T>(method: string, params: JsonObject = {}): Promise<T> {
     this.calls.push({ method, params });
-    let result: any;
+    let result: unknown;
     if (method === 'thread/read') result = { thread: structuredClone(this.thread) };
     else if (method === 'model/list') {
       const offset = Number(params.cursor ?? 0);
       result = { data: structuredClone(this.models.slice(offset, offset + this.pageSize)),
         nextCursor: offset + this.pageSize < this.models.length ? String(offset + this.pageSize) : null };
     } else if (method === 'thread/settings/update') {
-      this.thread.model = params.model;
-      if (params.effort !== undefined) this.thread.reasoningEffort = params.effort;
+      this.thread.model = params.model as string | null;
+      if (params.effort !== undefined) this.thread.reasoningEffort = params.effort as string | null;
       await this.afterWrite?.();
       result = {};
     } else throw new Error(`Unexpected method: ${method}`);
@@ -41,7 +41,25 @@ class FakeCodex extends EventEmitter implements CodexPort {
   writes() { return this.calls.filter(c => c.method === 'thread/settings/update'); }
 }
 const cleanup: Array<() => void | Promise<void>> = [];
-afterEach(async () => { setSystemTime(); for (const fn of cleanup.splice(0).reverse()) await fn(); });
+afterEach(async () => { setSystemTime(); for (const fn of cleanup.splice(0).toReversed()) await fn(); });
+interface RawComponent { type: ComponentType; custom_id?: string; components?: RawComponent[] }
+interface PickerReply { flags: number; components: Array<{ toJSON(): { components: RawComponent[] } }> }
+interface PickerResponses { defer?: PickerReply; update?: boolean; edit?: PickerReply; reply?: PickerReply }
+function interaction(kind: 'command' | 'select' | 'button', customId = '', value = '') {
+  const responses: PickerResponses = {};
+  const event = { commandName: 'diswarm', guildId: 'guild', channelId: 'c1', user: { id: 'alice' }, customId, values: [value],
+    options: { getSubcommand: () => 'model' }, isChatInputCommand: () => kind === 'command', isButton: () => kind === 'button',
+    isStringSelectMenu: () => kind === 'select', isModalSubmit: () => false, deferred: false, replied: false,
+    deferReply: async (p: PickerReply) => { responses.defer = p; event.deferred = true; },
+    deferUpdate: async () => { responses.update = true; event.deferred = true; },
+    editReply: async (p: PickerReply) => { responses.edit = p; }, reply: async (p: PickerReply) => { responses.reply = p; } };
+  return { event: event as unknown as Interaction, responses };
+}
+function controlId(response: PickerResponses, action: string): string {
+  return response.edit!.components[0]!.toJSON().components
+    .filter(c => c.type === ComponentType.ActionRow).flatMap(c => c.components ?? [])
+    .find(c => parseModelControl(c.custom_id!).action === action)!.custom_id!;
+}
 function fixture() {
   const store = new Store(':memory:'); store.saveBinding({ ...binding });
   const codex = new FakeCodex();
@@ -244,38 +262,25 @@ test('unknown current models, empty catalogs and models without reasoning contro
 
 test('Discord slash and select interactions edit one private model picker and Apply persists both choices', async () => {
   const { bridge, codex, store } = fixture();
-  const adapter = new DiscordAdapter(config, store); (adapter as any).bridge = bridge;
+  const adapter = new DiscordAdapter(config, store); adapter['bridge'] = bridge;
   cleanup.push(() => adapter.close());
-  const interaction = (kind: 'command' | 'select' | 'button', customId = '', value = '') => {
-    const responses: any = {};
-    const event = { commandName: 'diswarm', guildId: 'guild', channelId: 'c1', user: { id: 'alice' }, customId, values: [value],
-      options: { getSubcommand: () => 'model' }, isChatInputCommand: () => kind === 'command', isButton: () => kind === 'button',
-      isStringSelectMenu: () => kind === 'select', isModalSubmit: () => false, deferred: false, replied: false,
-      deferReply: async (p: any) => { responses.defer = p; event.deferred = true; },
-      deferUpdate: async () => { responses.update = true; event.deferred = true; },
-      editReply: async (p: any) => { responses.edit = p; }, reply: async (p: any) => { responses.reply = p; } };
-    return { event, responses };
-  };
-  const controlId = (response: any, action: string) => response.edit.components[0].toJSON().components
-    .filter((c: any) => c.type === ComponentType.ActionRow).flatMap((c: any) => c.components)
-    .find((c: any) => parseModelControl(c.custom_id).action === action).custom_id;
-  const command = interaction('command'); await (adapter as any).interact(command.event);
-  expect(command.responses.defer.flags).toBe(MessageFlags.Ephemeral);
-  expect(command.responses.edit.flags).toBe(MessageFlags.IsComponentsV2);
-  const select = interaction('select', controlId(command.responses, 'model'), modelKey('model-b')); await (adapter as any).interact(select.event);
+  const command = interaction('command'); await adapter['interact'](command.event);
+  expect(command.responses.defer!.flags).toBe(MessageFlags.Ephemeral);
+  expect(command.responses.edit!.flags).toBe(MessageFlags.IsComponentsV2);
+  const select = interaction('select', controlId(command.responses, 'model'), modelKey('model-b')); await adapter['interact'](select.event);
   expect(select.responses.update).toBe(true);
-  const effort = interaction('select', controlId(select.responses, 'effort'), 'low'); await (adapter as any).interact(effort.event);
+  const effort = interaction('select', controlId(select.responses, 'effort'), 'low'); await adapter['interact'](effort.event);
   expect(effort.responses.update).toBe(true);
   expect(codex.writes()).toHaveLength(0);
-  const apply = interaction('button', controlId(effort.responses, 'apply')); await (adapter as any).interact(apply.event);
+  const apply = interaction('button', controlId(effort.responses, 'apply')); await adapter['interact'](apply.event);
   expect(JSON.stringify(apply.responses.edit)).toContain('Saved for subsequent turns');
   expect(codex.writes()[0]!.params).toEqual({ threadId: 't1', model: 'model-b', effort: 'low' });
   // The same Apply clicked again later, as from an old message, answers with the settings as they are.
-  const again = interaction('button', controlId(effort.responses, 'apply')); await (adapter as any).interact(again.event);
+  const again = interaction('button', controlId(effort.responses, 'apply')); await adapter['interact'](again.event);
   expect(JSON.stringify(again.responses.edit)).toContain('These settings are already active.');
-  const forged = interaction('select', controlId(apply.responses, 'apply'), '0'); await (adapter as any).interact(forged.event);
-  expect(forged.responses.reply.flags & MessageFlags.Ephemeral).toBe(MessageFlags.Ephemeral);
-  expect(JSON.stringify(forged.responses.reply.components)).toContain('Unknown model control');
+  const forged = interaction('select', controlId(apply.responses, 'apply'), '0'); await adapter['interact'](forged.event);
+  expect(forged.responses.reply!.flags & MessageFlags.Ephemeral).toBe(MessageFlags.Ephemeral);
+  expect(JSON.stringify(forged.responses.reply!.components)).toContain('Unknown model control');
   expect(codex.writes()).toHaveLength(1);
   expect(() => parseModelControl('dx:model:token:1:apply:extra')).toThrow();
 });

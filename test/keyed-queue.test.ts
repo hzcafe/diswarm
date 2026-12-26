@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 import { KeyedQueue, limitConcurrency, shareInFlight } from '../src/keyed-queue.js';
 
+const unexpected = () => { throw new Error('started twice'); };
+
 test('queued work survives a predecessor’s failure and runs independently on other keys', async () => {
   const queue = new KeyedQueue();
   const first = Promise.withResolvers<void>(); const second = Promise.withResolvers<string>();
@@ -32,7 +34,6 @@ test('queued work survives a predecessor’s failure and runs independently on o
 test('overlapping requests share one result, including reentrant requests and retried failures', async () => {
   const pending = new Map<string, Promise<number>>();
   const gate = Promise.withResolvers<number>();
-  const unexpected = () => { throw new Error('started twice'); };
   let reentrant: Promise<number> | undefined;
   const first = shareInFlight(pending, 'one', () => {
     reentrant = shareInFlight(pending, 'one', unexpected);

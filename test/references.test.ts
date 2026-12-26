@@ -8,6 +8,7 @@ import { prepareUploads } from '../src/uploads.js';
 import { defaultArtifacts } from '../src/config.js';
 import type { Artifact, UploadFile } from '../src/types.js';
 
+interface ShownComponent { type: ComponentType; content: string }
 const artifact: Artifact = { hash: 'plan', name: 'plan-12345678-1.md', kind: 'file', size: 4,
   references: ['/home/alice/project/docs/plan.md', 'docs/plan.md', 'other/copy.md'] };
 
@@ -116,8 +117,8 @@ test('generated response files only replace references to files that fit the rem
 test('expanded filenames still fit the message limit and overflow contains no original paths', () => {
   const file: UploadFile = { ...artifact, references: ['d/a.md'], data: Buffer.from('Plan') };
   const payload = discordPayload({ content: '`d/a.md` '.repeat(300), artifacts: [file] }, [file]);
-  const components = payload.components.flatMap(c => c.toJSON().type === ComponentType.Container
-    ? (c.toJSON() as any).components : [c.toJSON()]);
+  const components = payload.components.flatMap((c): ShownComponent[] => c.toJSON().type === ComponentType.Container
+    ? (c.toJSON() as unknown as { components: ShownComponent[] }).components : [c.toJSON() as unknown as ShownComponent]);
   expect(components.filter(c => c.type === ComponentType.TextDisplay).reduce((n, c) => n + c.content.length, 0)).toBeLessThanOrEqual(4000);
   expect(payload.files.find(f => f.name === 'response.md')).toBeDefined();
   expect(JSON.stringify(payload.components)).not.toContain('d/a.md');

@@ -10,7 +10,7 @@ import { ruleChecks, tiers } from '../scripts/verify.js';
  */
 const root = join(import.meta.dir, '..');
 const read = (path: string) => readFileSync(join(root, path), 'utf8');
-const sources = ['src', 'scripts', 'test'].flatMap(dir => readdirSync(join(root, dir)).filter(name => name.endsWith('.ts')).map(name => dir + '/' + name)).sort();
+const sources = ['src', 'scripts', 'test'].flatMap(dir => readdirSync(join(root, dir)).filter(name => name.endsWith('.ts')).map(name => dir + '/' + name)).toSorted();
 
 /** The words with which prose lays down a rule. A reason ("because", "so that", "otherwise") is free to use. */
 const ruleWords = /\b(must|never|always|cannot|can't|do not|don't|should|shall|ensures?|make sure|ha(?:s|ve) to|invariant|in sync)\b/i;
@@ -26,7 +26,7 @@ function comments(path: string): Array<{ line: number; text: string }> {
     node.getChildren(file).forEach(walk);
   };
   walk(file);
-  return [...found].sort((a, b) => a[0] - b[0]).map(([start, end]) => ({ line: file.getLineAndCharacterOfPosition(start).line + 1, text: text.slice(start, end) }));
+  return [...found].toSorted((a, b) => a[0] - b[0]).map(([start, end]) => ({ line: file.getLineAndCharacterOfPosition(start).line + 1, text: text.slice(start, end) }));
 }
 const advice = 'Put the rule in a type, a lint or a test whose title says it. Then delete the prose, or cut it down to the reason no check can assert.';
 

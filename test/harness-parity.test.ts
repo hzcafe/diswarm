@@ -10,7 +10,7 @@ import { ClaudeSdkSessions, messageUuid } from '../src/claude-sdk.js';
 import { modelPickerPayload } from '../src/models.js';
 import { parityGaps, sessionControls, type SessionControl, type SessionHarness } from '../src/session-harness.js';
 import type { Config } from '../src/config.js';
-import { storedApproval, type ChatPort, type CodexPort, type Delivery, type ThreadGoal, type Turn } from '../src/types.js';
+import { storedApproval, type ChatPort, type CodexPort, type Delivery, type JsonObject, type ThreadGoal, type Turn } from '../src/types.js';
 import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk';
 import { ClaudeWorkers } from '../src/claude-workers.js';
 import { jobStages } from '../src/swarm.js';
@@ -18,16 +18,35 @@ import { codexWorkers, type WorkerLauncher } from '../src/worker-launcher.js';
 import { fakeSdk } from './claude-sdk-fixture.js';
 
 const cleanup: Array<() => void | Promise<void>> = [];
-afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+afterEach(async () => { for (const close of cleanup.splice(0).toReversed()) await close(); });
+
+const codexCollaboration = (mode: string) => ({ mode, settings: { model: 'gpt-6', reasoning_effort: 'high', developer_instructions: null } });
+const said = async (fn: () => Promise<unknown>) => fn().then(String, (error: unknown) => 'Error: ' + (error as Error).message);
+const answered = (text: string) => [{ status: 'completed', items: text ? [{ id: 'f', type: 'agentMessage', phase: 'final_answer', text }] : [] }, { subtype: 'success', is_error: false, result: text }] as const;
+const goalReply = (id: string) => ({ id, edit: async () => 'reply-' + id });
+const masked = (text: string, words: string[]) => words.reduceRight((t, w, i) => t.replaceAll(w, '<' + i + '>'), text);
+/** The string literals on one source line, in order. */
+function stringLiterals(line: string) {
+  const found: string[] = [];
+  for (let i = 0; i < line.length; i++) {
+    const quote = line[i]!;
+    if (quote !== '\'' && quote !== '`') continue;
+    let end = i + 1;
+    while (end < line.length && (line[end] !== quote || line[end - 1] === '\\')) end++;
+    found.push(line.slice(i + 1, end));
+    i = end;
+  }
+  return found;
+}
 
 function harnesses(codexSettings: NonNullable<Config['harnesses']>['codex'] = {}) {
   const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner'],
     approverUserIds: ['owner'], autoDiscover: false, socketPath: '/unused', harnesses: { codex: codexSettings } };
-  const calls: Array<{ method: string; params: any }> = [];
+  const calls: Array<{ method: string; params: JsonObject }> = [];
   const thread = { id: 't1', cwd: '/work/app', status: { type: 'idle' }, threadSource: null as string | null };
   const settings: { sandbox: unknown; activePermissionProfile: { id: string } | null } = { sandbox: { type: 'workspaceWrite', networkAccess: false }, activePermissionProfile: null };
   const codex = Object.assign(new EventEmitter(), { epoch: 'e1', connected: true, respond: async () => {},
-    request: async (method: string, params: any) => {
+    request: async (method: string, params: JsonObject) => {
       calls.push({ method, params });
       if (method === 'thread/read') return { thread };
       // What a session reports about itself when it is resumed.
@@ -49,7 +68,7 @@ test('Codex and Claude offer the same session controls except for the declared g
   for (const [id, harness] of Object.entries(builtIn) as Array<[keyof typeof parityGaps, SessionHarness]>) {
     expect(harness.id).toBe(id);
     const missing = (Object.keys(sessionControls) as SessionControl[]).filter(control => !harness[control]);
-    expect(missing.sort() as string[]).toEqual(Object.keys(parityGaps[id]).sort());
+    expect(missing.toSorted() as string[]).toEqual(Object.keys(parityGaps[id]).toSorted());
     for (const reason of Object.values(parityGaps[id])) expect(reason.length).toBeGreaterThan(20);
   }
 });
@@ -71,7 +90,7 @@ test('both harnesses send every kind of request Discord can review, except for t
   const handled = [...approvalMethods()];
   expect(handled.length).toBeGreaterThan(5);
   const listed = Object.values(sessionRequests).flatMap(kind => [...kind.codex, ...kind['claude-sdk']]);
-  expect([...new Set(listed)].sort()).toEqual([...new Set(handled)].sort());
+  expect([...new Set(listed)].toSorted()).toEqual([...new Set(handled)].toSorted());
   const { bridge, claude, sdk, store } = harnesses();
   bridge.runtimes.register(claude);
   const binding = await bridge.bindSession(claude.id, { id: crypto.randomUUID(), name: 'Parity', cwd: '/work/app' });
@@ -165,16 +184,15 @@ test('permission inspection stops on reconnect or a different project reported b
 test('an approver switches a Codex session through the same five modes a Claude session has, but not a swarm worker', async () => {
   const { bridge, store, calls, thread } = harnesses();
   store.saveBinding({ threadId: 't1', channelId: 'c1', parentThreadId: null, label: 'App', cwd: '/work/app', since: 0, initialTurnId: null, checkpoint: null });
-  const collaboration = (mode: string) => ({ mode, settings: { model: 'gpt-6', reasoning_effort: 'high', developer_instructions: null } });
   expect(await bridge.permissionMode('c1', 'owner', 'dontAsk')).toContain('never request approval');
-  expect(calls.at(-1)).toEqual({ method: 'thread/settings/update', params: { threadId: 't1', approvalPolicy: 'never', collaborationMode: collaboration('default') } });
+  expect(calls.at(-1)).toEqual({ method: 'thread/settings/update', params: { threadId: 't1', approvalPolicy: 'never', collaborationMode: codexCollaboration('default') } });
   expect(await bridge.permissionMode('c1', 'owner', 'default')).toContain('ask when Codex requests approval');
-  expect(calls.at(-1)?.params).toEqual({ threadId: 't1', approvalPolicy: 'on-request', collaborationMode: collaboration('default') });
+  expect(calls.at(-1)?.params).toEqual({ threadId: 't1', approvalPolicy: 'on-request', collaborationMode: codexCollaboration('default') });
   expect(await bridge.permissionMode('c1', 'owner', 'plan')).toContain('Plan (read and plan only)');
-  expect(calls.at(-1)?.params).toEqual({ threadId: 't1', approvalPolicy: 'on-request', collaborationMode: collaboration('plan') });
+  expect(calls.at(-1)?.params).toEqual({ threadId: 't1', approvalPolicy: 'on-request', collaborationMode: codexCollaboration('plan') });
   // Codex already edits inside its sandbox without asking, so acceptEdits is its default mode.
   expect(await bridge.permissionMode('c1', 'owner', 'acceptEdits')).toContain('already edits inside its sandbox');
-  expect(calls.at(-1)?.params).toEqual({ threadId: 't1', approvalPolicy: 'on-request', collaborationMode: collaboration('default') });
+  expect(calls.at(-1)?.params).toEqual({ threadId: 't1', approvalPolicy: 'on-request', collaborationMode: codexCollaboration('default') });
   await expect(bridge.permissionMode('c1', 'owner', 'yolo')).rejects.toThrow('Choose default, acceptEdits, plan, dontAsk or bypassPermissions.');
   await expect(bridge.permissionMode('c1', 'owner', 'toString')).rejects.toThrow('Choose default');
   await expect(bridge.permissionMode('c1', 'stranger', 'default')).rejects.toThrow('approver');
@@ -223,7 +241,7 @@ test('bypass on Codex removes the sandbox only when allowed, and any other mode 
     expect(store.getMeta('codex:sandbox-before-bypass:t1')).toBe('');
     // With nothing to put back, a later mode change leaves the sandbox alone.
     await bridge.permissionMode('c1', 'owner', 'default');
-    expect(Object.keys(calls.at(-1)!.params).sort()).toEqual(['approvalPolicy', 'collaborationMode', 'threadId']);
+    expect(Object.keys(calls.at(-1)!.params).toSorted()).toEqual(['approvalPolicy', 'collaborationMode', 'threadId']);
   }
 });
 
@@ -291,7 +309,7 @@ test('every worker-job stage the swarm writes is a move its stage table allows',
   }
   const created = [...source.matchAll(/INSERT INTO board_workers\([^)]*\)\s*VALUES\s*\(([^)]*)\)/g)].flatMap(m => [...m[1]!.matchAll(/'(\w+)'/g)].map(x => x[1]!));
   // Every stage is either where a job starts or the target of a write, and nothing leaves `ended`.
-  expect([...new Set([...created, ...writes.map(w => w.to)])].sort()).toEqual([...stages].sort());
+  expect([...new Set([...created, ...writes.map(w => w.to)])].toSorted()).toEqual([...stages].toSorted());
   expect(jobStages.ended).toEqual([]);
   for (const stage of stages) if (stage !== 'ended') expect((jobStages as Record<string, readonly string[]>)[stage]).toContain('ended');
 });
@@ -329,6 +347,10 @@ const declaredDifferences = {
 } as const;
 
 const sideBySideSession = '0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b0c';
+interface FakeCodexParams {
+  threadId?: string; limit?: number; clientUserMessageId?: string; input?: Array<{ type: string; text?: string; url?: string }>;
+  queuedSubmissionId?: string; expectedTurnId?: string; objective?: string;
+}
 /** One session on each harness, driven through the same steps, with the cards Discord would show. */
 async function sideBySide(autoContinueAtUsageLimit = false) {
   const turns: Turn[] = [];
@@ -340,17 +362,21 @@ async function sideBySide(autoContinueAtUsageLimit = false) {
   const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner', 'member'],
     approverUserIds: ['owner', 'member'], autoDiscover: false, socketPath: '/unused', harnesses: { codex: { autoContinueAtUsageLimit } } };
   const codex = Object.assign(new EventEmitter(), { epoch: 'e1', connected: true, respond: async () => {},
-    request: async (method: string, params: any) => {
+    request: async (method: string, params: FakeCodexParams) => {
       if ((method === 'thread/read' || method === 'thread/resume') && params.threadId === 'child') return { thread: { id: 'child', parentThreadId: 't1', agentNickname: 'Scout', cwd: '/work/app', status: { type: 'active' }, threadSource: null } };
       if (method === 'thread/read' || method === 'thread/resume') return { thread: { id: 't1', cwd: '/work/app', status, threadSource: null, model: 'gpt-6', reasoningEffort: null }, model: 'gpt-6' };
-      if (method === 'thread/turns/list') return { data: [...turns].reverse().slice(0, params.limit ?? 50) };
+      if (method === 'thread/turns/list') return { data: turns.toReversed().slice(0, params.limit ?? 50) };
       if (method === 'thread/queue/list') return { data: queue };
-      if (method === 'thread/queue/add') { queue.push({ id: 'q' + queue.length, clientUserMessageId: params.clientUserMessageId, input: params.input }); return { queuedSubmission: queue.at(-1) }; }
+      if (method === 'thread/queue/add') { queue.push({ id: 'q' + queue.length, clientUserMessageId: params.clientUserMessageId!, input: params.input }); return { queuedSubmission: queue.at(-1) }; }
       if (method === 'thread/queue/start') { queue.splice(queue.findIndex(e => e.id === params.queuedSubmissionId), 1); return { turn: { id: 'T' + ++started.count } }; }
       if (method === 'turn/steer' || method === 'turn/interrupt') { sent.push(method); return { turnId: params.expectedTurnId }; }
       if (method === 'model/list') return { data: [{ id: 'gpt-6', model: 'gpt-6', displayName: 'GPT-6', description: 'Most capable', hidden: false, supportedReasoningEfforts: [{ reasoningEffort: 'high', description: '' }], defaultReasoningEffort: 'high' }] };
       if (method === 'thread/goal/get') return { goal: goal.now };
-      if (method === 'thread/goal/set') return { goal: goal.now = { ...(params.objective ? { threadId: 't1', tokensUsed: 0, timeUsedSeconds: 0, createdAt: 1, tokenBudget: null } : goal.now!), ...params, updatedAt: 2 } as ThreadGoal };
+      if (method === 'thread/goal/set') {
+        const next: unknown = { ...(params.objective ? { threadId: 't1', tokensUsed: 0, timeUsedSeconds: 0, createdAt: 1, tokenBudget: null } : goal.now!), ...params, updatedAt: 2 };
+        goal.now = next as ThreadGoal;
+        return { goal: goal.now };
+      }
       if (method === 'thread/goal/clear') { goal.now = null; return { cleared: true }; }
       if (method === 'account/rateLimits/read') return { rateLimits: { limitId: 'codex', primary: { windowDurationMins: 300, ...limit } } };
       return {};
@@ -373,7 +399,6 @@ async function sideBySide(autoContinueAtUsageLimit = false) {
     const delivery = row && JSON.parse(row.payload) as { content: string; card?: { footer?: string } };
     return delivery ? [delivery.content, delivery.card?.footer?.split(' · ').at(-1)] : undefined;
   };
-  const said = async (fn: () => Promise<unknown>) => fn().then(String, error => 'Error: ' + (error as Error).message);
   return { bridge, store, sdk, turns, status, goal, limit, queue, sent, note, card, said, codexChannel: 'codex-channel', claudeChannel: claude.channelId };
 }
 
@@ -385,7 +410,7 @@ test('the same steps read the same on a Codex card and a Claude card', async () 
 
   await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '101', 'owner', 'Alice', 'Fix it'));
   const q = h.sdk.queries[0]!; const u = messageUuid('101');
-  const claude = (message: object) => q.emit({ parent_tool_use_id: null, user_message_uuids: [u], ...message } as never);
+  const claude = (message: Record<string, unknown> & { type: string }) => q.emit({ parent_tool_use_id: null, user_message_uuids: [u], ...message });
   await h.note('turn/started', { turn: { id: 'T1', status: 'inProgress' } });
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [u] });
   await both('started');
@@ -490,10 +515,10 @@ test('a command, an edit and a question are asked the same way on both harnesses
     const d = JSON.parse(h.store.db.query<{ payload: string }, [string]>('SELECT payload FROM outbox WHERE key=?').get('approval:' + token)!.payload) as Delivery;
     return { title: d.card?.title, buttons: (d.buttons ?? []).map(b => b.label), content: d.content };
   };
-  const open = (thread: string) => h.store.pendingApprovals().filter(a => a.threadId === thread).at(-1)!;
+  const open = (thread: string) => h.store.pendingApprovals().filter(a => a.threadId === thread).at(-1);
   const codexAsks = async (id: number, method: string, params: object) => {
     await h.bridge.serial(() => h.bridge.codexSessions.serverRequest({ id, method, params: { threadId: 't1', turnId: 'T1', ...params } }));
-    return open('t1');
+    return open('t1')!;
   };
   await h.note('turn/started', { turn: { id: 'T1', status: 'inProgress' } });
   await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '201', 'owner', 'Alice', 'Go'));
@@ -503,7 +528,7 @@ test('a command, an edit and a question are asked the same way on both harnesses
   const claudeAsks = async (tool: string, input: object, id: string, title?: string) => {
     const answer = (q.options.canUseTool as CanUseTool)(tool, input as Record<string, unknown>, { signal: new AbortController().signal, toolUseID: id, requestId: 'r' + id, title });
     for (let i = 0; i < 200 && open(claudeThread)?.rpcId !== JSON.stringify(id); i++) await Bun.sleep(5);
-    return { approval: open(claudeThread), answer };
+    return { approval: open(claudeThread)!, answer };
   };
   const shell = '```sh\ngit push origin main\n```\n\n**Working directory**\n`/work/app`';
 
@@ -529,8 +554,8 @@ test('a command, an edit and a question are asked the same way on both harnesses
 
   // A question: identical cards. whatAnExpiredRequestSays: left open, each says what becomes of it.
   const questions = [{ header: 'Color', question: 'Which color?', options: [{ label: 'Red', description: 'Warm' }, { label: 'Blue', description: 'Cool' }] }];
-  const codexQuestion = await codexAsks(3, 'item/tool/requestUserInput', { questions: questions.map((q, i) => ({ id: 'q' + i, ...q })) });
-  const claudeQuestion = await claudeAsks('AskUserQuestion', { questions: questions.map(q => ({ ...q, multiSelect: false })) }, 'q1');
+  const codexQuestion = await codexAsks(3, 'item/tool/requestUserInput', { questions: questions.map((question, i) => ({ id: 'q' + i, ...question })) });
+  const claudeQuestion = await claudeAsks('AskUserQuestion', { questions: questions.map(question => ({ ...question, multiSelect: false })) }, 'q1');
   expect(card(codexQuestion.token)).toEqual({ title: 'Your input is needed', buttons: ['Choose', 'Type answer', 'Review privately'], content: '**Which color?**\n- **Red** — Warm\n- **Blue** — Cool' });
   expect(card(claudeQuestion.approval.token)).toEqual(card(codexQuestion.token));
   (h.bridge.codexSessions as unknown as { expireApprovals(): void }).expireApprovals();
@@ -548,7 +573,7 @@ test('a failure, a stop, a long answer and an empty answer end the same way on b
   let n = 0;
   /** One turn on each side, ended as given. Returns the Codex card and the Claude card. */
   const ends = async (codex: object, claude: object, stop = false) => {
-    const id = String(700 + ++n); const turn = { id: 'T' + n, ...codex } as Turn;
+    const id = String(700 + ++n); const raw: unknown = { id: 'T' + n, ...codex }; const turn = raw as Turn;
     await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, id, 'owner', 'Alice', 'Go'));
     await h.note('turn/started', { turn: { id: turn.id, status: 'inProgress' } });
     for (let i = 0; i < 200 && h.sdk.queries[0]?.received.length !== n; i++) await Bun.sleep(5);
@@ -561,7 +586,6 @@ test('a failure, a stop, a long answer and an empty answer end the same way on b
     await Bun.sleep(30);
     return [h.card('turn:t1:' + turn.id), h.card('harness-reply:' + id)];
   };
-  const answer = (text: string) => [{ status: 'completed', items: text ? [{ id: 'f', type: 'agentMessage', phase: 'final_answer', text }] : [] }, { subtype: 'success', is_error: false, result: text }] as const;
 
   const failed = await ends({ status: 'failed', error: { message: 'The model is overloaded.' } }, { subtype: 'success', is_error: true, api_error_status: 529, result: 'The model is overloaded.' });
   expect(failed[0]).toEqual(['Turn failed: The model is overloaded.', 'Failed']);
@@ -571,10 +595,10 @@ test('a failure, a stop, a long answer and an empty answer end the same way on b
   const stopped = await ends({ status: 'interrupted', items: [] }, { subtype: 'error_during_execution', is_error: true, errors: ['aborted'] }, true);
   expect(stopped[0]).toEqual(['Turn interrupted.', 'Interrupted']);
   expect(stopped[1]).toEqual(stopped[0]);
-  const long = await ends(...answer('A long line of the answer.\n'.repeat(300)));
+  const long = await ends(...answered('A long line of the answer.\n'.repeat(300)));
   expect(long[0]![0]!.length).toBeLessThan(4000);
   expect(long[1]).toEqual(long[0]);
-  const empty = await ends(...answer(''));
+  const empty = await ends(...answered(''));
   expect(empty[0]).toEqual(['Turn complete.', 'Complete']);
   expect(empty[1]).toEqual(empty[0]);
 });
@@ -639,7 +663,6 @@ test('a usage limit announces the same wait on both harnesses; where it shows is
 test('a goal reads the same on both harnesses apart from who checks it and what a pause stops', async () => {
   const h = await sideBySide();
   const claudeThread = h.store.bindings().find(b => b.channelId === h.claudeChannel)!.threadId;
-  const reply = (id: string) => ({ id, edit: async () => 'reply-' + id });
   /** The same goal steps on one side: each receipt, then the goal card after it. */
   const run = async (channel: string, thread: string) => {
     const steps: unknown[] = [];
@@ -650,13 +673,13 @@ test('a goal reads the same on both harnesses apart from who checks it and what 
       // The elapsed time is a clock reading, so it is left out of the comparison.
       return d && [d.card?.subtitle, d.content.replace(/ · \d+s\b/g, ' · <elapsed>'), (d.buttons ?? []).map(b => b.label).join(' | ')];
     };
-    const act = async (action: string, input = {}, to?: ReturnType<typeof reply>) => {
+    const act = async (action: string, input = {}, to?: ReturnType<typeof goalReply>) => {
       steps.push(action, await h.said(() => h.bridge.serial(() => h.bridge.goalAction(channel, 'owner', thread, h.store.goalCard(thread)!.version, action as never, input, to))));
       await Bun.sleep(30);
       steps.push(goalCard());
     };
-    await h.bridge.serial(() => h.bridge.showGoal(channel, 'owner', reply('show-' + channel)));
-    await act('create', { objective: 'The build is green' }, reply('create-' + channel));
+    await h.bridge.serial(() => h.bridge.showGoal(channel, 'owner', goalReply('show-' + channel)));
+    await act('create', { objective: 'The build is green' }, goalReply('create-' + channel));
     await act('pause');
     await act('resume');
     await act('budget', { budget: '5000' });
@@ -668,10 +691,9 @@ test('a goal reads the same on both harnesses apart from who checks it and what 
   // whatPausingAGoalStops: the two sentences that differ, and nothing else.
   const codexWords = ['Use `/diswarm stop` to interrupt a running turn.', '-# Current work may still be running. Use `/diswarm stop` to interrupt it.'];
   const claudeWords = ['Claude stops at its next tool boundary.', '-# Claude stops at its next tool boundary. Choose Resume to continue the goal.'];
-  const common = (text: string, words: string[]) => words.reduceRight((t, w, i) => t.replaceAll(w, '<' + i + '>'), text);
   for (const w of codexWords) expect(codex).toContain(w);
   for (const w of claudeWords) expect(claude).toContain(w);
-  expect(common(claude, claudeWords)).toBe(common(codex, codexWords));
+  expect(masked(claude, claudeWords)).toBe(masked(codex, codexWords));
   expect(codex).toContain('Goal paused.');
   expect(codex).toContain('Token budget set to 5,000. Goal status: Active.');
   expect(codex).toContain('Error: Token budget must be a positive whole number');
@@ -746,7 +768,7 @@ test('sessions are listed and linked the same way; one that a terminal has open 
   const h = await sideBySide();
   const listed = await h.bridge.availableSessions('owner');
   // One list for both agents, each entry with the same fields.
-  expect(listed.map(s => Object.keys(s).sort().join())).toEqual(Array(listed.length).fill(Object.keys(listed[0]!).sort().join()));
+  expect(listed.map(s => Object.keys(s).toSorted().join())).toEqual(Array(listed.length).fill(Object.keys(listed[0]!).toSorted().join()));
   expect(listed.some(s => s.id.startsWith('claude-sdk/'))).toBe(true);
   // The first card of a linked thread reads the same.
   const first = (channel: string) => {
@@ -769,25 +791,26 @@ test('an approval for the session is offered on both harnesses; how long it last
     const d = JSON.parse(h.store.db.query<{ payload: string }, [string]>('SELECT payload FROM outbox WHERE key=?').get('approval:' + token)!.payload) as Delivery;
     return { buttons: (d.buttons ?? []).map(b => b.label), content: d.content };
   };
-  const open = (thread: string) => h.store.pendingApprovals().filter(a => a.threadId === thread).at(-1)!;
+  const open = (thread: string) => h.store.pendingApprovals().filter(a => a.threadId === thread).at(-1);
   await h.note('turn/started', { turn: { id: 'T1', status: 'inProgress' } });
   await h.bridge.serial(() => h.bridge.codexSessions.serverRequest({ id: 7, method: 'item/commandExecution/requestApproval',
     params: { threadId: 't1', turnId: 'T1', itemId: 'c1', command: 'git push', cwd: '/work/app', availableDecisions: ['accept', 'acceptForSession', 'decline', 'cancel'] } }));
   // privateReviewOnCodexRequests: the session-wide choice sits behind the private review there.
-  expect(shown(open('t1').token).buttons).toEqual(['Approve once', 'Decline', 'Cancel turn', 'Review privately']);
+  expect(shown(open('t1')!.token).buttons).toEqual(['Approve once', 'Decline', 'Cancel turn', 'Review privately']);
 
   await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '990', 'owner', 'Alice', 'Go'));
   const q = h.sdk.queries[0]!;
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('990')] });
   const thread = h.store.bindings().find(b => b.channelId === h.claudeChannel)!.threadId;
-  const answer = (q.options.canUseTool as CanUseTool)('Bash', { command: 'git push' }, { signal: new AbortController().signal, toolUseID: 'p1', requestId: 'r1',
-    suggestions: [{ type: 'addRules', behavior: 'allow', destination: 'session', rules: [{ toolName: 'Bash', ruleContent: 'git push:*' }] }] } as never);
+  const permission: Parameters<CanUseTool>[2] = { signal: new AbortController().signal, toolUseID: 'p1', requestId: 'r1',
+    suggestions: [{ type: 'addRules', behavior: 'allow', destination: 'session', rules: [{ toolName: 'Bash', ruleContent: 'git push:*' }] }] };
+  const answer = (q.options.canUseTool as CanUseTool)('Bash', { command: 'git push' }, permission);
   for (let i = 0; i < 200 && !open(thread); i++) await Bun.sleep(5);
-  const card = shown(open(thread).token);
+  const card = shown(open(thread)!.token);
   expect(card.buttons).toEqual(['Approve once', 'Approve for this session', 'Decline', 'Cancel turn']);
   // howLongForThisSessionLasts: the card says the rule outlives a restart, and the grant is stored with the linked session.
   expect(card.content).toEndWith('Approve for this session also allows, for the rest of this session and after a restart: `Bash(git push:*)`');
-  await h.bridge.decide(open(thread).token, 'acceptForSession', h.claudeChannel, 'owner', undefined, 'i9');
+  await h.bridge.decide(open(thread)!.token, 'acceptForSession', h.claudeChannel, 'owner', undefined, 'i9');
   expect(await answer).toMatchObject({ behavior: 'allow' });
   expect(JSON.parse(h.store.getMeta('claude-sdk:session-grants:' + thread)!)).toEqual({ tools: ['Bash(git push:*)'], directories: [] });
 });
@@ -795,7 +818,8 @@ test('an approval for the session is offered on both harnesses; how long it last
 test('a steer and a stop on a running turn are acknowledged the same way; what a steer does to the turn is the declared difference', async () => {
   const h = await sideBySide();
   await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '995', 'owner', 'Alice', 'Go'));
-  h.turns.push({ id: 'T1', status: 'inProgress', items: [] } as never);
+  const running: Turn = { id: 'T1', status: 'inProgress', items: [] };
+  h.turns.push(running);
   await h.note('turn/started', { turn: { id: 'T1', status: 'inProgress' } });
   const q = h.sdk.queries[0]!;
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('995')] });
@@ -851,7 +875,7 @@ test('a plan and an MCP question are reviewed on the same cards; how a plan is a
     return { title: d.card?.title, buttons: (d.buttons ?? []).map(b => b.label), content: d.content };
   });
   const plan = '# Add hello.txt\n\n1. Create the file.';
-  const turn = { id: 'P1', status: 'completed', items: [{ id: 'P1-plan', type: 'plan', text: plan }] } as never as Turn;
+  const turn: Turn = { id: 'P1', status: 'completed', items: [{ id: 'P1-plan', type: 'plan', text: plan }] };
   await h.note('turn/started', { turn: { id: 'P1', status: 'inProgress' } });
   await h.note('item/completed', { turnId: 'P1', item: turn.items![0] });
   h.turns.push(turn);
@@ -881,25 +905,12 @@ test('a plan and an MCP question are reviewed on the same cards; how a plan is a
 test('every notice that ends a waiting continuation says what to do next, on both harnesses', () => {
   // The next step, or the outcome of a continuation that did run.
   const next = /(Send a message to continue\.|Automatic continuation cancelled\.|superseded the automatic continuation\.|Check the session before continuing\.|Continued after the usage limit reset\.|^The continued turn ended as )$|^The continued turn ended as /;
-  /** The string literals on one source line, in order. */
-  const literals = (line: string) => {
-    const found: string[] = [];
-    for (let i = 0; i < line.length; i++) {
-      const quote = line[i]!;
-      if (quote !== '\'' && quote !== '`') continue;
-      let end = i + 1;
-      while (end < line.length && (line[end] !== quote || line[end - 1] === '\\')) end++;
-      found.push(line.slice(i + 1, end));
-      i = end;
-    }
-    return found;
-  };
   const ended: string[] = [];
   for (const file of ['claude-sdk.ts', 'codex-sessions.ts', 'usage-continuations.ts']) {
     for (const line of readFileSync(join(import.meta.dir, '../src', file), 'utf8').split('\n')) {
       if (!/endWait\(|cancelWaiting\(|const superseded =|export const (turnedOff|lostContact) =/.test(line) || /private (endWait|cancelWaiting)\(/.test(line)) continue;
       // A reason spliced into a notice leaves several literals; the last one carries the next step.
-      const sentence = literals(line).filter(text => /[.!]$/.test(text.trim()) && text.length > 3).at(-1) ?? literals(line).filter(text => text.length > 20).at(-1);
+      const sentence = stringLiterals(line).filter(text => /[.!]$/.test(text.trim()) && text.length > 3).at(-1) ?? stringLiterals(line).filter(text => text.length > 20).at(-1);
       if (sentence) ended.push(sentence.trim());
     }
   }

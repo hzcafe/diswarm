@@ -15,6 +15,9 @@ import {
 } from '../src/review-evidence.js';
 import { prepareWorkerCheckout } from '../src/swarm-provider.js';
 
+const gitIn = (cwd: string, ...args: string[]) =>
+  execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
+
 test('verifier reports preserve legacy receipts and require severity only on confirmed findings in format 2', () => {
   const legacy = { finding: 1, disposition: 'confirmed', reason: 'The line matches.' } as const;
   const confirmed = { ...legacy, severity: 'high' } as const;
@@ -120,13 +123,11 @@ test('review evidence leaves a new worker tree clean and reopens legacy evidence
   try {
     const repository = join(root, 'seed');
     mkdirSync(repository);
-    const git = (cwd: string, ...args: string[]) =>
-      execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
-    git(repository, 'init', '--quiet', '--template=');
+    gitIn(repository, 'init', '--quiet', '--template=');
     writeFileSync(join(repository, 'receipt.txt'), 'first\n');
-    git(repository, 'add', 'receipt.txt');
-    git(repository, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '-qm', 'base');
-    const revision = git(repository, 'rev-parse', 'HEAD');
+    gitIn(repository, 'add', 'receipt.txt');
+    gitIn(repository, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '-qm', 'base');
+    const revision = gitIn(repository, 'rev-parse', 'HEAD');
     writeFileSync(join(repository, 'receipt.txt'), 'revised\n');
     const data = execFileSync('git', ['-C', repository, 'diff', '--binary']);
       const hash = Bun.SHA256.hash(data, 'hex');
@@ -136,9 +137,9 @@ test('review evidence leaves a new worker tree clean and reopens legacy evidence
       const spec = { id, cwd, repository, revision, ...(metadata ? { reviewInMetadata: true as const } : {}) };
       await prepareWorkerCheckout(spec, { data, hash });
       const path = metadata ? `.git/review-${hash}.patch.txt` : `review-${hash}.patch.txt`;
-      expect(git(cwd, 'ls-files', '--others')).toBe(metadata ? '' : path);
+      expect(gitIn(cwd, 'ls-files', '--others')).toBe(metadata ? '' : path);
       expect(await prepareWorkerCheckout(spec, { data, hash })).toBe(revision);
-      git(cwd, 'apply', '--check', path);
+      gitIn(cwd, 'apply', '--check', path);
       chmodSync(join(cwd, path), 0o600);
       writeFileSync(join(cwd, path), Buffer.alloc(data.length));
       await expect(prepareWorkerCheckout(spec, { data, hash })).rejects.toThrow('evidence changed');

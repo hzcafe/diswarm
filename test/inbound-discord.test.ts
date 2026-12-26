@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import { Embed, EmbedType, Events, Message } from 'discord.js';
+import { Embed, EmbedType, Events, Message, type ClientEvents, type MessageReaction } from 'discord.js';
 import sharp from 'sharp';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,8 +9,11 @@ import { Bridge } from '../src/bridge.js';
 import { DiscordAdapter } from '../src/discord.js';
 import { InputCapacityError, Store } from '../src/store.js';
 import type { Config } from '../src/config.js';
-import type { CodexPort } from '../src/types.js';
+import type { CodexPort, InputImage } from '../src/types.js';
 
+type CreatedMessage = ClientEvents[Events.MessageCreate][0];
+type ChannelFetch = DiscordAdapter['client']['channels']['fetch'];
+interface QueuedInput { clientUserMessageId: string; input: Array<{ type: string; text?: string; url?: string }> }
 const mockDownload = (handler: (...args: Parameters<typeof fetch>) => Promise<Response>) => spyOn(globalThis, 'fetch').mockImplementation(Object.assign(handler, { preconnect: fetch.preconnect }));
 
 function fixture(connected = false, dir = mkdtempSync(join(tmpdir(), 'discordex-input-')), boardForumId?: string, sessionForumId = 'parent') {
@@ -21,15 +24,15 @@ function fixture(connected = false, dir = mkdtempSync(join(tmpdir(), 'discordex-
   const codex = Object.assign(new EventEmitter(), { connected, epoch: 'one', request: async () => ({}), respond: async () => {} }) as CodexPort;
   const adapter = new DiscordAdapter(config, store);
   const bridge = new Bridge(config, codex, store, adapter, () => {});
-  (adapter as any).bridge = bridge;
-  const replies: any[] = []; const reactions: string[] = [];
+  adapter['bridge'] = bridge;
+  const replies: Array<{ content?: string }> = []; const reactions: string[] = [];
   const attachment = { name: 'image.png', contentType: 'image/png', url: 'https://cdn.discordapp.com/attachments/channel/id/image.png', size: 100 };
   const msg = { id: '101', channelId: '100', guildId: 'guild', content: '', author: { id: 'alice', username: 'Alice', bot: false },
     webhookId: null, member: null, attachments: new Map([['image', attachment]]), embeds: [] as Embed[],
-    reply: async (payload: any) => { replies.push(payload); }, react: async (reaction: string) => { reactions.push(reaction); } };
+    reply: async (payload: { content?: string }) => { replies.push(payload); }, react: async (reaction: string) => { reactions.push(reaction); } };
   adapter.client.channels.fetch = (async () => ({ isThread: () => true, guildId: 'guild', parentId: 'parent', archived: false,
-    messages: { fetch: async ({ after }: { after: string }) => new Map(after === '100' ? [['101', msg]] : []) } })) as any;
-  const receive = (value = msg) => (adapter as any).receive(value) as Promise<void>;
+    messages: { fetch: async ({ after }: { after: string }) => new Map(after === '100' ? [['101', msg]] : []) } })) as unknown as ChannelFetch;
+  const receive = (value = msg) => adapter['receive'](value as unknown as Message);
   return { store, adapter, bridge, codex, msg, replies, reactions, receive, dir, close: async (keepFiles = false) => {
     await adapter.close(); await bridge.stop(); store.close();
     if (!keepFiles) rmSync(dir, { recursive: true, force: true });
@@ -113,7 +116,7 @@ test('an expired upload survives restart without history, forwards its caption a
   f.msg.content = 'Compare these';
   f.msg.attachments.set('second', { ...image, name: 'second.png', url: image.url.replace('image.png', 'second.png') });
   const bytes = await imageBytes();
-  const download = mockDownload(async url => String(url).endsWith('second.png')
+  const download = mockDownload(async url => (url instanceof Request ? url.url : url.toString()).endsWith('second.png')
     ? new Response(new Uint8Array(bytes)) : new Response('', { status: 503 }));
   try {
     await f.adapter.catchUp();
@@ -168,31 +171,32 @@ test.each([false, true])('a real message with links and a GIF embed processes on
       thumbnail: { url: 'https://static.klipy.com/preview.webp', proxy_url: proxy, width: 320, height: 220 },
       video: { url: 'https://static.klipy.com/clip.mp4', width: 320, height: 220 } }],
   }]) as Message;
-  msg.react = async () => ({} as any);
-  const submissions: any[] = [];
-  f.codex.request = (async (method: string, params: any) => {
+  const reaction: unknown = {};
+  msg.react = async () => reaction as MessageReaction;
+  const submissions: QueuedInput[] = [];
+  f.codex.request = (async (method: string, params: QueuedInput) => {
     if (method === 'thread/read') return { thread: { id: 't1', cwd: '/work', canAcceptDirectInput: true, status: { type: 'active' } } };
     if (method === 'thread/queue/list') return { data: submissions.map(p => ({ id: 'q1', clientUserMessageId: p.clientUserMessageId })) };
     if (method === 'thread/queue/add') { submissions.push(params); return { queuedSubmission: { id: 'q1' } }; }
     throw new Error(`Unexpected method ${method}`);
-  }) as CodexPort['request'];
+  }) as unknown as CodexPort['request'];
   const download = mockDownload(async () => new Response(new Uint8Array(bytes)));
   try {
     expect(msg.embeds[0]).toBeInstanceOf(Embed);
     expect(msg.embeds[0]!.data.type).toBe(EmbedType.GIFV);
-    await Promise.all([(f.adapter as any).receive(msg), (f.adapter as any).receive(msg)]);
+    await Promise.all([f.adapter['receive'](msg), f.adapter['receive'](msg)]);
     expect(download.mock.calls.map(([url]) => url)).toEqual(withUpload ? [uploadedURL] : []);
     expect(submissions).toHaveLength(1);
-    const input = submissions[0].input;
-    expect(submissions[0].clientUserMessageId).toBe('101');
+    const input = submissions[0]!.input;
+    expect(submissions[0]!.clientUserMessageId).toBe('101');
     expect(input).toHaveLength(withUpload ? 2 : 1);
-    expect(input[0].text).toContain(content);
-    expect(input[0].text).not.toContain('https://static.klipy.com/clip.mp4');
+    expect(input[0]!.text).toContain(content);
+    expect(input[0]!.text).not.toContain('https://static.klipy.com/clip.mp4');
     if (withUpload) {
-      expect(input[0].text).toContain('Original "uploaded.png"');
-      expect(input[1].url).toStartWith('data:image/png;base64,');
+      expect(input[0]!.text).toContain('Original "uploaded.png"');
+      expect(input[1]!.url).toStartWith('data:image/png;base64,');
     } else {
-      expect(input[0].text).toBe(`[Discord: Alice; user ID: alice]\n${content}`);
+      expect(input[0]!.text).toBe(`[Discord: Alice; user ID: alice]\n${content}`);
       expect(f.store.db.query('SELECT count(*) AS n FROM inbound_media_refs').get()).toEqual({ n: 0 });
     }
   } finally { await f.close(); download.mockRestore(); }
@@ -201,7 +205,7 @@ test.each([false, true])('a real message with links and a GIF embed processes on
 test('a provider link without media metadata forwards immediately without sleeping or refreshing', async () => {
   const f = fixture();
   f.msg.content = 'https://klipy.com/gifs/firefly-hsr-10'; f.msg.attachments.clear();
-  (f.msg as any).fetch = async () => { throw new Error('Must not refresh'); };
+  Object.assign(f.msg, { fetch: async () => { throw new Error('Must not refresh'); } });
   const sleep = spyOn(Bun, 'sleep').mockImplementation((() => { throw new Error('Must not sleep'); }));
   const download = mockDownload(async () => { throw new Error('Must not fetch the webpage'); });
   try {
@@ -222,7 +226,7 @@ test('an embed without message text or attachments never becomes a Codex input',
     await f.receive();
     expect(download).not.toHaveBeenCalled();
     expect(f.store.inputs()).toHaveLength(0);
-    expect(f.replies[0].content).toBe('This message has no text or file attachment to forward.');
+    expect(f.replies[0]!.content).toBe('This message has no text or file attachment to forward.');
   } finally { await f.close(); download.mockRestore(); }
 });
 
@@ -256,8 +260,8 @@ test('shutdown waits for an in-flight image snapshot before the store can close'
 test('a saved original still submits when the optional preview inbox is full', async () => {
   const f = fixture(); const bytes = await imageBytes();
   const add = f.store.addInput.bind(f.store);
-  const admission = spyOn(f.store, 'addInput').mockImplementation((id, threadId, text, images = []) => {
-    if (images.length) throw new InputCapacityError();
+  const admission = spyOn(f.store, 'addInput').mockImplementation((id: string, threadId: string, text: string, images?: InputImage[]) => {
+    if (images?.length) throw new InputCapacityError();
     return add(id, threadId, text, images);
   });
   const download = mockDownload(async () => new Response(new Uint8Array(bytes)));
@@ -282,21 +286,21 @@ test('history recovery is isolated per channel and buffered arrivals keep order 
     return submit(...args);
   });
   f.adapter.client.channels.fetch = (async (id: string) => ({ isThread: () => true, guildId: 'guild', parentId: 'parent', archived: false,
-    messages: { fetch: async () => { if (id === '100') await history; return new Map(); } } })) as any;
+    messages: { fetch: async () => { if (id === '100') await history; return new Map(); } } })) as unknown as ChannelFetch;
   let fastReceived!: () => void; const fast = new Promise<void>(resolve => { fastReceived = resolve; });
   const msg = (id: string, channelId = '100') => ({ ...f.msg, id, channelId, content: `Message ${id}`, attachments: new Map(),
     react: async () => { if (channelId === '200') fastReceived(); } });
   let deadline: ReturnType<typeof setTimeout> | undefined;
   try {
     f.adapter.connect(f.bridge);
-    f.adapter.client.emit(Events.MessageCreate, msg('201', '200') as any);
-    f.adapter.client.emit(Events.MessageCreate, msg('101') as any);
-    f.adapter.client.emit(Events.MessageCreate, msg('102') as any);
+    f.adapter.client.emit(Events.MessageCreate, msg('201', '200') as unknown as CreatedMessage);
+    f.adapter.client.emit(Events.MessageCreate, msg('101') as unknown as CreatedMessage);
+    f.adapter.client.emit(Events.MessageCreate, msg('102') as unknown as CreatedMessage);
     await Promise.race([fast, new Promise((_, reject) => { deadline = setTimeout(() => reject(new Error('Unrelated channel was blocked by history recovery')), 1000); })]);
     clearTimeout(deadline);
     expect(f.store.hasInput('201')).toBe(true); expect(f.store.hasInput('101')).toBe(false);
     releaseHistory(); await first;
-    f.adapter.client.emit(Events.MessageCreate, msg('103') as any);
+    f.adapter.client.emit(Events.MessageCreate, msg('103') as unknown as CreatedMessage);
     releaseFirst(); await f.adapter.catchUp();
     expect(f.store.inputs('t1').map(input => input.id)).toEqual(['101', '102', '103']);
   } finally { clearTimeout(deadline); releaseHistory(); releaseFirst(); await f.close(); submissions.mockRestore(); }

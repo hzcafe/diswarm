@@ -9,7 +9,7 @@ import { Store } from '../src/store.js';
 import { codexGoals, Goals, type GoalReply, goalCard, parseGoalBudget, parseGoalControl } from '../src/goals.js';
 import { discordPayload } from '../src/components.js';
 import type { Config } from '../src/config.js';
-import type { Binding, CodexPort, Delivery, GoalCardState, ThreadGoal } from '../src/types.js';
+import type { Binding, CodexPort, Delivery, GoalCardState, JsonObject, ThreadGoal } from '../src/types.js';
 
 const config: Config = { guildId: 'guild', channelId: 'index', sessionForumId: '300000000000000001', allowedUserIds: ['alice', 'bob'], approverUserIds: ['alice'],
   autoDiscover: false, projectRoots: ['/work'], socketPath: '/unused', stateDir: '/unused' };
@@ -20,10 +20,11 @@ const sample = (patch: Partial<ThreadGoal> = {}): ThreadGoal => ({ threadId: 'ro
 
 class GoalCodex extends EventEmitter implements CodexPort {
   connected = true; epoch = 'connection-1'; goal: ThreadGoal | null = null;
-  calls: Array<{ method: string; params: any }> = [];
+  calls: Array<{ method: string; params: JsonObject }> = [];
   failSetAfterCommit = false;
-  async request<T = any>(method: string, params: any = {}): Promise<T> {
-    this.calls.push({ method, params });
+  async request<T>(method: string, raw: JsonObject = {}): Promise<T> {
+    this.calls.push({ method, params: raw });
+    const params = raw as Partial<ThreadGoal>;
     let result: unknown;
     if (method === 'thread/goal/get') result = { goal: this.goal };
     else if (method === 'thread/goal/set') {
@@ -44,7 +45,7 @@ class GoalCodex extends EventEmitter implements CodexPort {
 }
 function response(edit: GoalReply['edit'], id = '100'): GoalReply { return { id, edit }; }
 const cleanup: Array<() => void | Promise<void>> = [];
-afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
+afterEach(async () => { for (const fn of cleanup.splice(0).toReversed()) await fn(); });
 function fixture(path = ':memory:') {
   const store = new Store(path); store.saveBinding(binding);
   const codex = new GoalCodex();
@@ -123,14 +124,17 @@ test('goal action receipts report the persisted status and an already-cleared go
   f.codex.goal = sample({ status: 'paused' });
   await f.read();
   const request = f.codex.request.bind(f.codex);
-  f.codex.request = async <T>(method: string, params?: any): Promise<T> => {
+  f.codex.request = async <T>(method: string, params?: JsonObject): Promise<T> => {
+    let result: unknown;
     if (method === 'thread/goal/set') {
       f.codex.goal = sample({ status: 'usageLimited' });
-      return { goal: f.codex.goal } as T;
+      result = { goal: f.codex.goal };
+      return result as T;
     }
     if (method === 'thread/goal/clear') {
       f.codex.goal = null;
-      return { cleared: false } as T;
+      result = { cleared: false };
+      return result as T;
     }
     return request<T>(method, params);
   };

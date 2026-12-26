@@ -14,7 +14,8 @@ import { fakeSdk } from './claude-sdk-fixture.js';
 
 // Invariants that used to be stated only in prose.
 const cleanup: Array<() => void | Promise<void>> = [];
-afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+afterEach(async () => { for (const close of cleanup.splice(0).toReversed()) await close(); });
+const claudeSessionId = (n: number) => '0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b' + String(n).padStart(2, '0');
 const until = async (check: () => boolean) => {
   for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(5);
   expect(check()).toBe(true);
@@ -66,16 +67,16 @@ test('an empty projectRoots permits every absolute project path and no relative 
 
 test('Claude discovery links at most five new sessions per check and never an archived or worker session', async () => {
   const workers = '/tmp/diswarm-workers';
-  const h = await host({ autoDiscover: true, projectRoots: [] , swarm: { workspaceRoot: workers } as never });
+  const swarm: unknown = { workspaceRoot: workers };
+  const h = await host({ autoDiscover: true, projectRoots: [] , swarm: swarm as Config['swarm'] });
   h.store.setMeta('claude-sdk:discover-since', '1');
-  const id = (n: number) => '0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b' + String(n).padStart(2, '0');
-  for (let n = 1; n <= 7; n++) h.sdk.sessions.push({ sessionId: id(n), summary: 'Session ' + n, lastModified: 10, createdAt: 10, cwd: h.dir });
-  h.sdk.sessions.push({ sessionId: id(8), summary: 'Archived', lastModified: 10, createdAt: 10, cwd: h.dir, archived: true },
-    { sessionId: id(9), summary: 'Worker', lastModified: 10, createdAt: 10, cwd: workers + '/w1' });
+  for (let n = 1; n <= 7; n++) h.sdk.sessions.push({ sessionId: claudeSessionId(n), summary: 'Session ' + n, lastModified: 10, createdAt: 10, cwd: h.dir });
+  h.sdk.sessions.push({ sessionId: claudeSessionId(8), summary: 'Archived', lastModified: 10, createdAt: 10, cwd: h.dir, archived: true },
+    { sessionId: claudeSessionId(9), summary: 'Worker', lastModified: 10, createdAt: 10, cwd: workers + '/w1' });
   await h.harness.discover();
   expect(h.store.bindings()).toHaveLength(5);
   await h.harness.discover();
-  expect(h.store.bindings().map(b => b.harness!.nativeId).sort()).toEqual([1, 2, 3, 4, 5, 6, 7].map(id));
+  expect(h.store.bindings().map(b => b.harness!.nativeId).toSorted()).toEqual([1, 2, 3, 4, 5, 6, 7].map(claudeSessionId));
 });
 
 test('steering a Claude session declines its open permission request instead of leaving it unanswered', async () => {
@@ -86,7 +87,8 @@ test('steering a Claude session declines its open permission request instead of 
   await h.bridge.serial(() => h.bridge.submit(b.channelId, '701', 'owner', 'Alice', 'Deploy'));
   const q = h.sdk.queries[0]!;
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('701')] });
-  const verdict = (q.options.canUseTool as CanUseTool)('Bash', { command: 'make deploy' }, { signal: new AbortController().signal, toolUseID: 'tool-1' } as never);
+  const permission: unknown = { signal: new AbortController().signal, toolUseID: 'tool-1' };
+  const verdict = (q.options.canUseTool as CanUseTool)('Bash', { command: 'make deploy' }, permission as Parameters<CanUseTool>[2]);
   await until(() => h.store.pendingApprovals().length === 1);
   const token = h.store.pendingApprovals()[0]!.token;
   expect(await h.bridge.control(b.channelId, 'steer', 'Use staging', 'owner', 'Alice', 'interaction-1')).toBe('Accepted');

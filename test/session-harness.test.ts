@@ -13,7 +13,7 @@ import type { CodexPort, ChatPort, Delivery } from '../src/types.js';
 import { fakeSdk, until } from './claude-sdk-fixture.js';
 
 const cleanup: Array<() => Promise<void>> = [];
-afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+afterEach(async () => { for (const close of cleanup.splice(0).toReversed()) await close(); });
 const id = '1d439724-174d-4b00-b748-3989d363c747';
 const neverCodex = () => { throw new Error('A session of another harness reached the Codex transport.'); };
 
@@ -73,7 +73,8 @@ test('Codex and Claude share the session commands, keep separate inboxes and sur
   await until(() => q.received.length === 1);
   await expect(bridge.submit(claude.channelId, '1003', 'other', 'Bob', 'not mine')).rejects.toThrow('owner');
 
-  void (q.options.canUseTool as CanUseTool)('Read', { file_path: 'a.md' }, { signal: new AbortController().signal, toolUseID: 'r1' } as never);
+  const permission: unknown = { signal: new AbortController().signal, toolUseID: 'r1' };
+  void (q.options.canUseTool as CanUseTool)('Read', { file_path: 'a.md' }, permission as Parameters<CanUseTool>[2]);
   await until(() => store.pendingApprovals().length === 1);
   const approval = store.pendingApprovals()[0]!;
   daemon.connected = false;
@@ -134,10 +135,10 @@ test('a registered runtime publishes turn responses and gets only the controls i
 test('a harness failure is isolated during discovery and a failed startup releases only acquired resources', async () => {
   const warnings: string[] = []; const lifecycle: string[] = [];
   const registry = new SessionHarnesses(['owner'], session => session.cwd === '/work', msg => warnings.push(msg));
-  const adapter = (id: string): SessionHarness => ({
-    id, name: id, list: () => [{ id: 'one', cwd: '/work', status: { type: 'idle' } }, { id: 'outside', cwd: '/private', status: { type: 'idle' } }],
+  const adapter = (harnessId: string): SessionHarness => ({
+    id: harnessId, name: harnessId, list: () => [{ id: 'one', cwd: '/work', status: { type: 'idle' } }, { id: 'outside', cwd: '/private', status: { type: 'idle' } }],
     status: () => 'ready', link: async () => { throw new Error('unused'); }, drain: async () => {},
-    start: () => { lifecycle.push('start ' + id); }, stop: () => { lifecycle.push('stop ' + id); },
+    start: () => { lifecycle.push('start ' + harnessId); }, stop: () => { lifecycle.push('stop ' + harnessId); },
   });
   registry.register(adapter('healthy'));
   const remove = registry.register({ ...adapter('broken'), list: () => { throw new Error('disconnected'); }, status: () => { throw new Error('offline'); },

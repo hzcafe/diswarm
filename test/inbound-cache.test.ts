@@ -8,7 +8,7 @@ import { Store } from '../src/store.js';
 
 const gif = { extension: 'gif', mimeType: 'image/gif' };
 const cleanup: Array<() => Promise<void> | void> = [];
-afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+afterEach(async () => { for (const close of cleanup.splice(0).toReversed()) await close(); });
 async function fixture(overrides: Partial<InboundConfig> = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'discordex-input-cache-'));
   cleanup.push(() => rm(dir, { recursive: true, force: true }));
@@ -89,7 +89,7 @@ test('reconciliation cleans only managed files and a private cache detects chang
   for (const name of ['notes.tmp', 'notes.txt', temp, orphan]) await writeFile(join(cache.directory, name), name);
   const bytes = Buffer.from('animation');
   const saved = await cache.save('id', 'key', bytes, gif);
-  expect((await readdir(cache.directory)).sort()).toEqual([saved.hash + '.gif', 'notes.tmp', 'notes.txt'].sort());
+  expect((await readdir(cache.directory)).toSorted()).toEqual([saved.hash + '.gif', 'notes.tmp', 'notes.txt'].toSorted());
   await chmod(saved.path, 0o600);
   await writeFile(saved.path, 'corrupted');
   await chmod(saved.path, 0o400);

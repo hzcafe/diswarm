@@ -4,6 +4,14 @@ import { Database } from 'bun:sqlite';
 import { budgetUsage, codexMeter, RunBudgets, UnmeteredRun, runLimits, usd } from '../src/run-budgets.js';
 import type { CodexPort } from '../src/types.js';
 
+const defaultResult = (method: string): unknown =>
+  method === 'thread/turns/list' ? { data: [] } : { threadUsage: { threadId: 'thread', nativeUsageUsdMicros: 100 } };
+function meteredProvider(worker: string, thread: string, usage: () => object) {
+  const meter = { connected: true, epoch: 'first', calls: 0, started: false,
+    async turns(asked: string) { expect(asked).toBe(thread); return { data: meter.started ? [{ id: worker + '-turn', status: 'inProgress' as const, items: [{ id: 'i', type: 'userMessage', clientId: worker }] }] : [] }; },
+    async usage(asked: string) { expect(asked).toBe(thread); meter.calls++; return { threadId: thread, ...usage() }; } };
+  return meter;
+}
 function fixture(dollars = true) {
   const db = new Database(':memory:');
   db.exec(`CREATE TABLE board_runs(id TEXT,forum TEXT);
@@ -11,8 +19,7 @@ function fixture(dollars = true) {
     CREATE TABLE board_workers(id TEXT,forum TEXT,stage TEXT,thread TEXT,turn TEXT);
     INSERT INTO board_runs VALUES('run','forum');INSERT INTO board_run_workers VALUES('run','worker');
     INSERT INTO board_workers VALUES('worker','forum','bound','thread',NULL);`);
-  let result: (method: string) => unknown = (method) =>
-    method === 'thread/turns/list' ? { data: [] } : { threadUsage: { threadId: 'thread', nativeUsageUsdMicros: 100 } };
+  let result: (method: string) => unknown = defaultResult;
   const client = {
     connected: true as boolean,
     epoch: '1',
@@ -214,15 +221,9 @@ test('a run with workers on two providers meters each worker through its own pro
     INSERT INTO board_runs VALUES('run','forum');
     INSERT INTO board_run_workers VALUES('run','codex-worker'),('run','claude-worker');
     INSERT INTO board_workers VALUES('codex-worker','forum','bound','t1',NULL),('claude-worker','forum','bound','claude-swarm/s1',NULL);`);
-  const provider = (worker: string, thread: string, usage: () => object) => {
-    const meter = { connected: true, epoch: 'first', calls: 0, started: false,
-      async turns(asked: string) { expect(asked).toBe(thread); return { data: meter.started ? [{ id: worker + '-turn', status: 'inProgress' as const, items: [{ id: 'i', type: 'userMessage', clientId: worker }] }] : [] }; },
-      async usage(asked: string) { expect(asked).toBe(thread); meter.calls++; return { threadId: thread, ...usage() }; } };
-    return meter;
-  };
   let codexSpend = 100; let claudeSpend = 0; let claudeTokens = 0;
-  const codex = provider('codex-worker', 't1', () => ({ nativeUsageUsdMicros: codexSpend, groups: [{ totalTokens: 300 }] }));
-  const claude = provider('claude-worker', 'claude-swarm/s1', () => ({ estimatedUsageUsdMicros: claudeSpend, groups: claudeTokens ? [{ totalTokens: claudeTokens }] : [] }));
+  const codex = meteredProvider('codex-worker', 't1', () => ({ nativeUsageUsdMicros: codexSpend, groups: [{ totalTokens: 300 }] }));
+  const claude = meteredProvider('claude-worker', 'claude-swarm/s1', () => ({ estimatedUsageUsdMicros: claudeSpend, groups: claudeTokens ? [{ totalTokens: claudeTokens }] : [] }));
   const budgets = new RunBudgets(db, (thread) => (thread.startsWith('claude-swarm/') ? claude : codex), 'forum');
   budgets.register('run', { tokens: 2000, usdMicros: 5000 });
   await budgets.prepare('codex-worker', 't1');

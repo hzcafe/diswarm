@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import { ApplicationCommandOptionType, ChannelType, Events, MessageFlags, type SlashCommandBuilder } from 'discord.js';
+import { ApplicationCommandOptionType, ChannelType, Events, MessageFlags, type Client, type Interaction, type SlashCommandBuilder } from 'discord.js';
 import { Bridge } from '../src/bridge.js';
 import { defaultArtifacts, type Config } from '../src/config.js';
 import { diswarmCommand } from '../src/discord-commands.js';
@@ -19,10 +19,10 @@ for (const autoDiscover of [true, false]) {
     const adapter = new DiscordAdapter(configuration(autoDiscover), store);
     const registered: Array<ReturnType<SlashCommandBuilder['toJSON']>> = [];
     adapter.client.login = async () => {
-      adapter.client.emit(Events.ClientReady, adapter.client as any);
+      adapter.client.emit(Events.ClientReady, adapter.client as Client<true>);
       return 'test-token';
     };
-    adapter.client.channels.fetch = async (channel: string) => channel === '300000000000000001'
+    adapter.client.channels.fetch = (async (channel: string) => channel === '300000000000000001'
       ? { type: ChannelType.GuildForum, guildId: 'guild', flags: { has: () => false } } : ({
       type: ChannelType.GuildText, guildId: 'guild', guild: {
         commands: {
@@ -33,13 +33,13 @@ for (const autoDiscover of [true, false]) {
           }
         },
       },
-    }) as any;
+    })) as unknown as typeof adapter.client.channels.fetch;
     try {
       await adapter.login('test-token');
       expect(registered).toHaveLength(1);
       expect(registered[0]!.name).toBe('diswarm');
       const commands = registered[0]!.options ?? [];
-      expect(commands.map(command => command.name).sort()).toEqual(['goal', 'mode', 'model', 'sessions', 'status', 'steer', 'stop', 'usage']);
+      expect(commands.map(command => command.name).toSorted()).toEqual(['goal', 'mode', 'model', 'sessions', 'status', 'steer', 'stop', 'usage']);
       const mode = commands.find(command => command.name === 'mode');
       if (mode?.type !== ApplicationCommandOptionType.Subcommand) throw new Error('Missing mode command');
       expect(mode.options?.[0]?.required ?? false).toBe(false);
@@ -113,7 +113,7 @@ function sessionCommands() {
         editReply: async (payload: unknown) => { resolve(JSON.stringify(payload)); },
         reply: async (payload: { content: string; flags: number }) => { flags = payload.flags; resolve(payload.content); },
       };
-      if (!adapter.client.emit(Events.InteractionCreate, interaction as any)) reject(new Error('Missing interaction listener'));
+      if (!adapter.client.emit(Events.InteractionCreate, interaction as unknown as Interaction)) reject(new Error('Missing interaction listener'));
     });
     const text = await response;
     expect(flags).toBe(MessageFlags.Ephemeral);
