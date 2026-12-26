@@ -37,7 +37,7 @@ test('board run supervises a foreground command, fences cancellation and returns
       if (args[2] === 'renew') renewed.resolve();
       return args[2] === 'claim' ? { ...task, until: Date.now() + 900 } : task;
     });
-    for (const action of ['interrupt', 'cancel']) {
+    const stopActive = async (action: string) => {
       const task = root(action);
       const worker = start(task.id, '--', ...hold);
       const reader = worker.stdout.getReader();
@@ -54,7 +54,8 @@ test('board run supervises a foreground command, fences cancellation and returns
         expect(board.tasks.get(task.id).state).toBe(action === 'cancel' ? 'canceled' : 'ready');
         expect(() => process.kill(pid, 0)).toThrow('ESRCH');
       } finally { if (worker.exitCode === null) worker.kill('SIGTERM'); reader.releaseLock(); }
-    }
+    };
+    for (const action of ['interrupt', 'cancel']) await stopActive(action);
     shortLease.mockRestore();
   } finally { await board.close(); store.close(); rmSync(dir, { recursive: true, force: true }); }
 });

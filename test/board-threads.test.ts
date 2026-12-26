@@ -5,6 +5,8 @@ import { profilePhone } from '../scripts/swarm-profile-fixture.js';
 import { alice, bob, config, fixture } from './board-navigation-fixture.js';
 import { openBoardConnection } from '../src/board-connect.js';
 
+type ThreadItem = { id: string; replyTo?: string };
+
 test('Discord and the worker CLI keep the exact parent, canonical root, participants and cursor after restart', async () => {
   const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice], allowedUserIds: [alice, bob] });
   const phone = profilePhone({ board: () => f.board, config, channel: '81', member: alice });
@@ -67,9 +69,9 @@ test('Discord and the worker CLI keep the exact parent, canonical root, particip
       2
     ]);
     const next = await run('thread', name, path, root.id, '--cursor', first.next);
-    expect(next.items.map((m: any) => [m.id, m.replyTo])).toEqual([[fourth.id, third.id]]);
+    expect(next.items.map((m: ThreadItem) => [m.id, m.replyTo])).toEqual([[fourth.id, third.id]]);
     const latest = await run('thread',name,path,root.id,'--cursor','latest');
-    expect(latest.items.map((m:any)=>m.id)).toEqual([second.id,third.id,fourth.id]);
+    expect(latest.items.map((m:ThreadItem)=>m.id)).toEqual([second.id,third.id,fourth.id]);
     const reopened = await phone({button:selected.control('Open thread')});
     const lastPage = await phone({button:reopened.control('Latest replies')});
     expect(lastPage.embeds.at(-1)?.description).toBe('Fourth');
@@ -89,7 +91,7 @@ test('Discord and the worker CLI keep the exact parent, canonical root, particip
     }
     const removed = await run('thread', name, path, one.id);
     expect(removed.removed).toBe(true);
-    expect(removed.items.find((m: any) => m.id === one.id)).toMatchObject({
+    expect(removed.items.find((m: ThreadItem) => m.id === one.id)).toMatchObject({
       deleted: true,
       text: '(message removed)'
     });
@@ -100,7 +102,7 @@ test('Discord and the worker CLI keep the exact parent, canonical root, particip
     const recent = await run('threads', name, path);
     expect(recent.items).toHaveLength(3);
     const earlier = await run('threads', name, path, '--cursor', recent.next);
-    const ids = [...recent.items, ...earlier.items].map((r: any) => r.id);
+    const ids = [...recent.items, ...earlier.items].map((r: ThreadItem) => r.id);
     expect(new Set(ids).size).toBe(5);
     expect(ids).toContain(otherRoot.id);
     const observerKey = join(f.dir, 'observer.key');

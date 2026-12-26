@@ -3,6 +3,9 @@ import { join } from 'node:path';
 import { alice, bob, fixture } from './board-navigation-fixture.js';
 import { boardPrincipal } from '../src/board-authority.js';
 import { openBoardConnection } from '../src/board-connect.js';
+import type { REST } from 'discord.js';
+
+type WrittenMention = { written: string };
 
 const carol = '333333333333333333';
   const owner = { member: alice };
@@ -63,7 +66,7 @@ test('typed names settle on the native write, preserve Markdown and the longest 
           '. ' +
           skip
       );
-      expect(wrote.mentions.find((m: any) => m.written === '@LUMI Sky').actor.id).toBe(
+      expect(wrote.mentions.find((m: WrittenMention) => m.written === '@LUMI Sky').actor.id).toBe(
         boardPrincipal('discord:' + bob)
       );
       expect((await b().mentions({ member: bob }, name, path)).items.map((m) => m.message)).toEqual([id]);
@@ -77,7 +80,7 @@ test('typed names settle on the native write, preserve Markdown and the longest 
       names.set(bob, ['Lead', 'renamed']);
       const collision = await send('/messages', { re: id, text: '@Lead please check @Lumi Sky', id: 'ambiguous' });
       expect(collision.message.text).toBe('@Lead please check ' + exact('discord:' + carol));
-      expect(collision.mentions.find((m: any) => m.written === '@Lead')).toEqual({
+      expect(collision.mentions.find((m: WrittenMention) => m.written === '@Lead')).toEqual({
         written: '@Lead',
         actor: null,
         candidates: []
@@ -87,14 +90,14 @@ test('typed names settle on the native write, preserve Markdown and the longest 
         id: 'batch',
         tasks: [{ text: '@Lumi Sky first' }, { text: '@renamed next' }]
       });
-      expect(batch.tasks.map((t: any) => t.text)).toEqual([
+      expect(batch.tasks.map((t: { text: string }) => t.text)).toEqual([
         exact('discord:' + carol) + ' first',
         exact('discord:' + bob) + ' next'
       ]);
       const full = '@Lumi Sky ' + 'x'.repeat(9990);
       const limit = await send('/messages', { channel: path, text: full });
       expect(limit.message.text).toBe(full);
-      expect(limit.mentions.find((m: any) => m.written === '@Lumi Sky').actor).toBeNull();
+      expect(limit.mentions.find((m: WrittenMention) => m.written === '@Lumi Sky').actor).toBeNull();
       await b().revoke(owner, name, access.id, 'withdraw');
       expect((await send('/messages', { channel: path, text: '@Lumi Sky' })).message.text).toBe('@Lumi Sky');
     } finally {
@@ -125,11 +128,12 @@ test('scripted phone and paired SDK address one another by name and read back th
     );
     const { verifyForumTypedMentions } = await import('../scripts/swarm-typed-mentions-fixture.js');
     const { config } = await import('./board-navigation-fixture.js');
+    const rest = { get: async () => [{ id: '1', content: 'public' }] };
     const result = await verifyForumTypedMentions({
       board: f.board,
       store: f.store,
       config: { ...config, boardSpaces: true, stateDir: f.dir },
-      rest: { get: async () => [{ id: '1', content: 'public' }] } as any,
+      rest: rest as unknown as REST,
       post: '81',
       owner: alice,
       name,

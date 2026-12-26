@@ -11,6 +11,11 @@ import { discussionPlan } from '../src/board-task-discussion.js';
 import { recoverBoardTasks } from '../src/board-task-recovery.js';
 import { BoardService, boardCli } from '../src/board-service.js';
 
+type MappingRow = { source: string };
+type CopyRow = { message: string };
+type DeferredRow = { reason: string };
+type NativeReply = { id: string; labels: Record<string, string> };
+
 test('offline staging verifies journal, task graph, receipts, paused states and a cold read before publication', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dx-stage-'));
   const source = join(dir, 'source');
@@ -49,7 +54,7 @@ test('offline staging verifies journal, task graph, receipts, paused states and 
     expect(staged).toMatchObject({ tasks: 8, ingressCursors: 1 });
     const manifestFile = join(staged.directory, 'manifest.json');
     const manifest = JSON.parse(await readFile(manifestFile, 'utf8'));
-    expect(manifest.mappings.find((row: any) => row.source === ready.id)).toMatchObject({
+    expect(manifest.mappings.find((row: MappingRow) => row.source === ready.id)).toMatchObject({
       sourceEpoch: 2,
       upstreamEpoch: 0
     });
@@ -284,9 +289,9 @@ test('stage the current Discord discussion with stable reply targets, cold evide
     const manifest = JSON.parse(await readFile(join(stage.directory, 'manifest.json'), 'utf8'));
     expect(stage.discussionCopies).toBe(106);
     const copies = manifest.discussion.copies;
-    const first = copies.find((c: any) => c.message === '101');
-      const second = copies.find((c: any) => c.message === '102');
-      const proof = copies.find((c: any) => c.message === '200');
+    const first = copies.find((c: CopyRow) => c.message === '101');
+      const second = copies.find((c: CopyRow) => c.message === '102');
+      const proof = copies.find((c: CopyRow) => c.message === '200');
     expect(first).toMatchObject({ task: task.id, entry: original.seq, revision: edited.seq, direction: 'incoming' });
     expect(proof.files[0]).toMatchObject({
       name: file.name,
@@ -295,7 +300,7 @@ test('stage the current Discord discussion with stable reply targets, cold evide
       discordId: '201',
       type: 'image/png'
     });
-    expect(manifest.discussion.deferred.map((d: any) => d.reason)).toEqual(
+    expect(manifest.discussion.deferred.map((d: DeferredRow) => d.reason)).toEqual(
       expect.arrayContaining([
         'deleted',
         'superseded by edit',
@@ -303,7 +308,7 @@ test('stage the current Discord discussion with stable reply targets, cold evide
         'missing settled Discord delivery'
       ])
     );
-    expect(copies.some((c: any) => c.message === '103' || c.message === expiredMessage)).toBe(false);
+    expect(copies.some((c: CopyRow) => c.message === '103' || c.message === expiredMessage)).toBe(false);
     expect((await stageBoardTasks(source, forum, stages)).reused).toBe(true);
     const fork = join(dir, 'working');
     await cp(join(stage.directory, 'upstream'), fork, { recursive: true });
@@ -314,12 +319,12 @@ test('stage the current Discord discussion with stable reply targets, cold evide
         '/messages/' + manifest.mappings[0].upstream + '?after=' + manifest.mappings[0].upstream + '&limit=100'
       );
       const replies = (await page.json()).replies;
-      expect(replies.find((m: any) => m.id === first.native).text).toBe('Answer');
-      expect(replies.find((m: any) => m.labels['discord.message'] === '105').text).toBe('Complete replacement');
-      expect(replies.find((m: any) => m.labels['discord.message'] === '104').replyTo).toBe(second.native);
-      expect(Object.keys(replies.find((m: any) => m.id === proof.native).reactions)).toEqual(['heart']);
-      expect(replies.find((m: any) => m.id === second.native).replyTo).toBe(first.native);
-      expect(replies.find((m: any) => m.id === proof.native).replyTo).toBe(second.native);
+      expect(replies.find((m: NativeReply) => m.id === first.native).text).toBe('Answer');
+      expect(replies.find((m: NativeReply) => m.labels['discord.message'] === '105').text).toBe('Complete replacement');
+      expect(replies.find((m: NativeReply) => m.labels['discord.message'] === '104').replyTo).toBe(second.native);
+      expect(Object.keys(replies.find((m: NativeReply) => m.id === proof.native).reactions)).toEqual(['heart']);
+      expect(replies.find((m: NativeReply) => m.id === second.native).replyTo).toBe(first.native);
+      expect(replies.find((m: NativeReply) => m.id === proof.native).replyTo).toBe(second.native);
       const r = await native.request(actor, '/messages/' + proof.native + '/reactions', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },

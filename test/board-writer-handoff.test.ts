@@ -1,3 +1,4 @@
+import type { MobileReply } from './board-navigation-fixture.js';
 import { boardCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
@@ -17,19 +18,36 @@ import { activateTaskWriter, checkTaskCutover } from '../src/board-task-cutover.
 import { releaseWriter } from '../src/board-writer-park.js';
 import { Store } from '../src/store.js';
 import type { Config } from '../src/config.js';
+import type { ClientUser, Interaction, ThreadChannel } from 'discord.js';
+
+function button(page: MobileReply, label: string) {
+  const [row] = page.components;
+  if (!row) throw new Error('No button row');
+  return row.toJSON().components.find((b) => b.label === label)?.custom_id;
+}
+
+type Entry = Record<string, unknown>;
+type FakeMessage = {
+  id: string;
+  author: { id: string };
+  components: unknown;
+  attachments: Map<string, unknown>;
+  edit: (update: { components: unknown }) => Promise<FakeMessage>;
+};
 
 test('a live checkpoint parks only its source, survives restart, and catches up a Discord deletion on release', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dx-cutover-'));
     const state = join(root, 'state');
     const path = join(state, 'discordex.sqlite');
-  const config = {
+  const settings: Partial<Config> = {
     guildId: '3',
     channelId: '4',
     boardForumId: '7',
     allowedUserIds: ['8'],
     approverUserIds: ['8'],
     stateDir: state
-  } as Config;
+  };
+  const config = settings as Config;
   let store = new Store(path, 'test');
     let board = new BoardService(store, '7', () => {});
   const seen: string[] = [];
@@ -39,8 +57,8 @@ test('a live checkpoint parks only its source, survives restart, and catches up 
       store,
       config,
       {
-        channel: async () =>
-          ({
+        channel: async () => {
+          const fake = {
             messages: {
               fetch: async (query: { message?: string }) => {
                 if (query.message) {
@@ -50,7 +68,9 @@ test('a live checkpoint parks only its source, survives restart, and catches up 
                 return new Map();
               }
             }
-          }) as any,
+          };
+          return fake as unknown as ThreadChannel;
+        },
         downloadSlot: (work) => work()
       }
     );
@@ -292,11 +312,11 @@ test('a source change committed while the native stage is being read prevents th
     const deadline = Date.now() + 12000;
     let verification = false;
     while (!verification && processCheck.exitCode === null && Date.now() < deadline) {
-      for (const p of await readdir(scratch))
-        {if (p.startsWith('discordex-cutover-')) {
-          const entries = await readdir(join(scratch, p)).catch(() => [] as string[]);
-          verification = entries.some((item) => item.startsWith('verification-'));
-        }}
+      const cutovers = (await readdir(scratch)).filter((p) => p.startsWith('discordex-cutover-'));
+      for (const p of cutovers) {
+        const entries = await readdir(join(scratch, p)).catch((): string[] => []);
+        verification = entries.some((item) => item.startsWith('verification-'));
+      }
       if (!verification) await Bun.sleep(5);
     }
     expect(verification).toBeTruthy();
@@ -329,17 +349,17 @@ test('managed owner controls use stable IDs, reconcile a lost reply and preserve
   const path = join(state, 'discordex.sqlite');
   let store = new Store(path);
     let board = new BoardService(store, '7', () => {});
-    let closed = false;
+    const life = { closed: false };
   const open = () => {
     store = new Store(path);
     board = new BoardService(store, '7', () => {});
     board.listen(state);
-    closed = false;
+    life.closed = false;
   };
   const close = async () => {
     await board.close();
     store.close();
-    closed = true;
+    life.closed = true;
   };
   const run = boardCommands(state);
   try {
@@ -403,10 +423,8 @@ test('managed owner controls use stable IDs, reconcile a lost reply and preserve
     await expect(board.ownerControl('discord:8', 'stale', { ...command, expectedState: 'failed' })).rejects.toThrow(
       'out of date'
     );
-    const adapter = new DiscordAdapter(
-      { guildId: '3', boardForumId: '7', channelId: '4', allowedUserIds: ['8', '9'] } as Config,
-      store
-    );
+    const adapterSettings: Partial<Config> = { guildId: '3', boardForumId: '7', channelId: '4', allowedUserIds: ['8', '9'] };
+    const adapter = new DiscordAdapter(adapterSettings as Config, store);
     const edits: string[] = [];
       const replies: string[] = [];
     const control = {
@@ -429,8 +447,10 @@ test('managed owner controls use stable IDs, reconcile a lost reply and preserve
         replies.push(message.content);
       }
     };
+    const interact = (input: typeof control | Omit<typeof control, 'user'> & { user: { id: string } }) =>
+      adapter['interact'](input as unknown as Interaction);
     try {
-      (adapter as any).board = board;
+      adapter['board'] = board;
       adapter.edit = async (channel, message, payload) => {
         expect([channel, payload.boardTask?.forum]).toEqual(['90', '7']);
         expect(JSON.stringify(payload)).toContain('Withdrawn');
@@ -438,19 +458,19 @@ test('managed owner controls use stable IDs, reconcile a lost reply and preserve
         if (edits.length === 1) throw new Error('connection lost');
         return {};
       };
-      await (adapter as any).interact({ ...control, channelId: '91' });
-      await (adapter as any).interact({ ...control, user: { id: '9' } });
+      await interact({ ...control, channelId: '91' });
+      await interact({ ...control, user: { id: '9' } });
       expect(replies).toEqual(['This control belongs to another task', 'Only the task creator can cancel it']);
-      await (adapter as any).interact(control);
+      await interact(control);
       expect(replies.at(-1)).toContain('queued for retry');
       expect((await run('operations')).managed).toEqual({ requests: 0, pendingCards: 1, retryingCards: 1 });
       store.db.exec('UPDATE board_managed_views SET retry_at=0');
-      await (adapter as any).deliverNativeCards();
-      await (adapter as any).interact(control);
+      await adapter.deliverNativeCards();
+      await interact(control);
       expect(edits).toEqual(['101', '101']);
       expect((await run('operations')).managed.pendingCards).toBe(0);
     } finally {
-      (adapter as any).board = undefined;
+      adapter['board'] = undefined;
       await adapter.close();
     }
     const nativeDb = join(state, 'board', 'task-writers', '7', activated.directory!, 'upstream', 'local.db');
@@ -491,7 +511,7 @@ test('managed owner controls use stable IDs, reconcile a lost reply and preserve
       restoredStore.close();
     }
   } finally {
-    if (!closed) await close();
+    if (!life.closed) await close();
     await rm(root, { recursive: true, force: true });
   }
 }, 30000);
@@ -658,7 +678,7 @@ test('native workers retain their epochs and receipts across restart, expiry, de
         edits.push(task.state + ' ' + id);
       })
     ) {}
-    expect(edits.sort()).toEqual(['ready 101', 'ready 102']);
+    expect(edits.toSorted()).toEqual(['ready 101', 'ready 102']);
     expect(board.tasks.get(t.id).state).toBe('ready');
     expect(board.tasks.get(dependency.id).state).toBe('waiting');
     const lease = await run('claim', unrelated.id);
@@ -678,13 +698,13 @@ test('native workers retain their epochs and receipts across restart, expiry, de
     expect(await run('history', unrelated.id)).toEqual([...history.slice(0, -1), { ...release, seq: expect.any(Number) }]);
     const beforeRollback = await run('history', t.id);
     const dependentHistory = await run('history', dependency.id);
-    expect(dependentHistory.filter((e: any) => e.type === 'task.ready')).toMatchObject([{ actor: 'board' }]);
+    expect(dependentHistory.filter((e: Entry) => e.type === 'task.ready')).toMatchObject([{ actor: 'board' }]);
     expect(beforeRollback.at(-1)).toMatchObject({ type: 'task.completed', result: 'verified', actor: after.holder });
     const forumPage = await run('wait', String(claimEntry.seq));
-    expect(forumPage.some((e: any) => e.root === otherTask.id)).toBe(false);
+    expect(forumPage.some((e: Entry) => e.root === otherTask.id)).toBe(false);
     expect(
       forumPage.every(
-        (e: any) =>
+        (e: Entry) =>
           e.nativeEvent === undefined &&
           e.nativePosition === undefined &&
           e.token === undefined &&
@@ -999,17 +1019,15 @@ test('mobile history pages the current post and rechecks its audience on each na
     const first = await mobile('91');
     expect(first.flags).toBe(64);
     expect(first.content).toContain('Visible update 105');
-    const button = (page: any, label: string) =>
-      page.components[0].components.find((b: any) => b.data.label === label)?.data.custom_id;
     const next = button(first, 'Older');
-    expect(next.length).toBeLessThanOrEqual(100);
+    expect(next?.length).toBeLessThanOrEqual(100);
     const older = await mobile('91', next);
     expect(older.content).toContain('Visible update 97');
     expect(older.content).not.toContain('Visible update 98');
     expect((await mobile('91', button(older, 'Latest'))).content).toBe(first.content);
     const host = await f.run('history', task.id);
     expect(host).toHaveLength(100);
-    expect(host.some((e: any) => e.text === 'Earlier private discussion')).toBe(true);
+    expect(host.some((e: Entry) => e.text === 'Earlier private discussion')).toBe(true);
     const rest = await f.run('history', task.id, String(host.at(-1).seq));
     expect(rest.at(-1).text).toBe('Visible update 105');
     const oldest = await f.board.postHistory(
@@ -1160,8 +1178,8 @@ test('native creation returns the original task and claim after a lost response 
     const ids = [source.id, waiting.id, first.id, dependent.id, did.id];
     const views = await Promise.all(ids.map((id) => run('show', id)));
     const pages = await Promise.all(ids.map((id) => run('history', id)));
-    expect(pages[2].filter((e: any) => e.type === 'message.posted')).toHaveLength(1);
-    expect(pages[2].filter((e: any) => e.type === 'task.claimed')).toHaveLength(1);
+    expect(pages[2].filter((e: Entry) => e.type === 'message.posted')).toHaveLength(1);
+    expect(pages[2].filter((e: Entry) => e.type === 'task.claimed')).toHaveLength(1);
     expect(() => board.tasks.get(first.id)).toThrow();
     await run('drain');
     const sealed = await run('seal-native', park.ticket);
@@ -1184,7 +1202,8 @@ test('a native Discord creation adopts its first card after a lost send and pres
   const dir = await mkdtemp(join(tmpdir(), 'dx-native-post-'));
     const state = join(dir, 'live');
     const member = '888888888888888888';
-  const config = { guildId: '6', boardForumId: '7', allowedUserIds: [member], stateDir: state } as Config;
+  const settings: Partial<Config> = { guildId: '6', boardForumId: '7', allowedUserIds: [member], stateDir: state };
+  const config = settings as Config;
   const run = boardCommands(state);
   let allowed = true;
     let store = new Store(join(state, 'discordex.sqlite'));
@@ -1201,7 +1220,12 @@ test('a native Discord creation adopts its first card after a lost send and pres
     return { board, adapter };
   };
   let { board, adapter } = start();
-  const messages = new Map<string, any>();
+  const messages = new Map<string, FakeMessage>();
+  const stored = (id: string) => {
+    const message = messages.get(id);
+    if (!message) throw new Error('No message ' + id);
+    return message;
+  };
   let sends = 0;
     let edits = 0;
   const forum = { type: ChannelType.GuildForum, guildId: '6', availableTags: [] };
@@ -1213,33 +1237,35 @@ test('a native Discord creation adopts its first card after a lost send and pres
     parent: forum,
     appliedTags: [],
     name: 'New forum task',
-    send: async (payload: any) => {
+    send: async (payload: { components: unknown }) => {
       sends++;
       messages.set('200', {
         id: '200',
         author: { id: '99' },
         components: payload.components,
         attachments: new Map(),
-        edit: async (update: any) => {
+        edit: async (update: { components: unknown }) => {
           edits++;
-          messages.get('200').components = update.components;
-          return messages.get('200');
+          stored('200').components = update.components;
+          return stored('200');
         }
       });
       throw new Error('simulated acknowledgement loss');
     },
     messages: {
-      fetch: async (query: any) => (query.message ? messages.get(query.message) : messages),
-      edit: async (id: string, update: any) => {
+      fetch: async (query: { message?: string }) => (query.message ? messages.get(query.message) : messages),
+      edit: async (id: string, update: { components: unknown }) => {
         edits++;
-        messages.get(id).components = update.components;
-        return messages.get(id);
+        stored(id).components = update.components;
+        return stored(id);
       }
     }
   };
+  const bot = { id: '99' };
+  const fetchThread = async () => thread;
   const configure = () => {
-    adapter.client.user = { id: '99' } as any;
-    adapter.client.channels.fetch = (async () => thread) as any;
+    adapter.client.user = bot as unknown as ClientUser;
+    adapter.client.channels.fetch = fetchThread as unknown as typeof adapter.client.channels.fetch;
   };
   try {
     configure();
@@ -1270,11 +1296,11 @@ test('a native Discord creation adopts its first card after a lost send and pres
         getBoolean: () => false
       },
       deferReply: async () => {},
-      editReply: async (value: any) => {
+      editReply: async (value: string | { content: string }) => {
         reply = typeof value === 'string' ? value : value.content;
       }
     });
-    const invoke = (id: string) => (adapter as any).interact(interaction(id));
+    const invoke = (id: string) => adapter['interact'](interaction(id) as unknown as Interaction);
     allowed = false;
     await invoke('100');
     expect(reply).toContain('unavailable');
@@ -1319,10 +1345,10 @@ test('a native Discord creation adopts its first card after a lost send and pres
     allowed = true;
     const pick = async (id: string, revision: number, target: string) => {
       let response = '';
-      const report = async (payload: any) => {
+      const report = async (payload: { content: string }) => {
         response = payload.content;
       };
-      await (adapter as any).interact({
+      const select = {
         ...interaction(id),
         isChatInputCommand: () => false,
         isStringSelectMenu: () => true,
@@ -1332,7 +1358,8 @@ test('a native Discord creation adopts its first card after a lost send and pres
         editReply: report,
         followUp: report,
         reply: report
-      });
+      };
+      await adapter['interact'](select as unknown as Interaction);
       return response;
     };
     const target = 'agent:' + replacement.agent;
@@ -1375,9 +1402,9 @@ test('a native Discord creation adopts its first card after a lost send and pres
       result: 'done'
     });
     await adapter.deliverNativeCards();
-    expect(JSON.stringify(messages.get('200').components)).toContain('done');
+    expect(JSON.stringify(stored('200').components)).toContain('done');
     const history = await next('history', task.id);
-    expect(history.filter((e: any) => e.type === 'task.assigned' && e.assignee === target)).toHaveLength(1);
+    expect(history.filter((e: Entry) => e.type === 'task.assigned' && e.assignee === target)).toHaveLength(1);
     await run('drain');
     await adapter.deliverNativeCards();
     const sealed = await run('seal-native', park.ticket);
@@ -1445,7 +1472,7 @@ test('native reassignment of staged tasks keeps the original lease principal, ve
     expect((await run('complete', staged.id, '2', 'verified', '--profile', 'reviewer')).holder).toBe(replace.assignee);
     await expect(run('assign', staged.id, '--pool', '--request-id', 'too-late')).rejects.toThrow('completed');
     const entries = await run('history', staged.id);
-    expect(entries.filter((e: any) => e.type === 'task.assigned').map((e: any) => e.seq)).toEqual([
+    expect(entries.filter((e: Entry) => e.type === 'task.assigned').map((e: Entry) => e.seq)).toEqual([
       current.assignmentRevision,
       replace.assignmentRevision,
       cleared.assignmentRevision
@@ -1540,7 +1567,7 @@ test('reselecting a plan agent in its own adopted post transfers only the Discor
     await mine('claim', child);
     await mine('complete', child, '2', 'ok');
     const entries = await run('history', child);
-    const change = entries.filter((e: any) => e.seq === result.assignmentRevision);
+    const change = entries.filter((e: Entry) => e.seq === result.assignmentRevision);
     expect(change).toMatchObject([{ type: 'task.assigned', scope: currentScope }]);
     await run('drain');
     const sealed = await run('seal-native', park.ticket);
@@ -1582,7 +1609,8 @@ test('a native task publishes its worker evidence once, reads the real bytes, an
     const member = '888888888888888888';
   let dir = state;
     let allowed = true;
-  const config = { stateDir: state, projectRoots: [root] } as Config;
+  const settings: Partial<Config> = { stateDir: state, projectRoots: [root] };
+  const config = settings as Config;
   let store = new Store(join(dir, 'discordex.sqlite'));
   const open = () =>
     new BoardService(
@@ -1668,7 +1696,7 @@ test('a native task publishes its worker evidence once, reads the real bytes, an
       run('post', task.id, 'Changed', '--request-id', 'candidate', '--credential-file', key)
     ).rejects.toThrow('another action');
     const history = await run('history', task.id, '--credential-file', key);
-    expect(history.filter((e: any) => e.type === 'message.replied')).toMatchObject([
+    expect(history.filter((e: Entry) => e.type === 'message.replied')).toMatchObject([
       {
         seq: posted.seq,
         actor: 'agent:' + agent,
@@ -1697,15 +1725,12 @@ test('a native task publishes its worker evidence once, reads the real bytes, an
         async (post, payload) => {
           expect(post).toBe('90');
           const bound = payload.boardTask!;
-          await (DiscordAdapter.prototype as any).deliveryChannel.call(
-            {
-              board,
-              config: { guildId: '3', boardForumId: '7' },
-              channel: async () => ({ parent: { type: 15, guildId: '3' } })
-            },
-            post,
-            payload
-          );
+          const host = {
+            board,
+            config: { guildId: '3', boardForumId: '7' },
+            channel: async () => ({ parent: { type: 15, guildId: '3' } })
+          };
+          await DiscordAdapter.prototype['deliveryChannel'].call(host as unknown as DiscordAdapter, post, payload);
           if (bound.entry === late.seq) {
             received.set(late.seq, '252');
             return { id: '252', complete: true };

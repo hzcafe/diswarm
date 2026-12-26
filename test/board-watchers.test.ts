@@ -7,6 +7,9 @@ import { openBoardConnection } from '../src/board-connect.js';
 import { boardPrincipal, decodeBoardActor } from '../src/board-authority.js';
 import { managedGeneration } from '../src/board-watchers.js';
 
+type Effect = { state: string; acked?: boolean; source?: string; event?: string };
+type LaneMessage = { re?: string; text: string };
+
 test('a displayed actor can identify a managed watcher only under its canonical principal', () => {
   const generation = '12345678-1234-1234-1234-123456789abc';
   const actor = 'watcher:' + generation; const principal = boardPrincipal(actor);
@@ -26,6 +29,12 @@ const wait = async <T>(read: () => Promise<T>, done: (v: T) => boolean, ms = 10_
   if (!done(last)) throw new Error('Watcher timeout: ' + JSON.stringify(last));
   return last;
 };
+function spacesOf(f: ReturnType<typeof fixture>) {
+  const spaces = f.board.spaces;
+  if (!spaces) throw new Error('The board has no spaces');
+  return spaces;
+}
+
 async function setup() {
   const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] });
     const owner = { member: alice };
@@ -89,11 +98,11 @@ test('two managed watchers autonomously bound each other’s replies and their o
     for (const w of [a, b])
       {await wait(
         () => inspect(w.generation),
-        (s) => s.effects.some((e: any) => e.state === 'cycle' && e.acked)
+        (s) => s.effects.some((e: Effect) => e.state === 'cycle' && e.acked)
       );}
     const messages = (await get('/messages?channel=' + lane)).messages;
     expect(messages).toHaveLength(5);
-    expect(messages.filter((m: any) => m.re === root.id)).toHaveLength(4);
+    expect(messages.filter((m: LaneMessage) => m.re === root.id)).toHaveLength(4);
     const receipt = await cli(
       'remind-watcher',
       name,
@@ -109,14 +118,14 @@ test('two managed watchers autonomously bound each other’s replies and their o
     ).toEqual(receipt);
     await f.restart();
     const sent = await wait(
-      async () => (await get('/schedules?all=1')).schedules.find((s: any) => s.id === receipt.id),
+      async () => (await get('/schedules?all=1')).schedules.find((s: { id: string }) => s.id === receipt.id),
       (s) => !!s.last
     );
     const record = await wait(
       () => inspect(a.generation),
-      (s) => s.effects.some((e: any) => e.source === sent.last && e.state === 'sent' && e.acked)
+      (s) => s.effects.some((e: Effect) => e.source === sent.last && e.state === 'sent' && e.acked)
     );
-    const effect = record.effects.find((e: any) => e.source === sent.last);
+    const effect = record.effects.find((e: Effect) => e.source === sent.last);
     expect(effect.chain).toEqual(['alpha']);
     expect(effect).not.toHaveProperty('lease');
     expect((await cli('stop-watcher', name, lane, a.generation)).state).toBe('stopped');
@@ -134,12 +143,12 @@ test('a managed reply names its watcher as causal parent only under that watcher
     const root = await cli('post', name, lane, 'Original', '--request-id', 'root');
     await wait(
       () => inspect(a.generation),
-      (s) => s.effects.some((e: any) => e.acked)
+      (s) => s.effects.some((e: Effect) => e.acked)
     );
-    const reply = (await get('/messages?channel=' + lane)).messages.find((m: any) => m.re === root.id);
+    const reply = (await get('/messages?channel=' + lane)).messages.find((m: LaneMessage) => m.re === root.id);
     const space = f.store.db.query<{ id: string }, [string]>('SELECT id FROM board_spaces WHERE name=?').get(name)!.id;
     const parent = (actor: string) =>
-      (f.board.spaces as any).watchers.parent(space, { ...reply, by: { ...reply.by, actor } }, async () => null);
+      spacesOf(f)['watchers'].parent(space, { ...reply, by: { ...reply.by, actor } }, async () => null);
     expect(reply.by.actor).toEndWith('+alpha');
     expect(await parent(reply.by.actor)).toMatchObject({ gen: a.generation, nativeId: reply.id });
     expect(await parent(reply.by.actor.replace(/\+alpha$/, '+relabeled'))).toBe('unknown');
@@ -237,10 +246,10 @@ test('source-specific rules route each managed reply to the next labeled watcher
       await send('Start review', { stage: '0' });
       const last = await wait(
         () => inspect(gens[4]!),
-        (s) => s.effects.some((e: any) => e.state === 'depth' && e.acked)
+        (s) => s.effects.some((e: Effect) => e.state === 'depth' && e.acked)
       );
-      expect(last.effects.find((e: any) => e.state === 'depth').chain).toEqual(ids);
-      expect((await x.get('/messages?channel=' + lane)).messages.map((m: any) => m.text)).toEqual([
+      expect(last.effects.find((e: Effect) => e.state === 'depth').chain).toEqual(ids);
+      expect((await x.get('/messages?channel=' + lane)).messages.map((m: LaneMessage) => m.text)).toEqual([
         'one acknowledged',
         'Start review',
         ...ids.slice(0, 4).map((id) => id + ' acknowledged')
@@ -271,7 +280,7 @@ test('the origin budget caps fan-out across watcher branches, while a separate h
           e.some((v) => v.state === 'budget' && v.acked) && e.filter((v) => v.state === 'sent' && v.acked).length === 8
       );
       expect(snapshot.filter((e) => e.state === 'sent')).toHaveLength(8);
-      expect((await get('/messages?channel=' + lane)).messages.filter((m: any) => m.re === id)).toHaveLength(8);
+      expect((await get('/messages?channel=' + lane)).messages.filter((m: LaneMessage) => m.re === id)).toHaveLength(8);
     }
   } finally {
     await x.close();
@@ -313,12 +322,12 @@ test('edits and label removals follow native tail semantics and a policy denial 
       () => x.inspect(labels),
       (w) =>
         w.effects.some(
-          (e: any) => e.source === message.id && e.event === 'labels.changed' && e.state === 'sent' && e.acked
+          (e: Effect) => e.source === message.id && e.event === 'labels.changed' && e.state === 'sent' && e.acked
         )
     );
     const page = await wait(
       () => x.inspect(gen),
-      (w) => !!w.next && w.effects.every((e: any) => e.acked)
+      (w) => !!w.next && w.effects.every((e: Effect) => e.acked)
     );
     const older = await x.cli('watcher', x.name, x.lane, gen, '--cursor', page.next);
     const history = [...page.effects, ...older.effects];
@@ -326,7 +335,7 @@ test('edits and label removals follow native tail semantics and a policy denial 
     expect(declined).toHaveLength(21);
     expect(declined.every((e) => e.reason === reason && !e.message && e.acked)).toBe(true);
     expect(new Set(history.map((e) => e.match)).size).toBe(history.length);
-    expect((await x.get('/messages?channel=' + x.lane)).messages.map((m: any) => m.text)).toEqual([
+    expect((await x.get('/messages?channel=' + x.lane)).messages.map((m: LaneMessage) => m.text)).toEqual([
       'After the label was removed',
       'labels acknowledged'
     ]);

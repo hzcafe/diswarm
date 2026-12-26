@@ -16,7 +16,8 @@ import { artifactUploads } from '../src/artifacts.js';
 import { MissingMessageError, MissingThreadError } from '../src/chat.js';
 import { Store } from '../src/store.js';
 import type { Config } from '../src/config.js';
-import type { Binding, ChatPort, CodexPort, Delivery, ApprovalRequest, Thread, ThreadDescriptor, Turn } from '../src/types.js';
+import type { Binding, ChatPort, CodexPort, Delivery, ApprovalRequest, JsonObject, RequestId, Thread, ThreadDescriptor, Turn } from '../src/types.js';
+import type { ButtonInteraction } from 'discord.js';
 import { approvalDelivery, message, turnDelivery } from '../src/render.js';
 import type { AccountRateLimits } from '../src/types.js';
 
@@ -27,8 +28,8 @@ const binding: Binding = { threadId: 't1', channelId: 'c1', parentThreadId: null
 
 class FakeCodex extends EventEmitter implements CodexPort {
   connected = true; epoch = 'connection-1';
-  calls: Array<{ method: string; params: any }> = [];
-  responses: Array<{ id: string | number; result: any }> = [];
+  calls: Array<{ method: string; params: JsonObject }> = [];
+  responses: Array<{ id: RequestId; result: unknown }> = [];
   thread: Thread = { id: 't1', cwd: '/work/project', status: { type: 'idle' }, canAcceptDirectInput: true };
   turns: Turn[] = [];
   queue: Array<{ id: string; clientUserMessageId: string }> = [];
@@ -36,9 +37,9 @@ class FakeCodex extends EventEmitter implements CodexPort {
   rateLimits: AccountRateLimits = { rateLimits: { limitId: 'codex', primary: { usedPercent: 35, windowDurationMins: 10080, resetsAt: null } } };
   /** What `account/usage/read` reports for a thread. Null is an account without a billing route. */
   threadUsage: object | null | Error = null;
-  async request<T = any>(method: string, params: any = {}): Promise<T> {
+  async request<T>(method: string, params: JsonObject = {}): Promise<T> {
     this.calls.push({ method, params });
-    let result: any;
+    let result: unknown;
     if (method === 'thread/read') result = { thread: structuredClone(this.thread) };
     else if (method === 'thread/goal/get') result = { goal: null };
     else if (method === 'account/rateLimits/read') result = this.rateLimits;
@@ -51,7 +52,7 @@ class FakeCodex extends EventEmitter implements CodexPort {
     }
     else if (method === 'thread/queue/list') result = { data: [...this.queue] };
     else if (method === 'thread/queue/add') {
-      const queuedSubmission = { id: `q${this.queue.length}`, clientUserMessageId: params.clientUserMessageId };
+      const queuedSubmission = { id: `q${this.queue.length}`, clientUserMessageId: params.clientUserMessageId as string };
       this.queue.push(queuedSubmission);
       if (this.failAdd) throw new Error('reply lost after commit');
       result = { queuedSubmission };
@@ -59,9 +60,9 @@ class FakeCodex extends EventEmitter implements CodexPort {
       this.queue = this.queue.filter(q => q.id !== params.queuedSubmissionId);
       this.thread.status = { type: 'active' }; result = { turn: { id: 'new-turn' } };
     } else result = {};
-    return result;
+    return result as T;
   }
-  async respond(id: string | number, result: any): Promise<void> { this.responses.push({ id, result }); }
+  async respond(id: RequestId, result: unknown): Promise<void> { this.responses.push({ id, result }); }
 }
 class FakeChat implements ChatPort {
   sent: Array<{ channel: string; delivery: Delivery; nonce: string; id: string }> = [];
@@ -83,7 +84,7 @@ class FakeChat implements ChatPort {
   }
 }
 const cleanup: Array<() => void | Promise<void>> = [];
-afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
+afterEach(async () => { for (const fn of cleanup.splice(0).toReversed()) await fn(); });
 function fixture(store = new Store(':memory:'), settings = config) {
   store.saveBinding({ ...binding });
   const codex = new FakeCodex(); const chat = new FakeChat();
@@ -99,11 +100,12 @@ test('discovery stops when the daemon cycles through previously visited pages', 
   const { bridge, codex } = fixture();
   const cursors: Array<string | null> = [];
   const request = codex.request.bind(codex);
-  codex.request = async <T>(method: string, params: Record<string, string | null> = {}) => {
+  codex.request = async <T>(method: string, params?: Record<string, string | null>) => {
     if (method !== 'thread/loaded/list') return request<T>(method, params);
-    cursors.push(params.cursor ?? null);
+    cursors.push(params?.cursor ?? null);
     if (cursors.length > 3) throw new Error('Requested a fourth page');
-    return { data: [], nextCursor: params.cursor === 'a' ? 'b' : 'a' } as T;
+    const page = { data: [], nextCursor: params?.cursor === 'a' ? 'b' : 'a' };
+    return page as T;
   };
   await expect(bridge.codexSessions.sessions()).rejects.toThrow('repeated a page');
   expect(cursors).toEqual([null, 'a', 'b']);
@@ -129,7 +131,7 @@ test.each(['command', 'diff'])('late %s details repair the same pending prompt a
   const { bridge, codex, store } = fixture();
   const packet: ApprovalRequest = kind === 'command' ? approval() : { id: 7, method: 'item/fileChange/requestApproval',
     params: { threadId: 't1', turnId: 'turn1', itemId: 'patch' } };
-  if (kind === 'command') delete packet.params!.command;
+  if (kind === 'command') delete packet.params.command;
   await bridge.codexSessions.serverRequest(structuredClone(packet));
   await Bun.sleep(0); await bridge.flush();
   const prompt = store.pendingApprovals()[0]!;
@@ -154,7 +156,7 @@ test.each(['command', 'diff'])('late %s details repair the same pending prompt a
 
 test('same-ID daemon replay can supply missing details without creating a second approval', async () => {
   const { bridge, store } = fixture();
-  const packet = approval(); delete packet.params!.command;
+  const packet = approval(); delete packet.params.command;
   await bridge.codexSessions.serverRequest(packet);
   const token = store.pendingApprovals()[0]!.token;
   await bridge.codexSessions.serverRequest(approval());
@@ -192,8 +194,8 @@ test('sync brings a finished sub-agent up to date from its history when Codex wi
   cleanup.push(() => store.close()); cleanup.push(() => bridge.stop());
   const request = codex.request.bind(codex);
   codex.request = async (method, params) => {
-    if (method === 'thread/resume' && params.threadId === 'child') throw new RpcError(-32600, 'cannot resume an unloaded multi-agent v2 sub-agent through its parent');
-    if (method === 'thread/turns/list' && params.threadId === 't1') return { data: [] } as never;
+    if (method === 'thread/resume' && params?.threadId === 'child') throw new RpcError(-32600, 'cannot resume an unloaded multi-agent v2 sub-agent through its parent');
+    if (method === 'thread/turns/list' && params?.threadId === 't1') { const empty = { data: [] }; return empty as never; }
     return request(method, params);
   };
   codex.turns = [{ id: 'turn9', status: 'completed', items: [{ id: 'answer', type: 'agentMessage', text: 'Sub-agent report.' }] }];
@@ -229,8 +231,8 @@ test('a sync that loses Codex stops there, since the next connection starts it a
   const ask = lost.request.bind(lost);
   let reads = 0;
   lost.request = async (method, params) => {
-    if (method === 'thread/loaded/list') return { data: ['n1', 'n2', 'n3'] } as never;
-    if (method === 'thread/read') { if (++reads <= 3) return { thread: { ...lost.thread, id: params.threadId } } as never; lost.connected = false; throw new Error('Codex is disconnected'); }
+    if (method === 'thread/loaded/list') { const loaded = { data: ['n1', 'n2', 'n3'] }; return loaded as never; }
+    if (method === 'thread/read') { if (++reads <= 3) { const read = { thread: { ...lost.thread, id: params?.threadId } }; return read as never; } lost.connected = false; throw new Error('Codex is disconnected'); }
     return ask(method, params);
   };
   await discovering.codexSessions.sync();
@@ -344,7 +346,7 @@ test('oversized reviews explain the limit without retry loops; daemon replay aft
   const previous = config.artifacts;
   config.artifacts = { enabled: true, roots: [], maxFiles: 4, maxFileBytes: 10, maxTotalBytes: 12, cacheBytes: 1000, retentionDays: 7 };
   try {
-    const packet = approval(); packet.params!.reason = 'Review context. '.repeat(400);
+    const packet = approval(); packet.params.reason = 'Review context. '.repeat(400);
     await bridge.codexSessions.serverRequest(packet);
     await Bun.sleep(0); await bridge.flush();
     const prompt = store.pendingApprovals()[0]!;
@@ -748,7 +750,8 @@ test('concurrent friends are queued in order with attribution and duplicate Disc
   ]);
   const adds = codex.calls.filter(c => c.method === 'thread/queue/add');
   expect(adds.map(c => c.params.clientUserMessageId)).toEqual(['m1', 'm2']);
-  expect(adds[1]!.params.input[0].text).toContain('Bob; user ID: bob');
+  const bobInput = adds[1]!.params.input as Array<{ text: string }>;
+  expect(bobInput[0]!.text).toContain('Bob; user ID: bob');
   expect(codex.calls.filter(c => c.method === 'thread/queue/start')).toHaveLength(1);
   expect(codex.calls.some(c => c.method === 'turn/steer')).toBe(false);
 });
@@ -763,7 +766,7 @@ test('lost steering receipts recover once from matching history after restart wi
   const longText = 'Keep the complete instruction. '.repeat(150);
   firstCodex.turns = [{ id: 'active', status: 'inProgress' }];
   const request = firstCodex.request.bind(firstCodex);
-  firstCodex.request = async <T>(method: string, params?: any): Promise<T> => {
+  firstCodex.request = async <T>(method: string, params?: JsonObject): Promise<T> => {
     if (method === 'turn/steer') throw new Error('Response lost');
     return request<T>(method, params);
   };
@@ -801,7 +804,8 @@ test('queued images use the native protocol and uncertain acceptance retains the
   codex.failAdd = false;
   await bridge.codexSessions.sync();
   const adds = codex.calls.filter(c => c.method === 'thread/queue/add');
-  expect(adds).toHaveLength(1); expect(adds[0]!.params.input[1]).toEqual(images[0]);
+  const imageInput = adds[0]!.params.input as unknown[];
+  expect(adds).toHaveLength(1); expect(imageInput[1]).toEqual(images[0]);
   expect(store.inputs()[0]!.state).toBe('queued');
   expect(JSON.parse(store.inputs()[0]!.images)).toEqual(images);
   await bridge.codexSessions.notification({ method: 'item/started', params: { threadId: 't1', turnId: 'turn1', item: { id: 'u1', type: 'userMessage', clientId: 'image1' } } });
@@ -846,8 +850,8 @@ test('an accepted message leaving the queue before history arrives is not a deli
 test('automatic consumption on queue/add does not trigger a second start', async () => {
   const { bridge, codex, store } = fixture();
   const request = codex.request.bind(codex);
-  codex.request = async (method, params) => {
-    const result = await request(method, params);
+  codex.request = async <T>(method: string, params?: JsonObject) => {
+    const result = await request<T>(method, params);
     if (method === 'thread/queue/add') { codex.queue = []; codex.thread.status = { type: 'active' }; }
     return result;
   };
@@ -919,8 +923,8 @@ test('a subcommand callback without its own command cannot borrow the parent com
   const { bridge, store } = fixture();
   store.saveItem('t1', { id: 'command1', type: 'commandExecution', command: 'parent-command' });
   const packet = approval();
-  delete packet.params!.command;
-  packet.params!.approvalId = 'child-callback';
+  delete packet.params.command;
+  packet.params.approvalId = 'child-callback';
   await bridge.codexSessions.serverRequest(packet);
   const prompt = store.pendingApprovals()[0]!;
   expect(approvalDelivery(prompt).buttons?.map(b => b.label)).toEqual(['Review privately']);
@@ -931,12 +935,12 @@ test.each(['accept', 'cancel'])('terminal input shows the callback keystrokes an
   const { bridge, codex, store } = fixture();
   store.saveItem('t1', { id: 'command1', type: 'commandExecution', command: 'unrelated parent command' });
   const packet = approval('stdin-rpc');
-  Object.assign(packet.params!, { approvalId: 'stdin-callback', kind: 'writeStdin', command: undefined, availableDecisions: ['accept', 'cancel'] });
+  Object.assign(packet.params, { approvalId: 'stdin-callback', kind: 'writeStdin', command: undefined, availableDecisions: ['accept', 'cancel'] });
   await bridge.codexSessions.serverRequest(packet);
   await bridge.flush();
   const { token } = store.pendingApprovals()[0]!;
   await expect(bridge.decide(token, 'accept', 'c1', 'alice')).rejects.toThrow();
-  packet.params!.command = "write_stdin --session-id 15815 '\f'";
+  packet.params.command = "write_stdin --session-id 15815 '\f'";
   await bridge.codexSessions.serverRequest(packet);
   await bridge.flush();
   const card = approvalDelivery(store.approval(token)!);
@@ -962,7 +966,7 @@ test('a client message ID observed on another thread cannot confirm local delive
 
 test('authorized approvers can decide requests containing machine paths from Discord', async () => {
   const { bridge, codex, store } = fixture();
-  const packet = approval(); packet.params!.command = 'rm /home/alice/private/report.md';
+  const packet = approval(); packet.params.command = 'rm /home/alice/private/report.md';
   await bridge.codexSessions.serverRequest(packet);
   const prompt = store.pendingApprovals()[0]!;
   await expect(bridge.decide(prompt.token, 'accept', 'c1', 'bob')).rejects.toThrow('approver');
@@ -1020,7 +1024,7 @@ test('file approvals require the actual proposed diff', async () => {
   expect(codex.responses).toHaveLength(0);
   store.saveItem('t1', { id: 'patch', type: 'fileChange', changes: [{ path: '/work/a', diff: '+hello' }] });
   await bridge.codexSessions.serverRequest({ ...packet, id: 8 });
-  const a = store.pendingApprovals().find(a => a.rpcId === '8')!;
+  const a = store.pendingApprovals().find(p => p.rpcId === '8')!;
   expect(approvalDelivery(a).content).toContain('+hello');
   expect(approvalDelivery(a).buttons?.map(b => b.label)).toEqual(['Approve once', 'Decline', 'Cancel turn', 'Review privately']);
 });
@@ -1081,7 +1085,7 @@ test('long output is preserved as an attachment and moderated/reasoning output i
 
 test('a plan Codex proposes in plan mode is the turn’s answer on its card', async () => {
   const { bridge, chat, store } = fixture();
-  const event = async (method: string, item: any) => bridge.codexSessions.notification({ method, params: { threadId: 't1', turnId: 'planning', item } });
+  const event = async (method: string, item: JsonObject) => bridge.codexSessions.notification({ method, params: { threadId: 't1', turnId: 'planning', item } });
   const tick = async () => { store.db.query('UPDATE outbox SET nextAttempt = 0').run(); await bridge.flush(); };
   await bridge.codexSessions.notification({ method: 'turn/started', params: { threadId: 't1', turn: { id: 'planning', status: 'inProgress' } } });
   await bridge.flush();
@@ -1098,7 +1102,7 @@ test('a plan Codex proposes in plan mode is the turn’s answer on its card', as
 
 test('one turn card changes from working to command and commentary to the final answer', async () => {
   const { bridge, chat, store } = fixture();
-  const event = async (method: string, item: any) => bridge.codexSessions.notification({ method, params: { threadId: 't1', turnId: 'live', item } });
+  const event = async (method: string, item: JsonObject) => bridge.codexSessions.notification({ method, params: { threadId: 't1', turnId: 'live', item } });
   const tick = async () => { store.db.query('UPDATE outbox SET nextAttempt = 0').run(); await bridge.flush(); };
   await bridge.codexSessions.notification({ method: 'turn/started', params: { threadId: 't1', turn: { id: 'live', status: 'inProgress' } } });
   await bridge.flush();
@@ -1265,19 +1269,23 @@ test('subagents have independent turn cards and terminal failure states survive 
   expect(chat.sent).toHaveLength(2);
 });
 
+interface ReviewReply {
+  content: string; flags?: number; custom_id: string;
+  components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }>;
+}
 function reviewInteraction(views: DiscordApprovalReviews, bridge: Bridge, id: string, options: {actor?: string; channel?: string; fields?: string[]} = {}) {
-  let output: any;
+  let output!: ReviewReply;
+  const capture = async (p: ReviewReply) => { output = p; };
   const interaction = {
     id: crypto.randomUUID(), guildId: '1', channelId: options.channel ?? 'c1', user: {id: options.actor ?? 'alice'}, customId: id,
     isButton: () => !options.fields, isModalSubmit: () => !!options.fields, isFromMessage: () => true,
-    reply: async (p: any) => { output = p; }, update: async (p: any) => { output = p; },
-    editReply: async (p: any) => { output = p; }, followUp: async (p: any) => { output = p; },
-    deferUpdate: async () => {}, showModal: async (p: any) => { output = p.toJSON(); },
+    reply: capture, update: capture, editReply: capture, followUp: capture,
+    deferUpdate: async () => {}, showModal: async (p: { toJSON(): ReviewReply }) => { output = p.toJSON(); },
     fields: { getTextInputValue: (index: string) => options.fields![Number(index)] },
   };
-  return views.interact(bridge, interaction as any).then(() => output);
+  return views.interact(bridge, interaction as unknown as ButtonInteraction).then(() => output);
 }
-const reviewButtons = (p: any): string[] => p.components.flatMap((r: any) => r.toJSON().components.map((b: any) => b.custom_id));
+const reviewButtons = (p: ReviewReply): string[] => p.components.flatMap(r => r.toJSON().components.map(b => b.custom_id));
 
 test('Claude permissions keep both decisions with a rejected card, an oversized attachment or a paginated review', async () => {
   const { bridge, store, chat } = fixture(new Store(':memory:'), { ...config, projectRoots:[process.cwd()] });
@@ -1293,25 +1301,26 @@ test('Claude permissions keep both decisions with a rejected card, an oversized 
     if (delivery.approvalReview && delivery.card) throw Object.assign(new Error('Invalid card'), { code:50035 });
     return send(channel, delivery, nonce);
   };
+  const permission = { signal: new AbortController().signal, toolUseID: 'req', title: 'Write a report' };
   const verdict = (sdk.queries[0]!.options.canUseTool as CanUseTool)('Write', { content: '[REDACTED]' + 'x'.repeat(4500) },
-    { signal: new AbortController().signal, toolUseID: 'req', title: 'Write a report' } as never);
+    permission as unknown as Parameters<CanUseTool>[2]);
   for (let i = 0; i < 200 && !store.pendingApprovals().length; i++) await Bun.sleep(5);
   await bridge.flush();
   await bridge.flush();
-  const approval = store.pendingApprovals()[0]!;
-  const fallback = chat.sent.find(m => m.delivery.approvalReview?.token === approval.token)!.delivery;
+  const pending = store.pendingApprovals()[0]!;
+  const fallback = chat.sent.find(m => m.delivery.approvalReview?.token === pending.token)!.delivery;
   expect(fallback.buttons?.map(b => b.label)).toEqual(['Approve once','Decline','Cancel turn','Review privately']);
-  expect(approval.reviewDelivery).toBe('unavailable');
-  const card = approvalDelivery(approval);
+  expect(pending.reviewDelivery).toBe('unavailable');
+  const card = approvalDelivery(pending);
   const limited = prepareUploads(card, [], { ...defaultArtifacts, maxFileBytes:100 });
   expect(limited.files).toHaveLength(0);
   expect(limited.delivery.buttons?.map(b => b.label)).toEqual(['Approve once','Decline','Cancel turn','Review privately']);
   const views = new DiscordApprovalReviews(); cleanup.push(() => views.close());
-  const channel = approval.channel;
-  const panel = await reviewInteraction(views, bridge, 'dx:review:' + approval.token, {channel});
+  const channel = pending.channel;
+  const panel = await reviewInteraction(views, bridge, 'dx:review:' + pending.token, {channel});
   const buttons = reviewButtons(panel);
   expect(buttons.map(id => id.split(':').at(-1))).toEqual(['accept','decline','cancel','next-0']);
-  expect(store.approval(approval.token)?.state).toBe('pending');
+  expect(store.approval(pending.token)?.state).toBe('pending');
   await reviewInteraction(views, bridge, buttons[0]!, {channel});
   expect(await verdict).toEqual({ behavior: 'allow', toolUseID: 'req' });
 });
@@ -1320,7 +1329,7 @@ test('private review pages recover a lost attachment and send only the chosen po
   const { bridge, store, codex } = fixture();
   const views = new DiscordApprovalReviews(); cleanup.push(() => views.close());
   const rule = { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['git', 'status'] } };
-  const packet = approval(); Object.assign(packet.params!, {reason:'detail '.repeat(400), availableDecisions: [rule, 'cancel']});
+  const packet = approval(); Object.assign(packet.params, {reason:'detail '.repeat(400), availableDecisions: [rule, 'cancel']});
   await bridge.codexSessions.serverRequest(packet); await bridge.flush();
   const {token} = store.pendingApprovals()[0]!;
   store.db.query("update approvals set reviewDelivery='unavailable' where token=?").run(token);
@@ -1362,15 +1371,16 @@ test('seven questions including a secret are answered across private modals with
   const last = await reviewInteraction(views, bridge, answer);
   expect(last.components).toHaveLength(2);
   await reviewInteraction(views, bridge, last.custom_id, {fields:['5','6']});
-  expect(codex.responses[0]!.result.answers.q0).toEqual({answers:['private-value']});
-  expect(codex.responses[0]!.result.answers.q6).toEqual({answers:['6']});
+  expect(answers(0).q0).toEqual({answers:['private-value']});
+  expect(answers(0).q6).toEqual({answers:['6']});
+  function answers(index: number) { return (codex.responses[index]!.result as { answers: JsonObject }).answers; }
   expect(JSON.stringify([chat.sent, chat.edits, store.approval(token), store.db.query('select * from discord_approval_decisions').all()])).not.toContain('private-value');
 });
 
 test('MCP form validation, URL and verification decisions, legacy approvals and unknown callbacks honor their wire shapes', async () => {
   const {bridge, store, codex} = fixture();
   const views = new DiscordApprovalReviews(); cleanup.push(() => views.close());
-  const send = async (id: number, method: string, params: any) => {
+  const send = async (id: number, method: string, params: ApprovalRequest['params']) => {
     await bridge.codexSessions.serverRequest({id,method,params}); await bridge.flush();
     return store.pendingApprovals().find(a => a.rpcId === String(id))!;
   };
@@ -1389,7 +1399,7 @@ test('MCP form validation, URL and verification decisions, legacy approvals and 
     panel = await reviewInteraction(views,bridge,'dx:review:'+a.token);
     expect(JSON.stringify(panel)).not.toContain('private-proof-material');
     if (mode==='openai/userVerification') expect(reviewButtons(panel).filter(Boolean).some(k => k.endsWith(':accept'))).toBe(false);
-    await reviewInteraction(views,bridge,reviewButtons(panel).find(k => k?.endsWith(':'+action))!);
+    await reviewInteraction(views,bridge,reviewButtons(panel).find(k => k.endsWith(':'+action))!);
     expect(codex.responses.at(-1)?.result).toEqual({action,content:null,_meta:null});
   }
   const legacy = await send(34, 'execCommandApproval', {conversationId:'t1',command:['git','status'],cwd:'/work/project'});
@@ -1397,7 +1407,7 @@ test('MCP form validation, URL and verification decisions, legacy approvals and 
   expect(codex.responses.at(-1)?.result).toEqual({decision:'approved_for_session'});
   const patch = await send(35,'applyPatchApproval',{conversationId:'t1',fileChanges:{'file.txt':{type:'add',content:'test'}}});
   await bridge.decide(patch.token,'decline','c1','alice',undefined,'patch',patch.packet);
-  expect(codex.responses.at(-1)?.result.decision.denied).toBeDefined();
+  expect((codex.responses.at(-1)!.result as { decision: { denied?: unknown } }).decision.denied).toBeDefined();
   const future = await send(36,'future/requestApproval',{threadId:'t1',turnId:'other-turn'});
   await bridge.decide(future.token,'interrupt','c1','alice',undefined,'future',future.packet);
   expect(codex.calls.at(-1)).toEqual({method:'turn/interrupt', params:{threadId:'t1',turnId:'other-turn'}});
@@ -1409,12 +1419,12 @@ test('MCP form validation, URL and verification decisions, legacy approvals and 
 test('a changed callback with the same RPC id invalidates the previous public button and private review', async () => {
   const {bridge,store,codex} = fixture();
   const views = new DiscordApprovalReviews(); cleanup.push(() => views.close());
-  const first = approval(); first.params!.availableDecisions = ['acceptForSession','cancel'];
+  const first = approval(); first.params.availableDecisions = ['acceptForSession','cancel'];
   await bridge.codexSessions.serverRequest(first); await bridge.flush();
   const old = store.pendingApprovals()[0]!;
   const panel = await reviewInteraction(views,bridge,'dx:review:'+old.token);
   const policy = reviewButtons(panel).find(id => id.endsWith(':acceptForSession'))!;
-  const replacement = structuredClone(first); replacement.params!.availableDecisions = ['cancel'];
+  const replacement = structuredClone(first); replacement.params.availableDecisions = ['cancel'];
   await bridge.codexSessions.serverRequest(replacement); await bridge.flush();
   expect(store.approval(old.token)!.state).toBe('expired');
   expect((await reviewInteraction(views,bridge,policy)).content).toContain('no longer active');
@@ -1422,5 +1432,5 @@ test('a changed callback with the same RPC id invalidates the previous public bu
   expect(fresh.token).not.toBe(old.token);
   await expect(bridge.decide(old.token,'cancel','c1','alice')).rejects.toThrow('no longer active');
   await bridge.decide(fresh.token,'cancel','c1','alice');
-  expect(codex.responses).toEqual([{id:first.id!,result:{decision:'cancel'}}]);
+  expect(codex.responses).toEqual([{id:first.id,result:{decision:'cancel'}}]);
 });
