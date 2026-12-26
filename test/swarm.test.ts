@@ -5,7 +5,7 @@ import { attachmentReceiptKey } from '../src/board-publication.js';
 import {prepareDiscordPayload} from '../src/components.js';
 import { expect, test, spyOn } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import { ChannelType, MessageType, PermissionFlagsBits, type ThreadChannel } from 'discord.js';
+import { ChannelType, MessageType, PermissionFlagsBits, type Interaction, type ThreadChannel } from 'discord.js';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -23,7 +23,7 @@ import { SwarmRuns } from '../src/swarm-runs.js';
 import { RpcError } from '../src/codex.js';
 import { candidateFile, discussionFile, prepareWorkerCheckout, reviewerFile } from '../src/swarm-provider.js';
 import { defaultArtifacts, swarmLaunchVersion, type Config } from '../src/config.js';
-import type { ChatPort, Delivery, RequestId, Turn } from '../src/types.js';
+import type { ChatPort, Delivery, JsonObject, RequestId, Turn } from '../src/types.js';
 import { reviewedCommandReceipts } from '../scripts/swarm-approval-receipts.js';
 
 async function closeSwarmFixture(f: { swarm: Swarm; bridge: Bridge; board: BoardService; store: Store }) {
@@ -34,24 +34,46 @@ async function closeSwarmFixture(f: { swarm: Swarm; bridge: Bridge; board: Board
 }
 
 const actor = '11111111111111111'; const other = '22222222222222222';
+const seedGit = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, '-c', 'core.hooksPath=/dev/null', ...args]);
+const gitText = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+const gitIn = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
+const unexpectedDiscovery = async () => { throw new Error('Unexpected Discord operation during discovery'); };
+const entryNumber = (response: string) => Number(response.match(/entry (\d+)\./)![1]);
+
+type RunInteraction = Parameters<typeof interactRun>[0];
+type FakeComponent = { data: { label?: string; placeholder?: string; custom_id?: string }; toJSON: () => { options: Array<{ value: string }> } };
+type FakeReply = {
+  content?: string;
+  components?: Array<{ components: FakeComponent[] }>;
+  data?: { custom_id?: string };
+  files?: Array<{ attachment: Buffer | string }>;
+  toJSON?: () => { components?: Array<{ components?: Array<{ value?: string }> }> };
+};
+const replyComponents = (reply: FakeReply) => reply.components?.flatMap(r => r.components);
+function sentReply(reply: FakeReply | undefined): FakeReply {
+  if (!reply) throw new Error('The interaction sent no reply.');
+  return reply;
+}
+function refreshRunId(reply: FakeReply) {
+  return reply.components![0]!.components.find(b => b.data.label === 'Refresh')!.data.custom_id!.split(':')[3]!;
+}
 test('reviewed prerequisite checkouts preserve binary changes and reject conflicts, corrupt evidence and a dirty recovery', async () => {
   const root = resolve(import.meta.dir, '../.cache/swarm-poc');
   mkdirSync(root, { recursive: true });
   const temp = mkdtempSync(join(root, 'dependency-')); const repository = join(temp, 'seed');
-  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, '-c', 'core.hooksPath=/dev/null', ...args]);
   try {
     mkdirSync(repository);
-    git(repository, 'init', '--quiet', '--template=');
+    seedGit(repository, 'init', '--quiet', '--template=');
     writeFileSync(join(repository, 'name'), 'seed\n');
-    git(repository, 'add', 'name');
-    git(repository, '-c', 'user.name=test', '-c', 'user.email=test@localhost', '-c', 'commit.gpgSign=false', 'commit', '--quiet', '-m', 'seed');
-    const revision = git(repository, 'rev-parse', 'HEAD').toString().trim();
+    seedGit(repository, 'add', 'name');
+    seedGit(repository, '-c', 'user.name=test', '-c', 'user.email=test@localhost', '-c', 'commit.gpgSign=false', 'commit', '--quiet', '-m', 'seed');
+    const revision = seedGit(repository, 'rev-parse', 'HEAD').toString().trim();
     const spec = (id: string) => ({ id, cwd: join(temp, id), repository, revision });
     const change = (task: string, entry: number, name: string, data: Buffer | string) => {
       writeFileSync(join(repository, name), data);
-      git(repository, 'add', '--', name);
-      const patch = git(repository, 'diff', '--binary', '--cached', 'HEAD');
-      git(repository, 'reset', '--hard', '--quiet', 'HEAD');
+      seedGit(repository, 'add', '--', name);
+      const patch = seedGit(repository, 'diff', '--binary', '--cached', 'HEAD');
+      seedGit(repository, 'reset', '--hard', '--quiet', 'HEAD');
       return { task, entry, hash: new Bun.CryptoHasher('sha256').update(patch).digest('hex'), read: () => patch };
     };
     const pixels = Buffer.from([0, 1, 255, 128, 7, 0]);
@@ -109,13 +131,26 @@ function workerInputId(turn: Turn | undefined) {
   return input.clientId;
 }
 
+type FakeThread = { id: string; cwd: string; threadSource?: string; status: { type: string }; ephemeral?: boolean; parentThreadId?: string;
+  model?: string; reasoningEffort?: string };
+type DaemonParams = {
+  threadId: string; turnId?: string; expectedTurnId?: string; cwd: string; threadSource?: string; permissions?: string; approvalPolicy?: string;
+  approvalsReviewer?: string; clientUserMessageId?: string; model?: string; effort?: string; allowProviderModelFallback?: boolean;
+  config?: { default_permissions?: string; model_reasoning_effort?: string; permissions: Record<string, { filesystem: unknown; network?: unknown }> };
+  outputSchema?: { properties: object }; input: [{ type?: string; text: string }]; excludeTurns?: boolean;
+};
+type BoardEventLine = { type: string; seq: number; text: string; files?: unknown[] };
+type ReviewPacket = { area?: number; focus?: string; files?: Array<{ path: string; id: number }>; finder: { thread: string };
+  findings: unknown[]; areas: unknown[] };
+type DaemonReply = { thread?: FakeThread; turn?: Turn; [key: string]: unknown };
+
 class Daemon extends EventEmitter {
   connected = true; epoch = 'live';
-  workers = new Map<string, any>();
+  workers = new Map<string, FakeThread>();
   turns: Turn[] = [];
   reviewTurns: Turn[] = [];
   steerMode: 'accept' | 'lost' | 'reject' = 'accept';
-  steers: Array<{threadId:string;expectedTurnId:string;clientUserMessageId:string;input:Array<{type:string;text:string}>}> = [];
+  steers: DaemonParams[] = [];
   reviewStarted = Promise.withResolvers<string>();
   resumed = Promise.withResolvers<string>();
   resumedTurns: Turn[] = [];
@@ -133,7 +168,13 @@ class Daemon extends EventEmitter {
   interruptAcknowledgement?: Promise<void>;
   live = Promise.withResolvers<void>();
   constructor(private readonly lost: 'session' | 'turn' | 'permissions' | 'unsent' | 'none', private readonly executable?: string) { super(); }
-  async request(method: string, p: any = {}): Promise<any> {
+  request<T>(method: string, params: JsonObject = {}): Promise<T> {
+    return this.answer(method, params as DaemonParams) as Promise<T>;
+  }
+  firstTurn(threadId: string): Promise<Turn> {
+    return this.request<{ data: Turn[] }>('thread/turns/list', { threadId }).then(page => page.data[0]!);
+  }
+  async answer(method: string, p: DaemonParams): Promise<DaemonReply> {
     const readOnly = p.permissions?.startsWith('discordex_review_') === true;
     const filesystem = { ':minimal': 'read', ':workspace_roots': readOnly ? 'read' : 'write', ...(this.executable ? { [this.executable]: 'read' } : {}) };
     if (method === 'thread/start') {
@@ -141,11 +182,11 @@ class Daemon extends EventEmitter {
       this.starts++;
       const thread = { id: ['owned', 'reviewer', 'resumed-reviewer', 'dependent-reviewer'][this.starts - 1] ?? 'worker-' + this.starts, cwd: p.cwd, threadSource: p.threadSource, status: { type: 'idle' }, ephemeral: false };
       if (p.permissions !== 'pilot') {
-        expect(p.config.default_permissions).toBe(p.permissions);
-        expect(p.config.permissions[p.permissions]).toEqual({ filesystem, network: { enabled: false } });
+        expect(p.config?.default_permissions).toBe(p.permissions);
+        expect(p.config?.permissions[String(p.permissions)]).toEqual({ filesystem, network: { enabled: false } });
         expect([...this.profiles.values()]).not.toContain(p.permissions);
       } else expect(p.config).toBeUndefined();
-      this.profiles.set(thread.id, p.permissions);
+      this.profiles.set(thread.id, p.permissions!);
       this.subscriptions.set(thread.id, this.epoch);
       this.workers.set(thread.id, thread);
       if (this.starts === 1) this.workers.set('foreign', { ...thread, id: 'foreign', threadSource: 'other-run' });
@@ -156,16 +197,16 @@ class Daemon extends EventEmitter {
       return { thread, cwd: p.cwd, runtimeWorkspaceRoots: [p.cwd], activePermissionProfile: { id: p.permissions }, approvalPolicy: p.approvalPolicy, approvalsReviewer: p.approvalsReviewer };
     }
     if (method === 'thread/resume') {
-      const thread = this.workers.get(p.threadId);
+      const thread = this.workers.get(p.threadId)!;
       if (p.permissions === undefined) {
-        expect(p).toEqual({ threadId: thread.id, excludeTurns: true });
+        expect(p as unknown).toEqual({ threadId: thread.id, excludeTurns: true });
         this.subscriptions.set(thread.id, this.epoch);
         return { thread };
       }
       expect(p).toMatchObject({ threadId: readOnly ? thread.id : 'owned', cwd: thread.cwd, runtimeWorkspaceRoots: [thread.cwd], excludeTurns: true,
         permissions: this.profiles.get(thread.id), approvalsReviewer: 'user', approvalPolicy: readOnly ? 'never' : 'on-request' });
-      expect(p.config.default_permissions).toBe(p.permissions);
-      expect(p.config.permissions[p.permissions].filesystem).toEqual(filesystem);
+      expect(p.config?.default_permissions).toBe(p.permissions);
+      expect(p.config?.permissions[p.permissions]!.filesystem).toEqual(filesystem);
       this.subscriptions.set(thread.id, this.epoch);
       this.rejoined.push(thread.id);
       return { thread, cwd: p.cwd, runtimeWorkspaceRoots: this.lost === 'permissions' ? [p.cwd, '/'] : [p.cwd],
@@ -195,7 +236,7 @@ class Daemon extends EventEmitter {
     }
     if (method === 'turn/start') {
       expect(p.approvalPolicy).toBe(readOnly ? 'never' : 'on-request');
-      if(readOnly) {expect(p.outputSchema.properties).toHaveProperty(
+      if(readOnly) {expect(p.outputSchema?.properties).toHaveProperty(
         p.input[0].text.includes('issues in priority order') ? 'issues' : p.input[0].text.includes('one verdict') ? 'verdicts' : 'findings');}
       expect(this.subscriptions.get(p.threadId)).toBe(this.epoch);
       expect(p.permissions).toBe(this.profiles.get(p.threadId));
@@ -239,8 +280,8 @@ class Daemon extends EventEmitter {
     }
     if (method === 'turn/interrupt') {
       if (this.profiles.get(p.threadId)?.startsWith('discordex_review_')) {
-        const turn:Turn=(await this.request('thread/turns/list',{threadId:p.threadId})).data[0];
-        expect(turn.id).toBe(p.turnId);
+        const turn=await this.firstTurn(p.threadId);
+        expect(turn.id).toBe(p.turnId!);
         this.interrupt++;
         turn.status='interrupted';
         this.emit('notification',{method:'turn/completed',params:{threadId:p.threadId,turn}});
@@ -300,9 +341,8 @@ test('two bridges on the same daemon discover ordinary sessions and only their o
   const open = () => {
     const created: string[] = [];
     const store = new Store(':memory:');
-    const unexpected = async () => { throw new Error('Unexpected Discord operation during discovery'); };
     const chat: ChatPort = { createThread: async t => { created.push(t.id); return t.id + '-session'; },
-      checkThread: unexpected, send: unexpected, edit: unexpected };
+      checkThread: unexpectedDiscovery, send: unexpectedDiscovery, edit: unexpectedDiscovery };
     return { store, created, bridge: new Bridge({ config, codex, store, chat, log: () => {} }) };
   };
   const owner = open(); const observer = open();
@@ -310,7 +350,7 @@ test('two bridges on the same daemon discover ordinary sessions and only their o
     for (const { bridge } of [owner, observer]) await bridge.codexSessions.notification({ method: 'thread/started', params: { thread: managed } });
     expect(owner.created).toEqual([]);
     await owner.bridge.codexSessions.bindWorkerSession(managed, codex.epoch);
-    expect((await owner.bridge.codexSessions.sessions()).map(t => t.id).sort()).toEqual(['child', 'cli', 'managed']);
+    expect((await owner.bridge.codexSessions.sessions()).map(t => t.id).toSorted()).toEqual(['child', 'cli', 'managed']);
     expect((await observer.bridge.codexSessions.sessions()).map(t => t.id)).toEqual(['cli']);
     await expect(observer.bridge.codexSessions.attach(child.id)).rejects.toThrow('launching board');
     await expect(observer.bridge.codexSessions.attach(managed.id)).rejects.toThrow('launching board');
@@ -328,12 +368,11 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
   const pocRoot = resolve(import.meta.dir, '../.cache/swarm-poc');
   mkdirSync(pocRoot, { recursive: true, mode: 0o700 });
   const temp = mkdtempSync(join(pocRoot, 'run-')); const repo = join(temp, 'repo'); const workspaces = join(temp, 'workers');
-  const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-  git('init', '--quiet', '--template=', repo);
+  gitText('init', '--quiet', '--template=', repo);
   writeFileSync(join(repo, 'README'), 'registered revision');
-  git('-C', repo, 'add', 'README');
-  git('-C', repo, '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=test', '-c', 'user.email=test@localhost', '-c', 'commit.gpgSign=false', 'commit', '--quiet', '-m', 'fixture');
-  const revision = git('-C', repo, 'rev-parse', 'HEAD');
+  gitText('-C', repo, 'add', 'README');
+  gitText('-C', repo, '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=test', '-c', 'user.email=test@localhost', '-c', 'commit.gpgSign=false', 'commit', '--quiet', '-m', 'fixture');
+  const revision = gitText('-C', repo, 'rev-parse', 'HEAD');
   writeFileSync(join(repo, 'README'), 'private uncommitted change');
   const config: Config = { guildId: 'guild', channelId: 'sessions', sessionForumId: 'session-forum', boardForumId: 'forum', stateDir: temp, projectRoots: [workspaces],
     autoDiscover: false, socketPath: '', allowedUserIds: [actor, other], approverUserIds: [actor], swarm: {
@@ -349,7 +388,7 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
   const chat: ChatPort = { createThread: async t => t.id + '-session', checkThread: async () => {},
     send: async (channel, delivery) => String(sent.push({ channel, delivery })),
     edit: async (channel, _id, delivery) => { sent.push({ channel, delivery }); } };
-  const posts = new Map<string, any>();
+  const posts = new Map<string, unknown>();
   const forumPost = { id: 'post', isThread: () => true, parentId: 'forum',
     messages: { fetch: async ({ after }: { after: string }) => new Map([...posts].filter(([id]) => BigInt(id) > BigInt(after))) } };
   const open = () => {
@@ -374,24 +413,25 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
   const another = board.act('discord:' + other, 'second', { action: 'create', text: 'Second task', needs: [], channel: 'other-post', recordAfter: '120' });
   const checkpoint = scenario === 'dependency' ? board.act(task.owner, 'checkpoint', { action: 'create', text: 'Confirm A', needs: [task.id] }) : undefined;
   const dependent = board.act(task.owner, 'dependent', { action: 'create', text: 'Dependent', needs: checkpoint ? [checkpoint.id, task.id] : [task.id] });
-  const waitFor = async (type: string, check: (event: any) => boolean = () => true, taskId = task.id) => {
+  const waitFor = async (type: string, check: (event: BoardEventLine) => boolean = () => true, taskId = task.id) => {
     let cursor = 0;
     for (;;) {
-      const events = JSON.parse(await boardCli(temp, ['wait', String(cursor), taskId]));
-      if (events.some((e: any) => e.type === type && check(e))) return;
-      cursor = events.at(-1).seq;
+      const events: BoardEventLine[] = JSON.parse(await boardCli(temp, ['wait', String(cursor), taskId]));
+      if (events.some(e => e.type === type && check(e))) return;
+      cursor = events.at(-1)!.seq;
     }
   };
   const version = swarmLaunchVersion(config.swarm!);
   const paired = ['review','dependency','decline','cancel','changes','outside','moderated','resume'].includes(scenario);
   const requestsCopy = ['review','resume','decline','cancel','session'].includes(scenario);
   const reviewedText = requestsCopy ? crypto.randomUUID() + '\n' : 'reviewed revision\n';
-  const control = (user: string, action: string, epoch: number, request: string, displayedVersion = version) => (adapter as any).interact({
-    isChatInputCommand: () => false, isButton: () => true, guildId: 'guild', channelId: 'post', channel: forumPost,
-    customId: action === 'unblock' ? `dx:board:unblock:${task.id}:${epoch}:${board.tasks.get(task.id).holdRevision}` :
-      `dx:board:${action}:${task.id}:${epoch}:${displayedVersion}`, user: { id: user }, id: request,
-    deferUpdate: async () => {}, followUp: async () => {} });
-  const click = (user: string, displayedVersion = version) => control(user, paired ? 'pair' : 'launch', 0, 'launch-1', displayedVersion);
+  const control = (user: string, action: string, epoch: number, { request, displayedVersion = version }: { request: string; displayedVersion?: string }) =>
+    adapter['interact']({
+      isChatInputCommand: () => false, isButton: () => true, guildId: 'guild', channelId: 'post', channel: forumPost,
+      customId: action === 'unblock' ? `dx:board:unblock:${task.id}:${epoch}:${board.tasks.get(task.id).holdRevision}` :
+        `dx:board:${action}:${task.id}:${epoch}:${displayedVersion}`, user: { id: user }, id: request,
+      deferUpdate: async () => {}, followUp: async () => {} } as unknown as Interaction);
+  const click = (user: string, displayedVersion = version) => control(user, paired ? 'pair' : 'launch', 0, { request: 'launch-1', displayedVersion });
   try {
     await click(other); await click(actor, 'stale');
     expect(board.tasks.get(task.id).state).toBe('ready');
@@ -402,7 +442,7 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
       await waitFor('message.replied', e => e.text.includes('delivery is unconfirmed'));
       if (scenario === 'unsent-cancel') {
         board.act(task.owner, 'cancel-empty', { action: 'cancel', id: task.id, reason: 'Cancel before the worker receives input.' });
-        codex.workers.get('owned').status = { type: 'active' };
+        codex.workers.get('owned')!.status = { type: 'active' };
       }
     }
     else await codex.live.promise;
@@ -410,13 +450,13 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
     if (scenario === 'unsent-cancel') {
       await codex.missingHistory.promise;
       expect(() => supervisor.launch(actor, 'next', 'other-post', another.id, 0, version)).toThrow('slots');
-      codex.workers.get('owned').status = { type: 'idle' };
+      codex.workers.get('owned')!.status = { type: 'idle' };
       codex.emit('notification', { method: 'thread/status/changed', params: { threadId: 'owned', status: { type: 'idle' } } });
       await waitFor('message.replied', e => e.text.includes('slot was released'));
       expect(codex.inputs).toBe(0);
       expect(codex.interrupt).toBe(0);
       expect(board.tasks.get(task.id).state).toBe('canceled');
-      supervisor.launch(actor, 'next', 'other-post', another.id, 0, version);
+      void supervisor.launch(actor, 'next', 'other-post', another.id, 0, version);
       await codex.reviewStarted.promise;
       expect(codex.inputs).toBe(1);
       return;
@@ -442,9 +482,9 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
     }
     await codex.live.promise;
     if (scenario === 'session') expect(codex.rejoined).toEqual(['owned']);
-    expect(readFileSync(join(codex.workers.get('owned').cwd, 'README'), 'utf8')).toBe('registered revision');
-    expect(git('-C', codex.workers.get('owned').cwd, 'rev-parse', 'HEAD')).toBe(revision);
-    expect(git('-C', codex.workers.get('owned').cwd, 'remote')).toBe('');
+    expect(readFileSync(join(codex.workers.get('owned')!.cwd, 'README'), 'utf8')).toBe('registered revision');
+    expect(gitText('-C', codex.workers.get('owned')!.cwd, 'rev-parse', 'HEAD')).toBe(revision);
+    expect(gitText('-C', codex.workers.get('owned')!.cwd, 'remote')).toBe('');
     expect(store.binding('owned')?.channelId).toBe('owned-session');
     expect(store.binding('foreign')).toBeUndefined();
     if (scenario === 'session') {
@@ -458,7 +498,7 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
       await expect(prepareWorkerCheckout(spec, undefined, discussion())).rejects.toThrow('discussion changed');
     }
     if (requestsCopy) {
-      const cwd = codex.workers.get('owned').cwd;
+      const cwd = codex.workers.get('owned')!.cwd;
       const command = 'cp -- ../../approval-receipt.txt README';
       const source = join(temp, 'approval-receipt.txt'); const destination = join(cwd, 'README');
       writeFileSync(source, reviewedText);
@@ -485,9 +525,9 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
       let prompt = await receive();
       const press = (user: string, channelId: string, action = 'accept', card = prompt) => {
         const selected = card.buttons.find(b => b.id === `dx:${card.token}:${action}`)!;
-        return (adapter as any).interact({ id: `test-${card.token}-${action}-${user}-${channelId}`, guildId: 'guild', channelId, user: { id: user },
+        return adapter['interact']({ id: `test-${card.token}-${action}-${user}-${channelId}`, guildId: 'guild', channelId, user: { id: user },
           customId: selected.id, isChatInputCommand: () => false, isButton: () => true, isModalSubmit: () => false,
-          deferUpdate: async () => {}, reply: async () => {}, followUp: async () => {} });
+          deferUpdate: async () => {}, reply: async () => {}, followUp: async () => {} } as unknown as Interaction);
       };
       await press(other, 'owned-session');
       await press(actor, 'post');
@@ -507,14 +547,14 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
       expect(codex.decisions).toHaveLength(0);
       expect(copies).toBe(0);
       expect(readFileSync(destination, 'utf8')).toBe('registered revision');
-      if (scenario === 'cancel') {
+      const cancelDuringApproval = async () => {
         const acknowledgement = Promise.withResolvers<void>();
         codex.interruptAcknowledgement = acknowledgement.promise;
         try {
-          await (adapter as any).interact({ id: 'cancel-confirm', channelId: 'post', guildId: 'guild', channel: forumPost,
+          await adapter['interact']({ id: 'cancel-confirm', channelId: 'post', guildId: 'guild', channel: forumPost,
             user: { id: actor }, customId: `dx:board:cancel:${task.id}:1:claimed`, fields: { getTextInputValue: () => 'Stop the run' },
             isButton: () => false, isChatInputCommand: () => false, isFromMessage: () => true, isModalSubmit: () => true,
-            deferUpdate: async () => {}, followUp: async () => {} });
+            deferUpdate: async () => {}, followUp: async () => {} } as unknown as Interaction);
           expect(board.tasks.get(task.id).state).toBe('canceled');
           await press(actor, 'owned-session');
           expect(codex.decisions).toHaveLength(0);
@@ -535,8 +575,11 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
         expect(store.resolveApproval(codex.epoch, 44)).toBeUndefined();
         await bridge.codexSessions.serverRequest({ ...request, id: 45, params: { ...request.params, turnId: 'manual-turn', itemId: 'status', command: 'git status --short' } });
         expect(store.resolveApproval(codex.epoch, 45)?.state).toBe('pending');
-        supervisor.launch(actor, 'next', 'other-post', another.id, 0, version);
+        void supervisor.launch(actor, 'next', 'other-post', another.id, 0, version);
         expect(board.tasks.get(another.id).state).toBe('claimed');
+      };
+      if (scenario === 'cancel') {
+        await cancelDuringApproval();
         return;
       }
       const action = scenario === 'decline' ? 'decline' : 'accept';
@@ -577,14 +620,12 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
       codex.turns[0]!.status = 'completed';
       const message = { id: 'final', type: 'agentMessage', phase: 'final_answer', text: '{"status":"completed","summary":"Revision verified."}' };
       codex.turns[0]!.items!.push(scenario === 'moderated' ? { ...message, moderation: { moderated: true } } : message);
-      const worker = codex.workers.get('owned');
+      const worker = codex.workers.get('owned')!;
       if (!requestsCopy) writeFileSync(join(worker.cwd, 'README'), scenario === 'changes' ? 'wrong revision\n' : reviewedText);
       const candidate = execFileSync('git', ['-C', worker.cwd, 'diff', '--binary', revision]);
-      if (paired) {
-        const out = join(worker.cwd, candidateFile(workerInputId(codex.turns[0])));
-        if (scenario === 'outside') symlinkSync(join(repo, 'README'), out);
-        else writeFileSync(out, candidate);
-      }
+      const out = paired ? join(worker.cwd, candidateFile(workerInputId(codex.turns[0]))) : undefined;
+      if (out && scenario === 'outside') symlinkSync(join(repo, 'README'), out);
+      else if (out) writeFileSync(out, candidate);
       if(scenario==='dependency') store.db.exec("CREATE TRIGGER lose_review_reservation BEFORE INSERT ON board_workers WHEN NEW.request LIKE '%-review' BEGIN SELECT RAISE(ABORT,'fixture lost reviewer reservation'); END");
       codex.emit('notification', { method: 'turn/completed', params: { threadId: 'owned', turn: codex.turns[0] } });
       if(scenario==='dependency'){
@@ -599,15 +640,12 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
         store.db.exec('DROP TRIGGER lose_review_reservation');
         await restart();
       }
-      if (scenario === 'outside' || scenario === 'moderated') {
-        await waitFor('task.failed');
-        expect(board.tasks.events(0, task.id).some(e => e.files?.length)).toBe(false);
-      } else if (paired) {
+      const reviewPair = async () => {
         const brief = await codex.reviewStarted.promise;
         const hash = new Bun.CryptoHasher('sha256').update(candidate).digest('hex');
         expect(brief).toContain(hash);
-        expect(codex.workers.get('reviewer').cwd).not.toBe(codex.workers.get('owned').cwd);
-        expect(readFileSync(join(codex.workers.get('reviewer').cwd, reviewerFile(hash, true)))).toEqual(candidate);
+        expect(codex.workers.get('reviewer')!.cwd).not.toBe(codex.workers.get('owned')!.cwd);
+        expect(readFileSync(join(codex.workers.get('reviewer')!.cwd, reviewerFile(hash, true)))).toEqual(candidate);
         expect(board.tasks.get(task.id)).toMatchObject({ state: 'claimed', epoch: 2 });
         expect(board.tasks.get(dependent.id).state).toBe('waiting');
         const entry = board.tasks.events(0, task.id).find(e => e.files?.length)!;
@@ -616,9 +654,9 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
         expect(readFileSync(download)).toEqual(candidate);
         await restart();
         await click(actor);
-        const reviewerCwd = codex.workers.get('reviewer').cwd;
-        git('-C', reviewerCwd, 'apply', '--check', reviewerFile(hash, true));
-        git('-C', reviewerCwd, 'apply', reviewerFile(hash, true));
+        const reviewerCwd = codex.workers.get('reviewer')!.cwd;
+        gitText('-C', reviewerCwd, 'apply', '--check', reviewerFile(hash, true));
+        gitText('-C', reviewerCwd, 'apply', reviewerFile(hash, true));
         const accepted = readFileSync(join(reviewerCwd, 'README'), 'utf8') === reviewedText;
         expect(accepted).toBe(scenario !== 'changes');
         codex.reviewTurns[0]!.status = 'completed';
@@ -632,23 +670,23 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
           await restart();
           posts.set('201', { id: '201', type: MessageType.Reply, guildId: 'guild', channel: forumPost, channelId: 'post',
             content: 'Verify README.', author: { id: actor, bot: false }, attachments: new Map() });
-          await control(other, 'unblock', 2, 'not-creator');
+          await control(other, 'unblock', 2, { request: 'not-creator' });
           expect(board.tasks.get(task.id).state).toBe('blocked');
-          await control(actor, 'unblock', 2, 'answer-1');
-          await control(actor, 'pair', 2, 'old-pair');
+          await control(actor, 'unblock', 2, { request: 'answer-1' });
+          await control(actor, 'pair', 2, { request: 'old-pair' });
           expect(board.tasks.get(task.id).state).toBe('ready');
-          await control(actor, 'review', 2, 'resume-1');
+          await control(actor, 'review', 2, { request: 'resume-1' });
           const prompt = await codex.resumed.promise;
           expect(prompt).toContain(discussionFile);
           expect(prompt).toContain(hash);
-          const cwd = codex.workers.get('resumed-reviewer').cwd;
+          const cwd = codex.workers.get('resumed-reviewer')!.cwd;
           const log = readFileSync(join(cwd, discussionFile), 'utf8').trim().split('\n').map(line => JSON.parse(line));
           expect(log.some(e => e.question === 'Which file should I verify?')).toBe(true);
           expect(log.filter(e => e.text === 'Verify README.').map(e => e.actor)).toEqual([task.owner]);
           expect(log.some(e => e.text === another.text)).toBe(false);
           expect(readFileSync(join(cwd, reviewerFile(hash, true)))).toEqual(candidate);
           expect(readFileSync(join(cwd, 'README'), 'utf8')).toBe('registered revision');
-          git('-C', cwd, 'apply', reviewerFile(hash, true));
+          gitText('-C', cwd, 'apply', reviewerFile(hash, true));
           expect(readFileSync(join(cwd, 'README'), 'utf8')).toBe(reviewedText);
           expect(board.tasks.get(dependent.id).state).toBe('waiting');
           codex.resumedTurns[0]!.status = 'completed';
@@ -670,17 +708,17 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
           store.db.query("UPDATE board_tasks SET view=json_remove(view,'$.reviewedPatch') WHERE id=?").run(task.id);
           board.act(task.owner, 'link-B', { action: 'link', id: dependent.id, channel: 'dependent-post', recordAfter: '200' });
           await restart();
-          supervisor.launch(actor, 'launch-B', 'dependent-post', dependent.id, 0, version, 'pair');
+          void supervisor.launch(actor, 'launch-B', 'dependent-post', dependent.id, 0, version, 'pair');
           const implementerBrief = await codex.resumed.promise;
-          const cwd = codex.workers.get('resumed-reviewer').cwd;
-          const base = git('-C', cwd, 'rev-parse', 'HEAD');
+          const cwd = codex.workers.get('resumed-reviewer')!.cwd;
+          const base = gitText('-C', cwd, 'rev-parse', 'HEAD');
           expect(base).not.toBe(revision);
           expect(implementerBrief).toContain(base);
-          const manifest = git('-C', cwd, 'log', '-1', '--format=%B');
+          const manifest = gitText('-C', cwd, 'log', '-1', '--format=%B');
           expect(manifest).toContain(`${task.id} entry ${entry.seq} sha256 ${hash}`);
           expect(manifest.split(hash)).toHaveLength(2);
           expect(readFileSync(join(cwd, 'README'), 'utf8')).toBe(reviewedText);
-          expect(git('-C', cwd, 'status', '--porcelain')).toBe('');
+          expect(gitText('-C', cwd, 'status', '--porcelain')).toBe('');
           const result = reviewedText + 'Consumed by B\n';
           writeFileSync(join(cwd, 'README'), result);
           const patch = execFileSync('git', ['-C', cwd, 'diff', '--binary', base]);
@@ -690,11 +728,11 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
           codex.resumedTurns[0]!.items!.push(message);
           codex.emit('notification', { method: 'turn/completed', params: { threadId: 'resumed-reviewer', turn: codex.resumedTurns[0] } });
           const reviewBrief = await codex.dependentReviewStarted.promise;
-          const independent = codex.workers.get('dependent-reviewer').cwd;
+          const independent = codex.workers.get('dependent-reviewer')!.cwd;
           expect(reviewBrief).toContain(base);
-          expect(git('-C', independent, 'rev-parse', 'HEAD')).toBe(base);
+          expect(gitText('-C', independent, 'rev-parse', 'HEAD')).toBe(base);
           const secondHash = new Bun.CryptoHasher('sha256').update(patch).digest('hex');
-          git('-C', independent, 'apply', reviewerFile(secondHash, true));
+          gitText('-C', independent, 'apply', reviewerFile(secondHash, true));
           expect(readFileSync(join(independent, 'README'), 'utf8')).toBe(result);
           codex.dependentReviewTurns[0]!.status = 'completed';
           codex.dependentReviewTurns[0]!.items!.push(message);
@@ -703,7 +741,7 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
           const completedB = JSON.parse(await boardCli(temp, ['show', dependent.id]));
           expect(completedB.reviewedPatch).toMatchObject({ base, revision, hash: secondHash });
           expect(codex.inputs).toBe(4);
-          return;
+          return true;
         }
         const receipts = reviewedCommandReceipts(store.db, 'forum');
         if (requestsCopy) {
@@ -720,10 +758,18 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
           }
           expect(reviewedCommandReceipts(store.db, 'forum')).toEqual([]);
         } else expect(receipts).toEqual([]);
-      } else {
+        return false;
+      };
+      let reviewEnded = false;
+      if (scenario === 'outside' || scenario === 'moderated') {
+        await waitFor('task.failed');
+        expect(board.tasks.events(0, task.id).some(e => e.files?.length)).toBe(false);
+      } else if (paired) reviewEnded = await reviewPair();
+      else {
         await waitFor('task.completed');
         expect(board.tasks.get(task.id).result).toBe('Revision verified.');
       }
+      if (reviewEnded) return;
     }
     const total = scenario === 'resume' ? 3 : scenario === 'review' || scenario === 'changes' ? 2 : 1;
     expect(codex.starts).toBe(total); expect(codex.inputs).toBe(total);
@@ -741,11 +787,10 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
     const forum = '72';
     const post = '81';
     const childPost = '82';
-  const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-  git('init', '-q', '--template=', repo);
+  gitText('init', '-q', '--template=', repo);
   writeFileSync(join(repo, 'receipt.txt'), 'Pending\n');
-  git('-C', repo, 'add', 'receipt.txt');
-  git(
+  gitText('-C', repo, 'add', 'receipt.txt');
+  gitText(
     '-C',
     repo,
     '-c',
@@ -760,7 +805,7 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
   );
   const swarm = {
     repository: repo,
-    revision: git('-C', repo, 'rev-parse', 'HEAD'),
+    revision: gitText('-C', repo, 'rev-parse', 'HEAD'),
     workspaceRoot: join(temp, 'workers'),
     launcherUserIds: [actor],
     maxWorkers: 1,
@@ -842,14 +887,14 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
       isChatInputCommand: () => false,
       isModalSubmit: () => false,
       deferUpdate: async () => {},
-      reply: async (v: any) => {
+      reply: async (v: FakeReply) => {
         throw new Error(v.content);
       },
-      followUp: async (v: any) => {
+      followUp: async (v: FakeReply) => {
         throw new Error(v.content);
       }
     };
-    await (adapter as any).interact(interaction);
+    await adapter['interact'](interaction as unknown as Interaction);
     return interaction;
   };
   const finish = (thread: string, turn: Turn, status = 'completed') => {
@@ -889,11 +934,11 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
         await board.deliverNativeCards(
           async () => {},
           async (t) => (t.id === task.id ? '200' : '201'),
-          async (post, d) => {
+          async (channel, d) => {
             const message = String(1000 + d.boardTask!.entry!);
             if (d.artifacts?.length)
               {store.setMeta(
-                'attachments:' + post + ':' + message,
+                'attachments:' + channel + ':' + message,
                 JSON.stringify(d.artifacts.map((f) => ({ id: '999', name: f.name, hash: f.hash })))
               );}
             return { id: message, complete: true };
@@ -919,9 +964,9 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
     await supervisor.close();
     store.db.exec('DROP TRIGGER first_claim');
     await restart();
-    await (adapter as any).interact(click);
+    await adapter['interact'](click as unknown as Interaction);
     await codex.live.promise;
-    const worker = codex.workers.get('owned');
+    const worker = codex.workers.get('owned')!;
       const job = workerInputId(codex.turns[0]);
     expect((await board.readTask(task.id)).holder).toBe('swarm:' + job);
     writeFileSync(join(worker.cwd, 'receipt.txt'), 'Checked\n');
@@ -950,10 +995,10 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
     await cli('drain');
     store.db.exec('DROP TRIGGER hold_reviewer');
     await codex.reviewStarted.promise;
-    const reviewer = codex.workers.get('reviewer');
+    const reviewer = codex.workers.get('reviewer')!;
       const hash = new Bun.CryptoHasher('sha256').update(patch).digest('hex');
     expect(readFileSync(join(reviewer.cwd, reviewerFile(hash, true)))).toEqual(patch);
-    expect(git('-C', reviewer.cwd, 'rev-parse', 'HEAD')).toBe(swarm.revision);
+    expect(gitText('-C', reviewer.cwd, 'rev-parse', 'HEAD')).toBe(swarm.revision);
     finish('reviewer', codex.reviewTurns[0]!, 'blocked');
     await wait(() => board.scopedTask(task.id).state === 'blocked');
     const blocked = await board.readTask(task.id);
@@ -965,7 +1010,7 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
     await cli('resume');
     await controls(task.id, post, 'review', 'resume-review');
     await codex.resumed.promise;
-    expect(readFileSync(join(codex.workers.get('resumed-reviewer').cwd, reviewerFile(hash, true)))).toEqual(patch);
+    expect(readFileSync(join(codex.workers.get('resumed-reviewer')!.cwd, reviewerFile(hash, true)))).toEqual(patch);
     finish('resumed-reviewer', codex.resumedTurns[0]!);
     await wait(() => board.scopedTask(task.id).state === 'completed');
     const reviewed = await board.readTask(task.id);
@@ -974,7 +1019,7 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
     await cli('resume');
     await controls(child.id, childPost, 'launch', 'dependent');
     await codex.dependentReviewStarted.promise;
-    expect(readFileSync(join(codex.workers.get('dependent-reviewer').cwd, 'receipt.txt'), 'utf8')).toBe('Checked\n');
+    expect(readFileSync(join(codex.workers.get('dependent-reviewer')!.cwd, 'receipt.txt'), 'utf8')).toBe('Checked\n');
     finish('dependent-reviewer', codex.dependentReviewTurns[0]!);
     await wait(() => board.scopedTask(child.id).state === 'completed');
     expect(codex.starts).toBe(4);
@@ -1014,11 +1059,10 @@ for (const writer of ['source', 'native'])
         const repo = join(dir, 'repo');
         const state = join(dir, 'state');
       mkdirSync(state);
-      const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-      git('init', '-q', '--template=', repo);
+      gitText('init', '-q', '--template=', repo);
       writeFileSync(join(repo, 'item'), 'initial\n');
-      git('-C', repo, 'add', 'item');
-      git(
+      gitText('-C', repo, 'add', 'item');
+      gitText(
         '-C',
         repo,
         '-c',
@@ -1048,7 +1092,7 @@ for (const writer of ['source', 'native'])
         socketPath: '',
         swarm: {
           repository: repo,
-          revision: git('-C', repo, 'rev-parse', 'HEAD'),
+          revision: gitText('-C', repo, 'rev-parse', 'HEAD'),
           workspaceRoot: join(dir, 'workers'),
           launcherUserIds: [actor],
           maxWorkers: 2,
@@ -1138,9 +1182,9 @@ for (const writer of ['source', 'native'])
           note?: string;
         } = {}
       ) => {
-        let response: any;
+        let response: FakeReply | undefined;
           let privatePanel = false;
-        const input: any = {
+        const input = {
           id: opts.nonce ?? crypto.randomUUID(),
           commandName: 'diswarm',
           guildId: config.guildId,
@@ -1150,7 +1194,7 @@ for (const writer of ['source', 'native'])
           customId: opts.button ?? opts.menu ?? opts.modal,
           values: [opts.value],
           fields: { getTextInputValue: () => opts.note },
-          showModal: async (modal: any) => {
+          showModal: async (modal: FakeReply) => {
             response = modal;
           },
           message: { flags: { has: () => !opts.public } },
@@ -1164,36 +1208,35 @@ for (const writer of ['source', 'native'])
             getString: (k: string) => (k === 'tasks' ? opts.tasks : k==='id' ? opts.id : null),
             getInteger: (k: string) => (k === 'workers' ? opts.workers : k === 'minutes' ? opts.minutes : null)
           },
-          deferReply: async (v: any) => {
+          deferReply: async (v: { flags?: unknown }) => {
             privatePanel = !!v.flags;
-            input.deferred = true;
+            Object.assign(input, { deferred: true });
           },
           deferUpdate: async () => {
-            input.deferred = true;
+            Object.assign(input, { deferred: true });
           },
-          reply: async (v: any) => {
+          reply: async (v: FakeReply) => {
             response = v;
           },
-          editReply: async (v: any) => {
+          editReply: async (v: FakeReply) => {
             response = v;
           }
         };
-        await (f.adapter as any).interact(input);
-        const steer = response.components
-          ?.flatMap((r: any) => r.components)
-          .find((b: any) => b.data.placeholder === 'Steer an active turn');
+        await f.adapter['interact'](input as unknown as Interaction);
+        const reply = sentReply(response);
+        const steer = replyComponents(reply)
+          ?.find((b) => b.data.placeholder === 'Steer an active turn');
         return {
-          steer: steer && { menu: steer.data.custom_id as string, value: steer.toJSON().options[0].value as string },
-          text: response.content as string,
+          steer: steer && { menu: steer.data.custom_id as string, value: steer.toJSON().options[0]!.value },
+          text: reply.content as string,
           privatePanel,
-          modal: response.data?.custom_id as string,
-          draftText: response.toJSON?.().components?.[0]?.components?.[0]?.value as string | undefined,
-          menu: response.components
-            ?.flatMap((r: any) => r.components)
-            .find((b: any) => b.data.placeholder === 'Add guidance to a task')?.data.custom_id as string,
+          modal: reply.data?.custom_id as string,
+          draftText: reply.toJSON?.().components?.[0]?.components?.[0]?.value,
+          menu: replyComponents(reply)
+            ?.find((b) => b.data.placeholder === 'Add guidance to a task')?.data.custom_id as string,
           button: (name: string) =>
-            response.components?.flatMap((r: any) => r.components).find((b: any) => b.data.label === name)?.data
-              .custom_id
+            replyComponents(reply)?.find((b) => b.data.label === name)?.data
+              .custom_id as string
         };
       };
       const wait = async (check: () => boolean) => {
@@ -1259,7 +1302,7 @@ for (const writer of ['source', 'native'])
         const launched = await phone(left, { action: 'start', tasks: plan, workers: 1, nonce: 'start-first' });
         expect(launched.text).toContain('Pipeline run');
         expect(launched.privatePanel).toBe(true);
-        const id = launched.button('Refresh').split(':')[3];
+        const id = launched.button('Refresh').split(':')[3]!;
         expect(
           (await phone(left, { action: 'start', tasks: plan, workers: 1, nonce: 'start-first' })).button('Refresh')
         ).toContain(id);
@@ -1281,7 +1324,7 @@ for (const writer of ['source', 'native'])
         expect(shown.button('Stop run')).toBeUndefined();
         expect((await phone(right, { id })).text).toContain('unavailable');
         const independent = await phone(right, { action: 'start', workers: 1 });
-        const second = independent.button('Refresh').split(':')[3];
+        const second = independent.button('Refresh').split(':')[3]!;
         expect(second).not.toBe(id);
         const selection = { menu: independent.menu, value: '0' };
         const note = 'Verify the imported receipt bytes';
@@ -1357,12 +1400,11 @@ for (const writer of ['source', 'native'])
         const withdrawn = await phone(right, { modal: obsolete, note: 'Obsolete reviewer instruction' });
         await settle();
         const update = async (entry: number, body: string | null) => {
-          const selection = { task: c.id, channel: right, boundary: c.recordAfter!, entry };
-          const tip = await f.board.corrections.read(actor, selection);
-          await f.board.corrections.change(actor, crypto.randomUUID(), selection, { revision: tip.revision, text: body });
+          const target = { task: c.id, channel: right, boundary: c.recordAfter!, entry };
+          const tip = await f.board.corrections.read(actor, target);
+          await f.board.corrections.change(actor, crypto.randomUUID(), target, { revision: tip.revision, text: body });
         };
         const revised = 'Verify the trailing newline in the reviewed patch';
-        const entryNumber = (response: string) => Number(response.match(/entry (\d+)\./)![1]);
         await update(entryNumber(reviewEntry.text), revised);
         await update(entryNumber(withdrawn.text), null);
         expect(trusted('reviewer')).toHaveLength(1);
@@ -1371,12 +1413,12 @@ for (const writer of ['source', 'native'])
           const originalCard = f.store.messageId(cardKey);
         expect(originalCard).toBeTruthy();
         const active = (await phone(right, { id: second })).steer!;
-        expect(active?.value).toBeTruthy();
+        expect(active.value).toBeTruthy();
         expect((await phone(left, active)).modal).toBeUndefined();
         expect((await phone(right, { ...active, member: other })).modal).toBeUndefined();
         const openSteer = async () => (await phone(right, active)).modal;
         const body = 'Private instruction for the selected worker';
-        const send = async (modal: string, note = body) => phone(right, { modal, note });
+        const send = async (modal: string, text = body) => phone(right, { modal, note: text });
         const oldForm = await openSteer();
         expect(oldForm).toMatch(/^dx:run:send-steer:/);
         sessionWrite = false;
@@ -1601,35 +1643,35 @@ for (const writer of ['source', 'native'])
           );
         const delivery = payloadFor(id);
           const otherDelivery = payloadFor(second);
-        const transport = new DiscordAdapter(config, f.store, f.board) as any;
+        const transport = new DiscordAdapter(config, f.store, f.board);
         Object.assign(transport, { swarm: f.swarm });
         Object.defineProperty(transport.client, 'user', { value: { id: '900' } });
         let writes = 0;
           let edits = 0;
-          let remote: any;
-        const apply = (body: any) => ({
+        const apply = (payload: { components?: unknown }) => ({
           id: '90000',
           author: { id: '900' },
           channelId: left,
-          components: body.components,
+          components: payload.components,
           attachments: new Map()
         });
-        transport.channel = async () => ({
-          send: async (body: any) => {
+        let remote: ReturnType<typeof apply> | undefined;
+        Object.assign(transport, { channel: async () => ({
+          send: async (payload: { components?: unknown }) => {
             writes++;
-            remote = apply(body);
+            remote = apply(payload);
             throw new Error('lost run-card acknowledgement');
           },
           messages: {
-            fetch: async (opts: any) => (opts.message ? remote : new Map([['90000', remote]])),
-            edit: async (msg: string, body: any) => {
+            fetch: async (opts: { message?: string }) => (opts.message ? remote : new Map([['90000', remote]])),
+            edit: async (msg: string, payload: { components?: unknown }) => {
               expect(msg).toBe('90000');
               edits++;
-              remote = apply(body);
+              remote = apply(payload);
               return remote;
             }
           }
-        });
+        }) });
         try {
           await expect(transport.send(left, delivery, 'fixture')).rejects.toThrow('lost run-card acknowledgement');
           expect(await transport.send(left, delivery, 'fixture', false, true)).toBe('90000');
@@ -1652,7 +1694,7 @@ for (const writer of ['source', 'native'])
           workers: 2,
           minutes: 1
         });
-        const expires = expiring.button('Refresh').split(':')[3];
+        const expires = expiring.button('Refresh').split(':')[3]!;
         const count = () =>
           f.store.db
             .query<{ n: number }, string[]>('SELECT COUNT(*) AS n FROM board_run_workers WHERE run=?')
@@ -1679,7 +1721,7 @@ for (const writer of ['source', 'native'])
         const upstream = await create('External prerequisite', '86');
         const dependent = await create('Wait for the external task', '87', [upstream.id]);
         const waiting = await phone('87', { action: 'start', workers: 1 });
-        const waitingId = waiting.button('Refresh').split(':')[3];
+        const waitingId = waiting.button('Refresh').split(':')[3]!;
         await f.board.ownerControl('discord:' + actor, 'cancel-prereq', {
           action: 'cancel',
           id: upstream.id,
@@ -1720,71 +1762,74 @@ for (const writer of ['source', 'native'])
           const archive = new Store(join(restored.directory, 'discordex.sqlite'));
           try {
             expect(archive.messageId(cardKey)).toBe(originalCard);
-            const recoveredConfig = { ...config, stateDir: restored.directory };
-            const recoveredBoard = new BoardService(
-              archive,
-              forum,
-              () => {},
-              recoveredConfig,
-              async () => true
-            );
-            const recoveredBridge = new Bridge({ config: recoveredConfig, codex, store: archive, chat, log: () => {} });
-            const recoveredRuns = new SwarmRuns(
-              recoveredBridge,
-              recoveredBoard,
-              () => {
-                throw new Error('A completed run dispatched work');
-              },
-              () => {}
-            );
-            try {
-              const target = recoveredBoard.scopedTask(c.id);
-                const guidance = recoveredRuns.guidanceEntries(implementer.id, c.id);
-              const discussion = Array.from(
-                recoveredBoard.discussionLines(c.id, right, recoveredBoard.snapshotDiscussion(target), guidance),
-                (line) => JSON.parse(line)
+            const replayRecovered = async () => {
+              const recoveredConfig = { ...config, stateDir: restored.directory };
+              const recoveredBoard = new BoardService(
+                archive,
+                forum,
+                () => {},
+                recoveredConfig,
+                async () => true
               );
-              expect(discussion.filter((entry) => entry.type === 'guidance').map((entry) => entry.text)).toEqual([
-                'Run guidance · ' + note,
-                revised
-              ]);
-              expect(
-                (
-                  await recoveredRuns.guide(
+              const recoveredBridge = new Bridge({ config: recoveredConfig, codex, store: archive, chat, log: () => {} });
+              const recoveredRuns = new SwarmRuns(
+                recoveredBridge,
+                recoveredBoard,
+                () => {
+                  throw new Error('A completed run dispatched work');
+                },
+                () => {}
+              );
+              try {
+                const target = recoveredBoard.scopedTask(c.id);
+                  const guidance = recoveredRuns.guidanceEntries(implementer.id, c.id);
+                const discussion = Array.from(
+                  recoveredBoard.discussionLines(c.id, right, recoveredBoard.snapshotDiscussion(target), guidance),
+                  (line) => JSON.parse(line)
+                );
+                expect(discussion.filter((entry) => entry.type === 'guidance').map((entry) => entry.text)).toEqual([
+                  'Run guidance · ' + note,
+                  revised
+                ]);
+                expect(
+                  (
+                    await recoveredRuns.guide(
+                      actor,
+                      right,
+                      second,
+                      0,
+                      Number(draft.split(':').at(-1)),
+                      submission.nonce,
+                      note
+                    )
+                  ).seq
+                ).toBe(entryNumber(accepted.text));
+                expect(
+                  archive.db.query('SELECT id,outcome,published FROM board_run_steers ORDER BY rowid').all()
+                ).toEqual(audits());
+                expect(
+                  (await recoveredBoard.history(0, c.id)).filter((e) => e.text?.includes('Steer active turn'))
+                ).toEqual(auditEntries);
+                expect(
+                  await recoveredRuns.steer(
                     actor,
+                    'pilot-launcher',
                     right,
-                    second,
-                    0,
-                    Number(draft.split(':').at(-1)),
-                    submission.nonce,
-                    note
+                    uncertain.split(':').at(-1)!,
+                    'cold-replay',
+                    body,
+                    async () => true
                   )
-                ).seq
-              ).toBe(entryNumber(accepted.text));
-              expect(
-                archive.db.query('SELECT id,outcome,published FROM board_run_steers ORDER BY rowid').all()
-              ).toEqual(audits());
-              expect(
-                (await recoveredBoard.history(0, c.id)).filter((e) => e.text?.includes('Steer active turn'))
-              ).toEqual(auditEntries);
-              expect(
-                await recoveredRuns.steer(
-                  actor,
-                  'pilot-launcher',
-                  right,
-                  uncertain.split(':').at(-1)!,
-                  'cold-replay',
-                  body,
-                  async () => true
-                )
-              ).toBe('Accepted');
-              expect(codex.steers).toHaveLength(3);
-              expect(archive.outgoing().filter((row) => row.key.startsWith('board-entry:'))).toHaveLength(0);
-            } finally {
-              await recoveredRuns.close();
-              await recoveredBoard.close();
-              await recoveredBridge.stop();
-            }
+                ).toBe('Accepted');
+                expect(codex.steers).toHaveLength(3);
+                expect(archive.outgoing().filter((row) => row.key.startsWith('board-entry:'))).toHaveLength(0);
+              } finally {
+                await recoveredRuns.close();
+                await recoveredBoard.close();
+                await recoveredBridge.stop();
+              }
+            };
+            await replayRecovered();
             expect(
               archive.db.query<{ phase: string }, string[]>('SELECT phase FROM board_runs WHERE id=?').get(second)
                 ?.phase
@@ -1822,12 +1867,11 @@ for (const writer of ['source', 'native'])
         const origin = '81';
         const hidden = '82';
         const member = other;
-        const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
       mkdirSync(state);
-      git('init', '-q', '--template=', repo);
+      gitText('init', '-q', '--template=', repo);
       writeFileSync(join(repo, 'item'), 'initial\n');
-      git('-C', repo, 'add', 'item');
-      git(
+      gitText('-C', repo, 'add', 'item');
+      gitText(
         '-C',
         repo,
         '-c',
@@ -1855,7 +1899,7 @@ for (const writer of ['source', 'native'])
         swarm: {
           launcherUserIds: [actor],
           repository: repo,
-          revision: git('-C', repo, 'rev-parse', 'HEAD'),
+          revision: gitText('-C', repo, 'rev-parse', 'HEAD'),
           workspaceRoot: join(dir, 'workers'),
           maxWorkers: 1,
           timeoutMinutes: 5
@@ -1902,11 +1946,11 @@ for (const writer of ['source', 'native'])
       const close = () => closeSwarmFixture(f);
       const wait = async <T,>(read: () => T | undefined | null | false): Promise<T> => {
         const end = Date.now() + 10000;
-        while (true) {
+        for (;;) {
           const t = read();
           if (t) return t;
           if (Date.now() > end)
-            {throw Error(
+            {throw new Error(
               'Joined worker timeout ' + JSON.stringify(f.store.db.query('SELECT stage,stop FROM board_workers').all())
             );}
           await Bun.sleep(15);
@@ -1916,15 +1960,13 @@ for (const writer of ['source', 'native'])
       const file = join(dir, 'diswarm.config.json');
       if (binary) writeFileSync(file, JSON.stringify(config));
       const cli = binary ? releaseBoardCommands(resolve(binary), dir, file) : boardCommands(state);
-      const card = async (
+      const runCard = async (
         user: string,
         channel: string,
-        command: string,
-        options: Record<string, string>,
-        button?: string
+        { command, options, button }: { command: string; options: Record<string, string>; button?: string }
       ) => {
-        let result: any;
-        const input: any = {
+        let result: FakeReply | undefined;
+        const input = {
           id: crypto.randomUUID(),
           commandName: 'diswarm',
           guildId: config.guildId,
@@ -1943,23 +1985,27 @@ for (const writer of ['source', 'native'])
             getInteger: () => null
           },
           deferReply: async () => {
-            input.deferred = true;
+            Object.assign(input, { deferred: true });
           },
-          editReply: async (r: any) => {
+          editReply: async (r: FakeReply) => {
             result = r;
           },
-          reply: async (r: any) => {
+          reply: async (r: FakeReply) => {
             result = r;
           }
         };
-        await interactRun(input, f.swarm.runs, config, async () => false);
+        await interactRun(input as unknown as RunInteraction, f.swarm.runs, config, async () => false);
+        const reply = sentReply(result);
         return {
-          text: result.content as string,
+          text: reply.content as string,
           button: (prefix: string) =>
-            result.components?.flatMap((r: any) => r.components).find((b: any) => b.data.label.startsWith(prefix))?.data
+            replyComponents(reply)?.find((b) => b.data.label!.startsWith(prefix))?.data
               .custom_id as string
         };
       };
+      const card = (user: string, channel: string, command: string, options: Record<string, string>) =>
+        runCard(user, channel, { command, options });
+      const pressCard = (user: string, channel: string, button: string) => runCard(user, channel, { command: '', options: {}, button });
       try {
         const key = join(dir, 'client.key');
           const secondKey = join(dir, 'uninvited.key');
@@ -1999,10 +2045,10 @@ for (const writer of ['source', 'native'])
         expect(joined.text).toContain(target.id);
         expect(joined.text).not.toContain(sibling.id);
         expect(await worker('list', run)).toEqual([]);
-        expect((await card(actor, origin, '', {}, accept)).text).toContain('unavailable');
-        expect((await card(member, origin, '', {}, accept)).text).toContain('accepted');
+        expect((await pressCard(actor, origin, accept)).text).toContain('unavailable');
+        expect((await pressCard(member, origin, accept)).text).toContain('accepted');
         const options = await worker('list', run);
-        expect(options.map((i: any) => i.task)).toEqual([target.id]);
+        expect(options.map((i: { task: string }) => i.task)).toEqual([target.id]);
         const invite = options[0].invitation;
         const designation = await f.board.agentAccess.preview(member,enrollment.agent,'make-reader');
         await f.board.agentAccess.confirm(member,designation.panel,'pause-invited-worker');
@@ -2014,7 +2060,7 @@ for (const writer of ['source', 'native'])
         // A separate enrollment can receive another invitation. The task and its checkout still have one lease.
         await card(actor, origin, 'invite', { id: run, task: target.id, agent: peer.agent });
         const consent = await card(member, origin, 'join', { id: run });
-        await card(member, origin, '', {}, consent.button('Accept'));
+        await pressCard(member, origin, consent.button('Accept'));
         const peerWorker = (...args: string[]) => cli('run-work', ...args, '--credential-file', secondKey);
         const peerId = (await peerWorker('list', run))[0].invitation;
         const attempts = await Promise.allSettled([worker('claim', invite), peerWorker('claim', peerId)]);
@@ -2041,7 +2087,7 @@ for (const writer of ['source', 'native'])
         expect((await winning('submit', which, job, hash)).submitted).toBe(hash);
         await expect(winning('submit', which, job, '0'.repeat(64))).rejects.toThrow(/different candidate/);
         await wait(() => daemon.turns.length > 0);
-        const reviewer = daemon.workers.get('owned');
+        const reviewer = daemon.workers.get('owned')!;
         expect(reviewer.cwd).not.toBe(prepared.checkout);
         expect(readFileSync(join(reviewer.cwd, reviewerFile(hash, true)))).toEqual(patch);
         const turn = daemon.turns[0]!;
@@ -2074,7 +2120,7 @@ for (const writer of ['source', 'native'])
           const begin = await card(actor, post, 'start', { agent: enrollment.agent });
           const runId = begin.button('Refresh').split(':')[3]!;
           const menu = await card(member, post, 'join', { id: runId });
-          await card(member, post, '', {}, menu.button('Accept'));
+          await pressCard(member, post, menu.button('Accept'));
           const [current] = await worker('list', runId);
           return { task, runId, invitation: current.invitation };
         };
@@ -2087,7 +2133,7 @@ for (const writer of ['source', 'native'])
         writable = false;
         await expect(worker('status', revoked.invitation, reserved.worker)).rejects.toThrow(/unavailable/);
         await expect(worker('submit', revoked.invitation, reserved.worker, hash)).rejects.toThrow(/unavailable/);
-        expect((await card(actor, '87', '', {}, 'dx:run:withdraw:' + revoked.invitation)).text).toContain('withdrawn');
+        expect((await pressCard(actor, '87', 'dx:run:withdraw:' + revoked.invitation)).text).toContain('withdrawn');
         await f.swarm.runs.stop(actor, '87', revoked.runId);
         await wait(() =>
           f.store.db.query("SELECT 1 FROM board_runs WHERE id=? AND phase='stopped'").get(revoked.runId)
@@ -2103,7 +2149,7 @@ for (const writer of ['source', 'native'])
         );
         daemon.connected = false;
         try {
-          await card(actor, '94', '', {}, 'dx:run:withdraw:' + queued.invitation);
+          await pressCard(actor, '94', 'dx:run:withdraw:' + queued.invitation);
           await wait(() =>
             f.store.db.query("SELECT 1 FROM board_workers WHERE task=? AND id<>? AND stage='reserved'").get(queued.task.id, guestClaim.worker)
           );
@@ -2187,7 +2233,7 @@ for (const writer of ['source', 'native'])
         const shielded = (await card(actor, '93', 'start', { agent: enrollment.agent })).button('Refresh').split(':')[3]!;
         const closedOffer = await card(member, '93', 'join', { id: shielded });
         expect(closedOffer.text).toContain(dependent.id);
-        expect((await card(member, '93', '', {}, closedOffer.button('Accept'))).text).toContain('unavailable');
+        expect((await pressCard(member, '93', closedOffer.button('Accept'))).text).toContain('unavailable');
         expect(await worker('list', shielded)).toEqual([]);
         await f.swarm.runs.stop(actor, '93', shielded);
         await wait(() => f.store.db.query("SELECT 1 FROM board_runs WHERE id=? AND phase='stopped'").get(shielded));
@@ -2251,12 +2297,10 @@ for (const writer of ['source', 'native']) {
         const origin = '81';
       mkdirSync(repo);
       mkdirSync(state);
-      const git = (cwd: string, ...args: string[]) =>
-        execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
-      git(repo, 'init', '-q', '--template=');
+      gitIn(repo, 'init', '-q', '--template=');
       writeFileSync(join(repo, 'item'), 'original\n');
-      git(repo, 'add', 'item');
-      git(
+      gitIn(repo, 'add', 'item');
+      gitIn(
         repo,
         '-c',
         'user.name=Fixture',
@@ -2281,7 +2325,7 @@ for (const writer of ['source', 'native']) {
         approverUserIds: [actor],
         swarm: {
           repository: repo,
-          revision: git(repo, 'rev-parse', 'HEAD'),
+          revision: gitIn(repo, 'rev-parse', 'HEAD'),
           workspaceRoot: join(dir, 'work'),
           launcherUserIds: [actor],
           maxWorkers: 2,
@@ -2350,12 +2394,10 @@ for (const writer of ['source', 'native']) {
       const phone = async (
         command: string,
         channel: string,
-        id = crypto.randomUUID() as string,
-        member = actor,
-        run?: string
+        { id = crypto.randomUUID(), member = actor, run }: { id?: string; member?: string; run?: string } = {}
       ) => {
-        let response: any;
-        const input: any = {
+        let response: FakeReply | undefined;
+        const input = {
           id,
           commandName: 'diswarm',
           guildId: config.guildId,
@@ -2372,22 +2414,22 @@ for (const writer of ['source', 'native']) {
           isStringSelectMenu: () => false,
           isModalSubmit: () => false,
           deferReply: async () => {
-            input.deferred = true;
+            Object.assign(input, { deferred: true });
           },
-          editReply: async (r: any) => {
+          editReply: async (r: FakeReply) => {
             response = r;
           },
-          reply: async (r: any) => {
+          reply: async (r: FakeReply) => {
             response = r;
           }
         };
-        await interactRun(input, f.swarm.runs, config, async () => true);
+        await interactRun(input as unknown as RunInteraction, f.swarm.runs, config, async () => true);
+        const reply = sentReply(response);
         return {
-          text: String(response.content),
-          id: response.components
-            ?.flatMap((r: any) => r.components)
-            .find((b: any) => b.data.label === 'Refresh')
-            ?.data.custom_id.split(':')[3]
+          text: String(reply.content),
+          id: replyComponents(reply)
+            ?.find((b) => b.data.label === 'Refresh')
+            ?.data.custom_id!.split(':')[3] as string
         };
       };
       const wait = async (check: () => unknown) => {
@@ -2429,15 +2471,15 @@ for (const writer of ['source', 'native']) {
           { action: 'create', text: 'Plan the fixture change', channel: origin, recordAfter: '500', needs: [] },
           false
         );
-        expect((await phone('plan', origin, 'denied', other)).id).toBeUndefined();
-        const { id } = await phone('plan', origin, 'start-planning');
+        expect((await phone('plan', origin, { id: 'denied', member: other })).id).toBeUndefined();
+        const { id } = await phone('plan', origin, { id: 'start-planning' });
         expect(id).toBeTruthy();
-        expect((await phone('plan', origin, 'start-planning')).id).toBe(id);
+        expect((await phone('plan', origin, { id: 'start-planning' })).id).toBe(id);
         await codex.live.promise;
         await wait(() =>
           f.store.db.query("SELECT 1 FROM board_workers WHERE thread='owned' AND turn='job-turn'").get()
         );
-        expect((await phone('status', origin, undefined, actor, id)).text).toContain('Planner');
+        expect((await phone('status', origin, { member: actor, run: id })).text).toContain('Planner');
         const tasks = [
           { title: 'Fix item', brief: 'Change item to fixed and check its contents.' },
           { title: 'Update copy', brief: 'Check the alternative copy independently.' }
@@ -2470,14 +2512,14 @@ for (const writer of ['source', 'native']) {
         expect(children.map((t) => t.needs)).toEqual([[root.id], [root.id]]);
         expect(children.map((t) => t.text)).toEqual(tasks.map((t) => t.title + '\n\n' + t.brief));
         expect(f.board.inThread(origin)?.state).toBe('completed');
-        expect((await phone('status', origin, undefined, other, id)).text).not.toContain('Fix item');
+        expect((await phone('status', origin, { member: other, run: id })).text).not.toContain('Fix item');
         const resultByTask = new Map<string, Buffer>();
         for (const [thread, turn] of [
           ['reviewer', codex.reviewTurns[0]!],
           ['resumed-reviewer', codex.resumedTurns[0]!]
         ] as const) {
           const worker = workerInputId(turn);
-            const cwd = codex.workers.get(thread).cwd;
+            const cwd = codex.workers.get(thread)!.cwd;
           const task = f.store.db
             .query<{ task: string }, string[]>('SELECT task FROM board_workers WHERE id=?')
             .get(worker)!.task;
@@ -2501,7 +2543,7 @@ for (const writer of ['source', 'native']) {
             .get(thread)!.task;
           const expected = resultByTask.get(task)!;
           const actual = readFileSync(
-            join(codex.workers.get(thread).cwd, reviewerFile(Bun.SHA256.hash(expected, 'hex'), true))
+            join(codex.workers.get(thread)!.cwd, reviewerFile(Bun.SHA256.hash(expected, 'hex'), true))
           );
           expect(actual.equals(expected)).toBe(true);
           finish(thread, turn);
@@ -2642,9 +2684,9 @@ for (const writer of ['source', 'native']) {
           f.store.db
             .query('UPDATE board_pipeline_steps SET task=NULL,brief=brief||? WHERE run=? AND position=0')
             .run(edit, stoppedAfterCommit);
-          const children: string[] = [];
-          f.swarm.runs.planner.recoverStopped((_run, child) => void children.push(child.id));
-          return children;
+          const recoveredChildren: string[] = [];
+          f.swarm.runs.planner.recoverStopped((_run, child) => void recoveredChildren.push(child.id));
+          return recoveredChildren;
         };
         expect(reflected('')).toEqual([adopted]);
         expect(reflected(' Edited after the Board accepted it.')).toEqual([]);
@@ -2706,9 +2748,9 @@ for (const writer of ['source', 'native'] as const)
         const posts = new Map<string, string>();
       const catalog = [{model:'review-model',displayName:'Review Model',hidden:false,supportedReasoningEfforts:[{reasoningEffort:'high'}]},
         {model:'internal-model',displayName:'Hidden',hidden:true,supportedReasoningEfforts:[]}];
-      const rpc = codex.request.bind(codex); const configuredTurns = new Set<string>();
+      const rpc = codex.answer.bind(codex); const configuredTurns = new Set<string>();
       let disconnectStart = false; let substitute = false; let listReads = 0;
-      codex.request = async (method, params = {}) => {
+      codex.answer = async (method, params) => {
         if (method === 'model/list') { listReads++; return {data:catalog}; }
         if (method === 'turn/start') {
           const worker = codex.workers.get(params.threadId);
@@ -2721,10 +2763,10 @@ for (const writer of ['source', 'native'] as const)
         const response = await rpc(method,params);
         if ((method === 'thread/start' || method === 'thread/resume') && params.model) {
           if (method === 'thread/start') expect(params.allowProviderModelFallback).toBe(false);
-          expect(params.config.model_reasoning_effort).toBe('high');
+          expect(params.config?.model_reasoning_effort).toBe('high');
           const model=substitute ? 'different-model' : params.model;
-          Object.assign(response.thread,{model,reasoningEffort:params.config.model_reasoning_effort});
-          Object.assign(response,{model,reasoningEffort:params.config.model_reasoning_effort});
+          Object.assign(response.thread!,{model,reasoningEffort:params.config?.model_reasoning_effort});
+          Object.assign(response,{model,reasoningEffort:params.config?.model_reasoning_effort});
           if(disconnectStart && method==='thread/start') {
             disconnectStart=false;codex.connected=false;
             throw new Error('Fixture dropped the selected worker startup acknowledgement.');
@@ -2765,12 +2807,10 @@ for (const writer of ['source', 'native'] as const)
       const phone = async (
         command: string,
         args: Record<string, string> = {},
-        member = actor,
-        channel = post,
-        id: string = crypto.randomUUID()
+        { member = actor, channel = post, id = crypto.randomUUID() }: { member?: string; channel?: string; id?: string } = {}
       ) => {
-        let response: any;
-        const input: any = {
+        let response: FakeReply | undefined;
+        const input = {
           id,
           user: { id: member },
           guildId: '71',
@@ -2782,20 +2822,20 @@ for (const writer of ['source', 'native'] as const)
           isStringSelectMenu: () => false,
           isModalSubmit: () => false,
           deferReply: async () => {
-            input.deferred = true;
+            Object.assign(input, { deferred: true });
           },
-          editReply: async (r: any) => {
+          editReply: async (r: FakeReply) => {
             response = r;
           }
         };
-        await interactRun(input, f.swarm.runs, config, async () => false);
-        return response;
+        await interactRun(input as unknown as RunInteraction, f.swarm.runs, config, async () => false);
+        return sentReply(response);
       };
       const wait = async (ok: () => unknown) => {
         const until = Date.now() + 8000;
         while (!ok()) {
           if (Date.now() > until)
-            {throw Error(
+            {throw new Error(
               JSON.stringify([
                 f.store.db.query('SELECT phase,reason FROM board_runs').all(),
                 f.store.db.query('SELECT stage,thread,turn,stop FROM board_workers').all(),
@@ -2814,7 +2854,7 @@ for (const writer of ['source', 'native'] as const)
           >("SELECT task,thread,turn,json_extract(spec,'$.cwd') cwd,json_extract(spec,'$.reviewRole') role FROM board_workers WHERE stage='sent' AND turn IS NOT NULL")
           .get();
       const complete = async (j: Live, data: object) => {
-        const t: Turn = (await codex.request('thread/turns/list', { threadId: j.thread })).data[0];
+        const t = await codex.firstTurn(j.thread);
         expect(t.id).toBe(j.turn);
         t.status = 'completed';
         // A completed notification can reach the status card before the final item is replayed.
@@ -2847,59 +2887,55 @@ for (const writer of ['source', 'native'] as const)
             false
           );
           const choice={model:'review-model',effort:'high'};
+          const rejectInvalidChoices = async () => {
+            for(const invalid of [{model:'internal-model'},{...choice,effort:'absent'},{effort:'high'}] as Array<Record<string,string>>)
+              {expect((await phone('review', invalid, { member: actor, channel })).content).toContain('Choose a');}
+          };
           if(neutral){
             const reads=listReads;
             expect(await f.swarm.runs.modelChoices(other,channel,'model','',null)).toEqual([]);
             expect(listReads).toBe(reads);
             expect(await f.swarm.runs.modelChoices(actor,channel,'model','model',null)).toEqual([{name:'Review Model',value:'review-model'}]);
             expect(await f.swarm.runs.modelChoices(actor,channel,'effort','hi',choice.model)).toEqual([{name:'high',value:'high'}]);
-            for(const invalid of [{model:'internal-model'},{...choice,effort:'absent'},{effort:'high'}] as Array<Record<string,string>>)
-              {expect((await phone('review',invalid,actor,channel)).content).toContain('Choose a');}
+            await rejectInvalidChoices();
             disconnectStart=true;
           }
           const request=crypto.randomUUID();
-          const started = await phone('review',neutral?choice:{},actor,channel,request);
+          const started = await phone('review', neutral?choice:{}, { member: actor, channel, id: request });
           if(neutral){
             expect(started.content).toContain('Requested model · review-model · high');
-            expect((await phone('review',{},actor,channel,request)).content).toContain('different run');
+            expect((await phone('review', {}, { member: actor, channel, id: request })).content).toContain('different run');
             await wait(()=>!codex.connected);
             await close();codex.epoch='after-model-start';codex.connected=true;f=open();
-            expect((await phone('review',choice,actor,channel,request)).content).toContain('Requested model · review-model · high');
+            expect((await phone('review', choice, { member: actor, channel, id: request })).content).toContain('Requested model · review-model · high');
           }
           expect(started.content).toContain('**Review run**');
-          const run = started.components[0].components
-            .find((b: any) => b.data.label === 'Refresh')
-            .data.custom_id.split(':')[3];
-          expect(started.components[0].components.some((b: any) => b.data.label === 'Join run')).toBe(false);
+          const run = refreshRunId(started);
+          expect(started.components![0]!.components.some((b) => b.data.label === 'Join run')).toBe(false);
           if (!neutral) {
             const args = { id: run, path: '.notes', focus: 'Consider the one-line fixture.' };
-            const request = crypto.randomUUID();
-            expect((await phone('area', args, actor, channel, request)).content).toContain('**Review run**');
-            await phone('area', args, actor, channel, request);
+            const areaRequest = crypto.randomUUID();
+            expect((await phone('area', args, { member: actor, channel, id: areaRequest })).content).toContain('**Review run**');
+            await phone('area', args, { member: actor, channel, id: areaRequest });
             expect(
-              (await phone('area', { ...args, path: 'calculator.ts' }, actor, channel, request)).content
+              (await phone('area', { ...args, path: 'calculator.ts' }, { member: actor, channel, id: areaRequest })).content
             ).toContain('already added');
             expect(
               (
-                await phone(
-                  'area',
-                  { id: run, path: 'calculator.ts', focus: 'Recheck exclusive intervals.' },
-                  actor,
-                  channel
-                )
+                await phone('area', { id: run, path: 'calculator.ts', focus: 'Recheck exclusive intervals.' }, { member: actor, channel })
               ).content
             ).toContain('**Review run**');
           }
           const seen = new Set<string>();
-          for (let i = 0; i < (neutral ? 3 : 7); i++) {
+          const settleNextWorker = async () => {
             await wait(() => live() && !seen.has(live()!.thread));
             const j = live()!;
-            const packet = JSON.parse(readFileSync(join(j.cwd, '.git/discordex-review.json'), 'utf8'));
+            const packet: ReviewPacket = JSON.parse(readFileSync(join(j.cwd, '.git/discordex-review.json'), 'utf8'));
             expect(packet).toMatchObject({ revision, role: j.role, run });
             expect(seen.has(j.thread)).toBe(false);
             seen.add(j.thread);
             const finding = {
-              file: packet.files?.find((p: any) => p.path === 'calculator.ts')?.id ?? 1,
+              file: packet.files?.find((p) => p.path === 'calculator.ts')?.id ?? 1,
               line: 2,
               severity: 'high',
               observation: 'Exclusive range counts an extra unit.',
@@ -2907,10 +2943,10 @@ for (const writer of ['source', 'native'] as const)
             };
             if (j.role === 'find') {
               if (packet.area === 2) {
-                expect(packet.files.map((p: any) => p.path)).toEqual(['.notes']);
+                expect(packet.files!.map((p) => p.path)).toEqual(['.notes']);
                 expect(packet.focus).toContain('one-line');
-              } else if (packet.area === 3) expect(packet.files.map((p: any) => p.path)).toEqual(['calculator.ts']);
-              else expect(packet.files.map((p: any) => p.path)).toEqual(['.notes', 'calculator.ts']);
+              } else if (packet.area === 3) expect(packet.files!.map((p) => p.path)).toEqual(['calculator.ts']);
+              else expect(packet.files!.map((p) => p.path)).toEqual(['.notes', 'calculator.ts']);
               await complete(j, {
                 findings:
                   packet.area === 2
@@ -2960,21 +2996,22 @@ for (const writer of ['source', 'native'] as const)
               expect(
                 f.store.db.query('SELECT 1 FROM board_review_results WHERE run=? AND task=?').get(run, j.task)
               ).toBeNull();
-              expect((await phone('report', { id: run }, actor, channel)).files).toBeUndefined();
+              expect((await phone('report', { id: run }, { member: actor, channel })).files).toBeUndefined();
               await complete(j, {
                 issues: neutral ? [] : [{ findings: ['1.1', '3.1'], fix: 'Remove the extra unit.' }]
               });
             }
-          }
+          };
+          for (let i = 0; i < (neutral ? 3 : 7); i++) await settleNextWorker();
           await wait(() => f.store.db.query("SELECT 1 FROM board_runs WHERE id=? AND phase='completed'").get(run));
           await close();
           f = open();
           if(neutral){
-            expect([...configuredTurns].sort()).toEqual([...seen].sort());
+            expect([...configuredTurns].toSorted()).toEqual([...seen].toSorted());
             expect(codex.rejoined.some(thread=>seen.has(thread))).toBe(true);
           } else expect(configuredTurns.size).toBe(0);
-          const read = await phone('report', { id: run }, other, channel);
-          const report = read.files[0].attachment.toString();
+          const read = await phone('report', { id: run }, { member: other, channel });
+          const report = read.files![0]!.attachment.toString();
           expect(report).toContain(neutral ? 'No confirmed findings' : '[confirmed] 1.1');
           expect(report).toContain('[rejected]');
           expect(report).toContain('"calculator.ts":2');
@@ -2988,8 +3025,8 @@ for (const writer of ['source', 'native'] as const)
           expect(report).toContain(revision);
           for (const thread of seen) expect(report).toContain('session ' + thread + ' · turn');
           withheld = [...posts.entries()].find(([m]) => m.includes(run))![1];
-          expect((await phone('report', { id: run }, other, channel)).files).toBeUndefined();
-          expect((await phone('report', { id: run }, actor, '99')).files).toBeUndefined();
+          expect((await phone('report', { id: run }, { member: other, channel })).files).toBeUndefined();
+          expect((await phone('report', { id: run }, { member: actor, channel: '99' })).files).toBeUndefined();
           withheld = undefined;
         }
         const stopPost = '83';
@@ -3000,10 +3037,8 @@ for (const writer of ['source', 'native'] as const)
           { action: 'create', channel: stopPost, recordAfter: stopPost, text: 'Review to stop', needs: [] },
           false
         );
-        const started = await phone('review', {}, actor, stopPost);
-        const stopId = started.components[0].components
-          .find((b: any) => b.data.label === 'Refresh')
-          .data.custom_id.split(':')[3];
+        const started = await phone('review', {}, { member: actor, channel: stopPost });
+        const stopId = refreshRunId(started);
         const finders = () =>
           f.store.db
             .query<{ thread: string }, string[]>(
@@ -3020,10 +3055,10 @@ for (const writer of ['source', 'native'] as const)
         await wait(() => f.store.db.query("SELECT 1 FROM board_runs WHERE id=? AND phase='stopped'").get(stopId));
         expect(codex.interrupt).toBe(2);
         for (const finder of running)
-          {expect((await codex.request('thread/turns/list', { threadId: finder.thread })).data[0].status).toBe(
+          {expect((await codex.firstTurn(finder.thread)).status).toBe(
             'interrupted'
           );}
-        expect((await codex.request('thread/turns/list', { threadId: 'worker-unrelated' })).data[0].status).toBe(
+        expect((await codex.firstTurn('worker-unrelated')).status).toBe(
           'inProgress'
         );
         expect(f.store.db.query('SELECT 1 FROM board_review_results WHERE run=?').get(stopId)).toBeNull();
@@ -3031,8 +3066,8 @@ for (const writer of ['source', 'native'] as const)
         await f.board.createTask('discord:'+actor,mismatchPost,{action:'create',channel:mismatchPost,recordAfter:mismatchPost,text:'Review with the selected model.',needs:[]},false);
         substitute=true;
         const before=codex.inputs;
-        const wrong=await phone('review',{model:'review-model',effort:'high'},actor,mismatchPost);
-        const wrongId=wrong.components[0].components.find((c:any)=>c.data.label==='Refresh').data.custom_id.split(':')[3];
+        const wrong=await phone('review', {model:'review-model',effort:'high'}, { member: actor, channel: mismatchPost });
+        const wrongId=refreshRunId(wrong);
         await wait(()=>f.store.db.query("SELECT 1 FROM board_runs WHERE id=? AND phase='failed'").get(wrongId));
         expect(codex.inputs).toBe(before);
         expect(codex.extraTurns.get('worker-unrelated')?.status).toBe('inProgress');
@@ -3082,7 +3117,7 @@ for (const writer of ['source', 'native'] as const)
         }
       };
       const codex = new Daemon('none');
-        const rpc = codex.request.bind(codex);
+        const rpc = codex.answer.bind(codex);
       let hidden = '';
         let posted = 100;
         let billing = false;
@@ -3099,7 +3134,7 @@ for (const writer of ['source', 'native'] as const)
             tokenUsage: { total: { totalTokens: tokens, inputTokens: tokens, outputTokens: 0 } }
           }
         });
-      codex.request = async (method, p = {}) => {
+      codex.answer = async (method, p) => {
         if (method === 'account/usage/read') {
           priceReads++;
           expect(codex.workers.has(p.threadId)).toBe(true);
@@ -3120,7 +3155,7 @@ for (const writer of ['source', 'native'] as const)
         }
         if (method === 'thread/goal/set' || method === 'thread/goal/clear') goalWrites++;
         const result = await rpc(method, p);
-        if (method === 'turn/start') usage(p.threadId, result.turn.id, 2);
+        if (method === 'turn/start') usage(p.threadId, result.turn!.id, 2);
         return result;
       };
       const chat: ChatPort = {
@@ -3156,11 +3191,10 @@ for (const writer of ['source', 'native'] as const)
         post: string,
         command: string,
         options: Record<string, string | number>,
-        member = actor,
-        request: string = crypto.randomUUID()
+        { member = actor, request = crypto.randomUUID() }: { member?: string; request?: string } = {}
       ) => {
-        let response: any;
-        const input: any = {
+        let response: FakeReply | undefined;
+        const input = {
           id: request,
           user: { id: member },
           guildId: '71',
@@ -3176,14 +3210,14 @@ for (const writer of ['source', 'native'] as const)
             getString: (k: string) => options[k] ?? null
           },
           deferReply: async () => {
-            input.deferred = true;
+            Object.assign(input, { deferred: true });
           },
-          editReply: async (r: any) => {
+          editReply: async (r: FakeReply) => {
             response = r;
           }
         };
-        await interactRun(input, f.swarm.runs, config, async () => true);
-        return response;
+        await interactRun(input as unknown as RunInteraction, f.swarm.runs, config, async () => true);
+        return sentReply(response);
       };
       const start = async (post: string, options: Record<string, string | number>, command = 'review') => {
         await f.board.createTask(
@@ -3193,13 +3227,11 @@ for (const writer of ['source', 'native'] as const)
           false
         );
         const key = crypto.randomUUID();
-          const panel = await phone(post, command, options, actor, key);
+          const panel = await phone(post, command, options, { member: actor, request: key });
         expect(panel.content).toContain('Run budget');
-        expect(panel.components[0].components.some((c: any) => c.data.label === 'Join run')).toBe(false);
-        const run = panel.components[0].components
-          .find((c: any) => c.data.label === 'Refresh')
-          .data.custom_id.split(':')[3] as string;
-        expect((await phone(post, command, { ...options, 'budget-tokens': 999 }, actor, key)).content).toContain(
+        expect(panel.components![0]!.components.some((c) => c.data.label === 'Join run')).toBe(false);
+        const run = refreshRunId(panel);
+        expect((await phone(post, command, { ...options, 'budget-tokens': 999 }, { member: actor, request: key })).content).toContain(
           'different run'
         );
         return run;
@@ -3215,7 +3247,7 @@ for (const writer of ['source', 'native'] as const)
         const until = Date.now() + 18000;
         while (!check()) {
           if (Date.now() > until)
-            {throw Error(
+            {throw new Error(
               JSON.stringify([
                 f.store.db.query('SELECT phase,reason FROM board_runs').all(),
                 f.store.db.query('SELECT stage,stop FROM board_workers').all()
@@ -3239,7 +3271,7 @@ for (const writer of ['source', 'native'] as const)
         await wait(() => jobs(tokenRun).filter((w) => w.stage === 'sent' && w.turn).length === 2);
         const [a, b] = jobs(tokenRun);
         const numbers = async (member = actor) =>
-          String((await phone('81', 'status', { id: tokenRun }, member)).content);
+          String((await phone('81', 'status', { id: tokenRun }, { member })).content);
         expect(await numbers()).toContain('Tokens · 4 / 100');
         usage(a!.thread, a!.turn, 60);
         usage(a!.thread, a!.turn, 50);
@@ -3301,8 +3333,8 @@ for (const writer of ['source', 'native'] as const)
         // Each finder, verifier and reporter has settled its own turn by the time it ends and hands off.
         for (const payload of [{ findings: [] }, { verdicts: [] }, { issues: [] }]) {
           await wait(() => jobs(under).some((w) => w.stage === 'sent' && w.turn));
-          const w = jobs(under).find((w) => w.stage === 'sent' && w.turn)!;
-          const turn: Turn = (await codex.request('thread/turns/list', { threadId: w.thread })).data[0];
+          const w = jobs(under).find((job) => job.stage === 'sent' && job.turn)!;
+          const turn = await codex.firstTurn(w.thread);
           expect(turn.id).toBe(w.turn);
           usage(w.thread, w.turn, 15);
           turn.items!.push({

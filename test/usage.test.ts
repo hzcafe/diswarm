@@ -26,7 +26,7 @@ test('missing metrics stay unavailable, while zero, exhausted, and fractional al
   expect(usageCard(limits(99.99)).content).toContain('<0.1% left');
   expect(usageCard(limits(0.01)).content).toContain('99.9% left');
   for (const invalid of [null, undefined, NaN, Infinity]) {
-    const rendered = usageCard(limits(invalid as any));
+    const rendered = usageCard(limits(invalid as unknown as number));
     expect(rendered.content).toContain('Usage unavailable');
     expect(rendered.content).not.toContain('% left');
     expect(rendered.content).not.toMatch(/[🟦🟨🟥⬛]/u);

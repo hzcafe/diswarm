@@ -46,10 +46,11 @@ async function host(previous?: { dir: string; sdk: ReturnType<typeof fakeSdk> })
   board.listen(join(dir, 'board'));
   bridge.start();
   let closed = false;
+  const started: { pickup?: TopicPickup } = {};
   async function close() {
     if (closed) return;
     closed = true;
-    await pickup.stop();
+    await started.pickup?.stop();
     await bridge.stop();
     await board.close();
     store.close();
@@ -67,6 +68,7 @@ async function host(previous?: { dir: string; sdk: ReturnType<typeof fakeSdk> })
     starter: async (post: string) => starter(post)
   };
   const pickup = new TopicPickup(bridge, board, sessions, () => now);
+  started.pickup = pickup;
   return { dir, store, sdk, board, bridge, config, base, pickup, close, sessions, denied, tick: (ms: number) => { now += ms; } };
 }
 

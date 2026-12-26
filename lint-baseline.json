@@ -32,15 +32,5 @@
   "src unicorn(no-array-reverse)": 3,
   "src unicorn(no-array-sort)": 16,
   "src unicorn(no-useless-fallback-in-spread)": 1,
-  "src unicorn(no-useless-spread)": 2,
-  "test eslint(max-depth)": 11,
-  "test eslint(max-params)": 5,
-  "test eslint(no-shadow)": 9,
-  "test eslint(no-use-before-define)": 1,
-  "test typescript(no-explicit-any)": 62,
-  "test typescript(no-floating-promises)": 3,
-  "test typescript(no-unnecessary-condition)": 1,
-  "test unicorn(consistent-function-scoping)": 8,
-  "test unicorn(no-array-sort)": 3,
-  "test unicorn(throw-new-error)": 3
+  "src unicorn(no-useless-spread)": 2
 }
