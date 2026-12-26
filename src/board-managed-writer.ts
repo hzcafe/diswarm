@@ -27,13 +27,12 @@ import {
   recordManagedReply,
   nativeReplyTip,
   replyTables,
-  deliverPendingReply,
   replyContent,
   discordObservationMatches,
-  type ReplySender,
   type ReplyDestination,
   type ManagedReply
 } from './board-managed-replies.js';
+import { deliverPendingReply, type ReplySender } from './board-managed-reply-delivery.js';
 import { openManagedUploads, type ManagedUploads } from './board-managed-uploads.js';
 import { storedManagedFiles, type ManagedFile } from './board-recovered-files.js';
 import {
@@ -316,7 +315,7 @@ export class ManagedTaskWriter {
         writer: where.writer
       };
       const after = indexedThrough(this.db, partition) ?? ctx.baseline;
-      if (head.cursor > after) {this.db.transaction(() => backfillHistory(this.db, journal, this.forum, ctx.ticket, after,
+      if (head.cursor > after) {this.db.transaction(() => backfillHistory(this.db, journal, { forum: this.forum, ticket: ctx.ticket, after },
         (actor, task, row) => this.projectLifecycle(ctx, actor, task, row))).immediate();}
       const applied = await this.reconcile(ctx);
       if (
@@ -508,12 +507,12 @@ export class ManagedTaskWriter {
         task,
         this.tasks.source(command.source.channel, command.source.message, ctx.partition)
       );
-      const row = await importRemoval(ctx.native, ctx.journal, this.forum, command, pending.boundary);
+      const row = await importRemoval({ native: ctx.native, journal: ctx.journal, forum: this.forum }, command, pending.boundary);
       const head = this.checkpoint(ctx);
       const observer = observerReceipt(ctx.journal);
       if (!observer) throw new Error('Missing native Gateway observer registration.');
       return this.acceptEvent(ctx, pending, task, row, () => {
-        const seq = ctx.appendFact(task.id, pending.actor, row, removalFact(command));
+        const seq = ctx.appendFact({ root: task.id, actor: pending.actor, row }, removalFact(command));
         return { seq, observer };
       }, head);
     }
@@ -549,7 +548,7 @@ export class ManagedTaskWriter {
       await verifyEvidence(ctx,pending.actor,command.files);
       const { fact, before } = verifiedCorrection(command, { actor: pending.actor, row: first, message, forum: this.forum, before: bound.before });
       return this.acceptEvent(ctx, pending, task, first, () => {
-        const seq = ctx.appendFact(task.id, pending.actor, first, fact);
+        const seq = ctx.appendFact({ root: task.id, actor: pending.actor, row: first }, fact);
         const files = settledFiles(this.store, selection.channel, bound.message, before);
         const payload = revisedDelivery(before, { entry: seq, message: bound.message, previous: command.previous, previousFiles: files, text: command.text, ticket: ctx.ticket });
         const copy = {
@@ -577,8 +576,8 @@ export class ManagedTaskWriter {
       if (command.replacesFiles) await verifyEvidence(ctx,pending.actor,command.files);
       return this.acceptEvent(ctx, pending, task, first, () => {
         const prior = this.tasks.source(command.source.channel, command.source.message, ctx.partition);
-        const fact = discordEditFact(command, pending.actor, task, prior, first, message, this.forum);
-        const seq = ctx.appendFact(task.id, pending.actor, first, fact);
+        const fact = discordEditFact(command, { actor: pending.actor, task, previous: prior }, { row: first, message, forum: this.forum });
+        const seq = ctx.appendFact({ root: task.id, actor: pending.actor, row: first }, fact);
         return { seq };
       });
     }
@@ -590,7 +589,7 @@ export class ManagedTaskWriter {
         {throw new Error('The guarded reply no longer identifies the reviewed native message.');}
       const message = await readMessage(ctx, pending.actor, '/posts/' + encodeURIComponent(command.key), 'Could not verify the native reply.');
       return this.acceptEvent(ctx, pending, task, first, () => {
-        const receipt = recordManagedReply(this.store, this.forum, ctx.ticket, ctx.nativeOrigin, pending.actor, command, task, first, message);
+        const receipt = recordManagedReply(this.store, { forum: this.forum, ticket: ctx.ticket, origin: ctx.nativeOrigin }, { actor: pending.actor, command, task }, { row: first, message });
         acceptWorkerCandidate(this.db, this.forum, ctx.ticket, pending.actor, pending.request, task, receipt.seq, command.files);
         this.db.query('DELETE FROM board_managed_reply_inputs WHERE forum=? AND ticket=? AND actor=? AND request=?').run(...key);
         return receipt;
@@ -786,13 +785,9 @@ export class ManagedTaskWriter {
       .transaction(() => {
         const task = recordNativeCreation(
           this.db,
-          this.forum,
-          ctx.ticket,
-          pending.actor,
-          command,
-          events,
-          message,
-          claimCredential(this.secret, pending.actor, command.id)
+          { forum: this.forum, ticket: ctx.ticket },
+          { actor: pending.actor, command, token: claimCredential(this.secret, pending.actor, command.id) },
+          { rows: events, message }
         );
         this.saveView(ctx, task);
         if (task.channel)
@@ -870,7 +865,7 @@ export class ManagedTaskWriter {
     if (!matchesFields(task, { state, holder, epoch, until, leaseScope }))
       {throw new Error('The native assignment changed its lease.');}
     return this.acceptEvent(ctx, pending, task, row, () => {
-      task.assignmentRevision = ctx.appendFact(task.id, previous.owner, row, fact);
+      task.assignmentRevision = ctx.appendFact({ root: task.id, actor: previous.owner, row }, fact);
       this.saveView(ctx, task);
       return task;
     });
@@ -879,7 +874,7 @@ export class ManagedTaskWriter {
     return this.mounted(park, async () => {});
   }
   private projectLifecycle(ctx: Access, actor: string, task: Task, row: JournalChange) {
-    return appendLifecycle(ctx, actor, task, row, () => nativeActor(holderEvents.has(row.event_type)
+    return appendLifecycle(ctx, { actor, task, row }, () => nativeActor(holderEvents.has(row.event_type)
       ? this.leaseCaller(ctx, actor, task, row.idx) : this.caller(actor, task)));
   }
   private discussionTip(ctx: Access, task: Task, before?: number) {
@@ -1296,7 +1291,7 @@ export class ManagedTaskWriter {
           [string, string, number]
         >('SELECT id FROM board_managed_views WHERE forum=? AND ticket=? AND dirty=1 AND retry_at<=? ORDER BY retry_at,rowid LIMIT 1')
         .get(this.forum, ctx.ticket, Date.now());
-      if (!row) return reply && deliverPendingReply(this.store, this.forum, ctx, this.limits, reply);
+      if (!row) return reply && deliverPendingReply({ store: this.store, forum: this.forum, limits: this.limits }, ctx, reply);
       const key = [this.forum, ctx.ticket, row.id] as const;
       try {
         await edit(await this.view(ctx, row.id));

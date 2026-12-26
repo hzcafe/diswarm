@@ -213,7 +213,7 @@ export class BoardService {
     this.plans = new BoardPlans(store, this);
     this.browser = new BoardBrowser(store, this);
     this.assigned = new BoardAssignedWork(this);
-    this.decisions = new BoardDecisions(store, this, this.postAccess, this.flush, sendNotice);
+    this.decisions = new BoardDecisions(store, this, { postAccess: this.postAccess, flush: this.flush, sendNotice });
     this.enrollmentInvites = new BoardEnrollmentInvites(store,this,config?.allowedUserIds??[],config?.boardOperatorUserIds??[]);
     this.agentAccess = new BoardAgentAccess(store,this,config?.boardOperatorUserIds ?? [],config?.allowedUserIds ?? []);
     this.profiles = new BoardProfiles(store,this,config?.boardOperatorUserIds ?? []);
@@ -222,7 +222,7 @@ export class BoardService {
     const artifacts = config?.artifacts ?? defaultArtifacts;
     if (config?.boardFileQuotaBytes && artifacts.enabled)
       {this.files = new BoardFiles(store, this, config.allowedUserIds ?? [], { quota:config.boardFileQuotaBytes, max:artifacts.maxFileBytes });}
-    if(config?.boardDirectMessages) this.directMessages=new BoardDirectMessages(store,this,config.allowedUserIds??[],config.boardOperatorUserIds??[],config.artifacts,key=>this.changed.dispatchEvent(new Event(key)));
+    if(config?.boardDirectMessages) this.directMessages=new BoardDirectMessages(store,this,{people:config.allowedUserIds??[],operators:config.boardOperatorUserIds??[]},{artifacts:config.artifacts,notify:key=>this.changed.dispatchEvent(new Event(key))});
     this.chats = new BoardChats(store, this, (agent) => this.changed.dispatchEvent(new Event('chat:' + agent)));
     this.analytics = new BoardAnalytics(store,this,config?.boardOperatorUserIds ?? []);
     this.decisions.credentialChanged = (id) => {
@@ -1176,13 +1176,13 @@ export class BoardService {
             if(action==='health')return health;
             return health.ready ? {ready:true} : Response.json({error:'The Board registry is unavailable.'},{status:503,headers:{'retry-after':'2'}});
           }
-          const filter = taskFilter(
-            action === 'create' ? undefined : labels,
+          const filter = taskFilter({
+            labels: action === 'create' ? undefined : labels,
             state,
             by,
-            action === 'list' ? assignee : undefined,
+            assignee: action === 'list' ? assignee : undefined,
             post
-          );
+          });
           const edit: LabelCommand = {
             entry,
             changes: labelEdits(action === 'label' ? args.slice(2) : undefined, unset),
@@ -1278,8 +1278,8 @@ export class BoardService {
             if (!bearer) throw new Error('Supply a private credential file.');
             const command = enrollmentArguments(args.slice(1));
             if (command?.[0] === 'prepare') {
-              const [, ...invite] = command;
-              return this.enrollmentInvites.prepare(bearer, ...invite);
+              const [, owner, uses, duration, name] = command;
+              return this.enrollmentInvites.prepare(bearer, { owner, uses, duration, name });
             }
             const invite=req.headers.get('x-diswarm-enrollment');
             if (command?.[0] === 'join' && invite) return this.enrollmentInvites.join(invite, bearer, command[1]);

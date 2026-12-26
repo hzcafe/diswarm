@@ -14,12 +14,12 @@ export type Expiry = { action: 'expire'; id: string; native: number; epoch: numb
 // name also recovers the interval after task.claimed committed but before arm() ran.
 function a2Id(input: string) {
   const bytes = createHash('sha1').update(input).digest().subarray(0, 16);
-  bytes[6] = (bytes[6]! & 15) | 80;
-  bytes[8] = (bytes[8]! & 63) | 128;
+  bytes.writeUInt8((bytes.readUInt8(6) & 15) | 80, 6);
+  bytes.writeUInt8((bytes.readUInt8(8) & 63) | 128, 8);
   const s = bytes.toString('hex');
   return [s.slice(0, 8), s.slice(8, 12), s.slice(12, 16), s.slice(16, 20), s.slice(20)].join('-');
 }
-export function leaseTimer(clock: Expiry) {
+function leaseEvent(clock: Expiry) {
   const id = a2Id(
     JSON.stringify([
       'a2:schedule:v1',
@@ -34,6 +34,10 @@ export function leaseTimer(clock: Expiry) {
     type: 'lease.due',
     payload: { id: clock.native, epoch: clock.epoch, at: clock.at }
   };
+  return { id, event };
+}
+export function leaseTimer(clock: Expiry) {
+  const { id, event } = leaseEvent(clock);
   return {
     version: 1,
     kind: 'append' as const,
@@ -50,18 +54,32 @@ export async function deliverExpiry(clock: Expiry, deliver: (t: LocalTimerTask) 
   await deliver({ kind: 'drain', contract: 'board-leases', sessionId: 'leases', dueAt: clock.at });
 }
 
+type AlarmFact = { payload: unknown; digest: string | null };
+
+function expectedAlarms(registry: Database, forum: string, ticket: string) {
+  const expected = new Map<string, AlarmFact>();
+  if (!hasTable(registry, 'board_managed_alarms')) return expected;
+  for (const row of registry
+    .query<
+      { command: string; digest: string | null },
+      [string, string]
+    >('SELECT command,digest FROM board_managed_alarms WHERE forum=? AND ticket=?')
+    .iterate(forum, ticket)) {
+    const { event } = leaseEvent(JSON.parse(row.command));
+    expected.set(event.id, { payload: event.payload, digest: row.digest });
+  }
+  return expected;
+}
+
+function matchesAlarm(row: NativeRow & { session_id: string }, fact: AlarmFact | undefined, index: number) {
+  if (!fact || row.session_id !== leaseSession || row.idx !== index) return false;
+  if (row.event_type !== 'lease.due' || row.cause !== null) return false;
+  if (row.payload !== JSON.stringify(fact.payload)) return false;
+  return fact.digest === null || sha256Json(row) === fact.digest;
+}
+
 export const auxiliaryVerifier = (registry: Database, forum: string, ticket: string) => (journal: Database) => {
-  const expected = new Map<string, { payload: unknown; digest: string | null }>();
-  if (hasTable(registry, 'board_managed_alarms'))
-    {for (const row of registry
-      .query<
-        { command: string; digest: string | null },
-        [string, string]
-      >('SELECT command,digest FROM board_managed_alarms WHERE forum=? AND ticket=?')
-      .iterate(forum, ticket)) {
-      const event = leaseTimer(JSON.parse(row.command)).events[0]!;
-      expected.set(event.id, { payload: event.payload, digest: row.digest });
-    }}
+  const expected = expectedAlarms(registry, forum, ticket);
   verifyObserver(registry, journal, forum, ticket);
   let index = 0;
   for (const row of journal
@@ -69,16 +87,8 @@ export const auxiliaryVerifier = (registry: Database, forum: string, ticket: str
       `SELECT session_id,${logColumns} FROM a2_events WHERE session_id<>? ORDER BY session_id,idx`
     ).iterate(taskLog)) {
     if (row.session_id === registrySession) continue;
-    const fact = expected.get(row.event_id);
-    if (
-      !fact ||
-      row.session_id !== leaseSession ||
-      row.idx !== ++index ||
-      row.event_type !== 'lease.due' ||
-      row.cause !== null ||
-      row.payload !== JSON.stringify(fact.payload) ||
-      (fact.digest !== null && sha256Json(row) !== fact.digest)
-    )
+    index += 1;
+    if (!matchesAlarm(row, expected.get(row.event_id), index))
       {throw new Error('Unexpected event in the native lease clock.');}
     expected.delete(row.event_id);
   }
@@ -90,7 +100,7 @@ export function confirmedAlarm(journal: Database, command: Expiry) {
     .query(
       'SELECT session_id,idx,event_type,payload,event_id,created_at,cause FROM a2_events WHERE session_id=? AND event_id=?'
     )
-    .get(leaseSession, leaseTimer(command).events[0]!.id);
+    .get(leaseSession, leaseEvent(command).event.id);
   if (!row) throw new Error('The native expiry has no lease clock receipt.');
   return sha256Json(row);
 }

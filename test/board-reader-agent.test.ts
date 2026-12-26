@@ -29,7 +29,7 @@ test('operator-designated reader observes a private channel and a disclosed Boar
     await dm.permission(alice, agent, { expected: 0, enabled: true, request: 'participant' });
     const pair = await f.run('dm', 'open', 'discord:' + bob, '--credential-file', key);
     const { version } = await dm.view({ member: bob }, pair.id);
-    await dm.sendFile({ member: bob }, pair.id, version, 'send', '', 'reviewed.patch', async () => data);
+    await dm.sendFile({ member: bob }, { id: pair.id, version }, { request: 'send', body: '' }, { name: 'reviewed.patch', load: async () => data });
     const check = await verifyReaderAgent({
       board: f.board,
       config: { ...config, stateDir: f.dir },
@@ -142,7 +142,7 @@ test('suspending the owner wakes a parked reader and removes it from both partic
     const restore = await f.board.memberAccess.preview(moderator, operator, false);
     await f.board.memberAccess.confirm(moderator, restore.panel, 'release');
     expect((await dm.view({ member: bob }, pair.id)).readers).toContain('agent:' + agent);
-    await expect(dm.send({ member: alice }, pair.id, before.version, 'old', 'earlier audience')).rejects.toThrow(
+    await expect(dm.send({ member: alice }, { id: pair.id, version: before.version }, { request: 'old', body: 'earlier audience' })).rejects.toThrow(
       'audience'
     );
   } finally {

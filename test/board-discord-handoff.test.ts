@@ -231,8 +231,7 @@ test('native task discussion records Discord evidence and exact replies once thr
       board,
       store,
       config,
-      async (id) => (id === '90' ? thread : stagedThread),
-      (work) => work()
+      { channel: async (id) => (id === '90' ? thread : stagedThread), downloadSlot: (work) => work() }
     );
     board.listen(state);
     const adapter = new DiscordAdapter(config, store);

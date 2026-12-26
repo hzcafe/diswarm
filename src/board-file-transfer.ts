@@ -18,13 +18,9 @@ export async function dmUpload(req: Request, dm: BoardDirectMessages) {
     return Response.json(
       await dm.sendFile(
         { credential: token },
-        id,
-        version,
-        request,
-        text,
-        name,
-        (limit) => boundedBody(req, limit),
-        replyTo
+        { id, version },
+        { request, body: text, replyTo },
+        { name, load: (limit) => boundedBody(req, limit) }
       )
     );
   } catch (e) {

@@ -38,19 +38,21 @@ test('a live checkpoint parks only its source, survives restart, and catches up 
       board,
       store,
       config,
-      async () =>
-        ({
-          messages: {
-            fetch: async (query: { message?: string }) => {
-              if (query.message) {
-                seen.push(query.message);
-                throw Object.assign(new Error('Unknown message'), { code: 10008, status: 404 });
+      {
+        channel: async () =>
+          ({
+            messages: {
+              fetch: async (query: { message?: string }) => {
+                if (query.message) {
+                  seen.push(query.message);
+                  throw Object.assign(new Error('Unknown message'), { code: 10008, status: 404 });
+                }
+                return new Map();
               }
-              return new Map();
             }
-          }
-        }) as any,
-      (work) => work()
+          }) as any,
+        downloadSlot: (work) => work()
+      }
     );
   let inbox = connect();
   try {

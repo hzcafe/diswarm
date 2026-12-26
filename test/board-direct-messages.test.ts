@@ -37,7 +37,7 @@ test('two members open one pair on Discord, see their readers and mark through t
     const pair = await d.open({ member: bob }, human(alice));
     if (pair.kind !== 'dm') throw new Error('Missing pair');
     const view = await d.view({ member: alice }, pair.id);
-    await d.send({ member: alice }, pair.id, view.version, 'later', 'After the page opened', 1);
+    await d.send({ member: alice }, { id: pair.id, version: view.version }, { request: 'later', body: 'After the page opened', replyTo: 1 });
     await f.restart();
     expect((await b({ button: incoming.control('Mark through this page') })).content).toContain('1 unread');
     expect((await f.board.directMessages!.list({ member: alice })).items).toHaveLength(1);
@@ -48,7 +48,7 @@ test('two members open one pair on Discord, see their readers and mark through t
     expect(read.controls.some((c: { label?: string }) => c.label === 'Write')).toBe(false);
     expect(read.embeds.map((x: { description?: string }) => x.description)).toEqual(['The smaller GIF', 'After the page opened']);
     await expect(
-      f.board.directMessages!.send({ member: admin }, pair.id, view.version, 'observer', 'impersonate')
+      f.board.directMessages!.send({ member: admin }, { id: pair.id, version: view.version }, { request: 'observer', body: 'impersonate' })
     ).rejects.toThrow('unavailable');
     await expect(f.board.directMessages!.view({ member: outsider }, pair.id)).rejects.toThrow('unavailable');
     expect(await f.board.directMessages!.list({ member: outsider }, true)).toEqual({ items: [], next: null });
@@ -107,7 +107,7 @@ test('peer messaging uses enrolled workers, current owner consent and read-only 
       [id, human(alice), human(bob), human(admin)].toSorted()
     );
     await expect(d().mark({ member: alice }, pair.id, rev, 1)).rejects.toThrow('unavailable');
-    await expect(d().send({ member: alice }, pair.id, rev, 'bad', 'pretend')).rejects.toThrow('unavailable');
+    await expect(d().send({ member: alice }, { id: pair.id, version: rev }, { request: 'bad', body: 'pretend' })).rejects.toThrow('unavailable');
     expect(await cli('open', human(alice))).toEqual({ kind: 'owner-chat', agent });
     await expect(f.run('chat-read', '--credential-file', key)).rejects.toThrow('unavailable');
     await d().permission(alice, agent, { expected: 1, enabled: false, request: 'disable' });
@@ -118,7 +118,7 @@ test('peer messaging uses enrolled workers, current owner consent and read-only 
     await expect(cli('send', pair.id, rev, 'Stale')).rejects.toThrow('audience changed');
     const after = await cli('read', pair.id);
     expect(after.items.map((m: { body: string }) => m.body)).toEqual(['Reviewed patch']);
-    await d().send({ member: bob }, pair.id, after.version, 'reply', 'Thank you', 1);
+    await d().send({ member: bob }, { id: pair.id, version: after.version }, { request: 'reply', body: 'Thank you', replyTo: 1 });
     expect((await cli('read', pair.id, '1')).items[0]).toMatchObject({
       replyTo: 1,
       author: human(bob),
@@ -197,7 +197,7 @@ test('Activity clears only the captured incoming DMs with the same audience, and
       throw new Error('No held DM wait');
     }
     await held();
-    await dm.send({ member: bob }, id, version, 'respond', 'Reply to writer');
+    await dm.send({ member: bob }, { id, version }, { request: 'respond', body: 'Reply to writer' });
     expect((await pending).items.map((m: { body: string }) => m.body)).toEqual(['Reply to writer']);
     const denial = cli('wait', id, '3', '--wait-seconds', '10').then(
       () => null,
@@ -296,9 +296,10 @@ test('a file above the command socket limit transfers intact, an existing output
       (await fetch('http://localhost/board', { unix: socketPath(f.dir), method: 'POST', body: chunked })).status
     ).toBe(200);
     await expect(
-      f.board.directMessages!.sendFile({ member: bob }, id, view.version, 'oversize', '', 'big', async (limit) =>
-        Buffer.alloc(limit + 1)
-      )
+      f.board.directMessages!.sendFile({ member: bob }, { id, version: view.version }, { request: 'oversize', body: '' }, {
+        name: 'big',
+        load: async (limit) => Buffer.alloc(limit + 1)
+      })
     ).rejects.toThrow('size limit');
     expect((await cli('read', id)).items).toHaveLength(1);
   } finally {
@@ -320,7 +321,7 @@ test('a returning operator is disclosed before a send, and a consent change duri
     const before = await dm.view({ member: bob }, pair.id);
     expect(before.readers).not.toContain(human(admin));
     adminRead = true;
-    await expect(dm.send({ member: bob }, pair.id, before.version, 'old-readers', 'Private')).rejects.toThrow(
+    await expect(dm.send({ member: bob }, { id: pair.id, version: before.version }, { request: 'old-readers', body: 'Private' })).rejects.toThrow(
       'audience changed'
     );
     const now = await dm.view({ member: bob }, pair.id);
@@ -328,9 +329,12 @@ test('a returning operator is disclosed before a send, and a consent change duri
     const started = Promise.withResolvers<void>();
       const data = Promise.withResolvers<Buffer>();
     const upload = dm
-      .sendFile({ member: bob }, pair.id, now.version, 'in-flight', '', 'candidate.patch', async () => {
-        started.resolve();
-        return data.promise;
+      .sendFile({ member: bob }, { id: pair.id, version: now.version }, { request: 'in-flight', body: '' }, {
+        name: 'candidate.patch',
+        load: async () => {
+          started.resolve();
+          return data.promise;
+        }
       })
       .then(
         () => null,

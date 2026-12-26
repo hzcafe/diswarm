@@ -86,14 +86,14 @@ test.each(['agent', 'owner'] as const)('suspending the %s wakes peers, invalidat
     const buffered = dm
       .sendFile(
         { credential: (await Bun.file(peerKey).text()).trim() },
-        pair.id,
-        v.version,
-        'upload',
-        '',
-        'receipt.patch',
-        async () => {
-          started.resolve();
-          return bytes.promise;
+        { id: pair.id, version: v.version },
+        { request: 'upload', body: '' },
+        {
+          name: 'receipt.patch',
+          load: async () => {
+            started.resolve();
+            return bytes.promise;
+          }
         }
       )
       .then(

@@ -219,7 +219,7 @@ async function inboxResponse(interaction: PanelInput, decisions: BoardDecisions,
   };
   const place = async (neighbor: number | null) => {
     const question = parseInt(param!, 36);
-    await decisions.move(owner, question, neighbor, neighbor === null || selected === 'a' ? 'after' : 'before', parseInt(ver!, 36), interaction.id);
+    await decisions.move(owner, { id: question, neighbor, side: neighbor === null || selected === 'a' ? 'after' : 'before', version: parseInt(ver!, 36) }, interaction.id);
     const moved = await decisions.inspect(owner, question);
     return list({ ...defaultInbox, filter: moved.state === 'open' ? 'open' : 'archived' });
   };
@@ -309,7 +309,7 @@ async function inboxResponse(interaction: PanelInput, decisions: BoardDecisions,
     if (action === 'question') return show(await decisions.open(owner, id));
     if (action === 'retry') return show(await decisions.retryDelivery(owner, id));
     if (action === 'dismissed' || action === 'done' || action === 'restore')
-      {return show(await decisions.change(owner, id, version, action, interaction.id));}
+      {return show(await decisions.change(owner, { id, version, action }, interaction.id));}
   } else if (interaction.isStringSelectMenu()) {
     const [choice] = interaction.values;
     if (action === 'place') return place(parseInt(choice!, 36));
@@ -328,7 +328,7 @@ async function inboxResponse(interaction: PanelInput, decisions: BoardDecisions,
     const question = modern ? parseInt(param!, 36) : id;
     const note = interaction.fields.getTextInputValue('note');
     let result;
-    try { result = await decisions.answer(owner, question, modern ? parseInt(ver!, 36) : version, choices, note, interaction.id); }
+    try { result = await decisions.answer(owner, question, { version: modern ? parseInt(ver!, 36) : version, selection: choices, note }, interaction.id); }
     catch (error) {
       if (!(error instanceof StaleDecision)) throw error;
       const item = await decisions.preserveDraft(owner, question, note);

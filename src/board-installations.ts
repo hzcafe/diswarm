@@ -30,7 +30,8 @@ export function serviceGrant(grant: GrantView) {
   const id = grantUser(grant);
   const actor = id && canonicalBoardActor('vercel:user:' + id);
   const match = actor && /^integration:([a-z][a-z0-9-]{0,31}):[a-f0-9]{32}$/.exec(actor);
-  return match ? { actor, key: match[1]! } : undefined;
+  const key = match?.[1];
+  return actor && key ? { actor, key } : undefined;
 }
 export function installationGrants(grants: GrantView[]) {
   const installed = grants.flatMap(grant => {
@@ -102,24 +103,24 @@ export class BoardInstallations {
     );
   }
   observe(
-    space: string,
-    grant: string,
+    { space, grant }: { space: string; grant: string },
     operation: WorkerOperation,
-    path: string,
-    body: Record<string, unknown> | undefined,
-    response: ArrayBuffer
+    exchange: { path: string; body: Record<string, unknown> | undefined; response: ArrayBuffer }
   ) {
-    if (operation === 'lease') {
-      const watch = path === '/watchers/matches';
-      const result = JSON.parse(new TextDecoder().decode(response));
-      const insert = this.store.db
-        .query(`INSERT INTO board_space_handoffs(space,grant_id,id,queue,attempt,state,next) VALUES(?,?,?,?,?,'leased',?)
-        ON CONFLICT(space,grant_id,id) DO UPDATE SET attempt=excluded.attempt,state='leased',next=excluded.next`);
-      for (const item of watch ? result.matches : result.items)
-        {insert.run(space, grant, item.id, watch ? item.watcher : 'inbox', item.attempt, Date.now() + 300_000);}
-    }
-    if (operation !== 'ack') return;
-    const id = decodeURIComponent(path.split('/').at(-2)!);
+    if (operation === 'lease') this.leased(space, grant, exchange);
+    if (operation === 'ack') this.acknowledged(space, grant, exchange);
+  }
+  private leased(space: string, grant: string, { path, response }: { path: string; response: ArrayBuffer }) {
+    const watch = path === '/watchers/matches';
+    const result = JSON.parse(new TextDecoder().decode(response));
+    const insert = this.store.db
+      .query(`INSERT INTO board_space_handoffs(space,grant_id,id,queue,attempt,state,next) VALUES(?,?,?,?,?,'leased',?)
+      ON CONFLICT(space,grant_id,id) DO UPDATE SET attempt=excluded.attempt,state='leased',next=excluded.next`);
+    for (const item of watch ? result.matches : result.items)
+      {insert.run(space, grant, item.id, watch ? item.watcher : 'inbox', item.attempt, Date.now() + 300_000);}
+  }
+  private acknowledged(space: string, grant: string, { path, body }: { path: string; body: Record<string, unknown> | undefined }) {
+    const id = decodeURIComponent(path.split('/').at(-2) ?? '');
     const prior = this.store.db
       .query<
         { attempt: number },
@@ -155,47 +156,51 @@ export class BoardInstallations {
   }
 }
 
-export function integrationPolicy(spec: Installation, path: string, data: Record<string, unknown> | null) {
-  if (!data) return;
-  if (
-    path === '/watchers' &&
-    Array.isArray(data.sync) &&
-    data.sync.some((s) => s?.key !== spec.key || s?.platform !== spec.platform)
-  )
-    {return 'This connection may register only its approved provider key and platform.';}
-  if (path === '/sync/imports') {
-    if (data.from != null && data.from !== spec.key) return 'The import belongs to a different installation.';
-    if (data.source != null) {
-      const source = data.source as { key?: unknown; channel?: unknown; thread?: unknown };
-      if (
-        source.key !== spec.key ||
-        [source.channel, source.thread].some(
-          (location) => typeof location !== 'string' || !location.startsWith(spec.key + ':')
-        )
-      )
-        {return 'The import source belongs to a different installation.';}
-    }
-    if (
-      data.origin &&
-      typeof data.origin === 'object' &&
-      'thread' in data.origin &&
-      (typeof data.origin.thread !== 'string' || !data.origin.thread.startsWith(spec.key + ':'))
-    )
-      {return 'The platform thread belongs to a different installation.';}
+const ownedBy = (spec: Installation, location: unknown) => typeof location === 'string' && location.startsWith(spec.key + ':');
+
+function watcherDenial(spec: Installation, data: Record<string, unknown>) {
+  if (!Array.isArray(data.sync)) return undefined;
+  const foreign = data.sync.some((s: unknown) => {
+    const entry = s && typeof s === 'object' ? s : {};
+    return !('key' in entry) || entry.key !== spec.key || !('platform' in entry) || entry.platform !== spec.platform;
+  });
+  return foreign ? 'This connection may register only its approved provider key and platform.' : undefined;
+}
+
+function sourceDenial(spec: Installation, source: unknown) {
+  const fields = source && typeof source === 'object' ? source : {};
+  const field = (name: string): unknown => (name in fields ? Reflect.get(fields, name) : undefined);
+  if (field('key') !== spec.key || ![field('channel'), field('thread')].every((location) => ownedBy(spec, location)))
+    {return 'The import source belongs to a different installation.';}
+  return undefined;
+}
+
+function importDenial(spec: Installation, data: Record<string, unknown>) {
+  if (data.from != null && data.from !== spec.key) return 'The import belongs to a different installation.';
+  if (data.source != null) {
+    const denial = sourceDenial(spec, data.source);
+    if (denial) return denial;
   }
-  const targets: unknown[] =
-    path === '/sync/receipts' || /^\/messages\/[^/]+\/sync$/.test(path)
-      ? [data.target]
-      : path === '/messages' && Array.isArray(data.sync)
-        ? data.sync.map((s) => (typeof s === 'string' ? s : s?.target))
-        : [];
-  if (
-    targets.some(
-      (t) =>
-        typeof t !== 'string' ||
-        !t.startsWith(spec.key + ':') ||
-        (spec.destination !== spec.key + ':*' && t !== spec.destination)
-    )
-  )
-    {return 'This destination was not approved for the installation.';}
+  if (data.origin && typeof data.origin === 'object' && 'thread' in data.origin && !ownedBy(spec, data.origin.thread))
+    {return 'The platform thread belongs to a different installation.';}
+  return undefined;
+}
+
+function syncTargets(path: string, data: Record<string, unknown>): unknown[] {
+  if (path === '/sync/receipts' || /^\/messages\/[^/]+\/sync$/.test(path)) return [data.target];
+  if (path !== '/messages' || !Array.isArray(data.sync)) return [];
+  return data.sync.map((s: unknown) => {
+    if (typeof s === 'string') return s;
+    return s && typeof s === 'object' && 'target' in s ? s.target : undefined;
+  });
+}
+
+export function integrationPolicy(spec: Installation, path: string, data: Record<string, unknown> | null) {
+  if (!data) return undefined;
+  const denial = (path === '/watchers' ? watcherDenial(spec, data) : undefined) ??
+    (path === '/sync/imports' ? importDenial(spec, data) : undefined);
+  if (denial) return denial;
+  const approved = (t: unknown) => ownedBy(spec, t) && (spec.destination === spec.key + ':*' || t === spec.destination);
+  if (!syncTargets(path, data).every(approved)) return 'This destination was not approved for the installation.';
+  return undefined;
 }

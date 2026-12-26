@@ -59,7 +59,7 @@ export async function verifyForumDirectMessages({ board, store, config, rest, po
   assert(!page.controls.some((c: { label?: string }) => c.label === 'Write'));
   const file = await phone({ button: page.control('File #1 · ' + received.items[0].file) });
   assert(Buffer.from(file.files[0].attachment).equals(expected));
-  await assert.rejects(dm.send({ member: owner }, pair.id, initial.version, 'forged', 'write'), /unavailable/);
+  await assert.rejects(dm.send({ member: owner }, { id: pair.id, version: initial.version }, { request: 'forged', body: 'write' }), /unavailable/);
   await cli(other, 'send', pair.id, initial.version, 'Verified ' + sha256, '1', '--request-id', 'dm-reviewed');
   await cli(other, 'seen', pair.id, initial.version, '1');
   assert.equal((await cli(primary, 'read', pair.id, '1')).items[0].replyTo, 1);

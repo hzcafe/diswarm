@@ -52,7 +52,7 @@ test('native evidence and older failed edits recover by message ID without recor
     type: MessageType.Default, attachments: new Map(), editedTimestamp: null } as unknown as Message<true>;
   let store = new Store(db);
   let board = new BoardService(store, 'forum', () => {}, config);
-  const inbox = () => new BoardInbox(board, store, config, async () => channel as any, work => work());
+  const inbox = () => new BoardInbox(board, store, config, { channel: async () => channel as any, downloadSlot: work => work() });
   let input = inbox();
   const oldCommand = { action: 'create' as const, text: 'Old task', channel: '90', needs: [] };
   const task = board.act('discord:alice','97', oldCommand);

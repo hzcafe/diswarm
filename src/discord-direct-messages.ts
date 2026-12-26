@@ -112,7 +112,7 @@ export async function interactDirectMessages(
     }
     if (id) {
       if (action === 'share-file' && panel.upload) {
-        await d.sharePreview(member, id, panel.version!, key!, panel.upload, fetchFile);
+        await d.sharePreview(member, { id, version: panel.version! }, { token: key!, upload: panel.upload }, fetchFile);
       }
       if (action === 'file' && panel.file) {
         const f = await d.download(reader, id, panel.file);
@@ -130,10 +130,10 @@ export async function interactDirectMessages(
       }
       if (action === 'send' && input.isModalSubmit()) {
         const pos = input.fields.getTextInputValue('reply')?.trim();
-        await d.send(reader, id, panel.version!, input.id, unsent, pos ? Number(pos) : undefined);
+        await d.send(reader, { id, version: panel.version! }, { request: input.id, body: unsent, replyTo: pos ? Number(pos) : undefined });
         unsent = '';
       } else if (action === 'seen') await d.mark(reader, id, panel.version!, panel.head!);
-      const v = await d.view(reader, id, action === 'older' ? panel.older : undefined);
+      const v = await d.view(reader, id, { before: action === 'older' ? panel.older : undefined });
       audience = { id, version: v.version };
       const token = save({ ...audience, head: v.head, older: v.older ?? undefined });
       const nav = [button('Conversations', 'list', {}), control('Latest', 'view', token)];

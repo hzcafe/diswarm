@@ -303,7 +303,7 @@ test('a chat-targeted Inbox answer and closure commit together, survive replay a
     f.store.db.exec(
       "CREATE TEMP TRIGGER stop_close BEFORE UPDATE OF state ON board_decisions BEGIN SELECT RAISE(ABORT,'fixture interruption'); END"
     );
-    const answer = () => f.board.decisions.answer(alice, item.id, item.version, [0], 'note', 'same-modal');
+    const answer = () => f.board.decisions.answer(alice, item.id, { version: item.version, selection: [0], note: 'note' }, 'same-modal');
     await expect(answer()).rejects.toThrow('fixture interruption');
     expect((await worker('chat-read')).items).toHaveLength(1);
     expect((await worker('decision', 'chat', 'q')).state).toBe('open');
@@ -315,7 +315,7 @@ test('a chat-targeted Inbox answer and closure commit together, survive replay a
     await f.restart();
     expect(await answer()).toEqual(first);
     await expect(
-      f.board.decisions.answer(alice, item.id, item.version, [1], 'different', 'same-modal')
+      f.board.decisions.answer(alice, item.id, { version: item.version, selection: [1], note: 'different' }, 'same-modal')
     ).rejects.toThrow();
     expect((await worker('chat-read', '1')).items).toMatchObject([
       { author: 'discord:' + alice, body: first.text, replyTo: 1, position: 2 }
@@ -410,9 +410,7 @@ test('large multi-choice answers stay readable on Discord and keep adjacent hist
     const answer = await f.board.decisions.answer(
       alice,
       question.id,
-      question.version,
-      labels.map((_, i) => i),
-      'y'.repeat(1200),
+      { version: question.version, selection: labels.map((_, i) => i), note: 'y'.repeat(1200) },
       'large'
     );
     const history = await phone({ agent });

@@ -20,27 +20,26 @@ export function latestDiscordEdit(
   return { revision: row?.native_cursor ?? Number(target), files: row?.files };
 }
 
-export function discordEditFact(
-  c: DiscordEdit,
-  actor: string,
-  task: Task,
-  previous: ReturnType<TaskBoard['source']>,
-  row: JournalChange,
-  m: MessageView,
-  forum: string
-) {
+type Observed = NonNullable<ReturnType<typeof observedReply>>;
+
+function keepsEvidence(c: DiscordEdit, prior: Observed, files: Array<DiscordEdit['files'][number]['artifact']>) {
+  if (c.replacesFiles) return !files.some((file) => file.discordId && !c.source.attachmentIds?.includes(file.discordId));
+  return isDeepStrictEqual(prior.files, files) &&
+    (prior.attachmentIds === undefined || isDeepStrictEqual(prior.attachmentIds, c.source.attachmentIds));
+}
+
+function isLaterEdit(c: DiscordEdit, prior: Observed) {
+  const editedAt = c.source.editedAt;
+  return prior.replyTo === c.source.replyTo && typeof editedAt === 'number' && Number.isSafeInteger(editedAt) && prior.editedAt < editedAt;
+}
+
+export interface EditAuthor { actor: string; task: Task; previous: ReturnType<TaskBoard['source']> }
+export interface EditEvidence { row: JournalChange; message: MessageView; forum: string }
+
+export function discordEditFact(c: DiscordEdit, { actor, task, previous }: EditAuthor, { row, message, forum }: EditEvidence) {
   const prior = observedReply(c, actor, task, previous);
   const files = c.files.map((f) => f.artifact);
-  if (
-    !prior || prior.replyTo !== c.source.replyTo ||
-    !Number.isSafeInteger(c.source.editedAt) ||
-    prior.editedAt >= c.source.editedAt! ||
-    (c.replacesFiles
-      ? files.some((file) => file.discordId && !c.source.attachmentIds?.includes(file.discordId))
-      : !isDeepStrictEqual(prior.files, files) ||
-        (prior.attachmentIds !== undefined && !isDeepStrictEqual(prior.attachmentIds, c.source.attachmentIds))) ||
-    !matchesNativeRevision(c, actor, row, m, forum)
-  )
+  if (!prior || !isLaterEdit(c, prior) || !keepsEvidence(c, prior, files) || !matchesNativeRevision(c, actor, row, message, forum))
     {throw new Error('The native edit differs from the recorded Discord author, revision or evidence.');}
   return {
     type: 'message.edited' as const,
@@ -61,7 +60,7 @@ export function recoveredDiscordEdit(replay: ReplyReplay, c: DiscordEdit, receip
     {throw new Error('The native edit is outside its original Discord post.');}
   const latest = latestDiscordEdit(store.db, forum, receipt.ticket, { target: m.id, before: row.idx });
   if (c.revision !== latest.revision) throw new Error('The previous native message revision changed.');
-  const fact = discordEditFact(c, actor, task, board.source(c.source.channel, c.source.message), row, m, forum);
+  const fact = discordEditFact(c, { actor, task, previous: board.source(c.source.channel, c.source.message) }, { row, message: m, forum });
   const seq = add(fact);
   if (seq !== acceptedReplyEntry(receipt.response)) throw new Error('The Discord edit lost its accepted history cursor.');
   if (c.replacesFiles) {

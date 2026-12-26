@@ -295,9 +295,7 @@ test('reconnect recovers a missed native edit through normal evidence ingestion 
     f.board,
     f.store,
     config,
-    async () => channel,
-    (fn) => fn(),
-    mirror
+    { channel: async () => channel, downloadSlot: (fn) => fn(), reactions: mirror }
   );
   try {
     expect((await f.run('search', 'all', 'draft')).hits).toHaveLength(1);

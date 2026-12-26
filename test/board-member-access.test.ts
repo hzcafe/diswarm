@@ -108,8 +108,7 @@ test('forum recovery excludes suspended creations and edits, holds older work wi
       f.board,
       f.store,
       cfg,
-      async () => thread,
-      async (work) => work()
+      { channel: async () => thread, downloadSlot: async (work) => work() }
     );
   let inbox = make();
   try {

@@ -685,7 +685,7 @@ test('ordered Inbox quotes resolve current messages, survive restart and follow 
     ).toBe(0);
     expect((await click(detail, 'Read evidence')).content).toContain('unavailable');
     await expect(f.agent('decision', task.id, 'ordered')).rejects.toThrow('unavailable');
-    await expect(board().decisions.answer(alice, item.id, 1, [0], '', 'lost-access')).rejects.toThrow('unavailable');
+    await expect(board().decisions.answer(alice, item.id, { version: 1, selection: [0], note: '' }, 'lost-access')).rejects.toThrow('unavailable');
     f.threads.set(second, otherThread);
     const updated = { ...details, description: 'Updated description' };
     await Bun.write(json, JSON.stringify(updated));

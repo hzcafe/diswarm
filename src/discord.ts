@@ -227,13 +227,16 @@ export class DiscordAdapter implements ChatPort {
       this.board,
       this.store,
       this.config,
-      id => this.channel(id, false, true, forum), work => this.media.run(work),
-      new DiscordBoardReactions(
-              this.store,
-              this.board,
-        this.config,
-        discordReactionSnapshot(this.client.rest, new Set(this.config.allowedUserIds))
-      )
+      {
+        channel: id => this.channel(id, false, true, forum),
+        downloadSlot: work => this.media.run(work),
+        reactions: new DiscordBoardReactions(
+          this.store,
+          this.board,
+          this.config,
+          discordReactionSnapshot(this.client.rest, new Set(this.config.allowedUserIds))
+        )
+      }
     ));
     // Dispatch events include IDs even for posts, users and reactions absent from discord.js caches.
     for (const [event,action] of [[GatewayDispatchEvents.MessageReactionAdd,'add'],[GatewayDispatchEvents.MessageReactionRemove,'remove'],

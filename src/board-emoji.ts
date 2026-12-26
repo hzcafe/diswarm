@@ -107,12 +107,12 @@ ship 🚢`;
 const names = new Map<string,string>();
 const glyphs = new Map<string,string>();
 for (const line of vocabulary.split('\n')) {
-  const [name,...aliases] = line.split(' ');
-  names.set(name!,name!);
-  glyphs.set(name!,aliases[0]!);
-  for (const alias of aliases) {
+  const [name = '',glyph = '',...rest] = line.split(' ');
+  names.set(name,name);
+  glyphs.set(name,glyph);
+  for (const alias of [glyph,...rest]) {
     const key = alias.replace(/\uFE0F/g,'');
-    if (!names.has(key)) names.set(key,name!);
+    if (!names.has(key)) names.set(key,name);
   }
 }
 
@@ -125,7 +125,8 @@ export function reactionName(input:string) {
   const short = /^:?([a-z0-9_+-]{1,64}):?$/i.exec(text)?.[1]?.toLowerCase();
   if (short) return names.get(short) ?? short;
   const glyph = text.replace(/\uFE0F/g,'');
-  if (names.has(glyph)) return names.get(glyph)!;
+  const named = names.get(glyph);
+  if (named !== undefined) return named;
   if (text.length <= 64 && unicodeEmoji.test(text)) return text;
   throw new Error('Supply one Unicode emoji, short name or Discord custom emoji ID (discord:ID).');
 }

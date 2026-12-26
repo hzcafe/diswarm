@@ -207,7 +207,7 @@ export async function interactTaskBrowser(input:ChatInputCommandInteraction|Butt
       if (from.some(id=>!/^(discord:\d+|local:\d+\+[a-zA-Z0-9._-]{1,80})$/.test(id))) throw new Error('Supply exact trusted task owner IDs.');
       const owners = [...new Set(['discord:'+member,...from])].sort();
       const ready = input.options.getBoolean('ready') ?? false;
-      const filter = taskFilter(discordLabelPairs(get('labels') ?? null),get('state'),get('by'),get('for'),get('post'));
+      const filter = taskFilter({labels:discordLabelPairs(get('labels') ?? null),state:get('state'),by:get('by'),assignee:get('for'),post:get('post')});
       const after = input.options.getInteger('after') ?? 0;
       if (ready && after) throw new Error('Use Next page to continue your ready queue.');
       if (ready && filter.state && filter.state!=='ready') throw new Error('The ready queue requires tasks in the ready state.');

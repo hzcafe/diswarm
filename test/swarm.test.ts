@@ -359,7 +359,7 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
     board.listen(temp);
     const supervisor = new Swarm(bridge, board);
     const adapter = new DiscordAdapter(config, store);
-    const inbox = new BoardInbox(board, store, config, async () => forumPost as unknown as ThreadChannel, work => work());
+    const inbox = new BoardInbox(board, store, config, { channel: async () => forumPost as unknown as ThreadChannel, downloadSlot: work => work() });
     Object.assign(adapter, { bridge, swarm: supervisor, board, boardInbox: inbox });
     return { store, board, supervisor, adapter, inbox, bridge };
   };

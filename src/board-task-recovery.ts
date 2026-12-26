@@ -7,7 +7,8 @@ import { sha256Hex, sha256Json } from './digest.js';
 import { registryPath } from './install.js';
 import { recoverAuthorCorrection } from './board-author-recovery.js';
 import { verifiedReview,hasNativeWorkers, workerLauncher } from './board-supervised-claims.js';
-import { recoverManagedReply, nativeReplyTip, recordedReply } from './board-managed-replies.js';
+import { nativeReplyTip, recordedReply } from './board-managed-replies.js';
+import { recoverManagedReply } from './board-managed-reply-recovery.js';
 import {
   checkRemoval,
   removalFact,
@@ -261,7 +262,7 @@ class ReverseProjection {
   }
   private restore(row: NativeRow, partition: string | undefined, root: string, actor: string, fact: BoardFact, ordinal = 0) {
     const kept = partition
-      ? promoteHistory(this.store.db, partition, this.source.forum, row, root, actor, fact, ordinal)
+      ? promoteHistory(this.store.db, { partition, forum: this.source.forum }, { root, actor, row, fact, ordinal })
       : undefined;
     return this.board.restoreFact(root, actor, row.created_at, fact, kept);
   }
@@ -289,7 +290,7 @@ class ReverseProjection {
     checkRemoval(c, receipt, task, prior);
     if (!this.copies.matchesIncoming(task.id, c.target, c))
       {throw incompatible('the removal lost its original Discord delivery');}
-    const progress = removalProgress(this.journal, forum, c, receipt.boundary, receipt.native_cursor);
+    const progress = removalProgress(this.journal, forum, c, { boundary: receipt.boundary, through: receipt.native_cursor });
     const final = progress.rows.at(-1);
     if (
       progress.next ||

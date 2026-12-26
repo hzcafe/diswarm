@@ -488,7 +488,7 @@ export class BoardSpaces {
         await this.check({ member }, 'write');
         let applied = false;
         const result = commit((agent) => {
-          for (const group of authorized) this.guests.enroll(group.space, group.name, member, agent, group.channels);
+          for (const group of authorized) this.guests.enroll(group, member, agent);
           applied = true;
         });
         if (applied)
@@ -539,7 +539,7 @@ export class BoardSpaces {
         this.board.spaceChanged(space.id);
         return {view:this.guests.view(space.id,target)};
       }
-      const revision=this.guests.validate(space.id,who.actor,target,action,path,manager);
+      const revision=this.guests.validate({space:space.id,actor:who.actor,target,action,path,manager});
       const panel:GuestPanel={kind:'guestAccess',name,space:space.id,target,action,path,revision};
       return {view:this.guests.view(space.id,target),panel};
     });
@@ -700,7 +700,7 @@ export class BoardSpaces {
         const response = await scope.authority.request(scope.who.actor, path, { ...init, body });
         // Materialize bytes while the authority is open. use() rechecks the member and key before release.
         const bytes = await response.arrayBuffer();
-        if (scope.service && response.ok) this.installations.observe(id, scope.service.grant, operation, route, data, bytes);
+        if (scope.service && response.ok) this.installations.observe({ space: id, grant: scope.service.grant }, operation, { path: route, body: data, response: bytes });
         if (
           init.method === 'POST' &&
           response.ok &&
