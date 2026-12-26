@@ -7,7 +7,7 @@ import { alice, bob, fixture, forum } from './board-navigation-fixture.js';
 
 const admin = { member: alice };
   const member = { member: bob };
-const grantPage = (rows: string[], current: number, action: string) => listPage(rows, 2, current, action, 'previous-grants', 'more-grants');
+const grantPage = (rows: string[], current: number, action: string) => listPage(rows, { size: 2, current, action, previous: 'previous-grants', next: 'more-grants' });
 const setup = () => fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] });
 test('named Board paging clamps a saved page when rows disappear and binds controls to the new token', () => {
   const last = grantPage(['a', 'b', 'c'], 0, 'more-grants');

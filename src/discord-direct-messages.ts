@@ -81,8 +81,8 @@ async function showWriter(ctx: DMContext, input: ButtonInteraction, id: string) 
     {throw new Error('Reopen the conversation to check its current audience.');}
   await input.showModal(
     textModal('dx:dm:send:' + ctx.key, 'Write a Board message',
-      field('body', 'Message', 1800, true),
-      field('reply', 'Reply to message number (optional)', 15, false, false))
+      field('body', 'Message', 1800, { long: true }),
+      field('reply', 'Reply to message number (optional)', 15, { required: false }))
   );
 }
 

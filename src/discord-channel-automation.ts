@@ -94,7 +94,7 @@ export const channelAutomations = [
     const page = await spaces.listWatchers(...channel, cursorFor('more-watchers'));
     const { token, rows } = choiceMenu('Inspect a watcher', 'pick-watcher',
       page.items.map(w => ({ id: w.generation, label: w.spec.id + ' · ' + w.state + ' · ' + w.generation.slice(0, 8) })),
-      {}, save, page.next);
+      { state: {}, save, next: page.next });
     rows.push(row(...buttonsFor(token, ['Add watcher', 'new-watcher', !rights.archived]), channelButton(nav),
       ...buttonsFor(token, ['More watchers', 'more-watchers', !!page.next], ['Newest', 'watchers', older])));
     return show('Watchers · ' + channelLabel(channel[2]) + (page.items.length ? '' : ' · No watchers configured.'), rows);
@@ -209,10 +209,10 @@ export const channelAutomations = [
     const ended = action === 'toggle-ended' ? !panel.ended : !!panel.ended;
     const entries = await spaces.schedules(...channel, panel.message, ended);
     const current = action === 'schedules' || action === 'toggle-ended' ? 0 : panel.page ?? 0;
-    const page = listPage(entries, 10, current, action, 'prev-schedules', 'next-schedules');
+    const page = listPage(entries, { size: 10, current, action, previous: 'prev-schedules', next: 'next-schedules' });
     const { token, rows } = choiceMenu('Inspect a schedule', 'pick-schedule',
       page.items.map(s => ({ id: s.id, label: s.id + ' · ' + s.state + ' · ' + compact(s.text || '(attachment)', 65) })),
-      { message: panel.message, ended, page: page.index }, save);
+      { state: { message: panel.message, ended, page: page.index }, save });
     rows.push(row(...buttonsFor(token, ['Schedule a message', 'schedule', !rights.archived && rights.can.includes('post')],
       [ended ? 'Pending only' : 'Include ended', 'toggle-ended']), channelButton(nav), ...page.buttons(token)));
     return show((panel.message ? 'Thread schedules' : 'Channel schedules') +

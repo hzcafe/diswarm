@@ -132,7 +132,7 @@ export async function flushDeliveries(context: DeliveryContext): Promise<void> {
       }
       const send = sendNonce(context, row, delivery);
       if (!send) continue;
-      markSent(context, row, delivery, sentMessage(await context.chat.send(row.channel, delivery, send.nonce, send.revised, row.firstSendRevision != null)));
+      markSent(context, row, delivery, sentMessage(await context.chat.send(row.channel, delivery, send.nonce, { revisedWithoutReceipt: send.revised, unconfirmedSend: row.firstSendRevision != null })));
     } catch (error) {
       if (holdsChannel(context, row, error)) failedChannels.add(row.channel);
     }

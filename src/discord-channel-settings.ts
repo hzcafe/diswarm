@@ -124,10 +124,10 @@ export const channelSettings = [
       await spaces.install(reader, name, draft.spec, 'space-install:' + key, draft.version);
     }
     const all = await spaces.integrationStatus(...channel);
-    const page = listPage(all, 10, panel.page ?? 0, action, 'prev-integrations', 'next-integrations');
+    const page = listPage(all, { size: 10, current: panel.page ?? 0, action, previous: 'prev-integrations', next: 'next-integrations' });
     const { token, rows } = choiceMenu('Inspect an installation', 'pick-integration',
       page.items.map(s => ({ id: s.key, label: s.key + ' · ' + (s.grant ?? 'Disabled') })),
-      { page: page.index }, save);
+      { state: { page: page.index }, save });
     rows.push(row(button('Add integration', 'install', token), channelButton(nav), ...page.buttons(token)));
     return show('Integrations in ' + channelLabel(path) + (all.length ? '' : '\nNo integrations configured.'), rows);
   })

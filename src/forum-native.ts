@@ -57,6 +57,7 @@ function turnOutcome(threadId: string, observe?: Observe) {
   const pending = new Map<string, Outcome>();
   const ready = Promise.withResolvers<Outcome | null>();
   let id: string | undefined;
+  const usage = new Map<string, number>();
   function receive(turn: string, outcome: Outcome) {
     if (turn === id) ready.resolve(outcome);
     else if (!id && !pending.has(turn)) pending.set(turn, outcome);
@@ -70,7 +71,6 @@ function turnOutcome(threadId: string, observe?: Observe) {
     if (tokens) observe?.(tokens);
     return result;
   }
-  const usage = new Map<string, number>();
   const answers = new Map<string, string>();
   function listen({ method, params }: RpcNotification) {
     if (params?.threadId !== threadId) return;

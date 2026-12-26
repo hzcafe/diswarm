@@ -85,7 +85,7 @@ export async function recipientPanel(spaces: BoardSpaces, channel: readonly [Spa
   const { query, after } = request;
   const result = await spaces.candidates(...channel, query, after);
   const options = pickerOptions(result).map(m => ({ id: m.target, label: mentionLabel(m) }));
-  const { token, rows } = choiceMenu('Choose a recipient', 'pick-recipient', options, { search: query }, save, result.next);
+  const { token, rows } = choiceMenu('Choose a recipient', 'pick-recipient', options, { state: { search: query }, save, next: result.next });
   rows.push(row(button('Search recipients', 'find-recipient', token), channelButton(nav),
     ...buttonsFor(token, ['More recipients', 'more-recipients', !!result.next]),
     ...buttonsFor(nav, ['Start over', 'recipients', !!query || request.kind === 'more'])));

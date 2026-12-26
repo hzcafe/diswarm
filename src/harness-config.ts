@@ -32,15 +32,25 @@ const removed: Record<string, string> = {
   extensions: 'harnesses.extensions (local adapter sockets) was removed. Codex and Claude Code are the supported harnesses.',
 };
 
+function rejectRemoved(value: unknown) {
+  if (!value || typeof value !== 'object') return;
+  for (const [key, message] of Object.entries(removed)) if (key in value) throw new Error(message);
+}
+
+function checkCodexDisabled(config: HarnessConfig, swarmNeedsCodex: boolean) {
+  if (config.codex?.enabled !== false) return;
+  if (!config.claudeSdk) throw new Error('Disabling Codex requires another session harness, such as harnesses.claudeSdk.');
+  if (swarmNeedsCodex)
+    {throw new Error('Disabling Codex with a swarm requires swarm.implementerProvider and swarm.reviewProvider to be "claude", so that no worker runs on Codex.');}
+}
+
 /** `swarmNeedsCodex` is true when a configured swarm runs any of its workers on Codex. */
 export function readHarnessConfig(value: unknown, allowed: string[], swarmNeedsCodex: boolean): HarnessConfig | undefined {
-  if (value === undefined) return;
-  if (value && typeof value === 'object') for (const key of Object.keys(removed)) if (key in value) throw new Error(removed[key]);
+  if (value === undefined) return undefined;
+  rejectRemoved(value);
   const config = schema.parse(value);
   if (config.claudeSdk && !allowed.includes(config.claudeSdk.ownerUserId))
     {throw new Error('Each harness ownerUserId must be an allowed Discord user.');}
-  if (config.codex?.enabled === false && !config.claudeSdk) throw new Error('Disabling Codex requires another session harness, such as harnesses.claudeSdk.');
-  if (config.codex?.enabled === false && swarmNeedsCodex)
-    {throw new Error('Disabling Codex with a swarm requires swarm.implementerProvider and swarm.reviewProvider to be "claude", so that no worker runs on Codex.');}
+  checkCodexDisabled(config, swarmNeedsCodex);
   return config;
 }

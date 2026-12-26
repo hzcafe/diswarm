@@ -183,7 +183,8 @@ function openPilot() {
   const chat: ChatPort = {
     createThread: async thread => 'smoke-' + thread.id, checkThread: async () => {},
     send: async (...args) => {
-      const [id, delivery, , , unconfirmed] = args;
+      const [id, delivery, , options] = args;
+      const unconfirmed = options?.unconfirmedSend;
       capture(id, delivery);
       if ((guidedPipeline || joinedPipeline || automaticPipeline || reviewScenario || budgetPilot) && adapter && delivery.swarmRun) {assert(id===channel || joinedPosts.has(id)); return adapter.send(...args);}
       if(adapter && activityFixture && delivery.boardTask?.assigned && delivery.content.startsWith(analyticsReply)) {

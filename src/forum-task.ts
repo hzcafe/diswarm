@@ -13,13 +13,10 @@ export function discordId(value: string | undefined) {
 
 export const compareIds = (a: string, b: string) => a.length - b.length || a.localeCompare(b);
 const channel = /^<#([1-9]\d{16,19})>$/;
-export function controlText(text: string) {
-  const [word = ''] = firstLine(text).split(/\s+/);
-  return ['!task','!plan','!stop-plan','!plan-pickup','!plan-add','!plan-guide','!plan-control','!task-control'].includes(word) || controls.has(word);
-}
 
 export const projectName = /^[a-z][a-z0-9_-]{0,47}$/;
 export const gitCommit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const validBase = (value?: string): value is string => !!value && gitCommit.test(value);
 export const patchName = 'candidate.patch';
 export const textLimit = 65536;
 export const fileLimit = 10 * 1024 * 1024;
@@ -139,7 +136,6 @@ function canClarify({ task, owner, creator, actor, bot, content }: Context) {
   const prefix = inboxReply(task.inboxFor ?? creator, '');
   return bot && actor === task.inboxBot && content.startsWith(prefix) && !!content.slice(prefix.length).trim();
 }
-const validBase = (value?: string): value is string => !!value && gitCommit.test(value);
 const validDigest = (value?: string): value is string => !!value && /^[a-f0-9]{64}$/.test(value);
 export const free = (task: ForumTask) => ({
   ...task, holder: undefined, lease: undefined, expired: undefined, hold: undefined, question: undefined, questionId: undefined, review: undefined
@@ -295,6 +291,10 @@ const controls = new Map<string, (input: Context) => ForumTask | undefined>([
     return { ...free(task), state: 'cancelled', result: content.slice(7).trim() };
   }]
 ]);
+export function controlText(text: string) {
+  const [word = ''] = firstLine(text).split(/\s+/);
+  return ['!task','!plan','!stop-plan','!plan-pickup','!plan-add','!plan-guide','!plan-control','!task-control'].includes(word) || controls.has(word);
+}
 
 function assigneeId(args: string[]) {
   return args[0]?.match(mention)?.[1];

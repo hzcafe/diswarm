@@ -235,12 +235,14 @@ export function sentMessage(receipt: string | SentMessage): SentMessage {
   return typeof receipt === 'string' ? { id: receipt } : receipt;
 }
 export type ThreadDescriptor = Pick<Thread, 'id' | 'name' | 'cwd'>;
+/** `unconfirmedSend` asks for a check for an earlier copy before sending. */
+export type SendOptions = { revisedWithoutReceipt?: boolean; unconfirmedSend?: boolean };
 export interface ChatPort {
   hasUserInputAfter?(channel: string, cursor: string, owner: string): Promise<boolean>;
   boardMessageDelivered?(channel:string,message:string):void;
   createThread(thread: ThreadDescriptor, replacingChannelId?: string): Promise<string>;
   checkThread(channelId: string): Promise<void>;
-  send(channelId: string, delivery: Delivery, nonce: string, revisedWithoutReceipt?: boolean, unconfirmedSend?: boolean): Promise<string | SentMessage>;
+  send(channelId: string, delivery: Delivery, nonce: string, options?: SendOptions): Promise<string | SentMessage>;
   edit(channelId: string, messageId: string, delivery: Delivery): Promise<void | DeliveryReceipt>;
 }
 export interface Connection {

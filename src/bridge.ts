@@ -156,7 +156,7 @@ export class Bridge {
   }
   async goalAction({ channelId, userId, threadId, version, action, input, reply }: GoalActionRequest) {
     const { goals, binding } = this.goalControls(channelId, userId, threadId);
-    return goals.act(binding, version, action, input, reply);
+    return goals.act(binding, { version, action, input, reply });
   }
   private modelControls(channelId: string, userId: string) {
     if (this.stopped) throw new Error('Diswarm is shutting down. Try again after it reconnects.');

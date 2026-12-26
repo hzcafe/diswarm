@@ -61,7 +61,7 @@ function paged<T extends Choice>({ context, state, rows }: View, items: T[], { p
   const { action, panel, save } = context;
   const start = preferred ?? (action === pageAction ? panel.page ?? 0 : 0);
   const { index: page, pages, items: choices, more } = pageOf(items, pageSize, start);
-  if (choices.length) rows.push(...choiceMenu(placeholder, pick, choices, state, save).rows);
+  if (choices.length) rows.push(...choiceMenu(placeholder, pick, choices, { state, save }).rows);
   const buttons = pageButtons(page, more, (label, target) => button(label, pageAction, save({ ...state, page: target })));
   if (buttons.length) rows.push(row(...buttons));
   return { choices, suffix: pages > 1 ? ' · Page ' + (page + 1) + '/' + pages : '' };

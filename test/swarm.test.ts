@@ -1674,11 +1674,11 @@ for (const writer of ['source', 'native'])
         }) });
         try {
           await expect(transport.send(left, delivery, 'fixture')).rejects.toThrow('lost run-card acknowledgement');
-          expect(await transport.send(left, delivery, 'fixture', false, true)).toBe('90000');
+          expect(await transport.send(left, delivery, 'fixture', { unconfirmedSend: true })).toBe('90000');
           await transport.edit(left, '90000', delivery);
           remote = apply(prepareDiscordPayload(otherDelivery).payload);
           await expect(transport.edit(left, '90000', delivery)).rejects.toThrow('no longer identifies');
-          await expect(deniedPost.run(left, () => transport.send(left, delivery, 'fixture', false, true))).rejects.toThrow('unavailable');
+          await expect(deniedPost.run(left, () => transport.send(left, delivery, 'fixture', { unconfirmedSend: true }))).rejects.toThrow('unavailable');
           expect(writes).toBe(1);
           expect(edits).toBe(1);
         } finally {

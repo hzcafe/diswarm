@@ -30,7 +30,7 @@ export const spaceSettings = new Map<string, BoardView>([
   }),
   ...onBoard(['schemas', 'next-schemas', 'prev-schemas'], async ({ board, spaces, panel, save, nav, manager, show }, action) => {
     const { schemas } = await spaces.schemas(...board);
-    const view = listPage(schemas, 20, panel.page ?? 0, action, 'prev-schemas', 'next-schemas');
+    const view = listPage(schemas, { size: 20, current: panel.page ?? 0, action, previous: 'prev-schemas', next: 'next-schemas' });
     const choices = view.items.map(schema => schema.id);
     const token = save({ page: view.index, choices });
     const controls = [button('Channels', 'channels', nav)];
@@ -67,11 +67,11 @@ export const spaceSettings = new Map<string, BoardView>([
       else await spaces.revoke(...board, draft.id, request, draft.version);
     }
     const all = await spaces.grants(...board);
-    const view = listPage(all, 6, panel.page ?? 0, action, 'previous-grants', 'more-grants');
+    const view = listPage(all, { size: 6, current: panel.page ?? 0, action, previous: 'previous-grants', next: 'more-grants' });
     const removable = view.items.filter(grant => !grant.protected);
     const { token, rows } = choiceMenu('Review a grant to revoke', 'pick-grant',
       removable.map(g => ({ id: g.id, label: g.id + ' · ' + g.principals.join(', ') })),
-      { page: view.index }, save);
+      { state: { page: view.index }, save });
     const embeds = view.items.map(grant => {
       const principals = grant.principals.map(p => '`' + p + '`').join(', ');
       const rights = Object.entries(grant.can).map(([path, can]) => '`' + path + '` ' + (can === 'all' ? can : can.join(', ') || 'closed'));

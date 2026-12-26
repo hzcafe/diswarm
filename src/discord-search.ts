@@ -46,12 +46,45 @@ function hitLine(hit: SearchHit, guild: string | null) {
   return source + ' · ' + displayText(hit.actor, 52) + file + '\n' + (excerpt(hit) || 'Attachment');
 }
 
-export async function interactSearch(input: ChatInputCommandInteraction | ButtonInteraction, board?: BoardService) {
-  const clear = { embeds: [], attachments: [], files: [] };
+type SearchInput = ChatInputCommandInteraction | ButtonInteraction;
+type Show = (title: string, body: string, next: string | null, profiles?: ButtonBuilder[]) => Promise<unknown>;
+type Search = { input: SearchInput; board: BoardService; member: string; channel: string; actor: string; cursor?: string; show: Show };
+const clear = { embeds: [], attachments: [], files: [] };
+
+function searchLocation(input: SearchInput, board?: BoardService) {
+  const location = forumPanelLocation(input, board?.tasks.forum);
+  if (!board || !location) throw new Error('Open Board search in the configured task forum.');
+  return { board, ...location };
+}
+
+async function showMatches({ input, board, member, channel, cursor, show }: Search, query: ReturnType<typeof searchQuery>) {
+  const page = await board.browser.searchMember(member, channel, query, cursor);
+  const count = page.total + (page.capped ? '+' : '') + (page.total === 1 ? ' match' : ' matches');
+  const lines = page.hits.map(hit => hitLine(hit, input.guildId));
+  await show('**Board search** · ' + displayText(query.text, 80) + ' · ' + count,
+    lines.join('\n\n') || 'No matching messages.', page.next);
+}
+
+async function showDirectory(search: Search, request: string, backToDirectory: (text: string) => string) {
+  const { input, board, member, channel, actor, cursor, show } = search;
+  const { text } = searchQuery(request);
+  const page = await board.browser.directory(actor, channel, text, { cursor, member });
+  const profiles: ButtonBuilder[] = [];
+  let back: string | undefined;
+  const lines = page.entries.map(item => {
+    const name = displayText(item.name, 85);
+    if (item.kind === 'post') return `[${name}](https://discord.com/channels/${input.guildId}/${item.id}) · post ${item.id}`;
+    if (profileActor(item.id)) {profiles.push(profileButton(board, { member, channel }, {
+      kind: 'participantProfile', target: item.id, back: back ??= backToDirectory(text)
+    }, item.name));}
+    return name + ' · ' + displayText(item.id, 80);
+  });
+  await show('**Board directory** · ' + displayText(text, 80), lines.join('\n\n') || 'No matching posts or participants.', page.next, profiles);
+}
+
+export async function interactSearch(input: SearchInput, boardService?: BoardService) {
   try {
-    const location = forumPanelLocation(input, board?.tasks.forum);
-    if (!board || !location) throw new Error('Open Board search in the configured task forum.');
-    const { member, channel, actor } = location;
+    const { board, member, channel, actor } = searchLocation(input, boardService);
     await deferPanel(input);
     const cursor = input.isButton() ? input.customId.slice(prefix.length) : undefined;
     const request = input.isChatInputCommand() ? commandRequest(input.options, actor)
@@ -61,30 +94,12 @@ export async function interactSearch(input: ChatInputCommandInteraction | Button
       await showProfile(input, board, { kind: 'participantProfile', target: request.target, back: backToDirectory(request.target) });
       return;
     }
-    const show = (title: string, body: string, next: string | null, profiles: ButtonBuilder[] = []) =>
+    const show: Show = (title, body, next, profiles = []) =>
       input.editReply({ ...clear, content: title + '\n\n' + body, flags: MessageFlags.SuppressEmbeds,
         allowedMentions: { parse: [] }, components: buttonRows(profiles, next ? [discordButton(prefix + next, 'Next page')] : []) });
-    if (request.kind === 'search') {
-      const page = await board.browser.searchMember(member, channel, request.query, cursor);
-      const count = page.total + (page.capped ? '+' : '') + (page.total === 1 ? ' match' : ' matches');
-      const lines = page.hits.map(hit => hitLine(hit, input.guildId));
-      await show('**Board search** · ' + displayText(request.query.text, 80) + ' · ' + count,
-        lines.join('\n\n') || 'No matching messages.', page.next);
-      return;
-    }
-    const { text } = searchQuery(request.text);
-    const page = await board.browser.directory(actor, channel, text, { cursor, member });
-    const profiles: ButtonBuilder[] = [];
-    let back: string | undefined;
-    const lines = page.entries.map(item => {
-      const name = displayText(item.name, 85);
-      if (item.kind === 'post') return `[${name}](https://discord.com/channels/${input.guildId}/${item.id}) · post ${item.id}`;
-      if (profileActor(item.id)) {profiles.push(profileButton(board, { member, channel }, {
-        kind: 'participantProfile', target: item.id, back: back ??= backToDirectory(text)
-      }, item.name));}
-      return name + ' · ' + displayText(item.id, 80);
-    });
-    await show('**Board directory** · ' + displayText(text, 80), lines.join('\n\n') || 'No matching posts or participants.', page.next, profiles);
+    const search = { input, board, member, channel, actor, cursor, show };
+    if (request.kind === 'search') await showMatches(search, request.query);
+    else await showDirectory(search, request.text, backToDirectory);
   } catch (error) {
     await panelError(input, error, 'Search is unavailable.', clear);
   }

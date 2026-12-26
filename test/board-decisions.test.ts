@@ -151,7 +151,7 @@ test('an enrolled agent proposes through the socket, its owner answers on mobile
     expect(JSON.stringify(await f.cmd('inbox', alice, { view: 'archived' }))).not.toContain(title);
     f.access(true, true);
     f.botHistory(false);
-    await expect(f.adapter.send(post, delivery[0], '143', false, true)).rejects.toThrow('unavailable');
+    await expect(f.adapter.send(post, delivery[0], '143', { unconfirmedSend: true })).rejects.toThrow('unavailable');
     f.botHistory(true);
     await f.adapter.send(post, delivery[0], '143');
     expect(JSON.stringify(f.sent[0])).toContain(text.split('\n')[0]);
