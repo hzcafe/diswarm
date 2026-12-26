@@ -3,6 +3,7 @@
 //   bun run verify              before calling a change done: types, rule checks, affected tests, repeat changed tests
 //   bun run verify full         what CI's check job runs: types, every test, the build
 //   bun run verify flake        repeat the changed test files to catch timing-dependent tests
+//   bun run verify lint         lint with no findings allowed, as CI's lint job does
 //   bun run verify package [T]  build the release for target T (default: this machine) and smoke-test it
 //   bun run verify live [NAME]  drive the real Claude SDK or Codex daemon with Discord faked (needs their logins)
 //   bun run verify forum        offline checks for session posts, conversations and the task board
@@ -30,6 +31,7 @@ export const tiers = {
   quick: () => [types(), rules(), affected(), repeated(3)],
   full,
   flake: () => [repeated(3)],
+  lint: () => [{ name: 'lint', command: ['bun', 'scripts/lint.ts'] }, { name: 'lint rule checks', command: ['bun', 'test', 'test/lint.test.ts', timeout] }],
   rehearsal,
   acceptance: (directory?: string) => acceptance(full(), directory),
   performance: () => [

@@ -1,25 +1,21 @@
 import { expect, test } from 'bun:test';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { Glob } from 'bun';
 import ts from 'typescript';
-import { temporaryDirectory } from '../src/temporary-directory.js';
-import { baselinePath, lintCounts, updateBaseline } from '../scripts/lint.js';
+import { lintCounts } from '../scripts/lint.js';
 
-// After fixing findings, rerecord the counts with `bun scripts/lint.ts --update`.
-test('lint findings equal the recorded baseline, which only goes down', async () => {
-  expect(await lintCounts()).toEqual(await Bun.file(baselinePath).json());
+test('the linter reports no findings', async () => {
+  expect(await lintCounts()).toEqual({});
 }, 60_000);
 
-test('updating the lint baseline reports each increase and records fixes after a retry', async () => {
-  await using dir = await temporaryDirectory(join(tmpdir(), 'diswarm-lint-test-'));
-  const path = join(dir.path, 'baseline.json'); const baseline = { complexity: 3, assertions: 1 };
-  await Bun.write(path, JSON.stringify(baseline));
-  await expect(updateBaseline(path, { complexity: 1, assertions: 2, casts: 1 }))
-    .rejects.toThrow('assertions: 1 → 2\ncasts: 0 → 1');
-  expect(await Bun.file(path).json()).toEqual(baseline);
-  await updateBaseline(path, { complexity: 1 });
-  expect(await Bun.file(path).json()).toEqual({ complexity: 1 });
+const disables = async (path: string) =>
+  (await Bun.file(path).text()).split('\n').flatMap((line, index) => /(?:oxlint|eslint)-disable/.test(line) ? [path + ':' + (index + 1)] : []);
+
+test('no source file turns a lint rule off with a comment', async () => {
+  const found: string[] = [];
+  for (const root of ['src', 'scripts', 'test']) {
+    for await (const path of new Glob(root + '/**/*.{ts,cjs,js}').scan('.')) if (path !== 'test/lint.test.ts') found.push(...await disables(path));
+  }
+  expect(found).toEqual([]);
 });
 
 const parse = async (path: string) => ts.createSourceFile(path, await Bun.file(path).text(), ts.ScriptTarget.Latest, true);
