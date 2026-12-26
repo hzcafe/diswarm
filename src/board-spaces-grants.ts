@@ -15,18 +15,18 @@ import {
   type CheckedReader, type GrantRequest, type Scoped, type SpaceReader, type SpaceWrite
 } from './board-spaces-types.js';
 
-export type GrantArgs = [reader: SpaceReader, name: string, pattern: string, target: string, rights: string, request: string, expected?: string];
-export type InstallArgs = [reader: SpaceReader, name: string, spec: Installation, request: string, expected?: string];
-export type IntegrationArgs = [reader: SpaceReader, name: string, channel: string];
-export type IntegrationAccessArgs = [reader: SpaceReader, name: string, key: string, channel: string];
-export type RevokeArgs = [reader: SpaceReader, name: string, id: string, request: string, expected?: string];
+export type GrantArgs = { reader: SpaceReader; name: string; pattern: string; target: string; rights: string; request: string; expected?: string };
+export type InstallArgs = { reader: SpaceReader; name: string; spec: Installation; request: string; expected?: string };
+export type IntegrationArgs = { reader: SpaceReader; name: string; channel: string };
+export type IntegrationAccessArgs = { reader: SpaceReader; name: string; key: string; channel: string };
+export type RevokeArgs = { reader: SpaceReader; name: string; id: string; request: string; expected?: string };
 
 function recipient(core: SpaceCore, target: string) {
   if (/^discord:\d{15,20}$/.test(target)) return;
   if (target.startsWith('agent:') && core.board.agentAccess.enabledWorker(target.slice(6))) return;
   throw new Error('Use discord:USER_ID or agent:ENROLLMENT_ID from this forum.');
 }
-export function grant(core: SpaceCore, ...[reader, name, pattern, target, rights, request, expected]: GrantArgs) {
+export function grant(core: SpaceCore, { reader, name, pattern, target, rights, request, expected }: GrantArgs) {
   if (pattern !== '*') exact(pattern.replace(/\/$/, ''));
   const can = permissionList(rights);
   return use(core, { reader, name, mode: 'write' }, async (scope) => {
@@ -55,7 +55,7 @@ function integrationActor(scope: Scoped, spec: Installation, request: string) {
   ]);
   return 'integration:' + spec.key + ':' + digest.slice(0, 32);
 }
-export function install(core: SpaceCore, ...[reader, name, spec, request, expected]: InstallArgs) {
+export function install(core: SpaceCore, { reader, name, spec, request, expected }: InstallArgs) {
   exact(spec.channel);
   checkInstallation(spec);
   recipient(core, 'agent:' + spec.agent);
@@ -79,7 +79,7 @@ export function install(core: SpaceCore, ...[reader, name, spec, request, expect
   });
 }
 type Registration = { owner: string; watch: Record<string, unknown>; sync: Array<{ key: string; platform: string }> };
-export function integrationStatus(core: SpaceCore, ...[reader, name, channel]: IntegrationArgs) {
+export function integrationStatus(core: SpaceCore, { reader, name, channel }: IntegrationArgs) {
   return useChannel(core, { reader, name, path: channel, mode: 'read', rights: [] }, async (scope) => {
     const grants = installationGrants(await nativeGrants(scope.api));
     const { watchers } = await scope.api<{ watchers: Registration[] }>('/watchers');
@@ -96,7 +96,7 @@ export function integrationStatus(core: SpaceCore, ...[reader, name, channel]: I
     });
   });
 }
-export function integrationAccess(core: SpaceCore, ...[reader, name, key, channel]: IntegrationAccessArgs) {
+export function integrationAccess(core: SpaceCore, { reader, name, key, channel }: IntegrationAccessArgs) {
   return use(
     core,
     { reader, name, mode: 'read', binding: { key, channel } },
@@ -146,7 +146,7 @@ async function stopRevokedService({ core, scope, reader, target }: Revoking) {
   core.installations.rememberGrant(scope.space.id, service.key, target.id);
   await native(scope.authority, service.actor, '/watchers', { watch: {}, sync: [] });
 }
-export function revoke(core: SpaceCore, ...[reader, name, id, request, expected]: RevokeArgs) {
+export function revoke(core: SpaceCore, { reader, name, id, request, expected }: RevokeArgs) {
   if (!/^g\d+$/.test(id)) throw new Error('Use the grant ID shown in Access.');
   return use(core, { reader, name, mode: 'write' }, async (scope) => {
     const grants = await nativeGrants(scope.api);

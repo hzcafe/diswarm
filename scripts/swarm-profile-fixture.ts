@@ -78,17 +78,17 @@ export async function verifyForumProfiles({ board, config, viewer, proof, patch,
   const worker = credentialCommands(boardCommands(config.stateDir), key);
   const guest = profilePhone({ board: () => board, config, channel: proof.channel, member: viewer });
     const admin = profilePhone({ board: () => board, config, channel: proof.channel, member: owner });
-  const access = await spaces.grant(founder, proof.board, proof.path, target, 'writer', 'profile-patch');
-  await spaces.channel(founder, proof.board, hidden, true, 'profile-notes');
-  const secret = await spaces.grant(founder, proof.board, hidden, target, 'writer', 'profile-notes-grant');
-  const limited = await spaces.grant(
-    founder,
-    proof.board,
-    proof.path,
-    'discord:' + viewer,
-    'reader',
-    'profile-reader'
-  );
+  const access = await spaces.grant({ reader: founder, name: proof.board, pattern: proof.path, target, rights: 'writer', request: 'profile-patch' });
+  await spaces.channel({ reader: founder, name: proof.board, path: hidden, privateChannel: true, request: 'profile-notes' });
+  const secret = await spaces.grant({ reader: founder, name: proof.board, pattern: hidden, target, rights: 'writer', request: 'profile-notes-grant' });
+  const limited = await spaces.grant({
+    reader: founder,
+    name: proof.board,
+    pattern: proof.path,
+    target: 'discord:' + viewer,
+    rights: 'reader',
+    request: 'profile-reader'
+  });
   const via = 'pilot-reviewer';
   const connection = await openBoardConnection(config.stateDir, proof.board, hidden, key);
   try {
@@ -237,13 +237,13 @@ export async function verifyForumProfiles({ board, config, viewer, proof, patch,
     (await admin({ button: forumCard.control('Download details') })).files[0]!.attachment.toString()
   );
   assert(!forumData.activity.channels.some((r: { channel: string }) => r.channel === hidden || r.channel === proof.path));
-  await spaces.revoke(founder, proof.board, limited.id, 'profile-withdraw-reader');
+  await spaces.revoke({ reader: founder, name: proof.board, id: limited.id, request: 'profile-withdraw-reader' });
   const closed = await guest({ button: privateCard.control('Download details') });
   assert.equal(closed.files.length, 0);
   assert.equal(closed.embeds.length, 0);
   assert.match(closed.content, /unavailable/i);
-  await spaces.revoke(founder, proof.board, secret.id, 'profile-withdraw-private');
-  await spaces.revoke(founder, proof.board, access.id, 'profile-withdraw-worker');
+  await spaces.revoke({ reader: founder, name: proof.board, id: secret.id, request: 'profile-withdraw-private' });
+  await spaces.revoke({ reader: founder, name: proof.board, id: access.id, request: 'profile-withdraw-worker' });
   return {
     task: proof.task,
     post: proof.channel,

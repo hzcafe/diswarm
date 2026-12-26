@@ -315,7 +315,7 @@ test('the Bun entry point uploads and retrieves a private file across disable an
   async function launch(enabled: boolean) {
     await Bun.write(path,JSON.stringify(enabled ? {...options,boardFileQuotaBytes:1024} : options));
     const store = new Store(join(dir,'state.sqlite'));
-    const board = new BoardService(store, options.boardForumId, () => {},await readConfig(path),async () => true);
+    const board = new BoardService({ store, forum: options.boardForumId, flush: () => {},config: await readConfig(path),discordAccess: async () => true });
     board.listen(dir);
     return async () => { await board.close(); store.close(); };
   }

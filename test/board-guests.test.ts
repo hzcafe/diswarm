@@ -18,14 +18,14 @@ test('guest invitations limit channel history, worker writes, lookup, existing S
     const spaces = () => f.board.spaces!;
     const { name } = await spaces().create(founder, 'design');
     for (const lane of ['alpha', 'alpha/child', 'design/private', 'outside'])
-      {await spaces().channel(founder, name, lane, lane.includes('/'), 'create-' + lane);}
-    const content = await spaces().post(founder, name, 'outside', 'outside message', 'outside');
+      {await spaces().channel({ reader: founder, name, path: lane, privateChannel: lane.includes('/'), request: 'create-' + lane });}
+    const content = await spaces().post({ reader: founder, name, path: 'outside', text: 'outside message', request: 'outside' });
     const { agent } = await f.run('pair', alice, 'assistant', '--credential-file', key);
     const id = 'agent:' + agent;
       const owner = 'discord:' + alice;
-    await spaces().grant(founder, name, '*', owner, 'manager', 'broad-owner');
-    await spaces().grant(founder, name, '*', id, 'writer', 'broad-agent');
-    await spaces().channel(guest, name, 'guest-created', false, 'create-before-restriction');
+    await spaces().grant({ reader: founder, name, pattern: '*', target: owner, rights: 'manager', request: 'broad-owner' });
+    await spaces().grant({ reader: founder, name, pattern: '*', target: id, rights: 'writer', request: 'broad-agent' });
+    await spaces().channel({ reader: guest, name, path: 'guest-created', privateChannel: false, request: 'create-before-restriction' });
     expect((await spaces().channelInfo(guest, name, 'guest-created')).canArchive).toBe(true);
     const cli = credentialCommands(f.run, key, 'space');
     const outside = await openBoardConnection(f.dir, name, 'outside', key);
@@ -70,8 +70,8 @@ test('guest invitations limit channel history, worker writes, lookup, existing S
       return button;
     };
     const other = 'discord:' + bob;
-    await spaces().grant(founder, name, 'alpha', other, 'reader', 'other-reader');
-    await spaces().memberChange(guest, name, 'alpha', other, true, { expected: 0, request: 'invite-other' });
+    await spaces().grant({ reader: founder, name, pattern: 'alpha', target: other, rights: 'reader', request: 'other-reader' });
+    await spaces().memberChange({ reader: guest, name, path: 'alpha', target: other, join: true, edit: { expected: 0, request: 'invite-other' } });
     await change(operator, owner, { action: 'restrict', label: 'Designate guest' });
     expect((await spaces().list(guest)).items).toEqual([]);
     expect((await cli('list')).items).toEqual([]);
@@ -83,23 +83,23 @@ test('guest invitations limit channel history, worker writes, lookup, existing S
     await change(alice, id, { action: 'invite-write', label: 'Invite to write', path: 'alpha' });
     await change(alice, id, { action: 'invite-read', label: 'Invite to read', path: 'design/private' });
     expect((await cli('channels', name)).items.toSorted()).toEqual(['alpha', 'design/private']);
-    await expect(spaces().searchHistory(guest, name, 'alpha/child', 'report')).rejects.toThrow();
-    await expect(spaces().searchHistory(guest, name, 'outside', 'outside message')).rejects.toThrow();
+    await expect(spaces().searchHistory({ reader: guest, name, path: 'alpha/child', query: 'report' })).rejects.toThrow();
+    await expect(spaces().searchHistory({ reader: guest, name, path: 'outside', query: 'outside message' })).rejects.toThrow();
     await cli('post', name, 'alpha', 'worker evidence');
-    const members = (await spaces().members(guest, name, 'alpha')).items;
+    const members = (await spaces().members({ reader: guest, name, path: 'alpha' })).items;
     expect(members.find(m => m.actor === other)?.canRemove).toBe(false);
     expect(members.find(m => m.actor === id)?.canRemove).toBe(true);
-    await expect(spaces().memberChange(guest, name, 'alpha', other, false)).rejects.toThrow('unavailable');
+    await expect(spaces().memberChange({ reader: guest, name, path: 'alpha', target: other, join: false })).rejects.toThrow('unavailable');
     await expect(cli('post', name, 'design/private', 'write')).rejects.toThrow();
     await expect(cli('message', name, 'outside', content.id)).rejects.toThrow();
-    await expect(spaces().guestAccess(alice, name, id, 'invite-write', 'design/private')).rejects.toThrow();
-    await expect(spaces().guestAccess(alice, name, 'discord:' + bob, 'invite-read', 'alpha')).rejects.toThrow();
-    await expect(spaces().memberChange(guest, name, 'alpha', 'discord:' + bob, true)).rejects.toThrow();
+    await expect(spaces().guestAccess({ member: alice, input: name, target: id, action: 'invite-write', path: 'design/private' })).rejects.toThrow();
+    await expect(spaces().guestAccess({ member: alice, input: name, target: 'discord:' + bob, action: 'invite-read', path: 'alpha' })).rejects.toThrow();
+    await expect(spaces().memberChange({ reader: guest, name, path: 'alpha', target: 'discord:' + bob, join: true })).rejects.toThrow();
     await change(operator, owner, { action: 'invite-write', label: 'Invite to write', path: 'guest-created' });
     const info = await spaces().channelInfo(guest, name, 'guest-created');
     expect(info.canArchive).toBe(false);
     await expect(
-      spaces().changeArchive(guest, name, 'guest-created', info.revision, true, 'guest-archive')
+      spaces().changeArchive({ reader: guest, name, path: 'guest-created', expected: info.revision, archived: true, request: 'guest-archive' })
     ).rejects.toThrow();
     const c1 = await openBoardConnection(f.dir, name, 'alpha', key);
       const c2 = await openBoardConnection(f.dir, name, 'design/private', key);
@@ -116,7 +116,7 @@ test('guest invitations limit channel history, worker writes, lookup, existing S
     expect((await sdk(c1, '/me')).ok).toBe(true);
     let scheduled;
     for (let n = 0; n < 80; n++) {
-      scheduled = (await spaces().schedules(founder, name, 'outside', undefined, true)).find(
+      scheduled = (await spaces().schedules({ reader: founder, name, path: 'outside', re: undefined, all: true })).find(
         (s) => s.id === schedule.id
       );
       if (scheduled?.state === 'canceled') break;
@@ -134,9 +134,9 @@ test('guest invitations limit channel history, worker writes, lookup, existing S
       const late = await f.run('pair', alice, 'late', '--credential-file', lateKey);
     expect((await f.run('space', 'list', '--credential-file', lateKey)).items).toEqual([]);
     await change(operator, owner, { action: 'restore', label: 'Restore member access' });
-    expect((await spaces().history(guest, name, 'outside')).items.map((m) => m.text)).toEqual(['outside message']);
+    expect((await spaces().history({ reader: guest, name, path: 'outside' })).items.map((m) => m.text)).toEqual(['outside message']);
     expect((await sdk(outside, '/channels')).ok).toBe(false);
-    expect((await spaces().guestAccess(operator, name, 'agent:' + late.agent)).view.guest).toBe(true);
+    expect((await spaces().guestAccess({ member: operator, input: name, target: 'agent:' + late.agent })).view.guest).toBe(true);
   } finally {
     await Promise.all(connections.map((c) => c.close()));
     await f.close();
@@ -155,45 +155,45 @@ test('an individual guest restriction stays on its named Board and also covers a
     const target = 'agent:' + agent;
     for (const name of ['first', 'second']) {
       await spaces.create(manager, name);
-      await spaces.channel(manager, name, 'patches', false, 'create');
-      await spaces.grant(manager, name, '*', 'discord:' + alice, 'reader', 'human');
-      await spaces.grant(manager, name, '*', target, 'writer', 'worker');
-      await spaces.install(
-        manager,
+      await spaces.channel({ reader: manager, name, path: 'patches', privateChannel: false, request: 'create' });
+      await spaces.grant({ reader: manager, name, pattern: '*', target: 'discord:' + alice, rights: 'reader', request: 'human' });
+      await spaces.grant({ reader: manager, name, pattern: '*', target, rights: 'writer', request: 'worker' });
+      await spaces.install({
+        reader: manager,
         name,
-        { key: 'desk', agent, channel: 'patches', destination: 'desk:patches', platform: 'tickets' },
-        'install-desk'
-      );
+        spec: { key: 'desk', agent, channel: 'patches', destination: 'desk:patches', platform: 'tickets' },
+        request: 'install-desk'
+      });
       proxies.push(await connectBoard(f.dir, { board: name, channel: 'patches', keyFile: key, integration: 'desk' }));
     }
     const me = (index: number) =>
       fetch(proxies[index]!.url + '/me', { headers: { authorization: 'Bearer ' + proxies[index]!.token } });
     expect((await me(0)).ok).toBe(true);
-    const restrict = await spaces.guestAccess(operator, ' FIRST ', target, 'restrict');
+    const restrict = await spaces.guestAccess({ member: operator, input: ' FIRST ', target, action: 'restrict' });
     const saved = { panel: restrict.panel!, request: 'individual' };
-    await spaces.guestAccess(operator, 'first', target, 'restrict', '', saved);
-    expect((await spaces.guestAccess(alice, 'first', target)).view.guest).toBe(true);
-    await expect(spaces.guestAccess(alice, 'first', target, 'restore')).rejects.toThrow();
+    await spaces.guestAccess({ member: operator, input: 'first', target, action: 'restrict', path: '', confirmation: saved });
+    expect((await spaces.guestAccess({ member: alice, input: 'first', target })).view.guest).toBe(true);
+    await expect(spaces.guestAccess({ member: alice, input: 'first', target, action: 'restore' })).rejects.toThrow();
     expect((await me(0)).ok).toBe(false);
     expect((await me(1)).ok).toBe(true);
     expect((await spaces.channels(human, 'first')).items).toContain('patches');
-    const role = await spaces.guestAccess(operator, 'first', target, 'restore');
-    const invite = await spaces.guestAccess(operator, 'first', target, 'invite-read', 'patches');
-    await spaces.guestAccess(operator, 'first', target, 'invite-read', 'patches', {
+    const role = await spaces.guestAccess({ member: operator, input: 'first', target, action: 'restore' });
+    const invite = await spaces.guestAccess({ member: operator, input: 'first', target, action: 'invite-read', path: 'patches' });
+    await spaces.guestAccess({ member: operator, input: 'first', target, action: 'invite-read', path: 'patches', confirmation: {
       panel: invite.panel!,
       request: 'invite'
-    });
+    } });
     await expect(
-      spaces.guestAccess(operator, 'first', target, 'restore', '', { panel: role.panel!, request: 'stale' })
+      spaces.guestAccess({ member: operator, input: 'first', target, action: 'restore', path: '', confirmation: { panel: role.panel!, request: 'stale' } })
     ).rejects.toThrow('Guest access changed');
     expect((await me(0)).ok).toBe(false);
-    const current = await spaces.guestAccess(operator, 'first', target, 'restore');
-    await spaces.guestAccess(operator, 'first', target, 'restore', '', {
+    const current = await spaces.guestAccess({ member: operator, input: 'first', target, action: 'restore' });
+    await spaces.guestAccess({ member: operator, input: 'first', target, action: 'restore', path: '', confirmation: {
       panel: current.panel!,
       request: 'restore'
-    });
-    await spaces.guestAccess(operator, 'first', target, 'restrict', '', saved);
-    expect((await spaces.guestAccess(operator, 'first', target)).view.guest).toBe(false);
+    } });
+    await spaces.guestAccess({ member: operator, input: 'first', target, action: 'restrict', path: '', confirmation: saved });
+    expect((await spaces.guestAccess({ member: operator, input: 'first', target })).view.guest).toBe(false);
     expect((await me(0)).ok).toBe(true);
   } finally {
     await Promise.all(proxies.map((proxy) => proxy.close()));

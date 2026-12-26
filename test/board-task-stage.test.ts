@@ -232,7 +232,7 @@ test('stage the current Discord discussion with stable reply targets, cold evide
     const post = '81';
     const owner = 'discord:71';
     const actor = 'local:11+review';
-    const b = new BoardService(db, forum, () => {});
+    const b = new BoardService({ store: db, forum, flush: () => {} });
   const task = b.act(owner, 'adopt', {
     action: 'create',
     channel: post,
@@ -241,33 +241,33 @@ test('stage the current Discord discussion with stable reply targets, cold evide
     text: 'Review the patch'
   });
   const incoming = (id: string, text: string, editedAt?: number, replyTo?: string) =>
-    b.post(owner, [id, editedAt, replyTo].join('-'), [id, text], task.id, {
+    b.post({ actor: owner, request: [id, editedAt, replyTo].join('-'), input: [id, text], id: task.id, entry: {
       text,
       source: { channel: post, message: id, editedAt, replyTo }
-    });
+    } });
   incoming('104', 'Arrived first', undefined, '102');
   const original = incoming('101', 'Draft');
   const edited = incoming('101', 'Answer', 5678);
   incoming('102', 'Reply to answer', undefined, '101');
-  b.post(owner, 'notice', 'notice', task.id, {
+  b.post({ actor: owner, request: 'notice', input: 'notice', id: task.id, entry: {
     source: { channel: post, message: '105' },
     text: 'First version',
     notices: ['Unavailable attachment']
-  });
+  } });
   incoming('105', 'Complete replacement', 1234);
   incoming('103', 'Withdrawn');
   b.removeMessage(post, '103');
   const expiredMessage = '209';
-  b.post(actor, 'waiting', 'waiting', task.id, { text: 'Unconfirmed' });
+  b.post({ actor, request: 'waiting', input: 'waiting', id: task.id, entry: { text: 'Unconfirmed' } });
   const bytes = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9W+ZRFkAAAAASUVORK5CYII=',
       'base64'
     );
     const digest = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
   const file = { hash: digest, size: bytes.length, kind: 'file' as const, name: 'evidence one.png' };
-  const entry = b.post(actor, 'staged-file', 'file', task.id, { text: 'Candidate', files: [file], replyTo: '102' }, [
+  const entry = b.post({ actor, request: 'staged-file', input: 'file', id: task.id, entry: { text: 'Candidate', files: [file], replyTo: '102' }, files: [
     { ...file, data: bytes }
-  ]);
+  ] });
   const settle = (seq: number, id: string) =>
     db.db
       .query('UPDATE outbox SET pending=0,partial=0,blocked=0,message=? WHERE key=?')
@@ -275,9 +275,9 @@ test('stage the current Discord discussion with stable reply targets, cold evide
   settle(entry.seq, '200');
   db.setMeta('attachments:' + post + ':200', JSON.stringify([{ hash: digest, name: file.name, id: '201' }]));
   b.tasks.react({ actor, request: 'initial-reaction' }, task.id, { entry: entry.seq, emoji: 'heart', on: true });
-  const missed = b.post(actor, 'incomplete', 'incomplete', task.id, { text: 'File never delivered', files: [file] }, [
+  const missed = b.post({ actor, request: 'incomplete', input: 'incomplete', id: task.id, entry: { text: 'File never delivered', files: [file] }, files: [
     { ...file, data: bytes }
-  ]);
+  ] });
   settle(missed.seq, expiredMessage);
   for (let i = 0; i < 101; i++) incoming(String(500 + i), 'Paged reply ' + i);
   try {
@@ -334,7 +334,7 @@ test('stage the current Discord discussion with stable reply targets, cold evide
     // The cached blob expires after parking. Recovery still accepts the verified source hash and leaves the cache empty.
     const recovered = await recoverBoardTasks({ backup: source, stage: stage.directory, changed: fork, output: join(dir, 'recoveries') });
     const s = new Store(join(recovered.directory, 'discordex.sqlite'));
-      const bridge = new BoardService(s, forum, () => {});
+      const bridge = new BoardService({ store: s, forum, flush: () => {} });
     try {
       bridge.listen(recovered.directory);
       expect(

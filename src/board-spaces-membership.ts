@@ -10,11 +10,11 @@ import { settle } from './board-spaces-mutation.js';
 import { existingChannel } from './board-spaces-native.js';
 import { denied, digestRequest, display, type PickerInteraction, type Rights, type Scoped, type SpaceReader } from './board-spaces-types.js';
 
-export type CandidateArgs = [reader: SpaceReader, name: string, path: string, search?: string, cursor?: string, interaction?: PickerInteraction];
-export type RecipientArgs = [reader: SpaceReader, name: string, path: string, target: string];
-export type MembersArgs = [reader: SpaceReader, name: string, path: string, after?: string, group?: string];
-export type MemberChangeArgs = [reader: SpaceReader, name: string, path: string, target: string, join: boolean, edit?: { expected: number; request: string }];
-export type ArchiveArgs = [reader: SpaceReader, name: string, path: string, expected: number, archived: boolean, request: string];
+export type CandidateArgs = { reader: SpaceReader; name: string; path: string; search?: string; cursor?: string; interaction?: PickerInteraction };
+export type RecipientArgs = { reader: SpaceReader; name: string; path: string; target: string };
+export type MembersArgs = { reader: SpaceReader; name: string; path: string; after?: string; group?: string };
+export type MemberChangeArgs = { reader: SpaceReader; name: string; path: string; target: string; join: boolean; edit?: { expected: number; request: string } };
+export type ArchiveArgs = { reader: SpaceReader; name: string; path: string; expected: number; archived: boolean; request: string };
 
 const audienceOf = (core: SpaceCore, scope: Scoped, path: string) => ({ core, space: scope.space, authority: scope.authority, path });
 const recipientUnavailable = () => new Error('This recipient is unavailable. Choose again.');
@@ -44,7 +44,7 @@ function savedSearch(core: SpaceCore, scope: Scoped, search: { context: string; 
     {throw new Error('Reopen the original recipient search.');}
   return saved;
 }
-export function candidates(core: SpaceCore, ...[reader, name, path, search = '', cursor, interaction]: CandidateArgs) {
+export function candidates(core: SpaceCore, { reader, name, path, search = '', cursor, interaction }: CandidateArgs) {
   const signal = interaction?.signal;
   const query = pickerQuery(search);
   return use(core, { reader, name, mode: 'read', interaction }, async (scope) => {
@@ -80,7 +80,7 @@ async function namedRecipient(core: SpaceCore, scope: Scoped, path: string, targ
   if (!agent?.name || !(await selectable())) throw recipientUnavailable();
   return { name: agent.name, target, kind: 'agent', joined: joined(), yours: who.actor === 'discord:' + agent.owner };
 }
-export function mentionRecipient(core: SpaceCore, ...[reader, name, path, target]: RecipientArgs): Promise<MentionOption> {
+export function mentionRecipient(core: SpaceCore, { reader, name, path, target }: RecipientArgs): Promise<MentionOption> {
   return use(core, { reader, name, mode: 'read' }, async (scope) => {
     const { rights } = await membershipScope(core, scope, path);
     core.archives.requireOpen(scope.space.id, path);
@@ -103,7 +103,7 @@ async function visibleMembers(core: SpaceCore, scope: Scoped, path: string, page
   }
   return { items, visibleToChannel };
 }
-export function members(core: SpaceCore, ...[reader, name, path, after = '', group = '']: MembersArgs) {
+export function members(core: SpaceCore, { reader, name, path, after = '', group = '' }: MembersArgs) {
   if (!['', 'all', 'humans', 'agents', 'myagents'].includes(group))
     {throw new Error('Choose all, humans, agents or myagents.');}
   return use(core, { reader, name, mode: 'read' }, async (scope) => {
@@ -148,7 +148,7 @@ function applyMemberChange(core: SpaceCore, scope: Scoped, { path, target, join,
   });
   return { actor: target, joined: !!member.joined, version: member.version };
 }
-export function memberChange(core: SpaceCore, ...[reader, name, path, target, join, edit]: MemberChangeArgs) {
+export function memberChange(core: SpaceCore, { reader, name, path, target, join, edit }: MemberChangeArgs) {
   return use(core, { reader, name, mode: edit ? 'write' : 'read' }, async (scope) => {
     const { self, rights } = await membershipScope(core, scope, path);
     const policy = membershipPolicy(core, scope, rights.can, !!self?.joined);
@@ -176,7 +176,7 @@ async function describeChannel(core: SpaceCore, scope: Scoped, path: string) {
 export function channelInfo(core: SpaceCore, reader: SpaceReader, name: string, path: string) {
   return use(core, { reader, name, mode: 'read' }, scope => describeChannel(core, scope, path));
 }
-export function changeArchive(core: SpaceCore, ...[reader, name, path, expected, archived, request]: ArchiveArgs) {
+export function changeArchive(core: SpaceCore, { reader, name, path, expected, archived, request }: ArchiveArgs) {
   return use(core, { reader, name, mode: 'write' }, async scope => {
     const described = await describeChannel(core, scope, path);
     if (!described.canArchive) throw denied();

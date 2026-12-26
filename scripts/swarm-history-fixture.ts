@@ -85,13 +85,13 @@ export async function verifyForumHistory({ board, config, rest, channel, owner, 
   const storage = await phone({ select: root.control('Download a file'), values: ['1'] });
   const fileSha256 = createHash('sha256').update(storage.files[0]!.attachment).digest('hex');
   assert.equal(fileSha256, 'dd25bead90903b9fc27406f642b27f1919e4f22a2b5a4ae0969a59f59d84e8ea');
-  const live = await board.spaces!.post(
-    { member: owner },
+  const live = await board.spaces!.post({
+    reader: { member: owner },
     name,
     path,
-    'Live entry after reviewed import',
-    'after-import'
-  );
+    text: 'Live entry after reviewed import',
+    request: 'after-import'
+  });
   const archivedBounds=[new Date(0).toISOString(),new Date(400000).toISOString()];
   const stats=async(target:string,bounds:string[]=[])=>JSON.parse(await boardCli(config.stateDir,['analytics',owner,'space',name,target,...bounds]));
   const archived=await stats(path,archivedBounds);

@@ -41,10 +41,10 @@ async function setup() {
     const lane = 'work/review';
   const spaces = () => f.board.spaces!;
   const { name } = await spaces().create(owner, 'Automation');
-  await spaces().channel(owner, name, lane, true, 'create-lane');
+  await spaces().channel({ reader: owner, name, path: lane, privateChannel: true, request: 'create-lane' });
   const key = join(f.dir, 'manager.key');
   const { agent } = await f.run('pair', bob, 'manager', '--credential-file', key);
-  const grant = await spaces().grant(owner, name, lane, 'agent:' + agent, 'manager', 'manage-lane');
+  const grant = await spaces().grant({ reader: owner, name, pattern: lane, target: 'agent:' + agent, rights: 'manager', request: 'manage-lane' });
   const cli = credentialCommands(f.run, key, 'space');
   const client = await openBoardConnection(f.dir, name, lane, key);
   const get = async (path: string) => {
@@ -186,7 +186,7 @@ test('native grant withdrawal stops queued work, closes registration, and stale 
   try {
     const a = await install('review', 'stage=ready');
       const gen = a.result.generation;
-    await spaces().revoke(owner, name, a.result.grant, 'withdraw');
+    await spaces().revoke({ reader: owner, name, id: a.result.grant, request: 'withdraw' });
     const stopped = await wait(
       () => inspect(gen),
       (s) => s.state === 'stopped'
@@ -204,9 +204,9 @@ test('native grant withdrawal stops queued work, closes registration, and stale 
     expect(granted.map((g) => g.id)).not.toContain(a.result.grant);
     await f.restart();
     expect((await inspect(b.generation)).state).toBe('active');
-    await spaces().revoke(owner, name, x.grant.id, 'withdraw-approver');
+    await spaces().revoke({ reader: owner, name, id: x.grant.id, request: 'withdraw-approver' });
     const retired = await wait(
-      () => spaces().inspectWatcher(owner, name, lane, b.generation),
+      () => spaces().inspectWatcher({ reader: owner, name, path: lane, gen: b.generation }),
       (s) => s.state === 'stopped'
     );
     expect(retired.detail).toContain('lost access');
@@ -223,14 +223,14 @@ test('source-specific rules route each managed reply to the next labeled watcher
     const ids = ['one', 'two', 'three', 'four', 'five'];
     const gens: string[] = [];
     for (const [i, id] of ids.entries()) {
-      await spaces().applyRule(
-        owner,
+      await spaces().applyRule({
+        reader: owner,
         name,
-        lane,
-        i,
-        { id, source: 'watcher', prefix: id + ' acknowledged', action: 'label', value: 'stage=' + String(i + 1) },
-        'rule-' + id
-      );
+        path: lane,
+        version: i,
+        input: { id, source: 'watcher', prefix: id + ' acknowledged', action: 'label', value: 'stage=' + String(i + 1) },
+        request: 'rule-' + id
+      });
       gens.push((await install(id, 'stage=' + i)).result.generation);
     }
     const c = await openBoardConnection(f.dir, name, lane, x.key);
@@ -307,14 +307,14 @@ test('edits and label removals follow native tail semantics and a policy denial 
     const reason = 'Wait for a manager to merge the review.';
     await x
       .spaces()
-      .applyRule(
-        x.owner,
-        x.name,
-        x.lane,
-        0,
-        { id: 'hold', source: 'watcher', prefix: 'edits acknowledged', action: 'reject', value: reason },
-        'hold-watcher'
-      );
+      .applyRule({
+        reader: x.owner,
+        name: x.name,
+        path: x.lane,
+        version: 0,
+        input: { id: 'hold', source: 'watcher', prefix: 'edits acknowledged', action: 'reject', value: reason },
+        request: 'hold-watcher'
+      });
     for (let i = 0; i < 21; i++) await post('/messages/' + message.id + '/edit', { text: 'Revision ' + i });
     await post('/messages/' + message.id + '/labels', { unset: ['stage'] });
     await post('/messages/' + message.id + '/edit', { text: 'After the label was removed' });
@@ -357,15 +357,15 @@ test('a pending self-reminder cannot post after its approving manager loses the 
       '1.5s',
       'This reminder must be canceled'
     );
-    await x.spaces().revoke(x.owner, x.name, x.grant.id, 'withdraw-before-reminder');
+    await x.spaces().revoke({ reader: x.owner, name: x.name, id: x.grant.id, request: 'withdraw-before-reminder' });
     const ended = await wait(
-      () => x.spaces().schedules(x.owner, x.name, x.lane, undefined, true),
+      () => x.spaces().schedules({ reader: x.owner, name: x.name, path: x.lane, re: undefined, all: true }),
       (schedules) => schedules.some((s) => s.id === schedule.id && !!s.canceled)
     );
     const canceled = ended.find((s) => s.id === schedule.id);
     expect(canceled?.last).toBeNull();
     expect(canceled?.canceled?.reason).toBe('revoked');
-    expect((await x.spaces().history(x.owner, x.name, x.lane)).items).toHaveLength(0);
+    expect((await x.spaces().history({ reader: x.owner, name: x.name, path: x.lane })).items).toHaveLength(0);
   } finally {
     await x.close();
   }

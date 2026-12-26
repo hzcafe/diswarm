@@ -153,7 +153,7 @@ test('a Review run on Claude uses only read-only tools, confirms them, and compl
   const chat: ChatPort = { createThread: async t => 'session-' + t.id, checkThread: async () => {},
     send: async (_c, d) => { sent.push(d); return crypto.randomUUID(); }, edit: async (_c, _id, d) => { sent.push(d); } };
   const store = new Store(join(state, 'discordex.sqlite')); const bridge = new Bridge({ config, codex: offline(), store, chat, log: () => {} });
-  const board = new BoardService(store, forum, () => {}, config, async () => true);
+  const board = new BoardService({ store, forum, flush: () => {}, config, discordAccess: async () => true });
   board.listen(state);
   const swarm = new Swarm(bridge, board, { check: async () => {}, publish: async (step, begin, authorize) => {
     await authorize(); if (begin()) posts.set(step.marker, String(1000 + posts.size)); return posts.get(step.marker)!;
@@ -172,7 +172,7 @@ test('a Review run on Claude uses only read-only tools, confirms them, and compl
   type Live = { id: string; task: string; thread: string; turn: string; cwd: string; role: string };
   const live = () => store.db.query<Live, []>("SELECT id,task,thread,turn,json_extract(spec,'$.cwd') cwd,json_extract(spec,'$.reviewRole') role FROM board_workers WHERE stage='sent' AND turn IS NOT NULL").get();
   try {
-    await board.createTask('discord:' + actor, post, { action: 'create', channel: post, recordAfter: post, text: 'Review range lengths.', needs: [] }, false);
+    await board.createTask({ actor: 'discord:' + actor, request: post, create: { action: 'create', channel: post, recordAfter: post, text: 'Review range lengths.', needs: [] }, claim: false });
     const started = await phone('review', {});
     expect(started.content).toContain('**Review run**');
     const run = refreshRunId(started);
@@ -216,7 +216,7 @@ test('a Review run on Claude uses only read-only tools, confirms them, and compl
 
     // Stopping a run interrupts its running Claude reviewer.
     const stopPost = '83';
-    await board.createTask('discord:' + actor, stopPost, { action: 'create', channel: stopPost, recordAfter: stopPost, text: 'Review to stop', needs: [] }, false);
+    await board.createTask({ actor: 'discord:' + actor, request: stopPost, create: { action: 'create', channel: stopPost, recordAfter: stopPost, text: 'Review to stop', needs: [] }, claim: false });
     const second = await phone('review', {}, stopPost);
     const stopId = refreshRunId(second);
     await until(() => sdk.queries[3]?.received.length && live());
@@ -373,7 +373,7 @@ test('a Claude implementer edits its checkout, asks Discord for other commands, 
     send: async (channel, delivery) => { sent.push({ channel, delivery }); return crypto.randomUUID(); },
     edit: async (channel, _id, delivery) => { sent.push({ channel, delivery }); } };
   const store = new Store(join(state, 'discordex.sqlite')); const bridge = new Bridge({ config, codex: offline(), store, chat, log: () => {} });
-  const board = new BoardService(store, forum, () => {}, config, async () => true);
+  const board = new BoardService({ store, forum, flush: () => {}, config, discordAccess: async () => true });
   board.listen(state);
   const swarm = new Swarm(bridge, board, undefined, sdk.port);
   bridge.start();
@@ -381,7 +381,7 @@ test('a Claude implementer edits its checkout, asks Discord for other commands, 
   const job = () => store.db.query<Live, []>("SELECT id,thread,turn,stage,json_extract(spec,'$.cwd') cwd FROM board_workers ORDER BY rowid DESC").get();
   const approvals = () => store.pendingApprovals();
   try {
-    await board.createTask('discord:' + actor, post, { action: 'create', channel: post, recordAfter: post, text: 'Fix add() in calc.py.', needs: [] }, false);
+    await board.createTask({ actor: 'discord:' + actor, request: post, create: { action: 'create', channel: post, recordAfter: post, text: 'Fix add() in calc.py.', needs: [] }, claim: false });
     const task = board.inThread(post)!;
     await swarm.launch({ actor, request: 'launch-1', channel: post, task: task.id, epoch: task.epoch, version: swarmLaunchVersion(config.swarm!), mode: 'launch' });
     await until(() => sdk.queries[0]?.received.length && job()?.turn);

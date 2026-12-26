@@ -68,7 +68,7 @@ test('native evidence and older failed edits recover by message ID without recor
   let msg = initial as unknown as Message<true>;
   current.msg = msg;
   let store = new Store(db);
-  let board = new BoardService(store, 'forum', () => {}, config);
+  let board = new BoardService({ store, forum: 'forum', flush: () => {}, config });
   const inbox = () => new BoardInbox(board, store, config, { channel: async () => channel as unknown as ThreadChannel, downloadSlot: work => work() });
   let input = inbox();
   const oldCommand = { action: 'create' as const, text: 'Old task', channel: '90', needs: [] };
@@ -87,7 +87,7 @@ test('native evidence and older failed edits recover by message ID without recor
     await expect(input.receive(msg)).rejects.toThrow('temporarily unavailable');
     await input.close(); await board.close(); store.close();
     available = true;
-    store = new Store(db); board = new BoardService(store,'forum',() => {},config); input = inbox(); board.listen(dir);
+    store = new Store(db); board = new BoardService({ store,forum: 'forum',flush: () => {},config }); input = inbox(); board.listen(dir);
     await input.catchUp(); await input.receive(msg);
     const entries = board.tasks.events(0,task.id);
     const edit = entries.at(-1);
@@ -191,11 +191,11 @@ test('an adopted Discord conversation survives a restart and hands verified evid
   } finally { await discord.close(); store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 test('a source worker control checks its caller before both a new claim and a replay', async () => {
-  const store = new Store(':memory:'); const board = new BoardService(store, 'forum', () => {});
+  const store = new Store(':memory:'); const board = new BoardService({ store, forum: 'forum', flush: () => {} });
   const owner = 'local:1+owner';
   try {
     const task = board.act(owner, 'new', { action: 'create', text: 'Guarded claim', needs: [] });
-    const claim = (check: () => Promise<void>) => board.workerControl(owner, 'take', 'claim', task.id, 0, undefined, check);
+    const claim = (check: () => Promise<void>) => board.workerControl({ actor: owner, request: 'take', action: 'claim', id: task.id, epoch: 0, result: undefined, authorize: check });
     await expect(claim(denied)).rejects.toThrow('Caller revoked');
     expect(board.tasks.get(task.id).state).toBe('ready');
     const held = await claim(async () => {});
@@ -210,7 +210,7 @@ test('a source worker control checks its caller before both a new claim and a re
 test('workers claim ready tasks by trusted creator and replay the same lease after restart', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'board-ready-'));
   const db = join(dir, 'board.sqlite');
-  let store = new Store(db); let board = new BoardService(store, 'forum', () => {});
+  let store = new Store(db); let board = new BoardService({ store, forum: 'forum', flush: () => {} });
   const run = boardCommands(dir);
   const claim = ['claim', '--ready', '--profile', 'reviewer', '--from', 'discord:42', '--request-id', 'take-next'];
   try {
@@ -223,7 +223,7 @@ test('workers claim ready tasks by trusted creator and replay the same lease aft
     const lease = await run(...claim);
     expect(lease.id).toBe(first.id);
     await board.close(); store.close();
-    store = new Store(db); board = new BoardService(store, 'forum', () => {}); board.listen(dir);
+    store = new Store(db); board = new BoardService({ store, forum: 'forum', flush: () => {} }); board.listen(dir);
     expect(await run(...claim)).toEqual(lease);
     await expect(run(...claim, '--from', 'discord:77')).rejects.toThrow('another action');
     const waiting = run('claim', '--ready', '--wait', '--from', 'discord:42', '--profile', 'second');
@@ -239,7 +239,7 @@ test('workers claim ready tasks by trusted creator and replay the same lease aft
 
 test('failure, cancellation and a reopened lease survive replay and only success releases dependent work', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'board-settlement-')); const db = join(dir, 'board.sqlite');
-  let store = new Store(db); let board = new BoardService(store, 'forum', () => {});
+  let store = new Store(db); let board = new BoardService({ store, forum: 'forum', flush: () => {} });
   const run = (profile: string, ...args: string[]) => boardCli(dir, [...args, '--profile', profile]).then(JSON.parse);
   try {
     board.listen(dir);
@@ -258,7 +258,7 @@ test('failure, cancellation and a reopened lease survive replay and only success
     await board.close(); store.close();
     store = new Store(db);
     store.db.query('DELETE FROM board_tasks').run();
-    board = new BoardService(store, 'forum', () => {}); board.listen(dir);
+    board = new BoardService({ store, forum: 'forum', flush: () => {} }); board.listen(dir);
     expect(await run('worker', ...end)).toEqual(await run('owner', 'show', first.id));
     const waiter = run('worker', 'claim', '--ready', '--from', first.owner, '--wait');
     await run('owner', 'reopen', first.id);
@@ -278,7 +278,7 @@ test('Discord reason forms recheck the forum, creator and lease before updating 
   const store = new Store(':memory:');
   const partial: Partial<Config> = { guildId: 'guild', channelId: 'sessions', boardForumId: 'forum', allowedUserIds: ['alice', 'bob'] };
   const discord = new DiscordAdapter(partial as Config, store);
-  const board = new BoardService(store, 'forum', () => {});
+  const board = new BoardService({ store, forum: 'forum', flush: () => {} });
   discord['board'] = board;
   const channel = { id: 'post', isThread: () => true, parentId: 'forum' };
   const task = board.act('discord:alice', 'root', { action: 'create', text: 'Review', channel: channel.id, needs: [] });
@@ -322,7 +322,7 @@ test('Discord reason forms recheck the forum, creator and lease before updating 
     await click(modal, 'alice', true);
     expect(board.tasks.get(task.id)).toMatchObject({ state: 'canceled', reason: 'Requested change', holder: null, until: null });
     expect(buttons()).toEqual([]);
-    expect(() => board.work('discord:bob', 'late', 'complete', task.id, 2)).toThrow('no longer yours');
+    expect(() => board.work({ actor: 'discord:bob', request: 'late', action: 'complete', id: task.id, epoch: 2 })).toThrow('no longer yours');
   } finally { await discord.close(); store.close(); }
 });
 
@@ -372,7 +372,7 @@ test('Discord and independent CLI workers share one task, one winning claim, and
   const store = new Store(join(dir, 'db.sqlite'));
   const config: Partial<Config> = { guildId: 'guild', channelId: 'sessions', boardForumId: 'forum', allowedUserIds: ['alice'], stateDir: dir };
   const discord = new DiscordAdapter(config as Config, store);
-  const service = new BoardService(store, 'forum', () => { });
+  const service = new BoardService({ store, forum: 'forum', flush: () => { } });
   discord['board'] = service;
   service.listen(dir);
   const post = { id: 'post', isThread: () => true, parentId: 'forum', parent: { type: ChannelType.GuildForum, guildId: 'guild' }, name: 'Review GIF delivery' };
@@ -429,7 +429,7 @@ test('a configured forum registers native task actions and mirrors status withou
   const dir = mkdtempSync(join(tmpdir(), 'board-'));
   const store = new Store(join(dir, 'db.sqlite'));
   const config: Partial<Config> = { guildId: 'guild', channelId: 'sessions', sessionForumId: 'session-forum', boardForumId: 'forum', stateDir: dir, allowedUserIds: ['alice'] };
-  const service = new BoardService(store, 'forum', () => {});
+  const service = new BoardService({ store, forum: 'forum', flush: () => {} });
   const discord = new DiscordAdapter(config as Config, store, service);
   type Option = { name: string; options: Option[] };
   let registration: { options: Option[] } | undefined; let sent: unknown;

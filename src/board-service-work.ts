@@ -12,25 +12,36 @@ type Create = Extract<BoardCommand, { action: 'create' }>;
 export type ReadyCaller = { actor: string } | { credential: string };
 export interface WorkStep { action: string; id: string; epoch?: number | undefined; result?: string | undefined; review?: ReviewCandidate | undefined }
 export interface ReadyRequest { request: string; from: string[]; wait: boolean; signal: AbortSignal; filter: TaskFilter }
-// Labeled tuples keep the positional call shape that callers across the bridge, swarm and tests already use.
-type CreateArgs = [actor: string, request: string, create: Create, claim?: boolean, guard?: () => Promise<void>];
-type HistoryArgs = [member: string, channel: string, id?: string, boundary?: string, before?: number];
-type WorkerPostArgs = [
-  actor: string, request: string, input: unknown, id: string, text: string, files: () => Promise<UploadFile[]>, authorize?: () => Promise<void>
-];
-type ReserveArgs = [actor: string, request: string, id: string, epoch: number, record: (task: Task) => void, predecessor?: string];
-type WorkArgs = [actor: string, request: string, action: string, id: string, epoch?: number, result?: string, review?: ReviewCandidate];
-type ControlArgs = [
-  actor: string, request: string, action: string, id: string, epoch?: number, result?: string,
-  authorize?: () => Promise<void>, review?: ReviewCandidate
-];
-type ReadyArgs = [actor: string, request: string, owners: string[], id: string | undefined, filter: TaskFilter];
-type LeaseArgs = [actor: string, id: string, epoch: number, signal: AbortSignal, authorize?: () => Promise<void>];
+type CreateArgs = { actor: string; request: string; create: Create; claim?: boolean; guard?: () => Promise<void> };
+type HistoryArgs = { member: string; channel: string; id?: string; boundary?: string; before?: number };
+type WorkerPostArgs = {
+  actor: string;
+  request: string;
+  input: unknown;
+  id: string;
+  text: string;
+  files: () => Promise<UploadFile[]>;
+  authorize?: () => Promise<void>;
+};
+type ReserveArgs = { actor: string; request: string; id: string; epoch: number; record: (task: Task) => void; predecessor?: string };
+type WorkArgs = { actor: string; request: string; action: string; id: string; epoch?: number; result?: string; review?: ReviewCandidate };
+type ControlArgs = {
+  actor: string;
+  request: string;
+  action: string;
+  id: string;
+  epoch?: number;
+  result?: string;
+  authorize?: () => Promise<void>;
+  review?: ReviewCandidate;
+};
+type ReadyArgs = { actor: string; request: string; owners: string[]; id: string | undefined; filter: TaskFilter };
+type LeaseArgs = { actor: string; id: string; epoch: number; signal: AbortSignal; authorize?: () => Promise<void> };
 interface Review { id: string; epoch: number; predecessor?: string | undefined }
 
 /** Task creation, lease control and admission, routed to the native writer once a handoff has moved the task records. */
 export abstract class BoardServiceWork extends BoardServiceBase {
-  async createTask(...[actor, request, create, claim = false, guard]: CreateArgs) {
+  async createTask({ actor, request, create, claim = false, guard }: CreateArgs) {
     const park = this.activeNativeWriter();
     if (!park) {
       if (guard) await guard();
@@ -68,7 +79,7 @@ export abstract class BoardServiceWork extends BoardServiceBase {
       {throw new Error('Open history in its current task post.');}
     return { id: original.id, boundary: original.recordAfter };
   }
-  async postHistory(...[member, channel, id, boundary, before = Number.MAX_SAFE_INTEGER]: HistoryArgs) {
+  async postHistory({ member, channel, id, boundary, before = Number.MAX_SAFE_INTEGER }: HistoryArgs) {
     const original = this.historyTarget(channel, id, boundary);
     const check = async () => {
       if (!(await this.postAccess(member, channel, 'read'))) throw new Error('This task post is unavailable.');
@@ -118,7 +129,7 @@ export abstract class BoardServiceWork extends BoardServiceBase {
     if (park?.state !== 'native') throw new Error('The native task writer is unavailable.');
     return this.managed.reserve(park, id, prepare);
   }
-  postWorker(...[actor, request, input, id, text, files, authorize]: WorkerPostArgs) {
+  postWorker({ actor, request, input, id, text, files, authorize }: WorkerPostArgs) {
     const park = this.writerHandoff();
     if (park?.state !== 'native') throw new Error('The native task writer is unavailable.');
     return this.managed.post(park, {
@@ -138,7 +149,7 @@ export abstract class BoardServiceWork extends BoardServiceBase {
         .get(this.tasks.forum, id, epoch, predecessor)
     );
   }
-  reserveWorker(...[actor, request, id, epoch, record, predecessor]: ReserveArgs): void {
+  reserveWorker({ actor, request, id, epoch, record, predecessor }: ReserveArgs): void {
     const review = { id, epoch, predecessor };
     this.transaction(() => {
       // Only the already-admitted pair can replace its implementer with a reviewer during a drain.
@@ -164,10 +175,10 @@ export abstract class BoardServiceWork extends BoardServiceBase {
       {throw new Error('Unknown task action');}
     return { action, id, epoch, token, result, review };
   }
-  work(...[actor, request, action, id, epoch, result, review]: WorkArgs): Task {
+  work({ actor, request, action, id, epoch, result, review }: WorkArgs): Task {
     return this.act(actor, request, this.workCommand(actor, { action, id, epoch, result, review }));
   }
-  async workerControl(...[actor, request, action, id, epoch, result, authorize, review]: ControlArgs) {
+  async workerControl({ actor, request, action, id, epoch, result, authorize, review }: ControlArgs) {
     const command = this.workCommand(actor, { action, id, epoch, result, review });
     return this.taskControl(actor, request, command, authorize);
   }
@@ -190,10 +201,10 @@ export abstract class BoardServiceWork extends BoardServiceBase {
   createClaimed(actor: string, request: string, create: Create) {
     return this.transaction(() => this.tasks.createClaimed(actor, request, create, (id) => this.credential(actor, id)));
   }
-  takeReady(...[actor, request, owners, id, filter]: ReadyArgs) {
+  takeReady({ actor, request, owners, id, filter }: ReadyArgs) {
     return this.tasks.claimReady({ actor, request }, { owners, credential: (task) => this.credential(actor, task), candidate: id, filter });
   }
-  async watchLease(...[actor, id, epoch, signal, authorize]: LeaseArgs) {
+  async watchLease({ actor, id, epoch, signal, authorize }: LeaseArgs) {
     if (!Number.isSafeInteger(epoch) || epoch < 1) throw new Error('Supply the epoch returned by claim');
     return this.watch(['commit:' + id, 'managed:' + id, 'credential:' + actor], signal, async () => {
       await authorize?.();

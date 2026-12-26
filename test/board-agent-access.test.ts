@@ -73,7 +73,7 @@ test.each(['agent', 'owner'] as const)('suspending the %s wakes peers, invalidat
     const v = await f.run('dm', 'read', pair.id, '--credential-file', peerKey);
     const space = await f.board.spaces!.create(owner, 'Scheduling');
       const lane = 'queue';
-    await f.board.spaces!.grant(owner, space.name, lane, 'agent:' + agent, 'writer', 'grant');
+    await f.board.spaces!.grant({ reader: owner, name: space.name, pattern: lane, target: 'agent:' + agent, rights: 'writer', request: 'grant' });
     connection = await openBoardConnection(f.dir, space.name, lane, key);
     const call = (path: string, body?: unknown) =>
       fetch(connection!.url + path, {
@@ -127,14 +127,14 @@ test.each(['agent', 'owner'] as const)('suspending the %s wakes peers, invalidat
     expect((await call('/channels')).ok).toBe(false);
     let state;
     for (let i = 0; i < 140; i++) {
-      state = (await f.board.spaces!.schedules(owner, space.name, lane, undefined, true)).find(
+      state = (await f.board.spaces!.schedules({ reader: owner, name: space.name, path: lane, re: undefined, all: true })).find(
         (s) => s.id === schedule.id
       );
       if (state?.state !== 'pending') break;
       await Bun.sleep(50);
     }
     expect(state?.canceled?.reason).toBe('revoked');
-    expect((await f.board.spaces!.history(owner, space.name, lane)).items).toHaveLength(0);
+    expect((await f.board.spaces!.history({ reader: owner, name: space.name, path: lane })).items).toHaveLength(0);
     await setSuspension(false);
     await expect(f.run('dm', 'send', pair.id, v.version, 'stale', '--credential-file', peerKey)).rejects.toThrow();
     bytes.resolve(Buffer.from('must not publish'));

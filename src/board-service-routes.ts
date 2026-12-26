@@ -114,7 +114,7 @@ export abstract class BoardServiceRoutes extends BoardServiceReplies {
       this.checkOpen();
       signal.throwIfAborted();
       try {
-        return this.takeReady(actor, request, owners, undefined, filter);
+        return this.takeReady({ actor, request, owners, id: undefined, filter });
       } finally {
         this.updated();
       }
@@ -148,7 +148,7 @@ export abstract class BoardServiceRoutes extends BoardServiceReplies {
       this.decisions.proposal(bearer, task, key, { ...proposalOptions(body), title, choices })
   });
   protected readonly host = hostCommands<HostRequest>({
-    'watch-lease': ({ actor, signal }, [id, epoch]) => this.watchLease(actor, id, epoch, signal),
+    'watch-lease': ({ actor, signal }, [id, epoch]) => this.watchLease({ actor, id, epoch, signal }),
     'seal-native': (_, [ticket]) => this.sealNative(ticket),
     'publish-reply': ({ actor }, [task, stage, writer, reply]) => this.publishReply(actor, { task, stage, writer, reply }),
     'publish-edit': ({ actor }, [task, stage, writer, reply, revision]) => this.publishReply(actor, { task, stage, writer, reply, revision }),
@@ -180,7 +180,7 @@ export abstract class BoardServiceRoutes extends BoardServiceReplies {
         expectedRevision: expectedRevision(body.version, 'assignment') });
     },
     'reply-tip': (_, [id]) => this.readReplyTip(id),
-    post: ({ actor, request, options }, [id, text]) => this.postLocal(actor, request, id, text, { path: options.file, after: options.after }),
+    post: ({ actor, request, options }, [id, text]) => this.postLocal({ actor, request, id, text, options: { path: options.file, after: options.after } }),
     file: async (_, [id, entry, hash]) => boardFileResponse(await this.readEvidence(id, entry, hash)),
     list: ({ filter }, [after]) => this.listTasks(filter, after),
     reactions: ({ actor, edit }, [id]) => this.tasks.reactionGroups(actor, id, edit.entry),
@@ -192,10 +192,10 @@ export abstract class BoardServiceRoutes extends BoardServiceReplies {
     history: (_, [id, after]) => this.history(after, id),
     wait: ({ signal }, [after, id]) => this.wait(after, signal, id),
     create: ({ actor, request, body, options }, [text, ...needs]) =>
-      this.createTask(actor, request, { action: 'create', text, needs, assignee: options.assignee,
-        labels: body.labels === undefined ? undefined : planLabels(labelEdits(body.labels)) }, !!options.createClaim),
+      this.createTask({ actor, request, create: { action: 'create', text, needs, assignee: options.assignee,
+        labels: body.labels === undefined ? undefined : planLabels(labelEdits(body.labels)) }, claim: !!options.createClaim }),
     cancel: ({ actor, request }, [id, reason]) => this.ownerControl(actor, request, { action: 'cancel', id, reason }),
     reopen: ({ actor, request }, [id]) => this.ownerControl(actor, request, { action: 'reopen', id }),
-    unblock: ({ actor, request }, [id, epoch]) => this.workerControl(actor, request, 'unblock', id, epoch)
+    unblock: ({ actor, request }, [id, epoch]) => this.workerControl({ actor, request, action: 'unblock', id, epoch })
   });
 }

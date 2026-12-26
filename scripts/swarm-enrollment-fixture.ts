@@ -51,14 +51,14 @@ export async function verifyForumEnrollment({ board, config, post, owner, proof,
   await assert.rejects(joinWorker(file('enrollment-extra.key')), /used up/i);
   assert.deepEqual((await cli('space', 'list', '--credential-file', key)).items, []);
   const spaces = board.spaces!;
-  const grant = await spaces.grant(
-    { member: owner },
-    proof.board,
-    proof.path,
-    'agent:' + worker.agent,
-    'reader',
-    'enrolled-reviewer'
-  );
+  const grant = await spaces.grant({
+    reader: { member: owner },
+    name: proof.board,
+    pattern: proof.path,
+    target: 'agent:' + worker.agent,
+    rights: 'reader',
+    request: 'enrolled-reviewer'
+  });
   const out = file('enrolled-read-back.patch');
   await cli(
     'space',

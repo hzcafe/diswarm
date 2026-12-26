@@ -220,13 +220,13 @@ test('native task discussion records Discord evidence and exact replies once thr
   });
   const open = () => {
     const store = new Store(join(state, 'discordex.sqlite'));
-    const board = new BoardService(
+    const board = new BoardService({
       store,
-      '7',
-      () => {},
+      forum: '7',
+      flush: () => {},
       config,
-      async (user, channel) => user === member && ['89', '90'].includes(channel)
-    );
+      discordAccess: async (user, channel) => user === member && ['89', '90'].includes(channel)
+    });
     const inbox = new BoardInbox(
       board,
       store,
@@ -277,27 +277,27 @@ test('native task discussion records Discord evidence and exact replies once thr
     // Older bridge facts kept attachment IDs on the source, without a per-file Discord ID.
     const oldSource = { channel: '89', message: '83' };
     const oldFile = { name: 'legacy.txt', kind: 'file' as const, hash, size: data.length };
-    await board.recordDiscordReply(
-      'discord:' + member,
-      'discord-message:83:0',
-      { action: 'discord-post', task: stagedTask.id, source: oldSource },
-      stagedTask,
-      { source: { ...oldSource, attachmentIds: ['420'] }, text: 'Existing evidence', files: [oldFile] },
-      [{ ...oldFile, data }]
-    );
+    await board.recordDiscordReply({
+      actor: 'discord:' + member,
+      request: 'discord-message:83:0',
+      input: { action: 'discord-post', task: stagedTask.id, source: oldSource },
+      task: stagedTask,
+      entry: { source: { ...oldSource, attachmentIds: ['420'] }, text: 'Existing evidence', files: [oldFile] },
+      files: [{ ...oldFile, data }]
+    });
     const untracked = { channel: '89', message: '84' };
-    await board.recordDiscordReply(
-      'discord:' + member,
-      'discord-message:84:0',
-      { action: 'discord-post', task: stagedTask.id, source: untracked },
-      stagedTask,
-      {
+    await board.recordDiscordReply({
+      actor: 'discord:' + member,
+      request: 'discord-message:84:0',
+      input: { action: 'discord-post', task: stagedTask.id, source: untracked },
+      task: stagedTask,
+      entry: {
         source: untracked,
         text: 'Before the bridge recorded Discord attachment IDs',
         files: [oldFile]
       },
-      [{ ...oldFile, data }]
-    );
+      files: [{ ...oldFile, data }]
+    });
     for (const outgoing of store.outgoing()) store.delivered(outgoing, '81');
     await run('drain');
     const stage = await stageBoardTasks(state, '7', join(root, 'stages'), 'live');
@@ -314,10 +314,10 @@ test('native task discussion records Discord evidence and exact replies once thr
       text: stagedEdit.content,
       source: { channel: '89', message: '82', editedAt: 900 }
     });
-    const task = await board.createTask(
-      'discord:' + member,
-      '100',
-      {
+    const task = await board.createTask({
+      actor: 'discord:' + member,
+      request: '100',
+      create: {
         action: 'create',
         text: 'Collect member replies',
         assignee: 'agent:' + agent,
@@ -325,8 +325,8 @@ test('native task discussion records Discord evidence and exact replies once thr
         channel: '90',
         recordAfter: '100'
       },
-      false
-    );
+      claim: false
+    });
     await board.deliverNativeCards(
       async () => {},
       async () => '101'

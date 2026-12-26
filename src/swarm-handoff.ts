@@ -34,16 +34,13 @@ export class WorkerHandoffs {
       const reason = await this.stops.dispatchStop(j);
       if (reason) throw new Error(reason);
     };
-    await core.board.postWorker(principal(j.id), j.id + '-candidate', { run: j.id, key: 'candidate' }, j.task,
-      `Candidate for independent review at base ${base}.\n${summary}`,
-      async () => {
+    await core.board.postWorker({ actor: principal(j.id), request: j.id + '-candidate', input: { run: j.id, key: 'candidate' }, id: j.task, text: `Candidate for independent review at base ${base}.\n${summary}`, files: async () => {
         const snapshot = await this.readCandidate(handoff);
         if (!snapshot) throw new BoardEvidenceFull('The implementer did not supply a readable candidate patch within the attachment limit.');
         const error = this.digestError(handoff, snapshot.result.artifact.hash);
         if (error) throw new BoardEvidenceFull(error);
         return [{ ...snapshot.result.artifact, data: snapshot.bytes }];
-      }, submittedHash ? authorize : undefined
-    ).catch(error => {
+      }, authorize: submittedHash ? authorize : undefined }).catch(error => {
       if (isFull(error)) return core.finish(j, 'fail', error.message);
       throw error;
     });
@@ -55,17 +52,10 @@ export class WorkerHandoffs {
     const file = snapshot.result.artifact;
     const pair = core.review(j.id);
     if (!pair || pair.candidate || pair.reviewer || core.stopping(j)) return;
-    const { seq } = core.board.post(
-      principal(j.id),
-      j.id + '-candidate',
-      { hash: file.hash },
-      j.task,
-      {
+    const { seq } = core.board.post({ actor: principal(j.id), request: j.id + '-candidate', input: { hash: file.hash }, id: j.task, entry: {
         text: `Candidate for independent review at base ${base}. SHA-256 ${file.hash}.\n${summary}`,
         files: [file]
-      },
-      [{ ...file, data: snapshot.bytes }]
-    );
+      }, files: [{ ...file, data: snapshot.bytes }] });
     const candidate: ReviewCandidate = {
       entry: seq,
       hash: file.hash,
@@ -129,7 +119,7 @@ export class WorkerHandoffs {
       const pair = core.review(j.id);
       if (pair?.candidate !== review.candidate || pair.reviewer || core.stopping(j)) return;
       if (!j.ticket) {
-        core.board.work(principal(j.id), j.id + '-handoff', 'release', j.task, j.epoch);
+        core.board.work({ actor: principal(j.id), request: j.id + '-handoff', action: 'release', id: j.task, epoch: j.epoch });
         core.end(j); // The local replacement claim verifies that its predecessor has ended.
       }
       const next = this.reviewerSpec(j, spec, candidate);

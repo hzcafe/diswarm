@@ -6,12 +6,12 @@ import { nativeGrants, sameGrant } from './board-spaces-native.js';
 import { currentWatcher, managerPresent, runWatcher, watcherApi } from './board-spaces-watch-run.js';
 import { denied, digestRequest, watcherManagerRights, watcherRights, type Scoped, type SpaceReader } from './board-spaces-types.js';
 
-export type WatcherArgs = [reader: SpaceReader, name: string, path: string, gen: string];
-export type WatcherPageArgs = [reader: SpaceReader, name: string, path: string, before?: string];
-export type InspectWatcherArgs = [...WatcherArgs, before?: string];
-export type PreviewWatcherArgs = [reader: SpaceReader, name: string, path: string, input: unknown];
-export type InstallWatcherArgs = [...PreviewWatcherArgs, expected: string, request: string];
-export type RemindWatcherArgs = [...WatcherArgs, delay: string, text: string, request: string];
+export type WatcherArgs = { reader: SpaceReader; name: string; path: string; gen: string };
+export type WatcherPageArgs = { reader: SpaceReader; name: string; path: string; before?: string };
+export type InspectWatcherArgs = WatcherArgs & { before?: string };
+export type PreviewWatcherArgs = { reader: SpaceReader; name: string; path: string; input: unknown };
+export type InstallWatcherArgs = PreviewWatcherArgs & { expected: string; request: string };
+export type RemindWatcherArgs = WatcherArgs & { delay: string; text: string; request: string };
 
 type WatchEvent = { type: string; cursor: string; message?: MessageView };
 
@@ -32,19 +32,19 @@ function channelWatcher(core: SpaceCore, scope: Scoped, path: string, gen: strin
   if (!watcher || watcher.space !== scope.space.id || watcher.channel !== path) throw denied();
   return watcher;
 }
-export function listWatchers(core: SpaceCore, ...[reader, name, path, before]: WatcherPageArgs) {
+export function listWatchers(core: SpaceCore, { reader, name, path, before }: WatcherPageArgs) {
   return useChannel(core, { reader, name, path, mode: 'read', rights: ['manage'] }, scope => {
     const page = core.watchers.list(scope.space.id, path, before);
     return { ...page, items: page.items.map((w) => watchView(w)) };
   });
 }
-export function inspectWatcher(core: SpaceCore, ...[reader, name, path, gen, before]: InspectWatcherArgs) {
+export function inspectWatcher(core: SpaceCore, { reader, name, path, gen, before }: InspectWatcherArgs) {
   return useChannel(core, { reader, name, path, mode: 'read', rights: ['manage'] }, scope => {
     const watcher = channelWatcher(core, scope, path, gen);
     return { ...watchView(watcher), ...core.watchers.effects(gen, before) };
   });
 }
-export function previewWatcher(core: SpaceCore, ...[reader, name, path, input]: PreviewWatcherArgs) {
+export function previewWatcher(core: SpaceCore, { reader, name, path, input }: PreviewWatcherArgs) {
   return useChannel(core, { reader, name, path, mode: 'read', rights: watcherManagerRights }, async (scope) => {
     const spec = watchSpec(input);
     const previous = core.watchers.current(scope.space.id, path, spec.id);
@@ -60,7 +60,7 @@ export function previewWatcher(core: SpaceCore, ...[reader, name, path, input]: 
     };
   });
 }
-export function installWatcher(core: SpaceCore, ...[reader, name, path, input, expected, request]: InstallWatcherArgs) {
+export function installWatcher(core: SpaceCore, { reader, name, path, input, expected, request }: InstallWatcherArgs) {
   return useChannel(core, { reader, name, path, mode: 'write', rights: watcherManagerRights }, async (scope) => {
     core.archives.requireOpen(scope.space.id,path);
     const spec = watchSpec(input);
@@ -78,7 +78,7 @@ export function installWatcher(core: SpaceCore, ...[reader, name, path, input, e
     return watchView(currentWatcher(core, w.gen));
   });
 }
-export function stopWatcher(core: SpaceCore, ...[reader, name, path, gen]: WatcherArgs) {
+export function stopWatcher(core: SpaceCore, { reader, name, path, gen }: WatcherArgs) {
   return useChannel(core, { reader, name, path, mode: 'write', rights: ['manage'] }, async (scope) => {
     channelWatcher(core, scope, path, gen);
     await core.check(reader, 'write');
@@ -88,7 +88,7 @@ export function stopWatcher(core: SpaceCore, ...[reader, name, path, gen]: Watch
     return watchView(currentWatcher(core, gen));
   });
 }
-export function remindWatcher(core: SpaceCore, ...[reader, name, path, gen, delay, text, request]: RemindWatcherArgs) {
+export function remindWatcher(core: SpaceCore, { reader, name, path, gen, delay, text, request }: RemindWatcherArgs) {
   return useChannel(core, { reader, name, path, mode: 'write', rights: watcherManagerRights }, async (scope) => {
     core.archives.requireOpen(scope.space.id,path);
     const w = channelWatcher(core, scope, path, gen);

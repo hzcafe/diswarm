@@ -48,7 +48,7 @@ test('an evidence post outside the page controls visibility until the final data
   await using f = inboxFixture();
   const dst = await f.add('Destination'); const source = await f.add('Evidence');
   const entry = { text: 'Candidate GIF' };
-  const { seq } = f.board.post('discord:' + owner, 'quote', entry, source.task, entry);
+  const { seq } = f.board.post({ actor: 'discord:' + owner, request: 'quote', input: entry, id: source.task, entry });
   await f.propose(dst.task, 'Which preview?', [{ task: source.task, seq }]);
   expect((await f.page()).count).toBe(1);
   f.reset(async id => { if (id === source.channel) throw Object.assign(new Error('Missing Access'), { status: 403 }); });
@@ -66,7 +66,7 @@ test('a question switched to an unchecked evidence source mid-read disappears un
   const original = await f.propose(dst.task, 'Which preview?');
   await f.seed(1);
   const entry = { text: 'Unpublished design' };
-  const { seq } = f.board.post('discord:' + owner, 'extra', entry, source.task, entry);
+  const { seq } = f.board.post({ actor: 'discord:' + owner, request: 'extra', input: entry, id: source.task, entry });
   f.reset(async id => {
     if (id !== 'roles') return;
     f.reset();

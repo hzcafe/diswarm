@@ -40,12 +40,12 @@ test('channel, thread and board acknowledgements advance only to the displayed h
     const key = join(f.dir, 'worker.key');
   try {
     await b().create(owner, board);
-    await b().channel(owner, board, path, true, 'path');
-    const root = await b().post(owner, board, path, 'review root', 'root');
+    await b().channel({ reader: owner, name: board, path, privateChannel: true, request: 'path' });
+    const root = await b().post({ reader: owner, name: board, path, text: 'review root', request: 'root' });
     await f
       .run('pair', alice, 'writer', '--credential-file', key)
-      .then((r) => b().grant(owner, board, path, 'agent:' + r.agent, 'writer', 'worker'));
-    await b().grant(owner, board, path, 'discord:' + bob, 'reader', 'reader');
+      .then((r) => b().grant({ reader: owner, name: board, pattern: path, target: 'agent:' + r.agent, rights: 'writer', request: 'worker' }));
+    await b().grant({ reader: owner, name: board, pattern: path, target: 'discord:' + bob, rights: 'reader', request: 'reader' });
     const cli = credentialCommands(f.run, key, 'space');
     async function post(text: string, re?: string) {
       const c = await openBoardConnection(f.dir, board, path, key);
@@ -64,8 +64,8 @@ test('channel, thread and board acknowledgements advance only to the displayed h
     expect((await cli('unread', board, path)).unread).toBe(0);
     await post('someone else started a topic');
     await post('first reply', root.id);
-    const own = await b().unread(owner, board, path);
-      const other = await b().unread(peer, board, path);
+    const own = await b().unread({ reader: owner, name: board, path });
+      const other = await b().unread({ reader: peer, name: board, path });
     expect(own).toMatchObject({ unread: 1, forMe: 1, threads: 1 });
     expect(other).toMatchObject({ unread: 1, forMe: 0, threads: 0 });
     await expect(b().markRead(peer, board, own.receipt)).rejects.toThrow();
@@ -88,36 +88,36 @@ test('channel, thread and board acknowledgements advance only to the displayed h
     expect(again.content).toContain('1 reply for me');
     const exact = await mobile({ button: again.control('Open first unread reply') });
     expect(exact.embeds[0]!.description).toBe('second reply');
-    await b().followThread(peer, board, path, root.id, true);
-    expect((await b().unread(peer, board, path, root.id)).forMe).toBe(0);
+    await b().followThread({ reader: peer, name: board, path, message: root.id, follow: true });
+    expect((await b().unread({ reader: peer, name: board, path, message: root.id })).forMe).toBe(0);
     await post('third reply', root.id);
-    await b().followThread(peer, board, path, root.id, true);
-    expect((await b().unread(peer, board, path, root.id)).forMe).toBe(1);
-    await b().followThread(peer, board, path, root.id, false);
+    await b().followThread({ reader: peer, name: board, path, message: root.id, follow: true });
+    expect((await b().unread({ reader: peer, name: board, path, message: root.id })).forMe).toBe(1);
+    await b().followThread({ reader: peer, name: board, path, message: root.id, follow: false });
     await post('@[discord:' + bob + '] direct mention', root.id);
-    expect((await b().unread(peer, board, path, root.id)).forMe).toBe(1);
+    expect((await b().unread({ reader: peer, name: board, path, message: root.id })).forMe).toBe(1);
     const beta = 'beta';
       const gamma = 'gamma';
-    for (const p of [beta, gamma]) await b().channel(owner, board, p, true, p);
-    const g = await b().grant(owner, board, beta, 'discord:' + bob, 'reader', 'beta-reader');
-    await b().post(owner, board, beta, 'beta root', 'beta-root');
-    await b().post(owner, board, gamma, 'gamma root', 'gamma-root');
-    const all = await b().unread(peer, board);
+    for (const p of [beta, gamma]) await b().channel({ reader: owner, name: board, path: p, privateChannel: true, request: p });
+    const g = await b().grant({ reader: owner, name: board, pattern: beta, target: 'discord:' + bob, rights: 'reader', request: 'beta-reader' });
+    await b().post({ reader: owner, name: board, path: beta, text: 'beta root', request: 'beta-root' });
+    await b().post({ reader: owner, name: board, path: gamma, text: 'gamma root', request: 'gamma-root' });
+    const all = await b().unread({ reader: peer, name: board });
     expect(all.items.map((x) => x.key)).not.toContain(gamma);
-    await b().revoke(owner, board, g.id, 'revoke');
-    await b().grant(owner, board, gamma, 'discord:' + bob, 'reader', 'gamma-reader');
+    await b().revoke({ reader: owner, name: board, id: g.id, request: 'revoke' });
+    await b().grant({ reader: owner, name: board, pattern: gamma, target: 'discord:' + bob, rights: 'reader', request: 'gamma-reader' });
     await post('after mark-all panel opened');
     await f.restart();
     expect(await b().markRead(peer, board, all.receipt)).toEqual({ channels: 1 });
-    const current = await b().unread(peer, board, path);
+    const current = await b().unread({ reader: peer, name: board, path });
     expect(current).toMatchObject({ unread: 1, forMe: 0, threads: 0 });
-    expect((await b().unread(peer, board, gamma)).unread).toBe(1);
-    await b().grant(owner, board, beta, 'discord:' + bob, 'reader', 'beta-again');
-    expect((await b().unread(peer, board, beta)).unread).toBe(1);
+    expect((await b().unread({ reader: peer, name: board, path: gamma })).unread).toBe(1);
+    await b().grant({ reader: owner, name: board, pattern: beta, target: 'discord:' + bob, rights: 'reader', request: 'beta-again' });
+    expect((await b().unread({ reader: peer, name: board, path: beta })).unread).toBe(1);
     await b().markRead(owner, board, own.receipt);
-    expect((await b().unread(owner, board, path)).unread).toBe(2);
+    expect((await b().unread({ reader: owner, name: board, path })).unread).toBe(2);
     expect((await cli('unread', board, path)).unread).toBe(0);
-    await expect(b().unread(peer, board, path, 'h' + recent)).rejects.toThrow();
+    await expect(b().unread({ reader: peer, name: board, path, message: 'h' + recent })).rejects.toThrow();
   } finally {
     await f.close();
   }
@@ -130,26 +130,26 @@ test('an imported archive adds no unread posts and a Board acknowledgement spans
     const { prepareHistory } = await import('../src/msgboard-bundle.js');
     await b.create(owner, board);
     const archive = 'archive';
-    await b.channel(owner, board, archive, false, 'archive');
-    await b.grant(owner, board, '*', 'discord:' + bob, 'reader', 'reader');
+    await b.channel({ reader: owner, name: board, path: archive, privateChannel: false, request: 'archive' });
+    await b.grant({ reader: owner, name: board, pattern: '*', target: 'discord:' + bob, rights: 'reader', request: 'reader' });
     const bundle = await prepareHistory(f.dir, forum, join(import.meta.dir, 'fixtures/msgboard-public-channel.zip'));
-    const preview = await b.transferHistory(owner, board, archive, bundle.digest);
-    await b.transferHistory(owner, board, archive, bundle.digest, preview.expected);
-    expect((await b.history(peer, board, archive)).items.length).toBeGreaterThan(0);
-    expect((await b.unread(peer, board, archive)).unread).toBe(0);
+    const preview = await b.transferHistory({ reader: owner, name: board, path: archive, digest: bundle.digest });
+    await b.transferHistory({ reader: owner, name: board, path: archive, digest: bundle.digest, confirmation: preview.expected });
+    expect((await b.history({ reader: peer, name: board, path: archive })).items.length).toBeGreaterThan(0);
+    expect((await b.unread({ reader: peer, name: board, path: archive })).unread).toBe(0);
     for (let i = 0; i < 14; i++) {
       const channelPath = 'review/' + String(i).padStart(2, '0');
-      await b.channel(owner, board, channelPath, false, channelPath);
-      await b.post(owner, board, channelPath, 'pending', channelPath + '-post');
+      await b.channel({ reader: owner, name: board, path: channelPath, privateChannel: false, request: channelPath });
+      await b.post({ reader: owner, name: board, path: channelPath, text: 'pending', request: channelPath + '-post' });
     }
-    const all = await b.unread(peer, board);
-      const next = await b.unread(peer, board, undefined, undefined, all.next!);
+    const all = await b.unread({ reader: peer, name: board });
+      const next = await b.unread({ reader: peer, name: board, path: undefined, message: undefined, after: all.next! });
     expect(all.items.length).toBe(12);
     expect(next.items.map((e) => e.key)).toEqual(['review/12', 'review/13']);
     expect(next.unread).toBe(14);
-    await b.post(owner, board, 'review/13', 'newer', 'new');
+    await b.post({ reader: owner, name: board, path: 'review/13', text: 'newer', request: 'new' });
     await b.markRead(peer, board, all.receipt);
-    expect((await b.unread(peer, board)).items.map((e) => [e.key, e.unread])).toEqual([['review/13', 1]]);
+    expect((await b.unread({ reader: peer, name: board })).items.map((e) => [e.key, e.unread])).toEqual([['review/13', 1]]);
   } finally {
     await f.close();
   }
@@ -186,9 +186,9 @@ test('a deleted message withdraws its unread count and expired receipts can be r
     const key = join(f.dir, 'agent.key');
   try {
     await b.create(owner, board);
-    await b.channel(owner, board, path, true, 'path');
+    await b.channel({ reader: owner, name: board, path, privateChannel: true, request: 'path' });
     const { agent } = await f.run('pair', alice, 'writer', '--credential-file', key);
-    await b.grant(owner, board, path, 'agent:' + agent, 'writer', 'worker');
+    await b.grant({ reader: owner, name: board, pattern: path, target: 'agent:' + agent, rights: 'writer', request: 'worker' });
     const c = await openBoardConnection(f.dir, board, path, key);
     try {
       const send = async (route: string, body: object) => {
@@ -201,15 +201,15 @@ test('a deleted message withdraws its unread count and expired receipts can be r
         return res.json();
       };
       const { message } = await send('/messages', { channel: path, text: 'Temporary post' });
-      const once = await b.unread(owner, board, path);
+      const once = await b.unread({ reader: owner, name: board, path });
       expect(once.unread).toBe(1);
       await send('/messages/' + message.id + '/delete', {});
-      expect((await b.unread(owner, board, path)).unread).toBe(0);
+      expect((await b.unread({ reader: owner, name: board, path })).unread).toBe(0);
       f.store.db.query('UPDATE board_browser_controls SET expires=0 WHERE token=?').run(once.receipt);
       await expect(b.markRead(owner, board, once.receipt)).rejects.toThrow('unavailable');
-      expect(await b.markRead(owner, board, (await b.unread(owner, board, path)).receipt)).toEqual({ channels: 1 });
+      expect(await b.markRead(owner, board, (await b.unread({ reader: owner, name: board, path })).receipt)).toEqual({ channels: 1 });
       f.store.db.query('UPDATE board_read_enrollment SET head=100000 WHERE actor=?').run('agent:' + agent);
-      await expect(b.unread(owner, board, path)).rejects.toThrow('matching backup');
+      await expect(b.unread({ reader: owner, name: board, path })).rejects.toThrow('matching backup');
     } finally {
       await c.close();
     }

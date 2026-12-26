@@ -126,9 +126,9 @@ test('withdrawing the originating channel blocks a pending upload, cached pictur
       const actor = 'agent:' + agent;
     const spaces = f.board.spaces!;
     await spaces.create(founder, space);
-    await spaces.channel(founder, space, path, true, 'create');
-    const workerGrant = await spaces.grant(founder, space, path, actor, 'writer', 'worker');
-    const memberGrant = await spaces.grant(founder, space, path, 'discord:' + bob, 'reader', 'owner');
+    await spaces.channel({ reader: founder, name: space, path, privateChannel: true, request: 'create' });
+    const workerGrant = await spaces.grant({ reader: founder, name: space, pattern: path, target: actor, rights: 'writer', request: 'worker' });
+    const memberGrant = await spaces.grant({ reader: founder, name: space, pattern: path, target: 'discord:' + bob, rights: 'reader', request: 'owner' });
     const first = await worker('space', 'post', space, path, 'Contribution');
     const origin = await openBoardConnection(f.dir, space, path, key);
     try {
@@ -180,7 +180,7 @@ test('withdrawing the originating channel blocks a pending upload, cached pictur
       channel: '81',
       member: bob,
       fetchPicture: async () => {
-        await spaces.revoke(founder, space, memberGrant.id, 'withdraw-owner');
+        await spaces.revoke({ reader: founder, name: space, id: memberGrant.id, request: 'withdraw-owner' });
         return sharp({ create: { width: 3, height: 3, channels: 3, background: 'red' } })
           .png()
           .toBuffer();
@@ -209,7 +209,7 @@ test('withdrawing the originating channel blocks a pending upload, cached pictur
       const res = await mark();
       expect(res.ok).toBe(true);
       expect(await res.text()).toContain('<svg');
-      await spaces.revoke(founder, space, workerGrant.id, 'withdraw-worker');
+      await spaces.revoke({ reader: founder, name: space, id: workerGrant.id, request: 'withdraw-worker' });
       expect((await mark()).ok).toBe(false);
       const target = join(f.dir, 'hidden.png');
       await expect(worker('space', 'picture', space, 'me', '--output', target)).rejects.toThrow();

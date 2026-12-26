@@ -84,7 +84,7 @@ export const interactGuests: BoardButtonHandler = savedForumPanel({
   const action = 'action' in selection ? selection.action : undefined; const path = 'path' in selection ? selection.path : '';
   const confirmation = source.kind === 'control' && source.control.kind === 'guestAccess'
     ? { panel: source.control, request: source.token } : undefined;
-  const result = await spaces.guestAccess(member, name, target, action ?? undefined, path, confirmation);
+  const result = await spaces.guestAccess({ member, input: name, target, action: action ?? undefined, path, confirmation });
   const lines = guestHeading(target, result.view.guest, name);
   const buttons: ButtonBuilder[] = action
     ? actionButtons(lines, { action, path, panel: result.panel, save })

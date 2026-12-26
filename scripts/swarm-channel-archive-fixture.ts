@@ -31,8 +31,8 @@ export async function verifyForumChannelArchive({ board, store, config, rest, po
   const details = async () => phone({ button: (await open()).control('Channel info') });
   const key = join(config.stateDir, 'replacement-agent.key');
   const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
-  await spaces.channel(viewer, name, lane, true, 'archive-lane');
-  const grant = await spaces.grant(viewer, name, lane, 'agent:' + agent, 'writer', 'archive-fx-writer');
+  await spaces.channel({ reader: viewer, name, path: lane, privateChannel: true, request: 'archive-lane' });
+  const grant = await spaces.grant({ reader: viewer, name, pattern: lane, target: 'agent:' + agent, rights: 'writer', request: 'archive-fx-writer' });
   const socket = await openBoardConnection(config.stateDir, name, lane, key);
   const headers = { authorization: 'Bearer ' + socket.token };
   const sdk = (route: string, data?: unknown) =>
@@ -121,7 +121,7 @@ export async function verifyForumChannelArchive({ board, store, config, rest, po
     const followup = (await normal.json()).message.id;
     const again = await phone({ button: reopened.control('Archive channel') });
     assert((await phone({ button: again.control('Confirm archive') })).content.includes('Revision 3'));
-    await spaces.revoke(viewer, name, grant.id, 'withdraw-archive-writer');
+    await spaces.revoke({ reader: viewer, name, id: grant.id, request: 'withdraw-archive-writer' });
     assert.equal((await sdk('/attachments/' + file)).status, 404);
     assert(!JSON.stringify(board.tasks.events(0, task)).includes(marker));
     assert.equal(

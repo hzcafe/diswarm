@@ -44,8 +44,8 @@ export function inboxFixture(serial = false) {
     } }
   };
   const access = discordBoardAccess(client as unknown as Client, config);
-  const board = new BoardService(store, forum, () => {}, { ...config, projectRoots: [] },
-    serial ? (member, channel, mode, message) => access(member, channel, mode, message) : access);
+  const board = new BoardService({ store, forum, flush: () => {}, config: { ...config, projectRoots: [] },
+    discordAccess: serial ? (member, channel, mode, message) => access(member, channel, mode, message) : access });
   const token = randomBytes(32).toString('base64url');
   const { agent } = board.decisions.pair(token, owner, 'author');
   const add = async (name: string) => {

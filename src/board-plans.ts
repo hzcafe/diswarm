@@ -240,6 +240,6 @@ export class BoardPlans {
   private postSummary({ actor, name, ids }: PlanRun, origin: Origin) {
     const count = ids.size;
     const message = `Applied plan ${name} · ${count} task${count === 1 ? '' : 's'} owned by ${actor}. Use /diswarm task plan-status with this key for the task IDs.`;
-    this.board.post(actor,'plan-summary-'+sha256Hex(name),{ plan:name },origin.task,{ text:message },[],{ owner:actor.slice('discord:'.length),recordAfter:origin.recordAfter });
+    this.board.post({ actor,request: 'plan-summary-'+sha256Hex(name),input: { plan:name },id: origin.task,entry: { text:message },files: [],source: { owner:actor.slice('discord:'.length),recordAfter:origin.recordAfter } });
   }
 }

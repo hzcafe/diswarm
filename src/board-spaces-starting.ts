@@ -9,14 +9,14 @@ import { channelAccess, existingChannel, foundingGrant, native, occupied } from 
 import { SpaceUnavailable, boardName, denied, exact, user, type Scoped, type Space, type SpaceReader } from './board-spaces-types.js';
 
 type Authorized = { name: string; space: string; channels: Array<{ path: string; writing: boolean; manager: boolean }> };
-export type GuestAccessArgs = [
-  member: string,
-  input: string,
-  target: string,
-  action?: GuestAction,
-  path?: string,
-  confirmation?: { panel: GuestPanel; request: string }
-];
+export type GuestAccessArgs = {
+  member: string;
+  input: string;
+  target: string;
+  action?: GuestAction;
+  path?: string;
+  confirmation?: { panel: GuestPanel; request: string };
+};
 type GuestResult = { view: ReturnType<SpaceCore['guests']['view']>; panel?: GuestPanel };
 type GuestRequest = { name: string; target: string; action: GuestAction; path: string; manager: boolean };
 
@@ -137,7 +137,7 @@ function guestOwner(core: SpaceCore, scope: Scoped, member: string, target: stri
   if (!owner || (!canManage && !ownAgent && scope.who.actor !== target)) throw denied();
   return { owner, ownAgent, canManage };
 }
-export function guestAccess(core: SpaceCore, [member, input, target, action, path = '', confirmation]: GuestAccessArgs) {
+export function guestAccess(core: SpaceCore, { member, input, target, action, path = '', confirmation }: GuestAccessArgs) {
   const name = boardName(input);
   return use(core, { reader: { member }, name, mode: action ? 'write' : 'read' }, async (scope): Promise<GuestResult> => {
     const { who, space } = scope;

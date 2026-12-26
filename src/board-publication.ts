@@ -262,15 +262,15 @@ function commitPublication(p: Publishing) {
   if (revision !== undefined) throw new Error('Publish the original reply before selecting a correction.');
   const key = 'native-publication-' + sha256Json([origin, native]);
   const publication = { origin, native, recordAfter: binding.boundary, adoption: binding.adoption };
-  const { seq } = board.post(
+  const { seq } = board.post({
     actor,
-    key,
-    { publication, digest },
-    task,
-    { text: m.text, replyTo, files: artifacts },
-    m.files,
-    { publication }
-  );
+    request: key,
+    input: { publication, digest },
+    id: task,
+    entry: { text: m.text, replyTo, files: artifacts },
+    files: m.files,
+    source: { publication }
+  });
   recordPublication(store, forum, { ...binding, origin, native, actor, digest, entry: seq });
   return settledReceipt(p);
 }

@@ -183,7 +183,7 @@ export abstract class BoardServiceRequests extends BoardServiceRoutes {
       const { spaces } = this;
       if (!spaces || !bearer)
         {throw new Error('Named Boards require an enabled forum and an enrolled agent credential.');}
-      return spaces.command({ credential: bearer }, args.slice(1), request, body.cursor, req.signal);
+      return spaces.command({ reader: { credential: bearer }, words: args.slice(1), request, cursor: body.cursor, signal: req.signal });
     }],
     ['picture', call => this.picture(call)],
     ['runtime', ({ bearer, id, epoch, args, request }) => {
@@ -210,7 +210,7 @@ export abstract class BoardServiceRequests extends BoardServiceRoutes {
     const lease = leaseArguments(args);
     if (!lease) throw new Error(boardUsage);
     const [operation, task, term, result] = lease;
-    return this.workerControl(actor, request, operation, task, term, result);
+    return this.workerControl({ actor, request, action: operation, id: task, epoch: term, result });
   }
   private route(call: Call) {
     const { action, authorization, bearer, args, request, signal, edit, options } = call;

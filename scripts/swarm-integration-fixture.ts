@@ -69,7 +69,7 @@ export async function verifyIntegration({ board, config, forumPost, owner, agent
     await phone({ button: approve });
     const denied = await fetch(conn.url + '/inbox/' + key, { headers: { authorization: 'Bearer ' + conn.token } });
     assert.equal(denied.status, 404);
-    const status = (await board.spaces!.integrationStatus({ member: owner }, name, lane))[0]!;
+    const status = (await board.spaces!.integrationStatus({ reader: { member: owner }, name, channel: lane }))[0]!;
     assert.equal(status.grant, null);
     assert.equal(status.history.find((h) => h.grant === grant)?.handoffs.acked, 1);
     return { installation: key, grant, lane, ...receipt };

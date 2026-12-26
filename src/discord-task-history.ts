@@ -134,7 +134,7 @@ export async function interactTaskHistory(
     if (!board || !channel || !threadIn(input.channel, forum))
       {throw new Error('Open history in a task post.');}
     const { id, boundary, cursor, selected } = historyRequest(input);
-    const page = await board.postHistory(input.user.id, channel, id, boundary, startAt(selected, cursor));
+    const page = await board.postHistory({ member: input.user.id, channel, id, boundary, before: startAt(selected, cursor) });
     if (selected !== null) await showEntry(input, board, { page, channel, selected });
     else await showPage(input, page, cursor);
   } catch (error) {

@@ -30,17 +30,17 @@ test('a multi-Board invitation checks every authority before spending a slot and
     action: 'withdraw' | 'restrict' | 'invite-read' | 'invite-write',
     path = ''
   ) => {
-    const r = await spaces().guestAccess(manager, board, guest, action, path);
-    await spaces().guestAccess(manager, board, guest, action, path, {
+    const r = await spaces().guestAccess({ member: manager, input: board, target: guest, action, path });
+    await spaces().guestAccess({ member: manager, input: board, target: guest, action, path, confirmation: {
       panel: r.panel!,
       request: 'access-' + ++serial
-    });
+    } });
   };
   try {
     for (const name of ['alpha', 'beta']) {
       await spaces().create(creator, name);
-      await spaces().channel(creator, name, 'scope', true, 'scope');
-      await spaces().channel(creator, name, 'hidden', true, 'hidden');
+      await spaces().channel({ reader: creator, name, path: 'scope', privateChannel: true, request: 'scope' });
+      await spaces().channel({ reader: creator, name, path: 'hidden', privateChannel: true, request: 'hidden' });
       await access(name, 'restrict');
       await access(name, 'invite-write', 'scope');
     }
@@ -96,9 +96,9 @@ test('a channel manager can enroll their worker on the managed path and remove i
     const key = join(f.dir, 'worker.key');
   try {
     await spaces.create(founder, 'studio');
-    await spaces.channel(founder, 'studio', 'owned', true, 'managed');
-    await spaces.channel(founder, 'studio', 'shared', false, 'shared');
-    await spaces.grant(founder, 'studio', 'owned', 'discord:' + alice, 'manager', 'manage-owned');
+    await spaces.channel({ reader: founder, name: 'studio', path: 'owned', privateChannel: true, request: 'managed' });
+    await spaces.channel({ reader: founder, name: 'studio', path: 'shared', privateChannel: false, request: 'shared' });
+    await spaces.grant({ reader: founder, name: 'studio', pattern: 'owned', target: 'discord:' + alice, rights: 'manager', request: 'manage-owned' });
     const { id } = await f.run('enrollment', 'prepare', alice, '1', 'never', '--invite-file', src);
     const edited = await chooseStartingChannel(phone, { id, board: 'studio', path: 'owned', rights: 'write' });
     const legacy = {
@@ -116,10 +116,10 @@ test('a channel manager can enroll their worker on the managed path and remove i
     expect((await worker('channels', 'studio')).items).toEqual(['owned']);
     await worker('post', 'studio', 'owned', 'allowed');
     const target = 'agent:' + agent;
-    await expect(spaces.guestAccess(alice, 'studio', target, 'restore')).rejects.toThrow();
-    await expect(spaces.guestAccess(alice, 'studio', target, 'invite-write', 'shared')).rejects.toThrow();
-    const { panel } = await spaces.guestAccess(alice, 'studio', target, 'withdraw', 'owned');
-    await spaces.guestAccess(alice, 'studio', target, 'withdraw', 'owned', { panel: panel!, request: 'withdraw' });
+    await expect(spaces.guestAccess({ member: alice, input: 'studio', target, action: 'restore' })).rejects.toThrow();
+    await expect(spaces.guestAccess({ member: alice, input: 'studio', target, action: 'invite-write', path: 'shared' })).rejects.toThrow();
+    const { panel } = await spaces.guestAccess({ member: alice, input: 'studio', target, action: 'withdraw', path: 'owned' });
+    await spaces.guestAccess({ member: alice, input: 'studio', target, action: 'withdraw', path: 'owned', confirmation: { panel: panel!, request: 'withdraw' } });
     await expect(worker('history', 'studio', 'owned')).rejects.toThrow();
   } finally {
     await f.close();
@@ -138,7 +138,7 @@ test('a failed guest grant rolls back the worker, every grant and the invitation
     const { id } = await f.run('enrollment', 'prepare', alice, '1', 'never', '--invite-file', src);
     for (const name of ['zeta', 'alpha']) {
       await spaces.create(founder, name);
-      await spaces.channel(founder, name, 'notes', true, 'notes');
+      await spaces.channel({ reader: founder, name, path: 'notes', privateChannel: true, request: 'notes' });
       await chooseStartingChannel(phone, { id, board: name, path: 'notes', rights: 'write' });
     }
     const card = await phone({ command: 'invitations', strings: { id } });
@@ -182,8 +182,8 @@ test('an enrollment keeps every starting Board locked until it commits, whatever
     const starting: Array<{ board: string; space: string; path: string; writing: boolean }> = [];
     for (const name of ['alpha', 'beta']) {
       await spaces.create(founder, name);
-      await spaces.channel(founder, name, 'owned', true, name);
-      await spaces.grant(founder, name, 'owned', 'discord:' + alice, 'manager', 'manage-' + name);
+      await spaces.channel({ reader: founder, name, path: 'owned', privateChannel: true, request: name });
+      await spaces.grant({ reader: founder, name, pattern: 'owned', target: 'discord:' + alice, rights: 'manager', request: 'manage-' + name });
       const { board, space, path } = await spaces.startingChannel(alice, name, 'owned');
       starting.push({ board, space, path, writing: false });
     }
@@ -208,7 +208,7 @@ test('an enrollment keeps every starting Board locked until it commits, whatever
       writes++;
       if (writes === 2)
         {change = spaces
-          .grant(founder, 'alpha', 'owned', 'discord:' + bob, 'reader', 'during-enrollment')
+          .grant({ reader: founder, name: 'alpha', pattern: 'owned', target: 'discord:' + bob, rights: 'reader', request: 'during-enrollment' })
           .then(() => order.push('permission changed'));}
       if (writes === 3) await Bun.sleep(200);
       return true;
@@ -231,7 +231,7 @@ test('unavailable starting channels keep their positions when paging an existing
     const { id } = await f.run('enrollment', 'prepare', alice, '1', 'never', '--invite-file', join(f.dir, 'invite.key'));
     const spaces = f.board.spaces!; const reader = { member: alice };
     const board = await spaces.create(reader, 'studio');
-    await spaces.channel(reader, board.name, 'c5', false, 'shared-channel');
+    await spaces.channel({ reader, name: board.name, path: 'c5', privateChannel: false, request: 'shared-channel' });
     const insert = f.store.db.query('INSERT INTO board_enrollment_channels VALUES(?,?,?,?,?,?)');
     for (let i = 0; i < 7; i++) insert.run(forum, id, board.id, board.name, 'c' + i, Number(i === 5));
     const first = await f.board.enrollmentInvites.selected(alice, id, 0);

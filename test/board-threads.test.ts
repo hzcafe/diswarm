@@ -19,9 +19,9 @@ test('Discord and the worker CLI keep the exact parent, canonical root, particip
     const agent = (await f.run('pair', alice, 'Reviewer', '--credential-file', key)).agent;
     const spaces = f.board.spaces!;
     await spaces.create(owner, name);
-    await spaces.channel(owner, name, path, true, 'channel');
-    const grant = await spaces.grant(owner, name, path, 'agent:' + agent, 'writer', 'allow');
-    const root = await spaces.post(owner, name, path, 'Choose the patch', 'root');
+    await spaces.channel({ reader: owner, name, path, privateChannel: true, request: 'channel' });
+    const grant = await spaces.grant({ reader: owner, name, pattern: path, target: 'agent:' + agent, rights: 'writer', request: 'allow' });
+    const root = await spaces.post({ reader: owner, name, path, text: 'Choose the patch', request: 'root' });
     const cliReply = (parent: string, body: string, id: string) =>
       run('reply', name, path, parent, body, '--as', 'reviewer', '--request-id', id);
     const one = await cliReply(root.id, 'I checked it', 'first');
@@ -46,9 +46,9 @@ test('Discord and the worker CLI keep the exact parent, canonical root, particip
     expect((await run('message', name, path, second.id)).thread).toBe(root.id);
     await phone(request);
     await expect(cliReply(second.id, 'I checked it', 'first')).rejects.toThrow('different input');
-    await spaces.channel(owner, name, 'unrelated', true, 'other-lane');
-    await expect(spaces.thread(owner, name, 'unrelated', root.id)).rejects.toThrow(/unavailable/);
-    await expect(spaces.reply(owner, name, 'unrelated', one.id, 'Wrong lane', 'wrong')).rejects.toThrow(
+    await spaces.channel({ reader: owner, name, path: 'unrelated', privateChannel: true, request: 'other-lane' });
+    await expect(spaces.thread({ reader: owner, name, path: 'unrelated', selected: root.id })).rejects.toThrow(/unavailable/);
+    await expect(spaces.reply({ reader: owner, name, path: 'unrelated', parent: one.id, text: 'Wrong lane', request: 'wrong' })).rejects.toThrow(
       /unavailable/
     );
     const third = await cliReply(second.id, 'Third', 'third');
@@ -57,7 +57,7 @@ test('Discord and the worker CLI keep the exact parent, canonical root, particip
     );
     await expect(cliReply(third.id, 'Fourth', 'fourth')).rejects.toThrow('lost reply receipt');
     f.store.db.exec('DROP TRIGGER lose_reply');
-    await spaces.post(owner, name, path, 'Other thread', 'separate');
+    await spaces.post({ reader: owner, name, path, text: 'Other thread', request: 'separate' });
     await f.restart();
     const fourth = await cliReply(third.id, 'Fourth', 'fourth');
     const first = await run('thread', name, path, second.id);
@@ -112,11 +112,11 @@ test('Discord and the worker CLI keep the exact parent, canonical root, particip
     const readOnly = (...args: string[]) => f.run('space', ...args, '--credential-file', observerKey);
     expect((await readOnly('thread', name, path, root.id)).root.id).toBe(root.id);
     await expect(readOnly('reply', name, path, root.id, 'forbidden')).rejects.toThrow(/unavailable/i);
-    const archived = await f.board.spaces!.changeArchive(owner, name, path, 0, true, 'archive');
+    const archived = await f.board.spaces!.changeArchive({ reader: owner, name, path, expected: 0, archived: true, request: 'archive' });
     expect((await run('thread', name, path, second.id)).participants).toBe(2);
     await expect(cliReply(second.id, 'Closed lane', 'closed')).rejects.toThrow(/archived/i);
-    await f.board.spaces!.changeArchive(owner, name, path, archived.revision, false, 'reopen');
-    await f.board.spaces!.revoke(owner, name, grant.id, 'withdraw');
+    await f.board.spaces!.changeArchive({ reader: owner, name, path, expected: archived.revision, archived: false, request: 'reopen' });
+    await f.board.spaces!.revoke({ reader: owner, name, id: grant.id, request: 'withdraw' });
     await expect(run('threads', name, path)).rejects.toThrow(/unavailable/);
     await expect(cliReply(third.id, 'Fourth', 'fourth')).rejects.toThrow(/unavailable/);
     f.access(async (_, ch) => ch !== '81');

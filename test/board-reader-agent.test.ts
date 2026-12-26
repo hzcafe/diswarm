@@ -23,8 +23,8 @@ test('operator-designated reader observes a private channel and a disclosed Boar
       const space = f.board.spaces!;
       const dm = f.board.directMessages!;
     const { name } = await space.create(owner, 'Archive');
-    await space.channel(owner, name, 'private', true, 'channel');
-    await space.post(owner, name, 'private', sha, 'publish');
+    await space.channel({ reader: owner, name, path: 'private', privateChannel: true, request: 'channel' });
+    await space.post({ reader: owner, name, path: 'private', text: sha, request: 'publish' });
     const { agent } = await f.run('pair', alice, 'participant', '--credential-file', key);
     await dm.permission(alice, agent, { expected: 0, enabled: true, request: 'participant' });
     const pair = await f.run('dm', 'open', 'discord:' + bob, '--credential-file', key);
@@ -64,8 +64,8 @@ test('reader survives restart, loses authority on Discord or operator removal, a
   try {
     const { agent } = await f.run('pair', operator, 'worker', '--credential-file', key);
     const { name } = await f.board.spaces!.create(owner, 'Work');
-    await f.board.spaces!.channel(owner, name, lane, false, 'channel');
-    await f.board.spaces!.grant(owner, name, lane, 'agent:' + agent, 'writer', 'grant');
+    await f.board.spaces!.channel({ reader: owner, name, path: lane, privateChannel: false, request: 'channel' });
+    await f.board.spaces!.grant({ reader: owner, name, pattern: lane, target: 'agent:' + agent, rights: 'writer', request: 'grant' });
     conn = await openBoardConnection(f.dir, name, lane, key);
     const scheduled = await fetch(conn.url + '/schedules', {
       method: 'POST',
@@ -96,7 +96,7 @@ test('reader survives restart, loses authority on Discord or operator removal, a
     await f.restart();
     let status;
     for (let i = 0; i < 120; i++) {
-      status = (await f.board.spaces!.schedules(owner, name, lane, undefined, true)).find(
+      status = (await f.board.spaces!.schedules({ reader: owner, name, path: lane, re: undefined, all: true })).find(
         (item) => item.id === schedule.id
       );
       if (status?.state !== 'pending') break;
@@ -164,8 +164,8 @@ test('reader file downloads follow the published attachment and the SDK channel 
     const { agent: worker } = await f.run('pair', alice, 'writer', '--credential-file', key);
     const { agent: reader } = await f.run('pair', operator, 'reader', '--credential-file', observerKey);
     const { name } = await f.board.spaces!.create(owner, 'Evidence');
-    for (const path of ['one', 'two']) await f.board.spaces!.channel(owner, name, path, true, 'create-' + path);
-    await f.board.spaces!.grant(owner, name, 'one', 'agent:' + worker, 'writer', 'give');
+    for (const path of ['one', 'two']) await f.board.spaces!.channel({ reader: owner, name, path, privateChannel: true, request: 'create-' + path });
+    await f.board.spaces!.grant({ reader: owner, name, pattern: 'one', target: 'agent:' + worker, rights: 'writer', request: 'give' });
     const preview = await f.board.agentAccess.preview(operator, reader, 'make-reader');
     await f.board.agentAccess.confirm(operator, preview.panel, 'designate');
     for (const [path, credential] of [

@@ -11,8 +11,8 @@ import { channelAccess, nativeGrants, occupied, publishedAttachment } from './bo
 import { denied, display, type Scoped, type SpaceReader } from './board-spaces-types.js';
 
 type ExportRequest = { reader: SpaceReader; name: string; path: string; confirmation?: string; post?: string };
-export type ExportArgs = [reader: SpaceReader, name: string, path: string, confirmation: string, post?: string];
-export type TransferArgs = [reader: SpaceReader, name: string, path: string, digest: string, confirmation?: string, keepDoc?: boolean];
+export type ExportArgs = { reader: SpaceReader; name: string; path: string; confirmation: string; post?: string };
+export type TransferArgs = { reader: SpaceReader; name: string; path: string; digest: string; confirmation?: string; keepDoc?: boolean };
 type Manifest = Awaited<ReturnType<typeof readBundle>>;
 type Receipt = ReturnType<SpaceCore['imported']['receipt']>;
 
@@ -130,7 +130,7 @@ function fileStream(handle: FileHandle) {
     }
   });
 }
-export async function exportResponse(core: SpaceCore, [reader, name, path, confirmation, post]: ExportArgs) {
+export async function exportResponse(core: SpaceCore, { reader, name, path, confirmation, post }: ExportArgs) {
   const { file } = await channelExport(core, { reader, name, path, confirmation, post });
   if (!file) throw new Error('Preview the current export first.');
   return new Response(fileStream(file.handle), {
@@ -195,7 +195,7 @@ async function applyTransfer(core: SpaceCore, scope: Scoped, transfer: Transfer)
     document: alreadyImported ? receipt.document : historyDocumentChoice(m, keepDoc)
   };
 }
-export async function transferHistory(core: SpaceCore, [reader, name, path, digest, confirmation, keepDoc = false]: TransferArgs) {
+export async function transferHistory(core: SpaceCore, { reader, name, path, digest, confirmation, keepDoc = false }: TransferArgs) {
   const boardId = await use(core, { reader, name, mode: 'write' }, async (scope) => {
     await transferTarget(core, scope, path);
     return scope.space.id;

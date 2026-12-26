@@ -19,14 +19,14 @@ function fixture() {
   const dir=mkdtempSync(join(tmpdir(),'board-reactions-')); const path=join(dir,'db.sqlite');
   let store=new Store(path); let allowed=true;
   const start=()=>{
-    const service=new BoardService(store,forum,()=>{},undefined,async()=>allowed);
+    const service=new BoardService({ store,forum,flush: ()=>{},config: undefined,discordAccess: async()=>allowed });
     service.listen(dir);
     return service;
   };
   let board=start();
   const task=board.act('discord:'+alice,'adopt',{action:'create',text:'Test reactions',needs:[],channel,recordAfter:'1100'});
   const source={channel,message:'1101'};
-  const entry=board.post('discord:'+bob,'msg',source,task.id,{text:'Check evidence',source}).seq;
+  const entry=board.post({ actor: 'discord:'+bob,request: 'msg',input: source,id: task.id,entry: {text:'Check evidence',source} }).seq;
   const run=boardCommands(dir);
   return {task,source,entry,dir,run,get board(){return board;},get store(){return store;},access(value:boolean){allowed=value;},
     async restart(){await board.close();store.close();store=new Store(path);store.db.query('DELETE FROM board_tasks').run();board=start();},
@@ -43,7 +43,7 @@ test('worker reactions normalize aliases, preserve attribution and receipts, and
     await expect(worker('react',f.task.id,'check')).rejects.toThrow('unavailable');
     grant();
     const source={...f.source,editedAt:2};
-    const edited=f.board.post('discord:'+bob,'edit',source,f.task.id,{text:'Check updated evidence',source}).seq;
+    const edited=f.board.post({ actor: 'discord:'+bob,request: 'edit',input: source,id: f.task.id,entry: {text:'Check updated evidence',source} }).seq;
     const target=['--entry',String(edited)];
     const first=await worker('react',f.task.id,'+1',...target,'--request-id','thumb');
     expect(first).toEqual({entry:f.entry,reactions:[{emoji:'thumbs_up',me:true,by:['agent:'+agent],count:1}]});
@@ -174,7 +174,7 @@ test('uncached Gateway events and mobile message links use only the adopted foru
   const board=discord['board']!;
   const task=board.act('discord:'+alice,'foo',{action:'create',text:'Check screenshot',needs:[],channel,recordAfter:'1100'});
   const source={channel,message:'1101'};
-  const entry=board.post('discord:'+bob,'native',source,task.id,{text:'Look here',source}).seq;
+  const entry=board.post({ actor: 'discord:'+bob,request: 'native',input: source,id: task.id,entry: {text:'Look here',source} }).seq;
   const native={guild_id:guild,channel_id:channel,message_id:source.message,user_id:alice,emoji:{name:'🌟',id:null},type:0};
   const inspect=async(message:string)=>{
     let output:{content:string;allowedMentions?:unknown}|undefined;
@@ -225,7 +225,7 @@ test('offline repair restores current reactions from multiple pages without revi
     await f.run('react',f.task.id,'wave');
     for (let i=0;i<103;i++) {
       const source={channel,message:String(1200+i)};
-      f.board.post('discord:'+alice,'m'+i,source,f.task.id,{text:'check',source});
+      f.board.post({ actor: 'discord:'+alice,request: 'm'+i,input: source,id: f.task.id,entry: {text:'check',source} });
     }
     await f.restart();
     let missing=false;

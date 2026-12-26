@@ -13,7 +13,7 @@ async function setup() {
   const { agent } = await f.run('pair', bob, 'reviewer', '--credential-file', key);
   const spaces = f.board.spaces!;
   const { name } = await spaces.create(owner, 'Pilot');
-  const grant = await spaces.grant(owner, name, '*', 'agent:' + agent, 'writer', 'grant-agent');
+  const grant = await spaces.grant({ reader: owner, name, pattern: '*', target: 'agent:' + agent, rights: 'writer', request: 'grant-agent' });
   const connection = await openBoardConnection(f.dir, name, lane, key);
   const request = (path: string, body?: unknown, headers?: Record<string, string>, signal?: AbortSignal) =>
     fetch(connection.url + path, {
@@ -67,7 +67,7 @@ test('published SDK and CLI use the same native Board, with exact lane grants an
     expect(api.paths['/grants']).toBeUndefined();
     expect(api.paths['/attachments/uploads']).toBeUndefined();
     expect((await request('/grants', {})).status).toBe(403);
-    await f.board.spaces!.post(owner, name, 'other', 'Private other lane', 'other');
+    await f.board.spaces!.post({ reader: owner, name, path: 'other', text: 'Private other lane', request: 'other' });
     expect((await request('/messages', { channel: 'other', text: 'outside' }, { 'x-board-can': '*=all' })).ok).toBe(
       false
     );
@@ -93,7 +93,7 @@ test('published SDK and CLI use the same native Board, with exact lane grants an
     expect(err).toBe('');
     expect(code).toBe(0);
     const { id, file } = JSON.parse(out);
-    expect((await f.board.spaces!.message(owner, name, lane, id)).text).toBe('Reviewed patch');
+    expect((await f.board.spaces!.message({ reader: owner, name, path: lane, id })).text).toBe('Reviewed patch');
     const sibling = await openBoardConnection(f.dir, name, 'other', key);
     try {
       const headers = { authorization: 'Bearer ' + sibling.token, 'content-type': 'application/json' };
@@ -128,7 +128,7 @@ test('published SDK and CLI use the same native Board, with exact lane grants an
         'whoami'
       ])
     ).toBe(0);
-    await f.board.spaces!.revoke(owner, name, x.grant.id, 'revoke');
+    await f.board.spaces!.revoke({ reader: owner, name, id: x.grant.id, request: 'revoke' });
     expect((await request('/attachments/' + file)).status).toBe(404);
     for (const table of ['board_events', 'outbox', 'inputs', 'approvals', 'bindings'])
       {expect(f.store.db.query('SELECT count(*) AS n FROM ' + table).get()).toEqual({ n: 0 });}
@@ -143,11 +143,11 @@ test('long polling and SSE resume across writes, advance filtered cursors, and n
     const { request, f, name, lane, owner } = x;
     const head = (await (await request('/events')).json()).cursor;
     const following = request('/events?after=' + head + '&wait=3');
-    await f.board.spaces!.post(owner, name, lane, 'one', 'first');
+    await f.board.spaces!.post({ reader: owner, name, path: lane, text: 'one', request: 'first' });
     const events = await (await following).json();
     expect(events.events.some((e: { message?: { text: string } }) => e.message?.text === 'one')).toBe(true);
     const after = events.cursor;
-    await f.board.spaces!.post(owner, name, 'other', 'an invisible event', 'hidden');
+    await f.board.spaces!.post({ reader: owner, name, path: 'other', text: 'an invisible event', request: 'hidden' });
     const skipped = await (await request('/events?after=' + after + '&wait=0.2')).json();
     expect(skipped.events).toEqual([]);
     expect(Number(skipped.cursor)).toBeGreaterThan(Number(after));
@@ -168,7 +168,7 @@ test('long polling and SSE resume across writes, advance filtered cursors, and n
     expect(second).not.toContain('invisible');
     const head2 = (await (await request('/events')).json()).cursor;
     const waiting = request('/events?wait=5&after=' + head2);
-    await f.board.spaces!.revoke(owner, name, x.grant.id, 'withdraw');
+    await f.board.spaces!.revoke({ reader: owner, name, id: x.grant.id, request: 'withdraw' });
     expect((await waiting).status).toBe(404);
     expect((await frames.read()).done).toBe(true);
     abort.abort();
@@ -221,7 +221,7 @@ test('two SDK connections contend for native task claims, resume a waiting pool,
         ).status
       ).toBe(404);
       f.access(async () => true);
-      expect((await f.board.spaces!.message(owner, name, lane, one.id)).text).toBe('Build');
+      expect((await f.board.spaces!.message({ reader: owner, name, path: lane, id: one.id })).text).toBe('Build');
     } finally {
       await newConnection.close();
     }
@@ -236,7 +236,7 @@ test('same-lane readers need a published reference to download staged bytes, and
     const { request, owner, lane, f, name, connection } = x;
     const peerKey = join(f.dir, 'peer.key');
     const { agent } = await f.run('pair', alice, 'second', '--credential-file', peerKey);
-    await f.board.spaces!.grant(owner, name, lane, 'agent:' + agent, 'reader', 'read-only');
+    await f.board.spaces!.grant({ reader: owner, name, pattern: lane, target: 'agent:' + agent, rights: 'reader', request: 'read-only' });
     const peer = await openBoardConnection(f.dir, name, lane, peerKey);
     try {
       const upload = await fetch(connection.url + '/attachments', {
@@ -253,11 +253,11 @@ test('same-lane readers need a published reference to download staged bytes, and
         await (await request('/messages', { re: root.id, text: 'Attached', attachments: [file.id] })).json()
       ).message;
       expect(await (await get()).text()).toBe('sample');
-      expect((await f.board.spaces!.download(owner, name, lane, reply.id, file.id)).bytes.toString()).toBe('sample');
-      await expect(f.board.spaces!.download(owner, name, lane, root.id, file.id)).rejects.toThrow('unavailable');
+      expect((await f.board.spaces!.download({ reader: owner, name, path: lane, messageId: reply.id, fileId: file.id })).bytes.toString()).toBe('sample');
+      await expect(f.board.spaces!.download({ reader: owner, name, path: lane, messageId: root.id, fileId: file.id })).rejects.toThrow('unavailable');
       expect((await request('/messages/' + reply.id + '/delete', {})).ok).toBe(true);
       expect((await get()).status).toBe(404);
-      await expect(f.board.spaces!.download(owner, name, lane, reply.id, file.id)).rejects.toThrow('unavailable');
+      await expect(f.board.spaces!.download({ reader: owner, name, path: lane, messageId: reply.id, fileId: file.id })).rejects.toThrow('unavailable');
     } finally {
       await peer.close();
     }

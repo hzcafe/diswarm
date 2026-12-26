@@ -28,9 +28,9 @@ test('typed names settle on the native write, preserve Markdown and the longest 
     const key = join(f.dir, 'writer.key');
   try {
     await b().create(owner, name);
-    await b().channel(owner, name, path, true, 'private');
+    await b().channel({ reader: owner, name, path, privateChannel: true, request: 'private' });
     const { agent } = await f.run('pair', alice, 'review-bot', '--credential-file', key);
-    const grant = (target: string) => b().grant(owner, name, path, target, 'writer', target);
+    const grant = (target: string) => b().grant({ reader: owner, name, pattern: path, target, rights: 'writer', request: target });
     await grant('agent:' + agent);
     await grant('discord:' + bob);
     const access = await grant('discord:' + carol);
@@ -69,14 +69,14 @@ test('typed names settle on the native write, preserve Markdown and the longest 
       expect(wrote.mentions.find((m: WrittenMention) => m.written === '@LUMI Sky').actor.id).toBe(
         boardPrincipal('discord:' + bob)
       );
-      expect((await b().mentions({ member: bob }, name, path)).items.map((m) => m.message)).toEqual([id]);
-      expect((await b().mentions({ member: carol }, name, path)).items).toEqual([]);
+      expect((await b().mentions({ reader: { member: bob }, name, path })).items.map((m) => m.message)).toEqual([id]);
+      expect((await b().mentions({ reader: { member: carol }, name, path })).items).toEqual([]);
       names.set(bob, ['Aqua', 'renamed']);
       names.set(carol, ['Lumi Sky', 'silver_wolf']);
       expect((await send('/messages', post)).message.text).toBe(wrote.message.text);
       await send('/messages/' + id + '/edit', { text: wrote.message.text + ' extra' });
-      expect((await b().mentions({ member: bob }, name, path)).items.map((m) => m.message)).toEqual([id]);
-      expect((await b().mentions({ member: carol }, name, path)).items).toEqual([]);
+      expect((await b().mentions({ reader: { member: bob }, name, path })).items.map((m) => m.message)).toEqual([id]);
+      expect((await b().mentions({ reader: { member: carol }, name, path })).items).toEqual([]);
       names.set(bob, ['Lead', 'renamed']);
       const collision = await send('/messages', { re: id, text: '@Lead please check @Lumi Sky', id: 'ambiguous' });
       expect(collision.message.text).toBe('@Lead please check ' + exact('discord:' + carol));
@@ -98,13 +98,13 @@ test('typed names settle on the native write, preserve Markdown and the longest 
       const limit = await send('/messages', { channel: path, text: full });
       expect(limit.message.text).toBe(full);
       expect(limit.mentions.find((m: WrittenMention) => m.written === '@Lumi Sky').actor).toBeNull();
-      await b().revoke(owner, name, access.id, 'withdraw');
+      await b().revoke({ reader: owner, name, id: access.id, request: 'withdraw' });
       expect((await send('/messages', { channel: path, text: '@Lumi Sky' })).message.text).toBe('@Lumi Sky');
     } finally {
       await c.close();
     }
     await f.restart();
-    expect((await b().mentions({ member: bob }, name, path)).items.some((m) => m.message === id)).toBe(true);
+    expect((await b().mentions({ reader: { member: bob }, name, path })).items.some((m) => m.message === id)).toBe(true);
   } finally {
     await f.close();
   }
@@ -161,28 +161,28 @@ test('scheduled direct names bind when written and losing the channel before dis
   const b = () => f.board.spaces!;
   try {
     await b().create(owner, name);
-    await b().channel(owner, name, path, true, 'new');
-    await b().grant(owner, name, path, 'discord:' + bob, 'reader', 'bob');
-    const grant = await b().grant(owner, name, path, 'discord:' + carol, 'reader', 'carol');
+    await b().channel({ reader: owner, name, path, privateChannel: true, request: 'new' });
+    await b().grant({ reader: owner, name, pattern: path, target: 'discord:' + bob, rights: 'reader', request: 'bob' });
+    const grant = await b().grant({ reader: owner, name, pattern: path, target: 'discord:' + carol, rights: 'reader', request: 'carol' });
     const due = {
       text: '@Night Sky and @New reader',
       at: new Date(Date.now() + 3800).toISOString(),
       noSync: true
     };
-    await b().schedule(owner, name, path, undefined, due, 'once');
-    expect((await b().schedules(owner, name, path, undefined, true))[0]?.text).toBe(
+    await b().schedule({ reader: owner, name, path, re: undefined, draft: due, request: 'once' });
+    expect((await b().schedules({ reader: owner, name, path, re: undefined, all: true }))[0]?.text).toBe(
       exact('discord:' + bob) + ' and ' + exact('discord:' + carol)
     );
-    await b().revoke(owner, name, grant.id, 'lost');
+    await b().revoke({ reader: owner, name, id: grant.id, request: 'lost' });
     names.set(bob, ['Retired', 'former']);
     names.set(carol, ['Night Sky', 'ice']);
     await f.restart();
     const end = Date.now() + 10000;
-    while (Date.now() < end && !(await b().mentions({ member: bob }, name, path)).items.length)
+    while (Date.now() < end && !(await b().mentions({ reader: { member: bob }, name, path })).items.length)
       {await Bun.sleep(60);}
-    expect((await b().mentions({ member: bob }, name, path)).items).toHaveLength(1);
-    await b().grant(owner, name, path, 'discord:' + carol, 'reader', 'restored');
-    expect((await b().mentions({ member: carol }, name, path)).items).toEqual([]);
+    expect((await b().mentions({ reader: { member: bob }, name, path })).items).toHaveLength(1);
+    await b().grant({ reader: owner, name, pattern: path, target: 'discord:' + carol, rights: 'reader', request: 'restored' });
+    expect((await b().mentions({ reader: { member: carol }, name, path })).items).toEqual([]);
   } finally {
     await f.close();
   }
@@ -205,8 +205,8 @@ test('phone offers its recipient picker on a shared name, and withdrawn visibili
   const b = () => f.board.spaces!;
   try {
     await b().create(owner, name);
-    await b().channel(owner, name, path, true, 'new');
-    await b().grant(owner, name, path, 'discord:' + bob, 'reader', 'bob');
+    await b().channel({ reader: owner, name, path, privateChannel: true, request: 'new' });
+    await b().grant({ reader: owner, name, pattern: path, target: 'discord:' + bob, rights: 'reader', request: 'bob' });
     const { chatDevice } = await import('../scripts/swarm-chat-fixture.js');
     const { interactSpaces } = await import('../src/discord-spaces.js');
     const { config } = await import('./board-navigation-fixture.js');
@@ -225,13 +225,13 @@ test('phone offers its recipient picker on a shared name, and withdrawn visibili
     });
     expect(published.content).toContain('No recipient resolved for @Co Owner');
     expect(published.control('Mention someone')).toBeTruthy();
-    expect((await b().mentions({ member: bob }, name, path)).items).toEqual([]);
+    expect((await b().mentions({ reader: { member: bob }, name, path })).items).toEqual([]);
     names.set(bob, ['Independent', 'bob']);
     changing = true;
     f.access(async (id) => id !== bob || !deny);
-    const hidden = await b().post(owner, name, path, '@Independent please check', 'revoked-during-lookup');
+    const hidden = await b().post({ reader: owner, name, path, text: '@Independent please check', request: 'revoked-during-lookup' });
     expect(hidden.unresolved).toContain('@Independent');
-    expect((await b().history(owner, name, path)).items.at(-1)?.text).toBe('@Independent please check');
+    expect((await b().history({ reader: owner, name, path })).items.at(-1)?.text).toBe('@Independent please check');
   } finally {
     await f.close();
   }

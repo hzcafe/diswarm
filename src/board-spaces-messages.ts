@@ -7,11 +7,11 @@ import { historyIn, messageAuthor } from './board-spaces-history.js';
 import { channelAccess, exactMessage, publishedAttachment, readableChannels } from './board-spaces-native.js';
 import { SpaceUnavailable, denied, type Scoped, type SpaceReader } from './board-spaces-types.js';
 
-export type MessageArgs = [reader: SpaceReader, name: string, path: string, id: string];
-export type ReferenceArgs = [reader: SpaceReader, name: string, path: string, id: string, after?: string];
-export type OpenReferenceArgs = [reader: SpaceReader, name: string, path: string, id: string, key: string];
-export type FileArgs = [reader: SpaceReader, name: string, path: string, messageId: string, fileId: string];
-export type DownloadArgs = [...FileArgs, post?: string, limit?: number];
+export type MessageArgs = { reader: SpaceReader; name: string; path: string; id: string };
+export type ReferenceArgs = { reader: SpaceReader; name: string; path: string; id: string; after?: string };
+export type OpenReferenceArgs = { reader: SpaceReader; name: string; path: string; id: string; key: string };
+export type FileArgs = { reader: SpaceReader; name: string; path: string; messageId: string; fileId: string };
+export type DownloadArgs = FileArgs & { post?: string; limit?: number };
 
 async function messageIn(core: SpaceCore, { api, space }: Scoped, path: string, id: string) {
   if (id.startsWith('h')) {
@@ -67,10 +67,10 @@ async function messageWithLinks(core: SpaceCore, scope: Scoped, path: string, id
   const found = await messageIn(core, scope, path, id);
   return { ...found, references: await links(core, scope, found).page() };
 }
-export function message(core: SpaceCore, ...[reader, name, path, id]: MessageArgs) {
+export function message(core: SpaceCore, { reader, name, path, id }: MessageArgs) {
   return use(core, { reader, name, mode: 'read' }, scope => messageWithLinks(core, scope, path, id));
 }
-export function references(core: SpaceCore, ...[reader, name, path, id, after]: ReferenceArgs) {
+export function references(core: SpaceCore, { reader, name, path, id, after }: ReferenceArgs) {
   return use(core, { reader, name, mode: 'read' }, async scope =>
     links(core, scope, await messageIn(core, scope, path, id)).page(after));
 }
@@ -81,7 +81,7 @@ export async function channelRights(core: SpaceCore, { api, space }: Scoped, pat
     archived: core.archives.state(space.id, path).archived
   };
 }
-export function openReference(core: SpaceCore, ...[reader, name, path, id, key]: OpenReferenceArgs) {
+export function openReference(core: SpaceCore, { reader, name, path, id, key }: OpenReferenceArgs) {
   if (!key) throw new Error('This reference is unavailable. Reopen the source message.');
   return use(core, { reader, name, mode: 'read' }, async scope => {
     const source = await messageIn(core, scope, path, id);
@@ -92,7 +92,7 @@ export function openReference(core: SpaceCore, ...[reader, name, path, id, key]:
       : { kind: 'channel' as const, path: target.path, rights, history: await historyIn(core, scope, target.path) };
   });
 }
-export function download(core: SpaceCore, ...[reader, name, path, messageId, fileId, post, limit = Infinity]: DownloadArgs) {
+export function download(core: SpaceCore, { reader, name, path, messageId, fileId, post, limit = Infinity }: DownloadArgs) {
   return use(core, { reader, name, mode: 'read' }, async (scope) => {
     const { api, who, space } = scope;
     if (messageId.startsWith('h')) {
@@ -109,13 +109,13 @@ export function download(core: SpaceCore, ...[reader, name, path, messageId, fil
     return { name: file.name, bytes };
   });
 }
-export async function fileResponse(core: SpaceCore, ...args: FileArgs) {
-  const [reader, name, path, messageId, fileId] = args;
+export async function fileResponse(core: SpaceCore, args: FileArgs) {
+  const { reader, name, path, messageId, fileId } = args;
   if (messageId.startsWith('h')) {
     return useChannel(core, { reader, name, path, mode: 'read', rights: [] }, ({ space }) =>
       core.imported.fileResponse(space.id, path, messageId, fileId));
   }
-  const { bytes } = await download(core, ...args);
+  const { bytes } = await download(core, args);
   return new Response(bytes, {
     headers: {
       'content-type': 'application/octet-stream',

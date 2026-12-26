@@ -36,7 +36,7 @@ const channelViewStage: Stage = async c => {
   const channelView = channelViews.get(c.action);
   if (!channelView) return false;
   await channelView({
-    spaces: c.spaces, channel: [c.reader, c.name, c.path], contextReader: c.contextReader, rights: c.rights, manager: c.manager,
+    spaces: c.spaces, channel: { reader: c.reader, name: c.name, path: c.path }, contextReader: c.contextReader, rights: c.rights, manager: c.manager,
     panel: c.panel, item: c.item, value: c.value, cursorFor: c.cursorFor,
     request: c.input.id, key: c.key, nav: c.nav, save: c.saveChannel, jsonFile: c.jsonFile,
     show: c.show
@@ -65,7 +65,7 @@ const previewExportStage: Stage = async c => {
 const downloadExportStage: Stage = async c => {
   const confirmation = c.panel.exportConfirmation;
   if (c.action !== 'download-export' || !confirmation) return false;
-  const response = await c.spaces.exportResponse(c.reader, c.name, c.path, confirmation, c.channel);
+  const response = await c.spaces.exportResponse({ reader: c.reader, name: c.name, path: c.path, confirmation, post: c.channel });
   if (Number(response.headers.get('content-length')) > c.fileLimit) {
     await response.body?.cancel();
     throw new Error(
@@ -80,7 +80,7 @@ const downloadExportStage: Stage = async c => {
 const fileStage: Stage = async c => {
   const message = c.panel.message;
   if (c.action !== 'file' || !message || !c.item) return false;
-  const file = await c.spaces.download(c.reader, c.name, c.path, message, c.item, c.channel, c.fileLimit);
+  const file = await c.spaces.download({ reader: c.reader, name: c.name, path: c.path, messageId: message, fileId: c.item, post: c.channel, limit: c.fileLimit });
   await c.showFile('Message ' + message, c.attachment(file.name, file.bytes));
   return true;
 };
@@ -88,7 +88,7 @@ const fileStage: Stage = async c => {
 const blocksStage: Stage = async c => {
   const message = c.panel.message;
   if (c.action !== 'blocks' || !message) return false;
-  const m = await c.spaces.message(c.reader, c.name, c.path, message);
+  const m = await c.spaces.message({ reader: c.reader, name: c.name, path: c.path, id: message });
   if (!m.blocks.length) throw new Error('This message has no structured data.');
   await c.showFile('Message ' + m.id, c.jsonFile('message-' + m.id + '.json', m.blocks));
   return true;
@@ -98,8 +98,8 @@ const threadStage: Stage = async c => {
   const focus = c.panel.message;
   const { action } = c;
   if (!['thread-page', 'thread-next', 'thread-latest'].includes(action) || !focus) return false;
-  const thread = await c.spaces.thread(c.contextReader, c.name, c.path, focus,
-    action === 'thread-latest' ? 'latest' : c.cursorFor('thread-next'));
+  const thread = await c.spaces.thread({ reader: c.contextReader, name: c.name, path: c.path, selected: focus,
+    after: action === 'thread-latest' ? 'latest' : c.cursorFor('thread-next') });
   const records = [thread.root, ...thread.items];
   const available = records.filter((m) => !m.deleted);
   const { token: current, rows: controls } = choiceMenu('Open a thread message', 'pick-message',
@@ -156,7 +156,7 @@ async function historyRows(c: ChannelContext, history: History): Promise<Rows> {
 }
 
 async function historyView(c: ChannelContext) {
-  const history = c.opened?.kind === 'channel' ? c.opened.history : await c.spaces.history(c.reader, c.name, c.path, c.after);
+  const history = c.opened?.kind === 'channel' ? c.opened.history : await c.spaces.history({ reader: c.reader, name: c.name, path: c.path, after: c.after });
   const rows = await historyRows(c, history);
   await c.showMessages(
     channelLabel(c.path) + (c.rights.archived ? ' · Archived' : '') + (history.items.length ? '' : '\nNo messages on this page.') + c.mentionFeedback,

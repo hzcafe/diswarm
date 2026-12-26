@@ -15,10 +15,10 @@ import {
   type PostRequest, type Prepared, type Scoped, type SpacePost, type SpaceReader, type SpaceWrite
 } from './board-spaces-types.js';
 
-export type PostArgs = [reader: SpaceReader, name: string, path: string, text: string, request: string, target?: string, as?: DisplayProfile];
-export type ReplyArgs = [reader: SpaceReader, name: string, path: string, parent: string, text: string, request: string, as?: DisplayProfile];
-export type PostMessageArgs = [reader: SpaceReader, name: string, request: string, command: SpacePost, as?: DisplayProfile];
-export type ChannelArgs = [reader: SpaceReader, name: string, path: string, privateChannel: boolean, request: string];
+export type PostArgs = { reader: SpaceReader; name: string; path: string; text: string; request: string; target?: string; as?: DisplayProfile };
+export type ReplyArgs = { reader: SpaceReader; name: string; path: string; parent: string; text: string; request: string; as?: DisplayProfile };
+export type PostMessageArgs = { reader: SpaceReader; name: string; request: string; command: SpacePost; as?: DisplayProfile };
+export type ChannelArgs = { reader: SpaceReader; name: string; path: string; privateChannel: boolean; request: string };
 
 type Posting = {
   core: SpaceCore;
@@ -127,7 +127,7 @@ function checkCompose(target: string | undefined, text: string) {
 const addressed = (target: string | undefined, text: string) =>
   target ? (target.startsWith('@') ? target : '@[' + boardPrincipal(target) + ']') + ' ' + text : text;
 
-export function postMessage(core: SpaceCore, ...[reader, name, request, command, as]: PostMessageArgs) {
+export function postMessage(core: SpaceCore, { reader, name, request, command, as }: PostMessageArgs) {
   const [verb, path, value] = command;
   const target = verb === 'mention' ? value : undefined;
   const text = verb === 'post' ? value : command[3];
@@ -169,7 +169,7 @@ async function openPrivateChannel({ scope, path, saved, prepare }: PrivateChanne
     });}
 }
 
-export async function channel(core: SpaceCore, ...[reader, name, path, privateChannel, request]: ChannelArgs) {
+export async function channel(core: SpaceCore, { reader, name, path, privateChannel, request }: ChannelArgs) {
   exact(path);
   return use(core, { reader, name, mode: 'write' }, async (scope) => {
     await channelAccess(scope.api, path, 'post');

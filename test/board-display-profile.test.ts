@@ -32,8 +32,8 @@ test('the Discord picker binds a display name to the sender, including typed and
   try {
     const spaces = f.board.spaces!;
     await spaces.create(founder, name);
-    await spaces.channel(founder, name, path, true, 'room');
-    const g = await spaces.grant(founder, name, path, b, 'writer', 'allow-bob');
+    await spaces.channel({ reader: founder, name, path, privateChannel: true, request: 'room' });
+    const g = await spaces.grant({ reader: founder, name, pattern: path, target: b, rights: 'writer', request: 'allow-bob' });
     const form = await open(owner);
     expect(senderOptions(form.modal)).toContainEqual(expect.objectContaining({ value: 'self', default: true }));
     const submit = await owner({
@@ -86,8 +86,8 @@ test('the Discord picker binds a display name to the sender, including typed and
       selectedFields: { as: ['profile:editor'] }
     });
     expect(sent.embeds[0]!.author!.icon_url).toBe(firstURL);
-    expect((await spaces.mentions({ member: bob }, name, path)).items).toHaveLength(1);
-    expect((await spaces.profile(founder, name, a)).activity.via).toEqual([{ profile: 'editor', count: 2 }]);
+    expect((await spaces.mentions({ reader: { member: bob }, name, path })).items).toHaveLength(1);
+    expect((await spaces.profile({ reader: founder, name, target: a })).activity.via).toEqual([{ profile: 'editor', count: 2 }]);
     const invalid = await owner({
       submit: alias.modal!.custom_id,
       fields: { name: 'discord:' + bob, body: 'bad author' },
@@ -101,7 +101,7 @@ test('the Discord picker binds a display name to the sender, including typed and
     });
     expect(badURL.content).toMatch(/HTTPS/);
     const old = await open(guest);
-    await spaces.revoke(founder, name, g.id, 'withdraw-bob');
+    await spaces.revoke({ reader: founder, name, id: g.id, request: 'withdraw-bob' });
     const denied = await guest({
       submit: old.modal!.custom_id,
       fields: { body: 'lost access' },
@@ -109,7 +109,7 @@ test('the Discord picker binds a display name to the sender, including typed and
     });
     expect(denied.content).toMatch(/unavailable/);
     expect(denied.files).toHaveLength(0);
-    const before = await spaces.history(founder, name, path);
+    const before = await spaces.history({ reader: founder, name, path });
     const legacy = await owner({ submit: form.modal!.custom_id, fields: { body: 'Original mobile form' } });
     expect(legacy.embeds.some((e: APIEmbed) => e.description === 'Original mobile form')).toBe(true);
     f.access(async (member, ch) => !(member === alice && ch === '81'));
@@ -119,8 +119,8 @@ test('the Discord picker binds a display name to the sender, including typed and
       selectedFields: { as: ['profile:editor'] }
     });
     expect(unavailable.content).toMatch(/unavailable/);
-    expect((await spaces.history(founder, name, path)).items).not.toEqual(before.items);
-    expect((await spaces.profile(founder, name, b)).activity.via).toEqual([{ profile: 'editor', count: 1 }]);
+    expect((await spaces.history({ reader: founder, name, path })).items).not.toEqual(before.items);
+    expect((await spaces.profile({ reader: founder, name, target: b })).activity.via).toEqual([{ profile: 'editor', count: 1 }]);
   } finally {
     await f.close();
   }
@@ -138,8 +138,8 @@ test('a real SDK profile is available to its own CLI; lost acknowledgements surv
       const actor = 'agent:' + agent;
     let spaces = f.board.spaces!;
     await spaces.create(founder, name);
-    await spaces.channel(founder, name, path, true, 'room');
-    const grant = await spaces.grant(founder, name, path, actor, 'writer', 'allow');
+    await spaces.channel({ reader: founder, name, path, privateChannel: true, request: 'room' });
+    const grant = await spaces.grant({ reader: founder, name, pattern: path, target: actor, rights: 'writer', request: 'allow' });
     const connection = await openBoardConnection(f.dir, name, path, key);
     try {
       const result = await fetch(connection.url + '/messages', {
@@ -179,7 +179,7 @@ test('a real SDK profile is available to its own CLI; lost acknowledgements surv
     const a = await run('post', name, path, 'Plain', '--request-id', 'plain');
     expect((await run('message', name, path, a.id)).participant.via).toBe(null);
     await expect(run('post', name, path, 'Bad', '--avatar', firstURL)).rejects.toThrow('--as');
-    await spaces.revoke(founder, name, grant.id, 'withdraw');
+    await spaces.revoke({ reader: founder, name, id: grant.id, request: 'withdraw' });
     await expect(send('First', 'original')).rejects.toThrow(/unavailable/);
   } finally {
     await f.close();

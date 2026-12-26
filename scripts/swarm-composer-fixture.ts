@@ -35,15 +35,15 @@ export async function verifyForumComposer({ board, config, rest, owner, guest, p
   const user = profilePhone({ board: () => board, config, channel: proof.channel, member: owner });
     const viewer = profilePhone({ board: () => board, config, channel: proof.channel, member: guest });
   const lane = () => user({ command: 'space', strings: { board: proof.board, path: proof.path } });
-  const grant = await spaces.grant(founder, proof.board, proof.path, actor, 'writer', 'composer-worker');
-  const guestGrant = await spaces.grant(
-    founder,
-    proof.board,
-    proof.path,
-    'discord:' + guest,
-    'writer',
-    'composer-guest'
-  );
+  const grant = await spaces.grant({ reader: founder, name: proof.board, pattern: proof.path, target: actor, rights: 'writer', request: 'composer-worker' });
+  const guestGrant = await spaces.grant({
+    reader: founder,
+    name: proof.board,
+    pattern: proof.path,
+    target: 'discord:' + guest,
+    rights: 'writer',
+    request: 'composer-guest'
+  });
   const alias = 'pilot-editor';
     const url = 'https://cdn.discordapp.com/embed/avatars/0.png';
     const second = 'https://cdn.discordapp.com/embed/avatars/1.png';
@@ -124,7 +124,7 @@ export async function verifyForumComposer({ board, config, rest, owner, guest, p
       c.component?.options?.some((o) => o.value === 'profile:' + alias)
     )
   );
-  await spaces.revoke(founder, proof.board, guestGrant.id, 'composer-withdraw-member');
+  await spaces.revoke({ reader: founder, name: proof.board, id: guestGrant.id, request: 'composer-withdraw-member' });
   const denied = await viewer({
     submit: privateForm.modal!.custom_id,
     fields: { body: 'Withdrawn ' + body, name: alias },
@@ -138,7 +138,7 @@ export async function verifyForumComposer({ board, config, rest, owner, guest, p
   const bytes = await readFile(file);
     const digest = createHash('sha256').update(bytes).digest('hex');
   assert.equal(digest, proof.reviewedPatchSha256);
-  await spaces.revoke(founder, proof.board, grant.id, 'composer-withdraw-worker');
+  await spaces.revoke({ reader: founder, name: proof.board, id: grant.id, request: 'composer-withdraw-worker' });
   await assert.rejects(cli('profiles', proof.board, proof.path), /unavailable/i);
   const checked = await verifyPrivateForumBodies(rest, proof.channel, [body]);
   return {

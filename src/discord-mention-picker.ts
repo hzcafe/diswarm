@@ -25,8 +25,8 @@ export async function autocompleteSpaceRecipient(
     if (verifiedRead === null) return [];
     const canReadPost = () => verifiedRead || channel === forum || query.board.postAccess(actor, channel, 'read');
     if (!(await canReadPost())) return [];
-    const page = await spaces.candidates({ member: actor }, query.name, query.path, query.value, undefined,
-      { signal, member: actor, forum, verifiedRead });
+    const page = await spaces.candidates({ reader: { member: actor }, name: query.name, path: query.path, search: query.value, cursor: undefined,
+      interaction: { signal, member: actor, forum, verifiedRead } });
     if (!(await canReadPost())) return [];
     return pickerOptions(page).map(m => ({ name: compact(mentionLabel(m), 100), value: m.target }));
   });
@@ -68,12 +68,12 @@ export const recipientActions = new Map(Object.entries<PickRequest>({
   'more-recipients': panel => ({ kind: 'more', query: panel.search ?? '', after: panel.next })
 }));
 
-export async function recipientPanel(spaces: BoardSpaces, channel: readonly [SpaceReader, string, string],
+export async function recipientPanel(spaces: BoardSpaces, channel: { readonly reader: SpaceReader; readonly name: string; readonly path: string },
   request: RecipientRequest, save: (state: Pick<SpacePanel, 'choices' | 'search' | 'next' | 'recipient' | 'profileNames'>) => string) {
-  const nav = save({}); const path = channel[2];
+  const nav = save({}); const path = channel.path;
   if (request.kind === 'recipient') {
-    const recipient = await spaces.mentionRecipient(...channel, request.target);
-    const profileNames = (await spaces.composerProfiles(...channel)).slice(0, 23);
+    const recipient = await spaces.mentionRecipient({ ...channel, target: request.target });
+    const profileNames = (await spaces.composerProfiles(channel.reader, channel.name, channel.path)).slice(0, 23);
     const token = save({ recipient: recipient.target, profileNames });
     const label = escapeMarkdown(compact(mentionLabel(recipient), 160));
     return {
@@ -83,7 +83,7 @@ export async function recipientPanel(spaces: BoardSpaces, channel: readonly [Spa
     };
   }
   const { query, after } = request;
-  const result = await spaces.candidates(...channel, query, after);
+  const result = await spaces.candidates({ ...channel, search: query, cursor: after });
   const options = pickerOptions(result).map(m => ({ id: m.target, label: mentionLabel(m) }));
   const { token, rows } = choiceMenu('Choose a recipient', 'pick-recipient', options, { state: { search: query }, save, next: result.next });
   rows.push(row(button('Search recipients', 'find-recipient', token), channelButton(nav),

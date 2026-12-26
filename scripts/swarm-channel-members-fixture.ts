@@ -35,8 +35,8 @@ export async function verifyForumChannelMembers({ board, store, config, rest, po
   };
   const key = join(config.stateDir, 'replacement-agent.key');
   const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
-  await spaces.channel(viewer, name, lane, true, 'member-lane');
-  const grant = await spaces.grant(viewer, name, lane, target, 'writer', 'participate');
+  await spaces.channel({ reader: viewer, name, path: lane, privateChannel: true, request: 'member-lane' });
+  const grant = await spaces.grant({ reader: viewer, name, pattern: lane, target, rights: 'writer', request: 'participate' });
   const conn = await openBoardConnection(config.stateDir, name, lane, key);
   const headers = { authorization: 'Bearer ' + conn.token };
     const marker = 'Private member evidence ' + task;
@@ -107,7 +107,7 @@ export async function verifyForumChannelMembers({ board, store, config, rest, po
           .update(new Uint8Array(await downloaded.arrayBuffer()))
           .digest('hex') === sha256
     );
-    await spaces.revoke(viewer, name, grant.id, 'withdraw-member-access');
+    await spaces.revoke({ reader: viewer, name, id: grant.id, request: 'withdraw-member-access' });
     assert(!(await open()).content.includes(agent));
     await assert.rejects(cli('members', name, lane), /unavailable/);
     assert.equal((await fetch(conn.url + '/attachments/' + file, { headers })).status, 404);

@@ -63,10 +63,10 @@ async function componentReply(scope: ReplyScope, input: ButtonInteraction | Moda
   const body = input.fields.getTextInputValue('text');
   board.browser.rememberReplyDraft(member, channel, token, body);
   try {
-    const receipt = await board.postLocal('discord:' + member, 'reply-' + token, task, body, {
+    const receipt = await board.postLocal({ actor: 'discord:' + member, request: 'reply-' + token, id: task, text: body, options: {
       withAccess: guard,
       after: draft.after
-    });
+    } });
     await input.editReply({
       content: 'Reply recorded at entry ' + receipt.seq + '.',
       components: [],

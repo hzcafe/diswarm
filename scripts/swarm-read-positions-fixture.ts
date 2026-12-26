@@ -29,9 +29,9 @@ export async function verifyForumReadPositions({ board, store, config, rest, pos
   const marker = 'Private read positions ' + task;
     const key = join(config.stateDir, 'replacement-agent.key');
   const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
-  await s.channel(reader, name, path, true, 'read-channel');
-  const grant = await s.grant(reader, name, path, target, 'writer', 'read-writer');
-  const root = (await s.post(reader, name, path, marker, 'read-root')).id;
+  await s.channel({ reader, name, path, privateChannel: true, request: 'read-channel' });
+  const grant = await s.grant({ reader, name, pattern: path, target, rights: 'writer', request: 'read-writer' });
+  const root = (await s.post({ reader, name, path, text: marker, request: 'read-root' })).id;
   const worker = await cli('unread', name, path);
   assert.equal(worker.unread, 1);
   const c = await openBoardConnection(config.stateDir, name, path, key);
@@ -81,10 +81,10 @@ export async function verifyForumReadPositions({ board, store, config, rest, pos
   assert.equal((await cli('mark-read', name, worker.receipt)).channels, 1);
   assert.equal((await cli('unread', name, path)).unread, 0);
   await assert.rejects(s.markRead(reader, name, worker.receipt), /unavailable/);
-  const pending = await s.unread(reader, name, path);
+  const pending = await s.unread({ reader, name, path });
   assert.deepEqual([pending.unread, pending.forMe, pending.threads], [1, 1, 1]);
-  assert((await s.download(reader, name, path, attachmentMessage, file, post)).bytes.equals(patch));
-  await s.revoke(reader, name, grant.id, 'read-revoke');
+  assert((await s.download({ reader, name, path, messageId: attachmentMessage, fileId: file, post })).bytes.equals(patch));
+  await s.revoke({ reader, name, id: grant.id, request: 'read-revoke' });
   await assert.rejects(cli('unread', name, path), /unavailable/);
   await assert.rejects(cli('mark-read', name, worker.receipt), /unavailable/);
   assert(!JSON.stringify(board.tasks.events(0, task)).includes(marker));

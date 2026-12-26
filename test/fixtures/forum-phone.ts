@@ -38,7 +38,7 @@ export function phone(d: ReturnType<typeof discord>, { bot = alice, path = ':mem
           d.posts.get(id)?.messages.some(m => m.id === message) && { id: message, channelId: id } } };
     } }
   };
-  const board = new BoardService(store, forum, () => {}, config, discordBoardAccess(client as unknown as Client, config));
+  const board = new BoardService({ store, forum, flush: () => {}, config, discordAccess: discordBoardAccess(client as unknown as Client, config) });
   const adapter = new DiscordAdapter({ ...config, sessionForumId: config.boardForumId, forumPlanPublishers, forumQuestionOwners, boardNotes }, store, board);
   const rest = d.api(bot);
   if (!allowAnswers) rest.post = async () => { throw new Error('Unexpected public write'); };

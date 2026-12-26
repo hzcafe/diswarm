@@ -215,7 +215,7 @@ test('a decision targets the exact Discord reply after restart and fails closed 
     const { agent } = await f.agent('pair', alice, 'reviewer');
     await f.cmd('link-agent', alice, { agent });
     const source = { channel: post, message: '120', replyTo: '118' };
-    const evidence = f.adapter['board']!.post('discord:' + bob, '120', source, task.id, { text: 'Compare the example.', source });
+    const evidence = f.adapter['board']!.post({ actor: 'discord:' + bob, request: '120', input: source, id: task.id, entry: { text: 'Compare the example.', source } });
     const ask = () => f.agent('propose', task.id, 'anchored', title, 'First frame', '--reply-to', String(evidence.seq));
     await expect(ask()).rejects.toThrow('unavailable');
     f.targets.add(source.message);
@@ -628,7 +628,7 @@ test('ordered Inbox quotes resolve current messages, survive restart and follow 
     const ref = { channel: second, message: '190' };
     const source = (text: string, editedAt: number) => {
       const entry = { text, source: { ...ref, editedAt } };
-      return board().post('discord:' + alice, 'reference-' + editedAt, entry, other.id, entry).seq;
+      return board().post({ actor: 'discord:' + alice, request: 'reference-' + editedAt, input: entry, id: other.id, entry }).seq;
     };
     const remote = source('Older sketch', 1);
     const local = (await f.cli('post', task.id, 'First example')).seq;

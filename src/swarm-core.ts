@@ -114,9 +114,9 @@ export class SwarmCore {
       insertAdmitting(this.db, fields, job.epoch + 1, job.ticket);
       return;
     }
-    this.board.reserveWorker(principal(spec.id), request, job.task, job.epoch, claim => {
+    this.board.reserveWorker({ actor: principal(spec.id), request, id: job.task, epoch: job.epoch, record: claim => {
       insertReserved(this.db, fields, claim.epoch, renewAt(leaseEnd(claim)));
-    }, predecessor);
+    }, predecessor });
   }
   end(j: Job): void {
     this.retryAt.delete(j.id);
@@ -135,8 +135,8 @@ export class SwarmCore {
     const actor = principal(j.id);
     const request = j.id + '-' + key;
     const input = { key, run: j.id };
-    if (j.ticket) return this.board.postWorker(actor, request, input, j.task, text, async () => []);
-    this.board.post(actor, request, input, j.task, { text });
+    if (j.ticket) return this.board.postWorker({ actor, request, input, id: j.task, text, files: async () => [] });
+    this.board.post({ actor, request, input, id: j.task, entry: { text } });
     return undefined;
   }
   private jobStopping(j: Job, task: Task, launch: LaunchSpec): string | null {
@@ -164,13 +164,12 @@ export class SwarmCore {
         this.end(j);
         return undefined;
       }
-      return this.board
-        .workerControl(principal(j.id), j.id + '-outcome', action, j.task, j.epoch, text, undefined, review)
+      return this.board.workerControl({ actor: principal(j.id), request: j.id + '-outcome', action, id: j.task, epoch: j.epoch, result: text, review })
         .then(() => this.end(j));
     }
     this.board.transaction(() => {
       if (holdsLease(j, task))
-        {this.board.work(principal(j.id), j.id + '-outcome', action, j.task, j.epoch, text, review);}
+        {this.board.work({ actor: principal(j.id), request: j.id + '-outcome', action, id: j.task, epoch: j.epoch, result: text, review });}
       this.end(j);
     });
     return undefined;

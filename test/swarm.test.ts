@@ -310,7 +310,7 @@ test('an existing worker binding reopens with its saved read-only profile and re
   const chat: ChatPort = { checkThread:async () => {}, createThread:async () => { throw new Error('Unexpected new channel'); },
     send:async () => { throw new Error('Unexpected message'); }, edit:async () => { throw new Error('Unexpected edit'); } };
   const bridge = new Bridge({ config, codex: daemon, store, chat });
-  const board = new BoardService(store,'forum',()=>{},config);
+  const board = new BoardService({ store,forum: 'forum',flush: ()=>{},config });
   const supervisor = new Swarm(bridge,board);
   try {
     for (const id of ['verified','different']) {
@@ -394,7 +394,7 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
   const open = () => {
     const store = new Store(dbPath);
     const bridge = new Bridge({ config, codex, store, chat, log: () => {} });
-    const board = new BoardService(store, 'forum', () => {}, config);
+    const board = new BoardService({ store, forum: 'forum', flush: () => {}, config });
     board.listen(temp);
     const supervisor = new Swarm(bridge, board);
     const adapter = new DiscordAdapter(config, store);
@@ -696,8 +696,8 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
         await waitFor(accepted ? 'task.completed' : 'task.failed');
         if (checkpoint) {
           expect(board.tasks.get(dependent.id).state).toBe('waiting');
-          const claimed = board.work(task.owner, 'claim-checkpoint', 'claim', checkpoint.id, 0);
-          board.work(task.owner, 'complete-checkpoint', 'complete', checkpoint.id, claimed.epoch, 'Checkpoint complete.');
+          const claimed = board.work({ actor: task.owner, request: 'claim-checkpoint', action: 'claim', id: checkpoint.id, epoch: 0 });
+          board.work({ actor: task.owner, request: 'complete-checkpoint', action: 'complete', id: checkpoint.id, epoch: claimed.epoch, result: 'Checkpoint complete.' });
         }
         expect(board.tasks.get(dependent.id).state).toBe(accepted ? 'ready' : 'waiting');
         expect(board.tasks.get(task.id)[accepted ? 'result' : 'reason']).toBe('Independent verdict.');
@@ -834,13 +834,13 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
   const open = () => {
     const store = new Store(join(state, 'discordex.sqlite'));
       const bridge = new Bridge({ config: conf, codex, store, chat, log: () => {} });
-    const board = new BoardService(
+    const board = new BoardService({
       store,
       forum,
-      () => {},
-      conf,
-      async (m) => canUsePost && m === actor
-    );
+      flush: () => {},
+      config: conf,
+      discordAccess: async (m) => canUsePost && m === actor
+    });
     board.listen(state);
     const supervisor = new Swarm(bridge, board);
       const adapter = new DiscordAdapter(conf, store, board);
@@ -916,18 +916,18 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
     await activateTaskWriter(state, forum, stage.directory, park.ticket);
     await cli('resume');
     const owner = 'discord:' + actor;
-    const task = await board.createTask(
-      owner,
-      '101',
-      { action: 'create', text: 'Prepare a receipt patch', channel: post, recordAfter: '101', needs: [],labels:{lane:'supervised'} },
-      false
-    );
-    const child = await board.createTask(
-      owner,
-      '102',
-      { action: 'create', text: 'Read the reviewed receipt', channel: childPost, recordAfter: '102', needs: [task.id] },
-      false
-    );
+    const task = await board.createTask({
+      actor: owner,
+      request: '101',
+      create: { action: 'create', text: 'Prepare a receipt patch', channel: post, recordAfter: '101', needs: [],labels:{lane:'supervised'} },
+      claim: false
+    });
+    const child = await board.createTask({
+      actor: owner,
+      request: '102',
+      create: { action: 'create', text: 'Read the reviewed receipt', channel: childPost, recordAfter: '102', needs: [task.id] },
+      claim: false
+    });
     expect(() => board.tasks.get(task.id)).toThrow();
     const deliver = async () => {
       while (
@@ -1005,7 +1005,7 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
     expect(blocked.review).toMatchObject({ hash, revision: swarm.revision });
     const unblock = { action: 'unblock' as const, id: task.id, epoch: 2, expectedRevision: blocked.holdRevision };
     await expect(board.ownerControl('discord:' + other, 'wrong', unblock)).rejects.toThrow('creator');
-    await board.postLocal(owner, 'answer', task.id, 'Verify receipt.txt');
+    await board.postLocal({ actor: owner, request: 'answer', id: task.id, text: 'Verify receipt.txt' });
     await board.ownerControl(owner, 'answer-1', unblock);
     await cli('resume');
     await controls(task.id, post, 'review', 'resume-review');
@@ -1118,13 +1118,13 @@ for (const writer of ['source', 'native'])
       const open = () => {
         const store = new Store(join(state, 'discordex.sqlite'));
           const bridge = new Bridge({ config, codex, store, chat, log: () => {} });
-        const board = new BoardService(
+        const board = new BoardService({
           store,
           forum,
-          () => {},
+          flush: () => {},
           config,
-          async (member, channel) => channel !== deniedPost.getStore() && !(member === other && channel === hidden)
-        );
+          discordAccess: async (member, channel) => channel !== deniedPost.getStore() && !(member === other && channel === hidden)
+        });
         board.listen(state);
         const swarm = new Swarm(bridge, board);
           const adapter = new DiscordAdapter(config, store, board);
@@ -1281,18 +1281,18 @@ for (const writer of ['source', 'native'])
           await boardCli(state, ['resume']);
         }
         const create = (text: string, channel: string, needs: string[] = []) =>
-          f.board.createTask(
-            'discord:' + actor,
-            '10' + channel,
-            { action: 'create', text, channel, recordAfter: '10' + channel, needs },
-            false
-          );
-        const gate = await f.board.createTask(
-          'discord:' + actor,
-          '1088',
-          { action: 'create', text: 'Open the independent lane', channel: '88', recordAfter: '1088', needs: [] },
-          true
-        );
+          f.board.createTask({
+            actor: 'discord:' + actor,
+            request: '10' + channel,
+            create: { action: 'create', text, channel, recordAfter: '10' + channel, needs },
+            claim: false
+          });
+        const gate = await f.board.createTask({
+          actor: 'discord:' + actor,
+          request: '1088',
+          create: { action: 'create', text: 'Open the independent lane', channel: '88', recordAfter: '1088', needs: [] },
+          claim: true
+        });
         const a = await create('First pipeline', left);
           const b = await create('Private queued audit', hidden);
           const c = await create('Other pipeline', right, [gate.id]);
@@ -1332,7 +1332,7 @@ for (const writer of ['source', 'native'])
         expect(tampered.text).toContain('unavailable');
         expect((await phone(right, { ...selection, member: other })).text).toContain('unavailable');
         const stale = (await phone(right, selection)).modal;
-        await f.board.postLocal('discord:' + actor, 'ordinary-guidance-lookalike', c.id, 'Run guidance · ' + note);
+        await f.board.postLocal({ actor: 'discord:' + actor, request: 'ordinary-guidance-lookalike', id: c.id, text: 'Run guidance · ' + note });
         const conflict = await phone(right, { modal: stale, note });
         expect(conflict.text).toContain('Your draft is saved');
         expect(conflict.text).toContain(note);
@@ -1377,7 +1377,7 @@ for (const writer of ['source', 'native'])
         expect((await phone(left, { modal: firstNote, note: 'Other run private note' })).text).toContain(
           'Guidance recorded'
         );
-        await f.board.workerControl('discord:' + actor, 'open-lane', 'complete', gate.id, gate.epoch, 'Available');
+        await f.board.workerControl({ actor: 'discord:' + actor, request: 'open-lane', action: 'complete', id: gate.id, epoch: gate.epoch, result: 'Available' });
         await wait(() => codex.reviewTurns.length === 1);
         const readDiscussion = (thread: string) =>
           readFileSync(join(codex.workers.get(thread)!.cwd, discussionFile), 'utf8')
@@ -1764,13 +1764,13 @@ for (const writer of ['source', 'native'])
             expect(archive.messageId(cardKey)).toBe(originalCard);
             const replayRecovered = async () => {
               const recoveredConfig = { ...config, stateDir: restored.directory };
-              const recoveredBoard = new BoardService(
-                archive,
+              const recoveredBoard = new BoardService({
+                store: archive,
                 forum,
-                () => {},
-                recoveredConfig,
-                async () => true
-              );
+                flush: () => {},
+                config: recoveredConfig,
+                discordAccess: async () => true
+              });
               const recoveredBridge = new Bridge({ config: recoveredConfig, codex, store: archive, chat, log: () => {} });
               const recoveredRuns = new SwarmRuns({
                 bridge: recoveredBridge,
@@ -1916,12 +1916,12 @@ for (const writer of ['source', 'native'])
       const open = () => {
         const store = new Store(join(state, 'discordex.sqlite'));
           const bridge = new Bridge({ config, codex: daemon, store, chat, log: () => {} });
-        const board = new BoardService(
+        const board = new BoardService({
           store,
           forum,
-          () => {},
+          flush: () => {},
           config,
-          async (who, channel, mode) => {
+          discordAccess: async (who, channel, mode) => {
             if (hold && who === member && mode === 'write') {
               const waiting = hold;
               hold = undefined;
@@ -1930,7 +1930,7 @@ for (const writer of ['source', 'native'])
             }
             return who === actor || (who === member && channel !== hidden && (mode === 'read' || writable));
           }
-        );
+        });
         board.listen(state);
         const swarm = new Swarm(bridge, board);
         return { store, bridge, board, swarm };
@@ -2012,12 +2012,12 @@ for (const writer of ['source', 'native'])
           await cli('resume');
         }
         const create = (text: string, channel: string, needs: string[] = [], claim = false) =>
-          f.board.createTask(
-            'discord:' + actor,
-            '10' + channel,
-            { action: 'create', text, channel, recordAfter: '10' + channel, needs },
+          f.board.createTask({
+            actor: 'discord:' + actor,
+            request: '10' + channel,
+            create: { action: 'create', text, channel, recordAfter: '10' + channel, needs },
             claim
-          );
+          });
         const gate = await create('Approval dependency', '88', [], true);
         const target = await create('Fix item', origin);
           const sibling = await create('Separate restricted investigation', hidden, [gate.id]);
@@ -2231,7 +2231,7 @@ for (const writer of ['source', 'native'])
         await f.swarm.runs.stop(actor, '93', shielded);
         await wait(() => f.store.db.query("SELECT 1 FROM board_runs WHERE id=? AND phase='stopped'").get(shielded));
         if (writer === 'native') {
-          await f.board.workerControl('discord:' + actor, 'finish-gate', 'complete', gate.id, gate.epoch, 'Done');
+          await f.board.workerControl({ actor: 'discord:' + actor, request: 'finish-gate', action: 'complete', id: gate.id, epoch: gate.epoch, result: 'Done' });
           await cli('drain');
           await f.bridge.flush();
           while (
@@ -2344,13 +2344,13 @@ for (const writer of ['source', 'native']) {
       const open = () => {
         const store = new Store(join(state, 'discordex.sqlite'));
           const bridge = new Bridge({ config, codex, store, chat, log: () => {} });
-        const board = new BoardService(
+        const board = new BoardService({
           store,
           forum,
-          () => {},
+          flush: () => {},
           config,
-          async (member, channel) => channel !== revokedPost && (member === actor || channel === origin)
-        );
+          discordAccess: async (member, channel) => channel !== revokedPost && (member === actor || channel === origin)
+        });
         board.listen(state);
         const swarm = new Swarm(bridge, board, {
           check: async () => {},
@@ -2458,12 +2458,12 @@ for (const writer of ['source', 'native']) {
           await activateTaskWriter(state, forum, stage.directory, park.ticket);
           await cli('resume');
         }
-        const root = await f.board.createTask(
-          'discord:' + actor,
-          '500',
-          { action: 'create', text: 'Plan the fixture change', channel: origin, recordAfter: '500', needs: [] },
-          false
-        );
+        const root = await f.board.createTask({
+          actor: 'discord:' + actor,
+          request: '500',
+          create: { action: 'create', text: 'Plan the fixture change', channel: origin, recordAfter: '500', needs: [] },
+          claim: false
+        });
         expect((await phone('plan', origin, { id: 'denied', member: other })).id).toBeUndefined();
         const { id } = await phone('plan', origin, { id: 'start-planning' });
         expect(id).toBeTruthy();
@@ -2554,12 +2554,12 @@ for (const writer of ['source', 'native']) {
           turn: 'job-turn',
           document: JSON.stringify(tasks)
         });
-        const bad = await f.board.createTask(
-          'discord:' + actor,
-          '501',
-          { action: 'create', text: 'Another goal', channel: '82', recordAfter: '501', needs: [] },
-          false
-        );
+        const bad = await f.board.createTask({
+          actor: 'discord:' + actor,
+          request: '501',
+          create: { action: 'create', text: 'Another goal', channel: '82', recordAfter: '501', needs: [] },
+          claim: false
+        });
         const malformed = (await phone('plan', '82')).id;
         await wait(() => codex.extraTurns.has('worker-6'));
         finish('worker-6', codex.extraTurns.get('worker-6')!, [
@@ -2572,12 +2572,12 @@ for (const writer of ['source', 'native']) {
         await close();
         codex = new Daemon('none');
         f = open();
-        const stopRoot = await f.board.createTask(
-          'discord:' + actor,
-          '502',
-          { action: 'create', text: 'Plan two changes', channel: '93', recordAfter: '502', needs: [] },
-          false
-        );
+        const stopRoot = await f.board.createTask({
+          actor: 'discord:' + actor,
+          request: '502',
+          create: { action: 'create', text: 'Plan two changes', channel: '93', recordAfter: '502', needs: [] },
+          claim: false
+        });
         const stopped = (await phone('plan', '93')).id;
         await codex.live.promise;
         finish('owned', codex.turns[0]!, [...tasks, { title: 'Second change', brief: 'Check the second change.' }]);
@@ -2601,18 +2601,18 @@ for (const writer of ['source', 'native']) {
           jobs: 1
         });
         expect(codex.starts).toBe(1);
-        const revoked = await f.board.createTask(
-          'discord:' + actor,
-          '503',
-          {
+        const revoked = await f.board.createTask({
+          actor: 'discord:' + actor,
+          request: '503',
+          create: {
             action: 'create',
             text: 'Plan with a changed destination grant',
             channel: '94',
             recordAfter: '503',
             needs: []
           },
-          false
-        );
+          claim: false
+        });
         const deniedRun = (await phone('plan', '94')).id;
         await codex.reviewStarted.promise;
         finish('reviewer', codex.reviewTurns[0]!, tasks);
@@ -2622,21 +2622,21 @@ for (const writer of ['source', 'native']) {
         expect(f.store.db.query('SELECT COUNT(*) AS jobs FROM board_run_workers WHERE run=?').get(deniedRun)).toEqual({
           jobs: 1
         });
-        const lastRoot = await f.board.createTask(
-          'discord:' + actor,
-          '504',
-          {
+        const lastRoot = await f.board.createTask({
+          actor: 'discord:' + actor,
+          request: '504',
+          create: {
             action: 'create',
             text: 'Stop after Board commits the child',
             channel: '95',
             recordAfter: '504',
             needs: []
           },
-          false
-        );
+          claim: false
+        });
         const originalCreate = f.board.createTask.bind(f.board);
-        spyOn(f.board, 'createTask').mockImplementation(async (...args) => {
-          const created = await originalCreate(...args);
+        spyOn(f.board, 'createTask').mockImplementation(async (args) => {
+          const created = await originalCreate(args);
           if (created.needs.includes(lastRoot.id)) {
             committedChild.resolve(created.id);
             await dropCreation.promise;
@@ -2777,13 +2777,13 @@ for (const writer of ['source', 'native'] as const)
       const open = () => {
         const store = new Store(join(state, 'discordex.sqlite'));
           const bridge = new Bridge({ config, codex, store, chat, log: () => {} });
-        const board = new BoardService(
+        const board = new BoardService({
           store,
           forum,
-          () => {},
+          flush: () => {},
           config,
-          async (m, ch) => m === actor || (m === other && ch !== withheld)
-        );
+          discordAccess: async (m, ch) => m === actor || (m === other && ch !== withheld)
+        });
         board.listen(state);
         const swarm = new Swarm(bridge, board, {
           check: async () => {},
@@ -2873,12 +2873,12 @@ for (const writer of ['source', 'native'] as const)
         }
         for (const neutral of [false, true]) {
           const channel = neutral ? '82' : post;
-          const root = await f.board.createTask(
-            'discord:' + actor,
-            channel,
-            { action: 'create', channel, recordAfter: channel, text: 'Review range lengths.', needs: [] },
-            false
-          );
+          const root = await f.board.createTask({
+            actor: 'discord:' + actor,
+            request: channel,
+            create: { action: 'create', channel, recordAfter: channel, text: 'Review range lengths.', needs: [] },
+            claim: false
+          });
           const choice={model:'review-model',effort:'high'};
           const rejectInvalidChoices = async () => {
             for(const invalid of [{model:'internal-model'},{...choice,effort:'absent'},{effort:'high'}] as Array<Record<string,string>>)
@@ -3024,12 +3024,12 @@ for (const writer of ['source', 'native'] as const)
         }
         const stopPost = '83';
         config.swarm!.maxWorkers = 2;
-        await f.board.createTask(
-          'discord:' + actor,
-          stopPost,
-          { action: 'create', channel: stopPost, recordAfter: stopPost, text: 'Review to stop', needs: [] },
-          false
-        );
+        await f.board.createTask({
+          actor: 'discord:' + actor,
+          request: stopPost,
+          create: { action: 'create', channel: stopPost, recordAfter: stopPost, text: 'Review to stop', needs: [] },
+          claim: false
+        });
         const started = await phone('review', {}, { member: actor, channel: stopPost });
         const stopId = refreshRunId(started);
         const finders = () =>
@@ -3056,7 +3056,7 @@ for (const writer of ['source', 'native'] as const)
         );
         expect(f.store.db.query('SELECT 1 FROM board_review_results WHERE run=?').get(stopId)).toBeNull();
         const mismatchPost='84';
-        await f.board.createTask('discord:'+actor,mismatchPost,{action:'create',channel:mismatchPost,recordAfter:mismatchPost,text:'Review with the selected model.',needs:[]},false);
+        await f.board.createTask({ actor: 'discord:'+actor,request: mismatchPost,create: {action:'create',channel:mismatchPost,recordAfter:mismatchPost,text:'Review with the selected model.',needs:[]},claim: false });
         substitute=true;
         const before=codex.inputs;
         const wrong=await phone('review', {model:'review-model',effort:'high'}, { member: actor, channel: mismatchPost });
@@ -3160,13 +3160,13 @@ for (const writer of ['source', 'native'] as const)
       const open = () => {
         const store = new Store(join(state, 'discordex.sqlite'));
           const bridge = new Bridge({ config, codex, store, chat, log: () => {} });
-        const board = new BoardService(
+        const board = new BoardService({
           store,
           forum,
-          () => {},
+          flush: () => {},
           config,
-          async (m, ch) => m === actor || (m === other && ch !== hidden)
-        );
+          discordAccess: async (m, ch) => m === actor || (m === other && ch !== hidden)
+        });
         board.listen(state);
         const swarm = new Swarm(bridge, board, {
           check: async () => {},
@@ -3213,12 +3213,12 @@ for (const writer of ['source', 'native'] as const)
         return sentReply(response);
       };
       const start = async (post: string, options: Record<string, string | number>, command = 'review') => {
-        await f.board.createTask(
-          'discord:' + actor,
-          post,
-          { action: 'create', channel: post, recordAfter: post, text: 'Inspect the fixture.', needs: [] },
-          false
-        );
+        await f.board.createTask({
+          actor: 'discord:' + actor,
+          request: post,
+          create: { action: 'create', channel: post, recordAfter: post, text: 'Inspect the fixture.', needs: [] },
+          claim: false
+        });
         const key = crypto.randomUUID();
           const panel = await phone(post, command, options, { member: actor, request: key });
         expect(panel.content).toContain('Run budget');

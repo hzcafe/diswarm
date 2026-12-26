@@ -65,8 +65,8 @@ async function unreadView(b: BoardContext) {
     await spaces.markRead(reader, name, panelValue(panel.readReceipt, 'Reopen the unread view.'));
   }
   if (['follow-thread', 'mute-thread'].includes(action) && path && message)
-    {await spaces.followThread(reader, name, path, message, action === 'follow-thread');}
-  const view = await spaces.unread(reader, name, path, message, b.cursorFor('more-unread'));
+    {await spaces.followThread({ reader, name, path, message, follow: action === 'follow-thread' });}
+  const view = await spaces.unread({ reader, name, path, message, after: b.cursorFor('more-unread') });
   const token = b.save({ ...b.base, path, message, choices: view.items.map(v => v.key), next: view.next ?? undefined, readReceipt: view.receipt });
   const pages = buttonsFor(token, ['More', 'more-unread', !!view.next], ['First page', 'unread', action === 'more-unread']);
   const mark = (scope: string, ...buttons: ButtonBuilder[]) => row(button('Mark ' + scope + ' read', 'mark-read', token), ...buttons, ...pages);
@@ -77,7 +77,7 @@ async function unreadView(b: BoardContext) {
 
 async function mentionsView(b: BoardContext) {
   const { path } = b;
-  const notices = await b.spaces.mentions(b.reader, b.name, path, b.cursorFor('older-mentions'));
+  const notices = await b.spaces.mentions({ reader: b.reader, name: b.name, path, cursor: b.cursorFor('older-mentions') });
   const items = notices.items.map(m => {
     const status = m.seen ? 'Read' : 'New';
     const label = status + ' · ' + m.path + ' #' + m.message + ' · ' + m.excerpt;
@@ -96,7 +96,7 @@ async function mentionsView(b: BoardContext) {
 async function openPickedMention(b: BoardContext) {
   if (b.action !== 'pick-mention' || !b.item) return;
   const [target, id, version] = checked(mentionChoice, JSON.parse(b.item), 'Reopen My mentions.');
-  await b.spaces.openMention(b.reader, b.name, target, id, version);
+  await b.spaces.openMention({ reader: b.reader, name: b.name, path: target, id, version });
   b.path = target;
   b.panel.message = id;
   b.action = 'message-page';
@@ -105,7 +105,7 @@ async function openPickedMention(b: BoardContext) {
 type SourceState = BoardContext['base'] & { path: string; message: string; page?: number; filePage?: number };
 
 async function referencesView(b: BoardContext, state: SourceState) {
-  const refs = await b.spaces.references(b.reader, b.name, state.path, state.message, b.cursorFor('next-references'));
+  const refs = await b.spaces.references({ reader: b.reader, name: b.name, path: state.path, id: state.message, after: b.cursorFor('next-references') });
   const { token, rows } = choiceMenu('Open a linked destination', 'pick-reference',
     refs.items.map(r => ({ id: r.key, label: referenceLabel(r) })), { state, save: b.save, next: refs.next });
   rows.push(row(...buttonsFor(b.save(state), ['Source message', 'message-page'], ['First links', 'references', b.action === 'next-references']),
@@ -115,7 +115,7 @@ async function referencesView(b: BoardContext, state: SourceState) {
 
 async function openReference(b: BoardContext, state: SourceState) {
   const link = panelValue(b.action === 'pick-reference' ? b.item : b.panel.reference, 'Reopen the source message.');
-  const target = await b.spaces.openReference(b.reader, b.name, state.path, state.message, link);
+  const target = await b.spaces.openReference({ reader: b.reader, name: b.name, path: state.path, id: state.message, key: link });
   b.opened = { ...target, back: b.save(state) };
   b.path = target.path;
   b.after = '';
@@ -145,7 +145,7 @@ const settingsStage: Stage = async n => {
   const settings = spaceSettings.get(n.action);
   if (!settings) return false;
   await settings({
-    spaces: n.spaces, board: [n.reader, n.name], manager: n.manager, panel: n.panel, item: n.item, value: n.value, key: n.key, nav: n.nav,
+    spaces: n.spaces, board: { reader: n.reader, name: n.name }, manager: n.manager, panel: n.panel, item: n.item, value: n.value, key: n.key, nav: n.nav,
     save: state => n.save({ ...n.base, ...state }), jsonFile: n.jsonFile, show: n.show
   });
   return true;
@@ -176,7 +176,7 @@ const analyticsStage: Stage = async n => {
   if (!n.action.startsWith('analytics-')) return false;
   const { path, name, nav } = n;
   const view = analyticsView(n.action);
-  const report = await n.spaces.analytics(n.owner, name, path || undefined, view.from, view.to);
+  const report = await n.spaces.analytics({ member: n.owner, name, path: path || undefined, from: view.from, to: view.to });
   const scope = (path ? 'Named channel ' + escapeMarkdown(path) : 'Readable channels on ' + escapeMarkdown(name)) +
     (report.coverage.archivedMessagesWithoutMentionRecords ? ' · Imported messages lack recorded mentions.' : '') +
     (report.coverage.uploadsUsingPublicationTime ? ' · Some upload times use the first visible publication.' : '');
@@ -192,7 +192,7 @@ const submitChannelStage: Stage = async n => {
   const audience = n.value('audience').trim().toLowerCase();
   if (!['inherited', 'private'].includes(audience))
     {throw new Error('Enter inherited or private for the channel audience.');}
-  n.path = (await n.spaces.channel(n.reader, n.name, n.value('path').trim(), audience === 'private', n.input.id)).channel;
+  n.path = (await n.spaces.channel({ reader: n.reader, name: n.name, path: n.value('path').trim(), privateChannel: audience === 'private', request: n.input.id })).channel;
   n.after = '';
   return false;
 };
@@ -202,7 +202,7 @@ const recipientStage: Stage = async n => {
   const path = n.path;
   if (!pick || !path) return false;
   const request = pick(n.panel, n.recipient ?? n.item, n.value);
-  const view = await recipientPanel(n.spaces, [n.reader, n.name, path], request, state => n.save({ board: n.name, identity: n.info.id, path, ...state }));
+  const view = await recipientPanel(n.spaces, { reader: n.reader, name: n.name, path }, request, state => n.save({ board: n.name, identity: n.info.id, path, ...state }));
   await n.reply(view.content, view.rows);
   return true;
 };
@@ -212,7 +212,7 @@ const postStage: Stage = async n => {
   const command = path ? postActions.get(n.action)?.command(path, panel, n.value, input) : undefined;
   if (!command) return false;
   const profile = input.isModalSubmit() ? submittedProfile(input, panel.profileNames) : undefined;
-  const sent = await n.spaces.postMessage(n.contextReader, n.name, input.id, command, profile);
+  const sent = await n.spaces.postCommand({ reader: n.contextReader, name: n.name, request: input.id, command, as: profile });
   if (command[0] !== 'post') {
     panel.message = sent.id;
     n.action = 'message-page';

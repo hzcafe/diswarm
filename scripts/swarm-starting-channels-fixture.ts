@@ -74,16 +74,16 @@ export async function verifyStartingChannels({ board, config, post, manager, mem
   const founder = { member: manager };
     const target = 'discord:' + member;
   await spaces.create(founder, secondBoard);
-  await spaces.channel(founder, secondBoard, notes, false, 'notes');
-  await spaces.channel(founder, secondBoard, hidden, true, 'private');
+  await spaces.channel({ reader: founder, name: secondBoard, path: notes, privateChannel: false, request: 'notes' });
+  await spaces.channel({ reader: founder, name: secondBoard, path: hidden, privateChannel: true, request: 'private' });
   let n = 0;
   const guest = async (
     name: string,
     action: 'restrict' | 'invite-read' | 'invite-write' | 'withdraw',
     path = ''
   ) => {
-    const { panel } = await spaces.guestAccess(manager, name, target, action, path);
-    await spaces.guestAccess(manager, name, target, action, path, { panel: panel!, request: 'setup-' + ++n });
+    const { panel } = await spaces.guestAccess({ member: manager, input: name, target, action, path });
+    await spaces.guestAccess({ member: manager, input: name, target, action, path, confirmation: { panel: panel!, request: 'setup-' + ++n } });
   };
   await guest(proof.board, 'restrict');
   await guest(proof.board, 'invite-read', proof.path);

@@ -152,7 +152,7 @@ export class BoardAssignedWork {
       try {
         const task = await this.authorized({ token, actor, id: candidate.id, mode: 'write' }, () => {
           signal.throwIfAborted();
-          return this.board.takeReady(actor, request, owners, candidate.id, filter);
+          return this.board.takeReady({ actor, request, owners, id: candidate.id, filter });
         });
         if (task) return task.id === candidate.id ? task : this.authorized({ token, actor, id: task.id, mode: 'write' }, () => task);
       } catch (error) { if (!(error instanceof AssignmentUnavailable)) throw error; }
@@ -201,16 +201,16 @@ export class BoardAssignedWork {
     const { token, actor, id, command } = call;
     const [verb, subject, arg] = command ?? [];
     if (verb === 'history') return this.history(token, actor, subject, arg);
-    if (verb === 'watch-lease') {return this.board.watchLease(actor, subject, arg, call.signal,
-      ()=>this.authorized(this.grant(call, 'read', false),()=>{}));}
+    if (verb === 'watch-lease') {return this.board.watchLease({ actor, id: subject, epoch: arg, signal: call.signal,
+      authorize: ()=>this.authorized(this.grant(call, 'read', false),()=>{}) });}
     if (this.board.transferred() && isLeaseAction(call.action)) return this.transferredLease(call);
     const remote = this.remoteRead(call);
     if (remote) return remote;
     if (verb === 'post') {
       const withAccess = <T,>(work:()=>T) => this.authorized(this.grant(call, 'write'),work);
-      return this.board.postLocal(actor, call.request, subject, arg, {
+      return this.board.postLocal({ actor, request: call.request, id: subject, text: arg, options: {
         path: call.path, after: call.after, withAccess, scope: () => this.scope(actor,id).scope
-      });
+      } });
     }
     return this.local(call);
   }
@@ -233,7 +233,7 @@ export class BoardAssignedWork {
     const [leaseAction, taskId, epoch, result] = command;
     const access=()=>this.authorized(this.grant(call, 'write', false),()=>{});
     const before = await this.authorized(this.grant(call, 'write', false), audience => audience);
-    const task=await this.board.workerControl(actor, request, leaseAction, taskId, epoch, result, access);
+    const task=await this.board.workerControl({ actor, request, action: leaseAction, id: taskId, epoch, result, authorize: access });
     if(before.held && task.state!=='claimed' && task.assignee!==actor) {
       // This successful settlement ended the caller's access. Return only its own accepted result.
       if (!(await this.postAccess(before, before.owner, 'read'))) throw new AssignmentUnavailable();
@@ -270,7 +270,7 @@ export class BoardAssignedWork {
     if (verb === 'file') return boardFileResponse(this.board.evidence(id, arg, value, true));
     if (isLeaseCommand(command)) {
       const [leaseAction, taskId, epoch, result] = command;
-      return this.board.work(actor, request, leaseAction, taskId, epoch, result);
+      return this.board.work({ actor, request, action: leaseAction, id: taskId, epoch, result });
     }
     throw new Error('Unknown assigned worker command');
   }

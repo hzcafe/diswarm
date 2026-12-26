@@ -124,8 +124,8 @@ test('a named Board profile keeps private channels out of counts and a withdrawn
       const name = 'lab';
     await spaces.create(founder, name);
     for (const path of ['show', 'hide']) {
-      await spaces.channel(founder, name, path, true, path);
-      await spaces.grant(founder, name, path, target, 'writer', 'agent-' + path);
+      await spaces.channel({ reader: founder, name, path, privateChannel: true, request: path });
+      await spaces.grant({ reader: founder, name, pattern: path, target, rights: 'writer', request: 'agent-' + path });
       await f.run('space', 'post', name, path, 'one', '--credential-file', key);
     }
     const connection = await openBoardConnection(f.dir, name, 'hide', key);
@@ -146,7 +146,7 @@ test('a named Board profile keeps private channels out of counts and a withdrawn
     const actual = await f.run('space', 'profile', name, 'me', '--credential-file', key);
     expect(actual.activity.count).toBe(3);
     expect(actual.activity.via).toEqual([{ profile: 'reviewer', count: 1 }]);
-    const g = await spaces.grant(founder, name, 'show', 'discord:' + bob, 'reader', 'person');
+    const g = await spaces.grant({ reader: founder, name, pattern: 'show', target: 'discord:' + bob, rights: 'reader', request: 'person' });
     const profile = await rosterProfile(guest, name, 'show', target);
     const data = await guest({ button: profile.control('Download details') });
     const partial = JSON.parse(data.files[0]!.attachment.toString());
@@ -154,7 +154,7 @@ test('a named Board profile keeps private channels out of counts and a withdrawn
     expect(partial.owner).toBeUndefined();
     expect(partial.activity.via).toEqual([]);
     expect(profile.controls.some((c: { label?: string }) => c.label === 'Edit runtime')).toBe(false);
-    await spaces.revoke(founder, name, g.id, 'revoke');
+    await spaces.revoke({ reader: founder, name, id: g.id, request: 'revoke' });
     const lost = await guest({ button: profile.control('Download details') });
     expect(lost.content).toContain('unavailable');
     expect(lost.files).toHaveLength(0);

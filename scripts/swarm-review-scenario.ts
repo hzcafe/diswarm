@@ -275,14 +275,14 @@ if (import.meta.main) {
     const config = { ...live, stateDir: copy.directory, allowedUserIds: [forum.bot] };
     // The board's access callback runs only after the adapter below exists.
     const late: { adapter?: DiscordAdapter } = {};
-    const board = new BoardService(
+    const board = new BoardService({
       store,
-      forum.forum,
-      () => {},
+      forum: forum.forum,
+      flush: () => {},
       config,
-      (member, post, mode, id) =>
+      discordAccess: (member, post, mode, id) =>
         late.adapter ? discordDecisionAccess(late.adapter.client, config, { owner: member, id: post, mode, message: id }) : Promise.resolve(false)
-    );
+    });
     const adapter = new DiscordAdapter(config, store, board);
     late.adapter = adapter;
     try {

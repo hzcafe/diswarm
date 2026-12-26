@@ -53,8 +53,8 @@ test('multi-page layouts preserve member order on restart and reject stale or cr
     const space = () => f.board.spaces!;
     await space().create(viewer, name);
     const paths = Array.from({ length: 105 }, (_, index) => 'work/p' + String(index).padStart(3, '0'));
-    for (const path of paths) await space().channel(viewer, name, path, false, path);
-    await space().grant(viewer, name, '*', 'discord:' + bob, 'reader', 'bob-reader');
+    for (const path of paths) await space().channel({ reader: viewer, name, path, privateChannel: false, request: path });
+    await space().grant({ reader: viewer, name, pattern: '*', target: 'discord:' + bob, rights: 'reader', request: 'bob-reader' });
     const read = () => space().channelLayout(bob, name);
     const edit = async (change: import('../src/board-channel-groups.js').LayoutChange) =>
       space().channelLayout(bob, name, { change, version: (await read()).version, request: crypto.randomUUID() });

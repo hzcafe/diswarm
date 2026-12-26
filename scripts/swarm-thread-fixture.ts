@@ -31,15 +31,15 @@ export async function verifyForumThread({ board, config, rest, owner, guest, pro
   const spaces = board.spaces!;
     const actor = 'agent:' + agent;
   const cli = credentialCommands(boardCommands(config.stateDir), join(config.stateDir, 'replacement-agent.key'), 'space');
-  const grant = await spaces.grant({ member: owner }, name, path, actor, 'writer', 'thread-worker');
-  const guestGrant = await spaces.grant(
-    { member: owner },
+  const grant = await spaces.grant({ reader: { member: owner }, name, pattern: path, target: actor, rights: 'writer', request: 'thread-worker' });
+  const guestGrant = await spaces.grant({
+    reader: { member: owner },
     name,
-    path,
-    'discord:' + guest,
-    'writer',
-    'thread-guest'
-  );
+    pattern: path,
+    target: 'discord:' + guest,
+    rights: 'writer',
+    request: 'thread-guest'
+  });
   const phone = (member: string) => profilePhone({ board: () => board, config, channel, member });
   const openFileDiscussion = async (member: string) => {
     const device = phone(member);
@@ -92,7 +92,7 @@ export async function verifyForumThread({ board, config, rest, owner, guest, pro
   assert.equal(view.participants, 2);
   const threads = await cli('threads', name, path);
   assert.equal(threads.items.find((i: { id: string }) => i.id === evidence)?.replies, 3);
-  await spaces.revoke({ member: owner }, name, guestGrant.id, 'thread-withdraw-guest');
+  await spaces.revoke({ reader: { member: owner }, name, id: guestGrant.id, request: 'thread-withdraw-guest' });
   const denied = await phone(guest)({
     submit: guestForm.modal!.custom_id,
     fields: { body: 'Withdrawn ' + body },
@@ -103,7 +103,7 @@ export async function verifyForumThread({ board, config, rest, owner, guest, pro
   await cli('file', name, path, protocol.reply, protocol.file, '--output', target);
   const bytes = await readFile(target);
   assert.equal(createHash('sha256').update(bytes).digest('hex'), proof.reviewedPatchSha256);
-  await spaces.revoke({ member: owner }, name, grant.id, 'thread-withdraw-worker');
+  await spaces.revoke({ reader: { member: owner }, name, id: grant.id, request: 'thread-withdraw-worker' });
   await assert.rejects(cli('thread', name, path, worker.id), /unavailable/i);
   const checked = await verifyPrivateForumBodies(rest, channel, [body]);
   return {

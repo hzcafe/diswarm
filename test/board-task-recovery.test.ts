@@ -25,7 +25,7 @@ async function setup(enroll?: (board: BoardService) => void) {
     const changed = join(dir, 'authoritative');
     const output = join(dir, 'recovery');
   const store = new Store(join(backup, 'discordex.sqlite'));
-    const board = new BoardService(store, forum, () => {});
+    const board = new BoardService({ store, forum, flush: () => {} });
   enroll?.(board);
   const rootCommand = {
     action: 'create' as const,
@@ -45,14 +45,14 @@ async function setup(enroll?: (board: BoardService) => void) {
   const copyKey = 'board:' + forum + ':' + root.id + ':81';
   const bytes = Buffer.from('verified patch\n');
     const digest = createHash('sha256').update(bytes).digest('hex');
-  board.post(
-    owner,
-    'patch-receipt',
-    'patch',
-    taskId,
-    { text: 'Evidence', files: [{ name: 'patch.txt', hash: digest, size: bytes.length, kind: 'file' }] },
-    [{ name: 'patch.txt', hash: digest, size: bytes.length, kind: 'file', data: bytes }]
-  );
+  board.post({
+    actor: owner,
+    request: 'patch-receipt',
+    input: 'patch',
+    id: taskId,
+    entry: { text: 'Evidence', files: [{ name: 'patch.txt', hash: digest, size: bytes.length, kind: 'file' }] },
+    files: [{ name: 'patch.txt', hash: digest, size: bytes.length, kind: 'file', data: bytes }]
+  });
   store.db.query("UPDATE outbox SET pending=0,message='501' WHERE key=?").run(copyKey);
   store.setMeta('board-inbox:' + forum + ':81', '510');
   await board.close();
@@ -130,7 +130,7 @@ test('reverse a real native fork through a cold registry, preserve receipts, fen
     expect((await x.recovery()).reused).toBe(true);
     expect(await readFile(join(x.backup, 'discordex.sqlite'))).toEqual(before);
     const store = new Store(join(result.directory, 'discordex.sqlite'));
-      const service = new BoardService(store, forum, () => {});
+      const service = new BoardService({ store, forum, flush: () => {} });
     try {
       service.listen(result.directory);
       const history = JSON.parse(await boardCli(result.directory, ['history', x.root.id]));
@@ -280,7 +280,7 @@ test('multiple native pages retain exact receipts and a later orphan upload chan
     });
     const r = await x.recovery();
     const store = new Store(join(r.directory, 'discordex.sqlite'));
-      const b = new BoardService(store, forum, () => {});
+      const b = new BoardService({ store, forum, flush: () => {} });
     try {
       const id = (b.tasks.recoveredRecord('task', r.nativeOrigin, task) as { task: string }).task;
       expect(b.tasks.get(id)).toMatchObject({ state: 'canceled', reason: 'Withdrawn', epoch: 1 });
@@ -370,18 +370,18 @@ test('recover detached and orphan uploads with distinct owners, deleted referenc
     const cold = new Store(join(r.directory, 'discordex.sqlite'));
     let canRead = true;
     let onAccess: (() => void) | undefined;
-    const board = new BoardService(
-      cold,
+    const board = new BoardService({
+      store: cold,
       forum,
-      () => {},
-      undefined,
-      async (member, scope) => {
+      flush: () => {},
+      config: undefined,
+      discordAccess: async (member, scope) => {
         onAccess?.();
         return ['210000000000000001', '220000000000000002'].includes(member) && scope === forum && canRead
           ? { name: 'pilot' }
           : false;
       }
-    );
+    });
     const out = (file: string, profile = 'reader') =>
       boardCli(r.directory, [
         'recovery-file',
@@ -497,7 +497,7 @@ test('recover detached and orphan uploads with distinct owners, deleted referenc
 test('a signed native reply publication survives replay and refuses changed authors, forks and post adoptions', async () => {
   const x = await setup();
     const store = new Store(join(x.backup, 'discordex.sqlite'));
-  const board = new BoardService(store, forum, () => {});
+  const board = new BoardService({ store, forum, flush: () => {} });
     const profile = 'publisher';
     const actor = 'local:' + process.getuid!() + '+' + profile;
   try {
@@ -566,7 +566,7 @@ test('only an authenticated, settled publication restores a linked native reply 
     const backup = join(x.dir, 'before-publications');
   await cp(x.backup, backup, { recursive: true });
   const store = new Store(join(x.backup, 'discordex.sqlite'));
-    const board = new BoardService(store, forum, () => {});
+    const board = new BoardService({ store, forum, flush: () => {} });
   const profile = 'pilot';
     const actor = 'local:' + process.getuid!() + '+' + profile;
     const proof = join(x.dir, 'signed.json');
@@ -610,7 +610,7 @@ test('only an authenticated, settled publication restores a linked native reply 
     const r = await recover(proof);
     expect(r.confirmedPublications).toBe(1);
     const restored = new Store(join(r.directory, 'discordex.sqlite'));
-      const service = new BoardService(restored, forum, () => {});
+      const service = new BoardService({ store: restored, forum, flush: () => {} });
     try {
       service.listen(r.directory);
       const status = JSON.parse(await boardCli(r.directory, ['publication-status', queued.origin, native]));
@@ -639,7 +639,7 @@ test('a generated full-text file needs its own Discord receipt before a native p
     const backup = join(x.dir, 'original');
   await cp(x.backup, backup, { recursive: true });
   const store = new Store(join(x.backup, 'discordex.sqlite'));
-    const board = new BoardService(store, forum, () => {});
+    const board = new BoardService({ store, forum, flush: () => {} });
   try {
     const text = 'Evidence line. '.repeat(240);
       const profile = 'reporter';
@@ -682,7 +682,7 @@ test('published corrections retain the original copy, current searchable text, h
     const backup = join(x.dir, 'original');
   await cp(x.backup, backup, { recursive: true });
   const store = new Store(join(x.backup, 'discordex.sqlite'));
-    const board = new BoardService(store, forum, () => {});
+    const board = new BoardService({ store, forum, flush: () => {} });
   const profile = 'editor';
     const actor = 'local:' + process.getuid!() + '+' + profile;
   try {
@@ -749,7 +749,7 @@ test('published corrections retain the original copy, current searchable text, h
     const result = await recoverBoardTasks({ backup, stage: x.stage.directory, changed: x.changed, output: x.output, receiptFile: proof });
     expect(result.confirmedEdits).toBe(3);
     const restored = new Store(join(result.directory, 'discordex.sqlite'));
-      const service = new BoardService(restored, forum, () => {});
+      const service = new BoardService({ store: restored, forum, flush: () => {} });
     try {
       service.listen(result.directory);
       const status = await cmd(result.directory, 'publish-edit', String(three));
@@ -779,7 +779,7 @@ test('published corrections retain the original copy, current searchable text, h
 test('a Discord correction checks the previous text and verifies a newly generated file after losing the PATCH response', async () => {
   const x = await setup();
     const store = new Store(join(x.backup, 'discordex.sqlite'));
-    const board = new BoardService(store, forum, () => {});
+    const board = new BoardService({ store, forum, flush: () => {} });
   const profile = 'corrector';
   const correctorConfig: Partial<Config> = { guildId: '29', boardForumId: forum, channelId: '2', artifacts: defaultArtifacts };
     const actor = 'local:' + process.getuid!() + '+' + profile;

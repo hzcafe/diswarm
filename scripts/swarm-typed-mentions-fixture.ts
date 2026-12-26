@@ -41,9 +41,9 @@ export async function verifyForumTypedMentions({ board, store, config, rest, pos
     .query<{ name: string }, string[]>('SELECT name FROM board_agents WHERE forum=? AND agent=?')
     .get(config.boardForumId!, agent)!.name;
   const hash = createHash('sha256').update(patch).digest('hex');
-  await spaces.channel(reader, name, lane, true, 'names-review');
-  const grant = await spaces.grant(reader, name, lane, target, 'writer', 'names-worker');
-  assert.deepEqual((await spaces.candidates(reader, name, lane, workerName)).items, []);
+  await spaces.channel({ reader, name, path: lane, privateChannel: true, request: 'names-review' });
+  const grant = await spaces.grant({ reader, name, pattern: lane, target, rights: 'writer', request: 'names-worker' });
+  assert.deepEqual((await spaces.candidates({ reader, name, path: lane, search: workerName })).items, []);
   const channel = await phone({ command: 'space', strings: { board: name, path: lane } });
   const compose = await phone({ button: channel.control('Write') });
   const send = () =>
@@ -94,16 +94,16 @@ export async function verifyForumTypedMentions({ board, store, config, rest, pos
   } finally {
     await conn.close();
   }
-  const panel = await spaces.mentions(reader, name, lane);
+  const panel = await spaces.mentions({ reader, name, path: lane });
   assert.deepEqual(
     panel.items.map((m) => m.message),
     [message]
   );
-  assert.deepEqual(Buffer.from((await spaces.download(reader, name, lane, message, file)).bytes), patch);
-  await spaces.revoke(reader, name, grant.id, 'names-withdraw');
+  assert.deepEqual(Buffer.from((await spaces.download({ reader, name, path: lane, messageId: message, fileId: file })).bytes), patch);
+  await spaces.revoke({ reader, name, id: grant.id, request: 'names-withdraw' });
   await assert.rejects(cli('mentions', name, lane), /unavailable/);
   await send();
-  const rows = (await spaces.history(reader, name, lane)).items;
+  const rows = (await spaces.history({ reader, name, path: lane })).items;
   assert.deepEqual(
     rows.map((m) => m.id),
     [received.message, message]

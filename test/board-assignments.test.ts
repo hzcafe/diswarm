@@ -26,7 +26,7 @@ function fixture() {
   const dir = mkdtempSync(join(tmpdir(),'board-assign-')); const db = join(dir,'board.sqlite');
   let store = new Store(db); let access: DecisionAccess = allowAll;
   const start = () => {
-    const board = new BoardService(store,'forum',()=>{},{projectRoots:[dir]},(...args)=>access(...args));
+    const board = new BoardService({ store,forum: 'forum',flush: ()=>{},config: {projectRoots:[dir]},discordAccess: (...args)=>access(...args) });
     board.listen(dir); return board;
   };
   let board = start();
@@ -427,8 +427,8 @@ test('message labels follow source edits and refuse deleted messages, stale form
   try {
     const task=f.adopt('1200'); const channel=task.channel!;
     const input={channel,message:'5000'};
-    const reply=f.board.post('discord:'+bob,'one',input,task.id,{text:'choose one',source:input});
-    const edited=f.board.post('discord:'+bob,'two',{...input,editedAt:1},task.id,{text:'choose two',source:{...input,editedAt:1}});
+    const reply=f.board.post({ actor: 'discord:'+bob,request: 'one',input,id: task.id,entry: {text:'choose one',source:input} });
+    const edited=f.board.post({ actor: 'discord:'+bob,request: 'two',input: {...input,editedAt:1},id: task.id,entry: {text:'choose two',source:{...input,editedAt:1}} });
     const edit1=await f.board.browser.editor(bob,channel,edited.seq); const edit2=await f.board.browser.editor(bob,channel,reply.seq);
     await f.board.browser.edit(bob,channel,edit1.token,{request:'set',key:'item',value:'one'});
     await expect(f.board.browser.edit(bob,channel,edit2.token,{request:'stale',key:'item',value:'two'})).rejects.toThrow('changed');

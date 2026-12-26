@@ -40,14 +40,14 @@ export async function verifyForumChannelGroups({ board, store, config, rest, pos
   await assert.rejects(reviewWorkerInfo(), /unavailable/);
   const spaces = board.spaces!;
     const viewer = { member };
-  const grant = await spaces.grant(viewer, name, '*', 'agent:' + creator.agent, 'manager', 'group-fixture-manager');
+  const grant = await spaces.grant({ reader: viewer, name, pattern: '*', target: 'agent:' + creator.agent, rights: 'manager', request: 'group-fixture-manager' });
   const path = 'zz/private-' + task.slice(0, 8);
     const title = 'Patch review ' + task.slice(0, 8);
   // Give the scripted owner a withdrawable grant. The private subtree belongs to the worker that creates it.
   await worker('channel', name, path, 'private', '--request-id', 'group-private');
   const reader = await worker('grant', name, path, 'discord:' + member, 'reader', '--request-id', 'group-reader');
   for (let i = 0; i < 13; i++)
-    {await spaces.channel(viewer, name, 'navigation/ch-' + String(i).padStart(2, '0'), false, 'group-seed-' + i);}
+    {await spaces.channel({ reader: viewer, name, path: 'navigation/ch-' + String(i).padStart(2, '0'), privateChannel: false, request: 'group-seed-' + i });}
   const flat = await first({ command: 'space', strings: { board: name } });
   const more = await first({ button: flat.control('More channels') });
   type Reply = Awaited<ReturnType<typeof first>>;
@@ -83,7 +83,7 @@ export async function verifyForumChannelGroups({ board, store, config, rest, pos
   assert(!JSON.stringify([after.content, after.controls, hidden.content, hidden.controls]).includes(path));
   assert((await first(oldOpen)).content.includes('unavailable'));
   assert((await first({ button: later.control('Organize channel') })).content.includes('unavailable'));
-  await spaces.revoke(viewer, name, grant.id, 'remove-group-fixture-manager');
+  await spaces.revoke({ reader: viewer, name, id: grant.id, request: 'remove-group-fixture-manager' });
   await assert.rejects(reviewWorkerInfo(), /unavailable/);
   const next = await first({ button: after.control('Next') });
   const otherBoard = await second({ command: 'space', strings: { board: name } });

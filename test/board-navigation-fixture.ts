@@ -31,15 +31,15 @@ export function fixture(lookup: (kind: 'actor' | 'post', id: string) => Promise<
   let store = new Store(db);
     let access = allowAll;
   const start = () => {
-    const b = new BoardService(
+    const b = new BoardService({
       store,
       forum,
-      () => {},
-      options && {projectRoots:[],...options},
-      (...args) => access(...args),
-      undefined,
-      lookup
-    );
+      flush: () => {},
+      config: options && {projectRoots:[],...options},
+      discordAccess: (...args) => access(...args),
+      sendNotice: undefined,
+      directoryNames: lookup
+    });
     b.listen(dir);
     return b;
   };
@@ -67,7 +67,7 @@ export function fixture(lookup: (kind: 'actor' | 'post', id: string) => Promise<
       });
     },
     post(task: string, entry: BoardEntry, actor = 'discord:' + alice) {
-      return board.post(actor, crypto.randomUUID(), entry, task, entry).seq;
+      return board.post({ actor, request: crypto.randomUUID(), input: entry, id: task, entry }).seq;
     },
     async mobile(text: string, sort = 'newest', { token, member = alice, channel = forum, command = 'search' }: MobileOptions = {}): Promise<MobileReply> {
       let reply: MobileReply | undefined; let flags: number | undefined;

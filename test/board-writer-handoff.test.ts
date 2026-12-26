@@ -49,7 +49,7 @@ test('a live checkpoint parks only its source, survives restart, and catches up 
   };
   const config = settings as Config;
   let store = new Store(path, 'test');
-    let board = new BoardService(store, '7', () => {});
+    let board = new BoardService({ store, forum: '7', flush: () => {} });
   const seen: string[] = [];
   const connect = () =>
     new BoardInbox(
@@ -84,10 +84,10 @@ test('a live checkpoint parks only its source, survives restart, and catches up 
       channel: '90',
       recordAfter: '100'
     });
-    board.post('discord:8', 'discord-message:101:0', { id: '101' }, task.id, {
+    board.post({ actor: 'discord:8', request: 'discord-message:101:0', input: { id: '101' }, id: task.id, entry: {
       text: 'Known original',
       source: { channel: '90', message: '101' }
-    });
+    } });
     for (const row of store.outgoing()) store.delivered(row, '105');
     expect(board.admission('operator', 'drain', true).draining).toBe(true);
 
@@ -110,7 +110,7 @@ test('a live checkpoint parks only its source, survives restart, and catches up 
     const ticket = parked.handoff!.ticket;
     expect((await checkTaskCutover(state, '7', stage.directory, 0)).handoff?.ticket).toBe(ticket);
     await expect(boardCli(state, ['create', 'second task'])).rejects.toThrow('parked');
-    expect(() => board.post('discord:8', 'later', {}, task.id, { text: 'premature' })).toThrow('parked');
+    expect(() => board.post({ actor: 'discord:8', request: 'later', input: {}, id: task.id, entry: { text: 'premature' } })).toThrow('parked');
     expect(() => store.db.query("UPDATE outbox SET pending=1 WHERE channel='90'").run()).toThrow('parked');
     const key = 'board-inbox:7:90:100';
     expect(() => store.setMeta(key, '200')).toThrow('parked');
@@ -118,7 +118,7 @@ test('a live checkpoint parks only its source, survives restart, and catches up 
     const row = store.outgoing().find((r) => r.key === 'unrelated')!;
     store.delivered(row, '678');
     expect(store.messageId('unrelated')).toBe('678');
-    const second = new BoardService(store, '9', () => {});
+    const second = new BoardService({ store, forum: '9', flush: () => {} });
     expect(second.act('discord:8', 'independent', { action: 'create', text: 'Another forum', needs: [] }).state).toBe(
       'ready'
     );
@@ -137,7 +137,7 @@ test('a live checkpoint parks only its source, survives restart, and catches up 
     await board.close();
     store.close();
     store = new Store(path, 'test');
-    board = new BoardService(store, '7', () => {});
+    board = new BoardService({ store, forum: '7', flush: () => {} });
     inbox = connect();
     board.listen(state);
     expect(JSON.parse(await boardCli(state, ['operations']))).toMatchObject({ writer: 'parked', generation: 1 });
@@ -168,7 +168,7 @@ test('cutover refuses an unsigned target, unresolved Discord copies, and changes
   const root = await mkdtemp(join(tmpdir(), 'dx-check-'));
     const state = join(root, 'state');
   const store = new Store(join(state, 'discordex.sqlite'));
-    const board = new BoardService(store, '7', () => {});
+    const board = new BoardService({ store, forum: '7', flush: () => {} });
   try {
     const task = board.act('local:11+owner', 'root', {
       action: 'create',
@@ -177,7 +177,7 @@ test('cutover refuses an unsigned target, unresolved Discord copies, and changes
       channel: '90',
       recordAfter: '100'
     });
-    board.post('local:11+owner', 'note', {}, task.id, { text: 'Awaiting confirmation' });
+    board.post({ actor: 'local:11+owner', request: 'note', input: {}, id: task.id, entry: { text: 'Awaiting confirmation' } });
     for (const row of store.outgoing()) store.delivered(row, 'unconfirmed-fixture-id');
     board.admission('operator', 'drain', true);
     const stage = await stageBoardTasks(state, '7', join(root, 'stages'), 'live');
@@ -210,7 +210,7 @@ test('a native change recovers into a detached registry while the parked source 
   const root = await mkdtemp(join(tmpdir(), 'dx-park-recover-'));
     const state = join(root, 'state');
   const store = new Store(join(state, 'discordex.sqlite'));
-    const board = new BoardService(store, '7', () => {});
+    const board = new BoardService({ store, forum: '7', flush: () => {} });
   let closed = false;
   try {
     board.act('local:11+owner', 'base', { action: 'create', text: 'Original', needs: [] });
@@ -242,7 +242,7 @@ test('a native change recovers into a detached registry while the parked source 
     const result = await recoverBoardTasks({ backup: state, stage: stage.directory, changed: writer, output: join(root, 'recover') });
     expect((await recoverBoardTasks({ backup: state, stage: stage.directory, changed: writer, output: join(root, 'recover') })).reused).toBe(true);
     const detached = new Store(join(result.directory, 'discordex.sqlite'));
-      const restored = new BoardService(detached, '7', () => {});
+      const restored = new BoardService({ store: detached, forum: '7', flush: () => {} });
     try {
       expect(restored.tasks.list().map((t) => t.text)).toContain('Only in the native journal');
       expect(restored.writerHandoff()?.state).toBe('released');
@@ -254,7 +254,7 @@ test('a native change recovers into a detached registry while the parked source 
       detached.close();
     }
     const original = new Store(join(state, 'discordex.sqlite'));
-      const old = new BoardService(original, '7', () => {});
+      const old = new BoardService({ store: original, forum: '7', flush: () => {} });
     try {
       expect(old.writerHandoff()).toEqual(checked.handoff!);
       expect(old.tasks.list()).toHaveLength(1);
@@ -279,7 +279,7 @@ test('a source change committed while the native stage is being read prevents th
     const state = join(root, 'state');
     const scratch = join(root, 'scratch');
   const store = new Store(join(state, 'discordex.sqlite'));
-    const board = new BoardService(store, '70000000000000000', () => {});
+    const board = new BoardService({ store, forum: '70000000000000000', flush: () => {} });
   let child: ReturnType<typeof Bun.spawn> | undefined;
   try {
     for (let n = 0; n < 16; n++)
@@ -348,11 +348,11 @@ test('managed owner controls use stable IDs, reconcile a lost reply and preserve
     const state = join(root, 'state');
   const path = join(state, 'discordex.sqlite');
   let store = new Store(path);
-    let board = new BoardService(store, '7', () => {});
+    let board = new BoardService({ store, forum: '7', flush: () => {} });
     const life = { closed: false };
   const open = () => {
     store = new Store(path);
-    board = new BoardService(store, '7', () => {});
+    board = new BoardService({ store, forum: '7', flush: () => {} });
     board.listen(state);
     life.closed = false;
   };
@@ -481,7 +481,7 @@ test('managed owner controls use stable IDs, reconcile a lost reply and preserve
     } finally {
       await writeFile(nativeDb, savedDb);
     }
-    expect(() => board.post('discord:8', 'stale source', {}, task.id, { text: 'legacy write' })).toThrow('parked');
+    expect(() => board.post({ actor: 'discord:8', request: 'stale source', input: {}, id: task.id, entry: { text: 'legacy write' } })).toThrow('parked');
     store.enqueue('session-status', 'other-channel', { content: 'Unrelated session' });
 
     const sealed = await run('seal-native', parked.ticket);
@@ -494,7 +494,7 @@ test('managed owner controls use stable IDs, reconcile a lost reply and preserve
     ).rejects.toThrow('transferred');
     const recovered = await recoverBoardTasks({ backup: state, stage: sealed.stage, changed: sealed.writer, output: join(root, 'recovery') });
     const restoredStore = new Store(join(recovered.directory, 'discordex.sqlite'));
-    const restored = new BoardService(restoredStore, '7', () => {});
+    const restored = new BoardService({ store: restoredStore, forum: '7', flush: () => {} });
     try {
       restored.listen(recovered.directory);
       expect(restored.tasks.get(task.id).state).toBe('canceled');
@@ -521,7 +521,7 @@ test('native workers retain their epochs and receipts across restart, expiry, de
     const state = join(root, 'state');
     const path = join(state, 'discordex.sqlite');
   let store = new Store(path);
-    let board = new BoardService(store, '7', () => {});
+    let board = new BoardService({ store, forum: '7', flush: () => {} });
     let closed = false;
   const close = async () => {
     if (!closed) {
@@ -533,7 +533,7 @@ test('native workers retain their epochs and receipts across restart, expiry, de
   const restart = async () => {
     await close();
     store = new Store(path);
-    board = new BoardService(store, '7', () => {});
+    board = new BoardService({ store, forum: '7', flush: () => {} });
     board.listen(state);
     closed = false;
   };
@@ -736,7 +736,7 @@ test('native workers retain their epochs and receipts across restart, expiry, de
     );
     const recovered = await recoverBoardTasks({ backup: state, stage: sealed.stage, changed: sealed.writer, output: join(root, 'recover') });
     store = new Store(join(recovered.directory, 'discordex.sqlite'));
-    board = new BoardService(store, '7', () => {});
+    board = new BoardService({ store, forum: '7', flush: () => {} });
     closed = false;
     board.listen(recovered.directory);
     expect(board.tasks.events(0, t.id)).toEqual(beforeRollback);
@@ -791,13 +791,13 @@ test('managed workers recheck the assigned Discord audience on queue selection, 
     const state = join(dir, 'state');
     const store = new Store(join(state, 'discordex.sqlite'));
   const allowed = new Set(['90', '92']);
-  const board = new BoardService(
+  const board = new BoardService({
     store,
-    '7',
-    () => {},
-    undefined,
-    async (member, channel) => member === '888888888888888888' && allowed.has(channel)
-  );
+    forum: '7',
+    flush: () => {},
+    config: undefined,
+    discordAccess: async (member, channel) => member === '888888888888888888' && allowed.has(channel)
+  });
   const run = boardCommands(state);
   try {
     board.listen(state);
@@ -883,7 +883,7 @@ test('managed workers recheck the assigned Discord audience on queue selection, 
     const sealed = await run('seal-native', park.ticket);
     const recovered = await recoverBoardTasks({ backup: state, stage: sealed.stage, changed: sealed.writer, output: join(dir, 'rollback') });
     const cold = new Store(join(recovered.directory, 'discordex.sqlite'));
-      const restored = new BoardService(cold, '7', () => {});
+      const restored = new BoardService({ store: cold, forum: '7', flush: () => {} });
     try {
       expect(restored.tasks.get(second.id)).toMatchObject({ state: 'completed', holder: 'agent:' + agent });
     } finally {
@@ -942,7 +942,7 @@ test('a waiting native runner wakes on final prerequisite completion and stops i
   const dir = await mkdtemp(join(tmpdir(), 'dx-idle-worker-'));
     const state = join(dir, 'state');
   const store = new Store(join(state, 'discordex.sqlite'));
-    const board = new BoardService(store, '7', () => {});
+    const board = new BoardService({ store, forum: '7', flush: () => {} });
   const run = boardCommands(state);
   const marker = join(dir, 'child.pid');
   let child: Promise<number> | undefined; let childTask: string | undefined;
@@ -987,7 +987,7 @@ test('a waiting native runner wakes on final prerequisite completion and stops i
     const sealed = await run('seal-native', park.ticket);
     const back = await recoverBoardTasks({ backup: state, stage: sealed.stage, changed: sealed.writer, output: join(dir, 'recover') });
     const cold = new Store(join(back.directory, 'discordex.sqlite'));
-      const restored = new BoardService(cold, '7', () => {});
+      const restored = new BoardService({ store: cold, forum: '7', flush: () => {} });
     try {
       expect(restored.tasks.get(task.id)).toMatchObject({
         state: 'canceled',
@@ -1030,13 +1030,13 @@ test('mobile history pages the current post and rechecks its audience on each na
     expect(host.some((e: Entry) => e.text === 'Earlier private discussion')).toBe(true);
     const rest = await f.run('history', task.id, String(host.at(-1).seq));
     expect(rest.at(-1).text).toBe('Visible update 105');
-    const oldest = await f.board.postHistory(
-      bob,
-      '91',
-      task.id,
-      '101',
-      f.board.tasks.discussionBoundary(f.board.tasks.get(task.id)) + 1
-    );
+    const oldest = await f.board.postHistory({
+      member: bob,
+      channel: '91',
+      id: task.id,
+      boundary: '101',
+      before: f.board.tasks.discussionBoundary(f.board.tasks.get(task.id)) + 1
+    });
     expect(JSON.stringify(oldest.entries)).not.toContain('Earlier private discussion');
     const inspect = (seq: number) => f.mobile(String(seq), '', { member: bob, channel: '91', command: 'history' });
     expect((await inspect(privateEntry)).content).toBe('That entry is unavailable in this task post.');
@@ -1096,14 +1096,14 @@ test('native creation returns the original task and claim after a lost response 
     const state = join(root, 'state');
   let dir = state;
     let store = new Store(join(dir, 'discordex.sqlite'));
-    let board = new BoardService(store, '7', () => {});
+    let board = new BoardService({ store, forum: '7', flush: () => {} });
   const run = boardCommands(() => dir);
   const reopen = async (next = dir) => {
     await board.close();
     store.close();
     dir = next;
     store = new Store(join(dir, 'discordex.sqlite'));
-    board = new BoardService(store, '7', () => {});
+    board = new BoardService({ store, forum: '7', flush: () => {} });
     board.listen(dir);
   };
   try {
@@ -1208,13 +1208,13 @@ test('a native Discord creation adopts its first card after a lost send and pres
   let allowed = true;
     let store = new Store(join(state, 'discordex.sqlite'));
   const start = () => {
-    const board = new BoardService(
+    const board = new BoardService({
       store,
-      '7',
-      () => {},
-      undefined,
-      async (user, post) => allowed && user === member && post === '90'
-    );
+      forum: '7',
+      flush: () => {},
+      config: undefined,
+      discordAccess: async (user, post) => allowed && user === member && post === '90'
+    });
     board.listen(state);
     const adapter = new DiscordAdapter(config, store, board);
     return { board, adapter };
@@ -1397,7 +1397,7 @@ test('a native Discord creation adopts its first card after a lost send and pres
     const second = await next('claim', '--ready', '--label', 'lane=review');
     expect(second).toMatchObject({ id: task.id, epoch: 2, holder: target });
     await next('complete', task.id, '2', 'done');
-    expect((await board.postHistory(member, '90')).entries[0]).toMatchObject({
+    expect((await board.postHistory({ member, channel: '90' })).entries[0]).toMatchObject({
       type: 'task.completed',
       result: 'done'
     });
@@ -1412,7 +1412,7 @@ test('a native Discord creation adopts its first card after a lost send and pres
     store.close();
     const restored = await recoverBoardTasks({ backup: state, stage: sealed.stage, changed: sealed.writer, output: join(dir, 'restored') });
     store = new Store(join(restored.directory, 'discordex.sqlite'));
-    board = new BoardService(store, '7', () => {});
+    board = new BoardService({ store, forum: '7', flush: () => {} });
     adapter = new DiscordAdapter(config, store, board);
     expect(board.inThread('90')).toMatchObject({
       id: task.id,
@@ -1432,7 +1432,7 @@ test('native reassignment of staged tasks keeps the original lease principal, ve
   const root = await mkdtemp(join(tmpdir(), 'dx-native-assignment-'));
   const state = join(root, 'state');
   let store = new Store(join(state, 'discordex.sqlite'));
-    let board = new BoardService(store, '7', () => {});
+    let board = new BoardService({ store, forum: '7', flush: () => {} });
   let dir = state;
   const run = boardCommands(() => dir);
   try {
@@ -1484,7 +1484,7 @@ test('native reassignment of staged tasks keeps the original lease principal, ve
     const restored = await recoverBoardTasks({ backup: state, stage: sealed.stage, changed: sealed.writer, output: join(root, 'restored') });
     dir = restored.directory;
     store = new Store(join(dir, 'discordex.sqlite'));
-    board = new BoardService(store, '7', () => {});
+    board = new BoardService({ store, forum: '7', flush: () => {} });
     board.listen(dir);
     expect(await run('history', staged.id)).toEqual(entries);
     expect(await run(...request)).toEqual(current);
@@ -1505,13 +1505,13 @@ test('reselecting a plan agent in its own adopted post transfers only the Discor
     let store = new Store(join(state, 'discordex.sqlite'));
   let allowed = new Set(['900', '920']);
   const open = () =>
-    new BoardService(
+    new BoardService({
       store,
-      '7',
-      () => {},
-      undefined,
-      async (user, post) => user === member && allowed.has(post)
-    );
+      forum: '7',
+      flush: () => {},
+      config: undefined,
+      discordAccess: async (user, post) => user === member && allowed.has(post)
+    });
   let board = open();
   const run = boardCommands(() => dir);
   const credential = join(root, 'worker.key');
@@ -1613,13 +1613,13 @@ test('a native task publishes its worker evidence once, reads the real bytes, an
   const config = settings as Config;
   let store = new Store(join(dir, 'discordex.sqlite'));
   const open = () =>
-    new BoardService(
+    new BoardService({
       store,
-      '7',
-      () => {},
+      forum: '7',
+      flush: () => {},
       config,
-      async (user, post) => allowed && user === member && post === '90'
-    );
+      discordAccess: async (user, post) => allowed && user === member && post === '90'
+    });
   let board = open();
   const run = boardCommands(() => dir);
   const reopen = async (next = dir) => {
@@ -1642,10 +1642,10 @@ test('a native task publishes its worker evidence once, reads the real bytes, an
     const stage = await stageBoardTasks(state, '7', join(root, 'stage'), 'live');
     const park = (await checkTaskCutover(state, '7', stage.directory, 0)).handoff!;
     await activateTaskWriter(state, '7', stage.directory, park.ticket);
-    const task = await board.createTask(
-      'discord:' + member,
-      '100',
-      {
+    const task = await board.createTask({
+      actor: 'discord:' + member,
+      request: '100',
+      create: {
         action: 'create',
         text: 'Check the patch',
         needs: [],
@@ -1653,8 +1653,8 @@ test('a native task publishes its worker evidence once, reads the real bytes, an
         recordAfter: '100',
         assignee: 'agent:' + agent
       },
-      false
-    );
+      claim: false
+    });
     await board.deliverNativeCards(
       async () => {},
       async () => '101'

@@ -26,8 +26,8 @@ export async function verifyForumPostingRules({ board, config, channel, owner, a
     channel,
     owner,
   });
-  await board.spaces!.channel(member, name, lane, true, 'rules-channel');
-  const writer = await board.spaces!.grant(member, name, lane, 'agent:' + agent, 'writer', 'rules-writer');
+  await board.spaces!.channel({ reader: member, name, path: lane, privateChannel: true, request: 'rules-channel' });
+  const writer = await board.spaces!.grant({ reader: member, name, pattern: lane, target: 'agent:' + agent, rights: 'writer', request: 'rules-writer' });
   const client = await openBoardConnection(config.stateDir, name, lane, keyFile);
   const request = async (path: string, body?: unknown) => {
     const response = await fetch(client.url + path, {
@@ -106,6 +106,6 @@ export async function verifyForumPostingRules({ board, config, channel, owner, a
     };
   } finally {
     await client.close();
-    await board.spaces!.revoke(member, name, writer.id, 'withdraw-rules-writer');
+    await board.spaces!.revoke({ reader: member, name, id: writer.id, request: 'withdraw-rules-writer' });
   }
 }

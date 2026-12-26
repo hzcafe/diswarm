@@ -63,11 +63,11 @@ type SpaceViewContext = {
 };
 
 type BoardPanel = SpaceViewContext & {
-  board: readonly [reader: { member: string }, name: string];
+  board: { readonly reader: { member: string }; readonly name: string };
 };
 type ChannelPanel = SpaceViewContext & {
   contextReader: { member: string; context: string };
-  channel: readonly [reader: { member: string }, board: string, path: string];
+  channel: { readonly reader: { member: string }; readonly name: string; readonly path: string };
   rights: Awaited<ReturnType<BoardSpaces['explain']>>;
   cursorFor: (nextAction: string) => string | undefined;
   request: string;

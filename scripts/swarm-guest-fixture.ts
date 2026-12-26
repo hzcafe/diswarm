@@ -68,11 +68,11 @@ export async function verifyForumGuests({ board, config, post, manager, owner, p
     assert((await ui({ button })).embeds[0]?.description!.includes('Confirmed'));
     return button;
   };
-  await spaces.channel(founder, name, second, false, 'guest-retained-channel');
-  await spaces.channel(founder, name, hidden, false, 'guest-hidden-channel');
-  await spaces.post(founder, name, hidden, 'Uninvited fixture lane', 'guest-hidden-message');
-  await spaces.grant(founder, name, '*', member, 'writer', 'guest-member-before');
-  await spaces.grant(founder, name, '*', actor, 'writer', 'guest-agent-before');
+  await spaces.channel({ reader: founder, name, path: second, privateChannel: false, request: 'guest-retained-channel' });
+  await spaces.channel({ reader: founder, name, path: hidden, privateChannel: false, request: 'guest-hidden-channel' });
+  await spaces.post({ reader: founder, name, path: hidden, text: 'Uninvited fixture lane', request: 'guest-hidden-message' });
+  await spaces.grant({ reader: founder, name, pattern: '*', target: member, rights: 'writer', request: 'guest-member-before' });
+  await spaces.grant({ reader: founder, name, pattern: '*', target: actor, rights: 'writer', request: 'guest-agent-before' });
   await change({ id: manager, target: member, action: 'restrict', label: 'Designate guest' });
   assert.deepEqual((await spaces.list(guest)).items, []);
   assert.deepEqual((await cli(key, 'space', 'list')).items, []);

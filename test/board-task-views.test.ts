@@ -5,7 +5,7 @@ import { Store } from '../src/store.js';
 import type { Park } from '../src/board-writer-park.js';
 
 test('task reads use one writer generation across ID, channel, recording, labels and ready queue', async () => {
-  const store = new Store(':memory:'); const board = new BoardService(store, '7', () => {});
+  const store = new Store(':memory:'); const board = new BoardService({ store, forum: '7', flush: () => {} });
   try {
     const actor = 'local:11+owner';
     const root = (channel: string) => board.act(actor, channel, { action: 'create', text: channel, channel, needs: [], recordAfter: channel });
@@ -48,13 +48,13 @@ test('task reads use one writer generation across ID, channel, recording, labels
 });
 
 test('an evidence read checks the selected entry without projecting the rest of its history page', async () => {
-  const store = new Store(':memory:'); const board = new BoardService(store, '7', () => {});
+  const store = new Store(':memory:'); const board = new BoardService({ store, forum: '7', flush: () => {} });
   try {
     const owner = 'local:1+owner'; const hash = 'a'.repeat(64);
     const task = board.act(owner, 'create', { action: 'create', needs: [], text: 'Work', channel: '80', recordAfter: '100' });
     const file = { name: 'log.txt', size: 4, kind: 'file' as const, hash };
-    const entry = board.post(owner, 'file', {}, task.id, { text: 'Evidence', files: [file] }).seq;
-    const other = board.post(owner, 'later', {}, task.id, { text: 'Follow-up' }).seq;
+    const entry = board.post({ actor: owner, request: 'file', input: {}, id: task.id, entry: { text: 'Evidence', files: [file] } }).seq;
+    const other = board.post({ actor: owner, request: 'later', input: {}, id: task.id, entry: { text: 'Follow-up' } }).seq;
     const inspected = spyOn(board.tasks, 'withdrawn');
     board.tasks.checkEvidence(task.id, entry, hash, { scoped: true });
     expect(inspected.mock.calls.map(([, seq]) => seq)).not.toContain(other);

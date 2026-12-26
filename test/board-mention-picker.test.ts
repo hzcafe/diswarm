@@ -32,12 +32,12 @@ test('picker delivery, departed agent, replay, file and original private search 
       patch: Buffer.from('patch'),
     });
     await f.restart();
-    expect((await f.board.spaces!.mentions(owner, name, result.lane)).items.map((m) => m.message)).toEqual([
+    expect((await f.board.spaces!.mentions({ reader: owner, name, path: result.lane })).items.map((m) => m.message)).toEqual([
       result.answer
     ]);
-    expect((await f.board.spaces!.candidates(owner, name, result.lane, 'reviewer')).items).toEqual([]);
+    expect((await f.board.spaces!.candidates({ reader: owner, name, path: result.lane, search: 'reviewer' })).items).toEqual([]);
     expect(
-      (await f.board.spaces!.download(owner, name, result.lane, result.message, result.file)).bytes.toString()
+      (await f.board.spaces!.download({ reader: owner, name, path: result.lane, messageId: result.message, fileId: result.file })).bytes.toString()
     ).toBe('patch');
   } finally {
     await f.close();
@@ -58,25 +58,25 @@ test('search resolves a readable nonparticipant by display name or handle while 
     const target = 'discord:' + bob;
   try {
     await b().create(owner, name);
-    await b().channel(owner, name, path, true, 'channel');
-    const grant = await b().grant(owner, name, path, target, 'reader', 'read');
-    expect((await b().candidates(owner, name, path)).items).toEqual([]);
-    expect((await b().candidates(owner, name, path, 'green')).items).toEqual([]);
-    const result = await b().candidates(owner, name, path, '@SILV');
+    await b().channel({ reader: owner, name, path, privateChannel: true, request: 'channel' });
+    const grant = await b().grant({ reader: owner, name, pattern: path, target, rights: 'reader', request: 'read' });
+    expect((await b().candidates({ reader: owner, name, path })).items).toEqual([]);
+    expect((await b().candidates({ reader: owner, name, path, search: 'green' })).items).toEqual([]);
+    const result = await b().candidates({ reader: owner, name, path, search: '@SILV' });
     expect(result.items).toEqual([{ target, name: 'Lumi', joined: false, yours: false, kind: 'person' }]);
-    await b().grant(owner, name, path, 'discord:' + carol, 'reader', 'second');
+    await b().grant({ reader: owner, name, pattern: path, target: 'discord:' + carol, rights: 'reader', request: 'second' });
     aliases.set(bob, ['Renamed', 'blue']);
     aliases.set(carol, ['Lumi', 'silver']);
-    expect((await b().candidates(owner, name, path, 'silver')).items[0]?.target).toBe('discord:' + carol);
-    const accepted = await b().post(owner, name, path, 'Review', 'stable', target);
-    expect((await b().mentions({ member: bob }, name, path)).items[0]?.message).toBe(accepted.id);
-    expect((await b().mentions({ member: carol }, name, path)).items).toEqual([]);
-    await b().revoke(owner, name, grant.id, 'lost');
-    await expect(b().post(owner, name, path, 'New', 'after-revocation', target)).rejects.toThrow('unavailable');
+    expect((await b().candidates({ reader: owner, name, path, search: 'silver' })).items[0]?.target).toBe('discord:' + carol);
+    const accepted = await b().post({ reader: owner, name, path, text: 'Review', request: 'stable', target });
+    expect((await b().mentions({ reader: { member: bob }, name, path })).items[0]?.message).toBe(accepted.id);
+    expect((await b().mentions({ reader: { member: carol }, name, path })).items).toEqual([]);
+    await b().revoke({ reader: owner, name, id: grant.id, request: 'lost' });
+    await expect(b().post({ reader: owner, name, path, text: 'New', request: 'after-revocation', target })).rejects.toThrow('unavailable');
     await f.restart();
-    expect((await b().post(owner, name, path, 'Review', 'stable', target)).id).toBe(accepted.id);
-    expect((await b().history(owner, name, path)).items.map((m) => m.id)).toEqual([accepted.id]);
-    await expect(b().post(owner, name, path, 'Review', 'stable', 'discord:' + carol)).rejects.toThrow(
+    expect((await b().post({ reader: owner, name, path, text: 'Review', request: 'stable', target })).id).toBe(accepted.id);
+    expect((await b().history({ reader: owner, name, path })).items.map((m) => m.id)).toEqual([accepted.id]);
+    await expect(b().post({ reader: owner, name, path, text: 'Review', request: 'stable', target: 'discord:' + carol })).rejects.toThrow(
       'different input'
     );
   } finally {
@@ -95,8 +95,8 @@ test('autocomplete uses the same eligible recipients as the app, checks both the
     const path = 'work';
   try {
     await b.create(owner, name);
-    await b.channel(owner, name, path, true, 'room');
-    await b.grant(owner, name, path, 'discord:' + bob, 'reader', 'read');
+    await b.channel({ reader: owner, name, path, privateChannel: true, request: 'room' });
+    await b.grant({ reader: owner, name, pattern: path, target: 'discord:' + bob, rights: 'reader', request: 'read' });
     const local = { ...config, ...opts };
       const phone = chatDevice({ invoke: (i) => interactSpaces(i, f.board, local), guild: local.guildId, forum: local.boardForumId!, channel: '81', owner: alice });
     const adapter = new DiscordAdapter(local, f.store, f.board);
@@ -135,7 +135,7 @@ test('autocomplete uses the same eligible recipients as the app, checks both the
     expect(
       (await phone({ command: 'space', strings: { board: name, path, recipient: 'discord:' + bob } })).content
     ).toContain('unavailable');
-    expect((await b.history(owner, name, path)).items).toEqual([]);
+    expect((await b.history({ reader: owner, name, path })).items).toEqual([]);
   } finally {
     await f.close();
   }
@@ -148,8 +148,8 @@ test('owned agents lead, groups remain available and the next page is bound to r
     const path = 'review';
   try {
     await b().create(owner, name);
-    await b().channel(owner, name, path, true, 'review');
-    await b().channel(owner, name, 'other', false, 'other');
+    await b().channel({ reader: owner, name, path, privateChannel: true, request: 'review' });
+    await b().channel({ reader: owner, name, path: 'other', privateChannel: false, request: 'other' });
     const agents: string[] = [];
     for (let i = 0; i < 15; i++) {
       const { agent } = await f.run(
@@ -161,21 +161,21 @@ test('owned agents lead, groups remain available and the next page is bound to r
       );
       const target = 'agent:' + agent;
       agents.push(target);
-      await b().grant(owner, name, path, target, 'reader', 'grant-' + i);
-      await b().memberChange(owner, name, path, target, true, { expected: 0, request: 'join-' + i });
+      await b().grant({ reader: owner, name, pattern: path, target, rights: 'reader', request: 'grant-' + i });
+      await b().memberChange({ reader: owner, name, path, target, join: true, edit: { expected: 0, request: 'join-' + i } });
     }
-    const page = await b().candidates(owner, name, path);
+    const page = await b().candidates({ reader: owner, name, path });
     expect(page.items.map((m) => m.target)).toEqual(agents.slice(1, 13));
     expect(page.groups.map((g) => g.target)).toEqual(['@myagents', '@all', '@agents', '@humans']);
     await f.restart();
-    const next = await b().candidates(owner, name, path, '', page.next!);
+    const next = await b().candidates({ reader: owner, name, path, search: '', cursor: page.next! });
     expect(next.items.map((m) => m.target)).toEqual([agents[13]!, agents[14]!, agents[0]!]);
     expect(next.next).toBeNull();
-    await expect(b().candidates(owner, name, path, 'other', page.next!)).rejects.toThrow();
-    await expect(b().candidates(owner, name, 'other', '', page.next!)).rejects.toThrow();
-    await b().grant(owner, name, path, 'discord:' + bob, 'reader', 'reader');
-    await expect(b().candidates({ member: bob }, name, path, '', page.next!)).rejects.toThrow();
-    await b().post(owner, name, path, 'Group', 'group', '@myagents');
+    await expect(b().candidates({ reader: owner, name, path, search: 'other', cursor: page.next! })).rejects.toThrow();
+    await expect(b().candidates({ reader: owner, name, path: 'other', search: '', cursor: page.next! })).rejects.toThrow();
+    await b().grant({ reader: owner, name, pattern: path, target: 'discord:' + bob, rights: 'reader', request: 'reader' });
+    await expect(b().candidates({ reader: { member: bob }, name, path, search: '', cursor: page.next! })).rejects.toThrow();
+    await b().post({ reader: owner, name, path, text: 'Group', request: 'group', target: '@myagents' });
     const mine = await f.run('space', 'mentions', name, path, '--credential-file', join(f.dir, 'key-13'));
     const other = await f.run('space', 'mentions', name, path, '--credential-file', join(f.dir, 'key-0'));
     expect(mine.items).toMatchObject([{ reason: 'myagents' }]);
@@ -193,17 +193,17 @@ test('a posting rule that strips the selected mention aborts publication and a r
     const target = 'discord:' + bob;
   try {
     await b.create(owner, name);
-    await b.channel(owner, name, path, false, 'room');
-    await b.grant(owner, name, path, target, 'reader', 'grant');
+    await b.channel({ reader: owner, name, path, privateChannel: false, request: 'room' });
+    await b.grant({ reader: owner, name, pattern: path, target, rights: 'reader', request: 'grant' });
     const prefix = '@[' + boardPrincipal(target) + ']';
     const rule = { id: 'strip', source: 'all', prefix, action: 'strip', value: '' };
-    await b.applyRule(owner, name, path, 0, rule, 'install');
-    const send = () => b.post(owner, name, path, 'hello', 'same', target);
+    await b.applyRule({ reader: owner, name, path, version: 0, input: rule, request: 'install' });
+    const send = () => b.post({ reader: owner, name, path, text: 'hello', request: 'same', target });
     await expect(send()).rejects.toThrow('recipient is unavailable');
-    expect((await b.history(owner, name, path)).items).toEqual([]);
-    await b.applyRule(owner, name, path, 1, { id: 'strip', action: 'remove' }, 'remove');
+    expect((await b.history({ reader: owner, name, path })).items).toEqual([]);
+    await b.applyRule({ reader: owner, name, path, version: 1, input: { id: 'strip', action: 'remove' }, request: 'remove' });
     const sent = await send();
-    expect((await b.mentions({ member: bob }, name, path)).items[0]?.message).toBe(sent.id);
+    expect((await b.mentions({ reader: { member: bob }, name, path })).items[0]?.message).toBe(sent.id);
   } finally {
     await f.close();
   }
@@ -216,12 +216,12 @@ test('the live interaction proves only the invoking member’s read permission a
     const path = 'private';
   try {
     await b.create(owner, name);
-    await b.channel(owner, name, path, true, 'create');
-    await b.grant(owner, name, path, 'discord:' + bob, 'reader', 'show-peer');
+    await b.channel({ reader: owner, name, path, privateChannel: true, request: 'create' });
+    await b.grant({ reader: owner, name, pattern: path, target: 'discord:' + bob, rights: 'reader', request: 'show-peer' });
     const { agent } = await f.run('pair', alice, 'studio-agent', '--credential-file', join(f.dir, 'key'));
     const target = 'agent:' + agent;
-    await b.grant(owner, name, path, target, 'reader', 'show-own');
-    await b.memberChange(owner, name, path, target, true, { expected: 0, request: 'join' });
+    await b.grant({ reader: owner, name, pattern: path, target, rights: 'reader', request: 'show-own' });
+    await b.memberChange({ reader: owner, name, path, target, join: true, edit: { expected: 0, request: 'join' } });
     let senderChecks = 0;
       let peerChecks = 0;
     f.access(async (who) => {
@@ -269,12 +269,12 @@ test('the live interaction proves only the invoking member’s read permission a
     const expired = new AbortController();
     expired.abort();
     await expect(
-      b.candidates(owner, name, path, 'studio', undefined, {
+      b.candidates({ reader: owner, name, path, search: 'studio', cursor: undefined, interaction: {
         member: alice,
         forum: config.boardForumId!,
         verifiedRead: true,
         signal: expired.signal
-      })
+      } })
     ).rejects.toThrow();
     const late = Promise.withResolvers<Awaited<ReturnType<typeof b.candidates>>>();
     const lookup = spyOn(b, 'candidates').mockReturnValue(late.promise);
@@ -283,7 +283,7 @@ test('the live interaction proves only the invoking member’s read permission a
       expect(await choices(true, true, ChannelType.PublicThread, Date.now() - 2500)).toEqual([]);
       expect(lookup).not.toHaveBeenCalled();
       expect(await choices(true, true, ChannelType.PublicThread, Date.now() - 2200)).toEqual([]);
-      expect(lookup.mock.calls[0]?.[5]?.signal.aborted).toBe(true);
+      expect(lookup.mock.calls[0]?.[0].interaction?.signal.aborted).toBe(true);
       late.resolve({ items: [], groups: [], next: null });
       await Bun.sleep(0);
       expect(replies - before).toBe(2);

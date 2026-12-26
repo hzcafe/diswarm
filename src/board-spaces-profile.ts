@@ -8,8 +8,8 @@ import { channelAccess, channelPages, readableChannels } from './board-spaces-na
 import { uploads } from './board-spaces-transfer.js';
 import { denied, display, exact, type NativeRequest, type Scoped, type SpaceReader } from './board-spaces-types.js';
 
-export type ProfileArgs = [reader: SpaceReader, name: string, target: string, origin?: string, context?: string, requestSignal?: AbortSignal];
-export type AnalyticsArgs = [member: string, name: string, path: string | undefined, from: number, to: number, signal?: AbortSignal];
+export type ProfileArgs = { reader: SpaceReader; name: string; target: string; origin?: string; context?: string; requestSignal?: AbortSignal };
+export type AnalyticsArgs = { member: string; name: string; path: string | undefined; from: number; to: number; signal?: AbortSignal };
 
 async function channelActivity(api: Scoped['api'], path: string, activity: ProfileActivity, signal: AbortSignal) {
   for await (const rows of channelMessagePages(api, path)) {
@@ -44,13 +44,13 @@ async function profileIn(core: SpaceCore, { api, who }: Scoped, view: ProfileVie
   signal.throwIfAborted();
   return core.board.profiles.view(who.actor, actor, { authors: activity.authors, activity: activity.result(), label });
 }
-export function profile(core: SpaceCore, ...[reader, name, target, origin, context, requestSignal]: ProfileArgs) {
+export function profile(core: SpaceCore, { reader, name, target, origin, context, requestSignal }: ProfileArgs) {
   return core.board.analytics.queue.run(
     (signal) => use(core, { reader, name, mode: 'read' }, (scope) => profileIn(core, scope, { reader, target, origin, context }, signal)),
     requestSignal
   );
 }
-export function analytics(core: SpaceCore, ...[member, name, path, from, to, signal]: AnalyticsArgs) {
+export function analytics(core: SpaceCore, { member, name, path, from, to, signal }: AnalyticsArgs) {
   if(!core.operators.includes(member)) throw denied();
   checkAnalyticsWindow(from,to);
   if(path!==undefined) exact(path);

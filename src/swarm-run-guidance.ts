@@ -95,13 +95,13 @@ export class RunGuidanceDesk {
       .transaction(() => this.intent({ interaction, run: id, task, actor, after, digest }))
       .immediate();
     if (intent.seq !== undefined) return { seq: intent.seq };
-    return core.board.postLocal(actor, intent.request, task.id, 'Run guidance · ' + body, {
+    return core.board.postLocal({ actor, request: intent.request, id: task.id, text: 'Run guidance · ' + body, options: {
       after,
       withAccess: async (work) => {
         await core.taskTarget(who, id, position);
         return work();
       }
-    });
+    } });
   }
   guidanceEntries(worker: string, task: string): ReadonlyMap<number, string> | undefined {
     const run = this.core.ownerOf(worker);

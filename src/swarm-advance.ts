@@ -36,14 +36,7 @@ export class WorkerAdvance {
         .get(implementer, j.forum, j.ticket, j.task, task.epoch)
     )
       {throw new Error('The reviewer reservation has no matching implementer.');}
-    await core.board.workerControl(
-      principal(implementer),
-      implementer + '-handoff',
-      stop ? 'fail' : 'release',
-      j.task,
-      task.epoch,
-      stop ?? undefined
-    );
+    await core.board.workerControl({ actor: principal(implementer), request: implementer + '-handoff', action: stop ? 'fail' : 'release', id: j.task, epoch: task.epoch, result: stop ?? undefined });
     return core.board.readTask(j.task);
   }
   private claimable(j: Job, task: Task) {
@@ -67,14 +60,14 @@ export class WorkerAdvance {
       await this.decline(j, task, stop);
       return;
     }
-    const claimed = await core.board.workerControl(principal(j.id), j.request, 'claim', j.task, j.epoch - 1);
+    const claimed = await core.board.workerControl({ actor: principal(j.id), request: j.request, action: 'claim', id: j.task, epoch: j.epoch - 1 });
     stageWrites.claimed(core.db, j.id, renewAt(leaseEnd(claimed)));
     core.dirty.add(j.id);
   }
   private async renew(j: Job) {
     const { core } = this;
     if (j.thread) core.liveTurns.delete(j.thread);
-    const renewed = await core.board.workerControl(principal(j.id), j.id + '-renew-' + j.renewAt, 'renew', j.task, j.epoch);
+    const renewed = await core.board.workerControl({ actor: principal(j.id), request: j.id + '-renew-' + j.renewAt, action: 'renew', id: j.task, epoch: j.epoch });
     core.db
       .query('UPDATE board_workers SET renewAt=? WHERE id=?')
       .run(renewAt(leaseEnd(renewed)), j.id);

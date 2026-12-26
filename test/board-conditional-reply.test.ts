@@ -115,14 +115,14 @@ for (const native of [false, true])
         expect(brief.text).toBe(other.text);
         await f.run('post', other.id, 'Unrelated update', '--after', String(brief.entry));
         const origin = { channel: '91', message: '310' };
-        await f.board.recordDiscordReply(
-          'discord:' + alice,
-          'discord-message:310:0',
-          { action: 'discord-post', task: other.id, source: origin },
-          other,
-          { source: origin, text: 'Withdrawn evidence' },
-          []
-        );
+        await f.board.recordDiscordReply({
+          actor: 'discord:' + alice,
+          request: 'discord-message:310:0',
+          input: { action: 'discord-post', task: other.id, source: origin },
+          task: other,
+          entry: { source: origin, text: 'Withdrawn evidence' },
+          files: []
+        });
         const beforeRemoval = await f.run('reply-tip', other.id);
         await f.board.recordDiscordRemoval(other, '91', '310');
         const removed = await f.run('reply-tip', other.id);
@@ -273,13 +273,13 @@ for (const native of [false, true])
             .query("UPDATE board_managed_requests SET command=? WHERE request='accept-1'")
             .run(accepted.command);
           registry = new Store(join(restore.directory, 'discordex.sqlite'));
-          recovered = new BoardService(
-            registry,
+          recovered = new BoardService({
+            store: registry,
             forum,
-            () => {},
-            undefined,
-            async () => true
-          );
+            flush: () => {},
+            config: undefined,
+            discordAccess: async () => true
+          });
           recovered.listen(restore.directory);
           const run = (...cliArgs: string[]) => boardCli(restore.directory, cliArgs).then(JSON.parse);
           expect(await run('history', task.id)).toEqual(history);
@@ -293,9 +293,9 @@ for (const native of [false, true])
           const hash = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
           const artifact = { name: 'evidence.txt', size: bytes.length, hash, kind: 'file' as const };
           const revisedEntry = { text: 'Edited caption', source: { ...source, editedAt: 2000 }, files: [artifact] };
-          const revision = f.board.post('discord:' + alice, 'file-edit', revisedEntry, task.id, revisedEntry, [
+          const revision = f.board.post({ actor: 'discord:' + alice, request: 'file-edit', input: revisedEntry, id: task.id, entry: revisedEntry, files: [
             { ...artifact, data: bytes }
-          ]).seq;
+          ] }).seq;
           const editedTip = await f.run('reply-tip', task.id, '--credential-file', key);
           expect(editedTip).toMatchObject({
             entry: update,

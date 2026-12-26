@@ -120,11 +120,11 @@ export async function recordReply(
   files: UploadFile[]
 ) {
   try {
-    return await board.recordDiscordReply(actor, request, input, task, entry, files);
+    return await board.recordDiscordReply({ actor, request, input, task, entry, files });
   } catch (error) {
     if (!(error instanceof BoardEvidenceFull)) throw error;
     const unavailable = files.map((file) => file.name + ': evidence storage is full.');
-    return await board.recordDiscordReply(actor, request, input, task,
-      { ...entry, files: [], notices: [...entry.notices, ...unavailable] }, []);
+    return await board.recordDiscordReply({ actor, request, input, task,
+      entry: { ...entry, files: [], notices: [...entry.notices, ...unavailable] }, files: [] });
   }
 }

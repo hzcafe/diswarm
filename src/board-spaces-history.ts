@@ -7,9 +7,9 @@ import { use, useChannel } from './board-spaces-access.js';
 import { channelAccess, exactMessage } from './board-spaces-native.js';
 import { denied, display, type Scoped, type SpaceReader } from './board-spaces-types.js';
 
-export type HistoryArgs = [reader: SpaceReader, name: string, path: string, after?: string];
-export type ThreadArgs = [reader: SpaceReader, name: string, path: string, selected: string, after?: string];
-export type SearchArgs = [reader: SpaceReader, name: string, path: string, query: string, after?: string];
+export type HistoryArgs = { reader: SpaceReader; name: string; path: string; after?: string };
+export type ThreadArgs = { reader: SpaceReader; name: string; path: string; selected: string; after?: string };
+export type SearchArgs = { reader: SpaceReader; name: string; path: string; query: string; after?: string };
 type Receipt = ReturnType<SpaceCore['imported']['receipt']>;
 
 function publicAvatar(message: MessageView) {
@@ -60,10 +60,10 @@ export async function historyIn(core: SpaceCore, scope: Scoped, path: string, af
   return { items: items.map(row => row.value), next, checkpoint,
     ...(archive && { archive: true, document: archive.document === 'import current source document' }) };
 }
-export function history(core: SpaceCore, ...[reader, name, path, after = '']: HistoryArgs) {
+export function history(core: SpaceCore, { reader, name, path, after = '' }: HistoryArgs) {
   return use(core, { reader, name, mode: 'read' }, (scope) => historyIn(core, scope, path, after));
 }
-export function searchHistory(core: SpaceCore, [reader, name, path, query, after = '']: SearchArgs) {
+export function searchHistory(core: SpaceCore, { reader, name, path, query, after = '' }: SearchArgs) {
   if (!query.trim() || query.length > 300 || (after && !/^h:[0-9]{1,5}$/.test(after)))
     {throw new Error('Supply up to 300 search characters and a returned archive cursor.');}
   return useChannel(core, { reader, name, path, mode: 'read', rights: [] }, async ({ space }) => {
@@ -72,7 +72,7 @@ export function searchHistory(core: SpaceCore, [reader, name, path, query, after
     return { items: items.map(({ value: { id, author, text, channel } }) => ({ id, author, text, channel })), next };
   });
 }
-export function threads(core: SpaceCore, ...[reader, name, path, cursor]: HistoryArgs) {
+export function threads(core: SpaceCore, { reader, name, path, after: cursor }: HistoryArgs) {
   return useChannel(core, { reader, name, path, mode: 'read', rights: [] }, async ({ api, space }) => {
     const archived = () => core.imported.threadsPage(space.id, path, Number.MAX_SAFE_INTEGER);
     if (cursor?.startsWith('h:')) {
@@ -96,7 +96,7 @@ function threadQuery(root: string, after?: string) {
   if (after && after !== 'latest' && !/^[1-9][0-9]{0,14}$/.test(after)) throw new Error('Invalid thread cursor.');
   return new URLSearchParams(after === 'latest' ? { limit:'3' } : { after: after || root, limit: '4' });
 }
-export function thread(core: SpaceCore, [reader, name, path, selected, after]: ThreadArgs) {
+export function thread(core: SpaceCore, { reader, name, path, selected, after }: ThreadArgs) {
   return useChannel(core, { reader, name, path, mode: 'read', rights: [] }, async ({ api, space }) => {
     if (selected.startsWith('h')) {
       const archived = core.imported.threadPage(space.id, path, selected, after);

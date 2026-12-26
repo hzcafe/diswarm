@@ -16,13 +16,16 @@ export type ReplySource =
   | { actor: string; scope: TaskScope }
   | { publication: { origin: string; native: string; recordAfter: string; adoption: number } };
 
-// Labeled tuples keep the positional call shape that callers across the bridge, swarm and tests already use.
-type PostArgs = [actor: string, request: string, input: unknown, id: string, entry: BoardEntry, files?: UploadFile[], source?: ReplySource];
-type DiscordReplyArgs = [
-  actor: string, request: string, input: unknown, task: Task,
-  entry: BoardEntry & { source: NonNullable<BoardEntry['source']> }, files: UploadFile[]
-];
-type LocalPostArgs = [actor: string, request: string, id: string, text: string, options?: LocalPost];
+type PostArgs = { actor: string; request: string; input: unknown; id: string; entry: BoardEntry; files?: UploadFile[]; source?: ReplySource };
+type DiscordReplyArgs = {
+  actor: string;
+  request: string;
+  input: unknown;
+  task: Task;
+  entry: BoardEntry & { source: NonNullable<BoardEntry['source']> };
+  files: UploadFile[];
+};
+type LocalPostArgs = { actor: string; request: string; id: string; text: string; options?: LocalPost };
 export interface LocalPost {
   path?: string | undefined;
   after?: number | undefined;
@@ -86,11 +89,11 @@ export abstract class BoardServiceReplies extends BoardServiceWork {
     const message = entry.source?.message ?? this.store.messageId('board-entry:' + this.tasks.forum + ':' + (entry.revises ?? seq));
     return { seq, message, text: latest.text, ...(includeFiles ? { files: keptFiles(entry.files, latest.files) } : {}) };
   }
-  async recordDiscordReply(...[actor, request, input, task, entry, files]: DiscordReplyArgs) {
+  async recordDiscordReply({ actor, request, input, task, entry, files }: DiscordReplyArgs) {
     const park = this.writerHandoff();
     const mayRecord = () => this.memberAccess.messagePolicy(actor.slice(8), entry.source.message, entry.source.editedAt) === 'record';
     if (actor.startsWith('discord:') && !mayRecord()) return 'deferred' as const;
-    if (park?.state !== 'native') return this.post(actor, request, input, task.id, entry, files);
+    if (park?.state !== 'native') return this.post({ actor, request, input, id: task.id, entry, files });
     const authorize = async () => {
       if (
         !this.boundTask(task.id, entry.source.channel, task.recordAfter) ||
@@ -157,7 +160,7 @@ export abstract class BoardServiceReplies extends BoardServiceWork {
       replyTo: entry.replyTo
     }));
   }
-  post(...[actor, request, input, id, entry, files = [], source]: PostArgs) {
+  post({ actor, request, input, id, entry, files = [], source }: PostArgs) {
     this.shutdown.signal.throwIfAborted();
     const limits = this.config?.artifacts ?? defaultArtifacts;
     this.memberAccess.assertActor(actor);
@@ -188,7 +191,7 @@ export abstract class BoardServiceReplies extends BoardServiceWork {
     if (options.audit) return { audit: options.audit };
     return options.scope ? { actor, scope: options.scope() } : undefined;
   }
-  async postLocal(...[actor, request, id, text, options = {}]: LocalPostArgs) {
+  async postLocal({ actor, request, id, text, options = {} }: LocalPostArgs) {
     const { path, after, withAccess = async (work) => work(), scope } = options;
     checkAuditAuthor(actor, options.audit);
     const transfer = this.activeNativeWriter();
@@ -205,13 +208,13 @@ export abstract class BoardServiceReplies extends BoardServiceWork {
       this.tasks.get(id);
       const saved = this.tasks.savedResponse({ actor, request }, input);
       const receipt: { seq: number } | undefined = saved === undefined ? undefined : JSON.parse(saved);
-      return receipt ?? (path ? undefined : this.post(actor, request, input, id, { text, ...condition }, [], this.localSource(actor, options)));
+      return receipt ?? (path ? undefined : this.post({ actor, request, input, id, entry: { text, ...condition }, files: [], source: this.localSource(actor, options) }));
     });
     if (prior) return prior;
     const files = await readFiles();
     const artifacts = files.map(({ data: _data, ...artifact }) => artifact);
     return withAccess(() =>
-      this.post(actor, request, input, id, { text, ...condition, files: artifacts }, files, this.localSource(actor, options))
+      this.post({ actor, request, input, id, entry: { text, ...condition, files: artifacts }, files, source: this.localSource(actor, options) })
     );
   }
   async readEvidence(id: string, seq: number, hash: string, scoped = false) {

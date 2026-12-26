@@ -170,7 +170,7 @@ export async function verifyForumActivity({ board, dir, discord, post, owner, ta
     listeners={bounds,sampledAt,count:1,operatorPanel:true};
     const question=await discord.analyticsQuestion(post.id,agent);
     const source={channel:post.id,message:question.id};
-    await board.recordDiscordReply('discord:'+owner,question.id,source,board.scopedTask(task),{text:question.content,source},[]);
+    await board.recordDiscordReply({ actor: 'discord:'+owner,request: question.id,input: source,task: board.scopedTask(task),entry: {text:question.content,source},files: [] });
     const analyticsStart=new Date(quiet.poll.polledAt-120_000).toISOString();
     const readAnalytics=()=>boardCli(dir,['analytics',owner,analyticsStart,new Date(Date.now()+1).toISOString()]).then(JSON.parse);
     const beforeAnswer=await readAnalytics();

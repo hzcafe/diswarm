@@ -251,11 +251,11 @@ test('named Board reports keep each native thread, private grant, published uplo
     const spaces = f.board.spaces!;
     const { agent } = await f.run('pair', alice, 'reviewer', '--credential-file', key);
     await spaces.create(owner, name);
-    await spaces.channel(owner, name, path, false, 'shared');
-    await spaces.channel(owner, name, 'hidden', true, 'hidden');
-    await spaces.post(owner, name, 'hidden', 'private sibling', 'secret');
-    const grant = await spaces.grant(owner, name, path, 'discord:' + bob, 'reader', 'bob-reader');
-    await spaces.grant(owner, name, path, 'agent:' + agent, 'writer', 'agent-writer');
+    await spaces.channel({ reader: owner, name, path, privateChannel: false, request: 'shared' });
+    await spaces.channel({ reader: owner, name, path: 'hidden', privateChannel: true, request: 'hidden' });
+    await spaces.post({ reader: owner, name, path: 'hidden', text: 'private sibling', request: 'secret' });
+    const grant = await spaces.grant({ reader: owner, name, pattern: path, target: 'discord:' + bob, rights: 'reader', request: 'bob-reader' });
+    await spaces.grant({ reader: owner, name, pattern: path, target: 'agent:' + agent, rights: 'writer', request: 'agent-writer' });
     const { openBoardConnection } = await import('../src/board-connect.js');
     connection = await openBoardConnection(f.dir, name, path, key);
     const api = async (endpoint: string, options: Omit<RequestInit, 'headers'> & { headers?: Record<string, string> }) => {
@@ -277,20 +277,20 @@ test('named Board reports keep each native thread, private grant, published uplo
       ).message;
     const { prepareHistory } = await import('../src/msgboard-bundle.js');
     const bundle = await prepareHistory(f.dir, forum, join(import.meta.dir, 'fixtures', 'msgboard-public-channel.zip'));
-    const preview = await spaces.transferHistory(owner, name, path, bundle.digest);
-    await spaces.transferHistory(owner, name, path, bundle.digest, preview.expected);
+    const preview = await spaces.transferHistory({ reader: owner, name, path, digest: bundle.digest });
+    await spaces.transferHistory({ reader: owner, name, path, digest: bundle.digest, confirmation: preview.expected });
     const historical = await report(bob, path, iso(0), iso(400000));
     expect(historical.messages).toMatchObject({ messages: 3, people: 2, agents: 1 });
     expect(historical.coverage.archivedMessagesWithoutMentionRecords).toBe(3);
     expect(historical.responses.requests).toBe(0);
     expect(historical.interactions.total).toBe(2);
-    const first = await spaces.post(
-      owner,
+    const first = await spaces.post({
+      reader: owner,
       name,
       path,
-      'Question for @[' + boardPrincipal('agent:' + agent) + ']',
-      'request'
-    );
+      text: 'Question for @[' + boardPrincipal('agent:' + agent) + ']',
+      request: 'request'
+    });
     const bytes = Buffer.from('attached evidence');
     const upload = await api('/attachments', {
       method: 'POST',
@@ -322,7 +322,7 @@ test('named Board reports keep each native thread, private grant, published uplo
       files: current.files,
       responses: current.responses
     });
-    await f.board.spaces!.revoke(owner, name, grant.id, 'revoke-reader');
+    await f.board.spaces!.revoke({ reader: owner, name, id: grant.id, request: 'revoke-reader' });
     await expect(report(bob, path)).rejects.toThrow();
     expect((await phone(bob)({ button: analytics.control('Files') })).content).toContain('unavailable');
   } finally {

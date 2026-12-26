@@ -103,8 +103,8 @@ export class TopicPickup {
 
   private async launch(p: Pickup, topic: TopicStarter, base: Binding) {
     if (p.stage === 'create') {
-      const task = await this.board.createTask('discord:' + topic.author, 'topic:' + p.post,
-        { action: 'create', channel: p.post, recordAfter: p.input, text: topic.text, needs: [] }, false);
+      const task = await this.board.createTask({ actor: 'discord:' + topic.author, request: 'topic:' + p.post,
+        create: { action: 'create', channel: p.post, recordAfter: p.input, text: topic.text, needs: [] }, claim: false });
       p.task = task.id;
       p.epoch = task.epoch + 1;
       p.stage = 'claim';
@@ -122,7 +122,7 @@ export class TopicPickup {
     const task = this.board.inThread(p.post);
     if (task?.id !== p.task || task.recordAfter !== p.input || task.owner !== 'discord:' + author) return false;
     if (task.state === 'ready' && task.epoch === p.epoch - 1) {
-      await this.board.workerControl(topicPrincipal(p.post), 'topic-claim:' + p.post, 'claim', task.id, task.epoch);
+      await this.board.workerControl({ actor: topicPrincipal(p.post), request: 'topic-claim:' + p.post, action: 'claim', id: task.id, epoch: task.epoch });
     }
     return this.held(p);
   }
@@ -220,15 +220,15 @@ export class TopicPickup {
     if (!this.sessions.tracksInput(fork.threadId, p.input))
       {return this.finish(p, 'fail', 'Claude has no active turn or scheduled continuation. Check the session before retrying.');}
     if (this.clock() - p.renewed >= leaseMs / 3) {
-      await this.board.workerControl(topicPrincipal(p.post), `topic-renew:${p.post}:${this.clock()}`, 'renew', p.task, p.epoch);
+      await this.board.workerControl({ actor: topicPrincipal(p.post), request: `topic-renew:${p.post}:${this.clock()}`, action: 'renew', id: p.task, epoch: p.epoch });
       p.renewed = this.clock();
       this.save(p);
     }
   }
 
   private async finish(p: Pickup, outcome: typeof outcomes[keyof typeof outcomes], result: string) {
-    if (this.held(p)) {await this.board.workerControl(topicPrincipal(p.post), `topic-${outcome}:${p.post}`, outcome, p.task, p.epoch,
-      outcome === 'release' ? undefined : result);}
+    if (this.held(p)) {await this.board.workerControl({ actor: topicPrincipal(p.post), request: `topic-${outcome}:${p.post}`, action: outcome, id: p.task, epoch: p.epoch,
+      result: outcome === 'release' ? undefined : result });}
     this.forget(p);
   }
   private answer(key: string): string {

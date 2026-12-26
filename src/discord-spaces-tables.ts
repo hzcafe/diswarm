@@ -41,7 +41,7 @@ export const channelViews = new Map<string, ChannelView>([
     const { digest, expected, keepDoc } = apply
       ? panelValue(panel.transfer, 'Preview the history import first.')
       : historyImportDraft(value('digest').trim(), value('document').trim().toLowerCase());
-    const report = await spaces.transferHistory(...channel, digest, expected, keepDoc);
+    const report = await spaces.transferHistory({ ...channel, digest, confirmation: expected, keepDoc });
     const controls = [channelButton(nav)];
     if (!apply && !report.blockers.length && !report.alreadyImported) {
       const token = save({ transfer: { digest, expected: report.expected, keepDoc } });
@@ -50,7 +50,7 @@ export const channelViews = new Map<string, ChannelView>([
     const counts = report.counts;
     const summary = [
       importStatus(report),
-      escapeMarkdown(report.source.channel_name) + ' → ' + escapeMarkdown(channel[2]),
+      escapeMarkdown(report.source.channel_name) + ' → ' + escapeMarkdown(channel.path),
       `${counts.messages} messages · ${counts.authors} historical authors · ${counts.reactions} reactions`,
       `${counts.attachments + counts.storageFiles} files · ${counts.bytes} bytes · ${report.document}`,
       'History is visible to channel readers. Imported authors receive no access or notifications.'
@@ -60,14 +60,14 @@ export const channelViews = new Map<string, ChannelView>([
   }),
   ...on(['submit-search-archive', 'more-archive'], async ({ spaces, channel, panel, value, cursorFor, nav, save, show }, action) => {
     const query = action === 'more-archive' ? panelValue(panel.search, 'Reopen the history search.') : value('query');
-    const matches = await spaces.searchHistory(...channel, query, cursorFor('more-archive'));
+    const matches = await spaces.searchHistory({ ...channel, query, after: cursorFor('more-archive') });
     const { token, rows } = choiceMenu('Open a message', 'pick-message', matches.items.map(messageOption), { state: { search: query }, save, next: matches.next });
     rows.push(matches.next ? row(button('More results', 'more-archive', token), channelButton(nav)) : channelBack(nav));
     return show(matches.items.length ? 'Imported history' : 'No matching imported messages.', rows,
       matches.items.map(m => ({ title: m.id, description: compact(m.text, 1100) })));
   }),
-  ...on(['threads', 'threads-next'], async ({ spaces, channel: [, name, path], contextReader, cursorFor, nav, save, show }, action) => {
-    const page = await spaces.threads(contextReader, name, path, cursorFor('threads-next'));
+  ...on(['threads', 'threads-next'], async ({ spaces, channel: { name, path }, contextReader, cursorFor, nav, save, show }, action) => {
+    const page = await spaces.threads({ reader: contextReader, name, path, after: cursorFor('threads-next') });
     const { token, rows } = choiceMenu('Choose a thread', 'pick-thread',
       page.items.map(i => ({ id: i.id, label: '#' + i.id + ' · ' + compact(i.text, 70) })), { state: {}, save, next: page.next });
     rows.push(row(channelButton(nav), ...buttonsFor(token, ['Older threads', 'threads-next', !!page.next],

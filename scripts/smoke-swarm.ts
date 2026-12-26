@@ -175,9 +175,9 @@ function openPilot() {
   const store = new Store(managedPair ? registryPath(root) : join(root, 'board.sqlite'));
   // The board's callbacks run only after the adapter and bridge below exist.
   const late: { adapter?: DiscordAdapter; bridge?: Bridge } = {};
-  const board = new BoardService(store, forum, () => { void late.bridge?.flush(); }, config,
-    (user,post,mode,message) => late.adapter ? discordDecisionAccess(late.adapter.client,config,{owner:(memberFixture && user===pilotModerator || (guestFixture||startingFixture||profileFixture||composerFixture||threadFixture) && user===pilotGuest)?actor:user,id:post,mode,message}) : Promise.resolve(false),undefined,
-    (pickerFixture || typedFixture)?(kind,id)=>late.adapter?discordDirectoryNames(late.adapter.client,{guildId:config.guildId,forum},kind,id):Promise.resolve([]):undefined);
+  const board = new BoardService({ store, forum, flush: () => { void late.bridge?.flush(); }, config,
+    discordAccess: (user,post,mode,message) => late.adapter ? discordDecisionAccess(late.adapter.client,config,{owner:(memberFixture && user===pilotModerator || (guestFixture||startingFixture||profileFixture||composerFixture||threadFixture) && user===pilotGuest)?actor:user,id:post,mode,message}) : Promise.resolve(false),sendNotice: undefined,
+    directoryNames: (pickerFixture || typedFixture)?(kind,id)=>late.adapter?discordDirectoryNames(late.adapter.client,{guildId:config.guildId,forum},kind,id):Promise.resolve([]):undefined });
   const adapter = discord && new DiscordAdapter(config, store, board);
   late.adapter = adapter;
   const chat: ChatPort = {
@@ -341,14 +341,14 @@ async function checkPair(signal: AbortSignal) {
   const inputs = await discord?.inputs(channel, fixtureApproval);
   const expected = inputs?.expected ?? sample;
   const owner = discord ? 'discord:' + actor : 'local:smoke-launcher';
-  const task = await board.createTask(owner, inputs?.starter.id ?? randomUUID(), { action: 'create', needs: [], channel,
+  const task = await board.createTask({ actor: owner, request: inputs?.starter.id ?? randomUUID(), create: { action: 'create', needs: [], channel,
     recordAfter: inputs?.starter.id ?? '100', text: inputs?.starter.content ??
-      'Copy sample.txt byte for byte over receipt.txt in your assigned checkout. Change only receipt.txt. The reviewer must apply the supplied patch and verify only receipt.txt changed and it exactly matches sample.txt. Both inputs are in the checkout.' },false);
+      'Copy sample.txt byte for byte over receipt.txt in your assigned checkout. Change only receipt.txt. The reviewer must apply the supplied patch and verify only receipt.txt changed and it exactly matches sample.txt. Both inputs are in the checkout.' },claim: false });
   let nativeChild:Task|undefined;
   if(managedPair && discord){
     const starter=await discord.openDependent(joinedPipeline);
     if(joinedPipeline)joinedPosts.add(starter.channel_id);
-    nativeChild=await board.createTask(owner,starter.id,{action:'create',needs:[task.id],text:starter.content,channel:starter.channel_id,recordAfter:starter.id},false);
+    nativeChild=await board.createTask({ actor: owner,request: starter.id,create: {action:'create',needs:[task.id],text:starter.content,channel:starter.channel_id,recordAfter:starter.id},claim: false });
     assert.equal(nativeChild.state,'waiting');
   }
   let decisionReceipt;
@@ -361,7 +361,7 @@ async function checkPair(signal: AbortSignal) {
   let planReceipt: { httpPosts:number; key:string; source:string; summary:string; dependent:string; successor:string } | undefined;
   if (inputs) {
     const source = { channel, message: inputs.reply.id, replyTo: inputs.starter.id };
-    const { seq } = managedPair ? await board.postLocal(owner,inputs.reply.id,task.id,inputs.reply.content) : board.post(owner, inputs.reply.id, source, task.id, { text: inputs.reply.content, source });
+    const { seq } = managedPair ? await board.postLocal({ actor: owner,request: inputs.reply.id,id: task.id,text: inputs.reply.content }) : board.post({ actor: owner, request: inputs.reply.id, input: source, id: task.id, entry: { text: inputs.reply.content, source } });
     if (inboxFixture && discord) {
       const decision = await answerPilotDecision({ board, root, owner: actor, forum, guild: discord.guild, post: channel, task: task.id, source: seq, message: inputs.reply.id, rich: delegationFixture || process.argv[2] === '--forum-inbox-fixture' });
       const recovered = await Promise.race([recoveredDecision.promise,once(signal,'abort').then((): never => { throw signal.reason; })]);
@@ -943,7 +943,7 @@ try {
       'Plan exactly one change for an implementer and independent reviewer. Replace the contents of receipt.txt with exactly “Planned and reviewed” followed by one newline. No other files should change.' + (selectedModel ? ' Use these acceptance checks in the generated task. Before producing the handoff file, compare receipt.txt byte-for-byte with the requested line and inspect git diff HEAD and git status for unintended files. Review the submitted patch with git apply --check, apply it to the working tree with git apply, and repeat those checks. The host separately verifies the staged patch in a clean clone.' : '');
     const starter=await discord.openPlanning(goal,budgetPilot?'run with a token budget':reviewScenario?'review a repository':'plan a change');
     channel=starter.id;
-    const task=await board.createTask('discord:'+actor,channel,{action:'create',channel,recordAfter:channel,text:goal,needs:[]},false);
+    const task=await board.createTask({ actor: 'discord:'+actor,request: channel,create: {action:'create',channel,recordAfter:channel,text:goal,needs:[]},claim: false });
     const ctx={store,board,adapter,forum:discord,task,codex};
     const receipt = budgetPilot ? await verifyBudgetRun(ctx,signal) : reviewScenario ? await verifyReviewScenario(ctx,revision,root,signal) :
       await verifyGeneratedPlan({ ctx, seed: repo, dir: root, signal, chooseModel: selectedModel }).then(result=>{

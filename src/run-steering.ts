@@ -146,10 +146,10 @@ export class RunSteerHistory {
       };
       try {
         const text = 'Run ' + row.run + ' · ' + row.role + ' ' + row.worker + ' · Steer active turn · ' + row.outcome;
-        await this.board.postLocal('discord:' + row.actor, 'run-audit-' + row.id + '-' + row.outcome, row.task, text, {
+        await this.board.postLocal({ actor: 'discord:' + row.actor, request: 'run-audit-' + row.id + '-' + row.outcome, id: row.task, text, options: {
           withAccess: guard,
           audit: { member: row.actor, recordAfter: row.boundary }
-        });
+        } });
         this.store.db.query('UPDATE board_run_steers SET published=? WHERE id=?').run(row.outcome, row.id);
       } catch (error) {
         if (closed()) return;

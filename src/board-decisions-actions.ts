@@ -145,7 +145,7 @@ export class DecisionActions extends DecisionWorkerViews {
       if(!chatPost)throw unavailable();
       return {text: written,entry:chatPost(key,written,row.anchor?Number(row.anchor):null),destination:'chat'};
     }
-    const {seq}=this.board.post('discord:'+owner,key,input,row.task,{text: written,...(row.anchor?{replyTo:row.anchor}:{})},[],{owner,id: row.id});
+    const {seq}=this.board.post({ actor: 'discord:'+owner,request: key,input,id: row.task,entry: {text: written,...(row.anchor?{replyTo:row.anchor}:{})},files: [],source: {owner,id: row.id} });
     return {text: written,entry:seq};
   }
   async answer(owner: string, id: number, choice: AnswerChoice, request: string) {

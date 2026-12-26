@@ -117,7 +117,7 @@ async function checkTopic(restart: boolean) {
   function connect(interrupt: boolean) {
     const sessions = c.bridge.runtimes.provider(claudeSdkHarness.id);
     expectThat(sessions instanceof ClaudeSdkSessions, 'The Claude harness is not registered.');
-    const board = new BoardService(c.store, 'forum', () => {}, c.settings, async () => true);
+    const board = new BoardService({ store: c.store, forum: 'forum', flush: () => {}, config: c.settings, discordAccess: async () => true });
     board.listen(join(c.dir, 'board'));
     const bridge = c.bridge;
     const pickup = new TopicPickup(interrupt ? {

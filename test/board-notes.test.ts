@@ -33,13 +33,13 @@ function fixture(enabled = true) {
   let store = new Store(path);
     let allow = true;
   const start = () => {
-    const b = new BoardService(
+    const b = new BoardService({
       store,
       forum,
-      () => {},
+      flush: () => {},
       config,
-      async () => allow
-    );
+      discordAccess: async () => allow
+    });
     b.listen(dir);
     return b;
   };

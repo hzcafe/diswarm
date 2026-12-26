@@ -269,7 +269,7 @@ export class PipelinePlanner {
     const linked = this.board.inThread(post);
     if (linked && !matchesFields(linked, { recordAfter: post, owner, text: command.text, needs }))
       {throw new InvalidPipelinePlan('Another task has adopted the planned forum post.');}
-    const child = await this.board.createTask(owner, post, command, false, checkDestination);
+    const child = await this.board.createTask({ actor: owner, request: post, create: command, claim: false, guard: checkDestination });
     this.db
       .transaction(() => {
         check();

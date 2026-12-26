@@ -35,14 +35,14 @@ export async function verifyForumChannelMentions({ board, store, config, rest, p
     phone({ button: (await phone({ command: 'space', strings: { board: name } })).control('My mentions') });
   const key = join(config.stateDir, 'replacement-agent.key');
   const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
-  await spaces.channel(reader, name, lane, true, 'mention-lane');
-  const grant = await spaces.grant(reader, name, lane, target, 'writer', 'mention-grant');
-  await spaces.memberChange(reader, name, lane, target, true, { expected: 0, request: 'join-mentions' });
-  const first = () => spaces.post(reader, name, lane, '@myagents ' + marker, 'ask-agents');
+  await spaces.channel({ reader, name, path: lane, privateChannel: true, request: 'mention-lane' });
+  const grant = await spaces.grant({ reader, name, pattern: lane, target, rights: 'writer', request: 'mention-grant' });
+  await spaces.memberChange({ reader, name, path: lane, target, join: true, edit: { expected: 0, request: 'join-mentions' } });
+  const first = () => spaces.post({ reader, name, path: lane, text: '@myagents ' + marker, request: 'ask-agents' });
   const addressed = (await first()).id;
   await cli('member-remove', name, lane, target, '1', '--request-id', 'leave-after-mention');
   assert.equal((await first()).id, addressed);
-  await spaces.post(reader, name, lane, '@all later ' + marker, 'after-leave');
+  await spaces.post({ reader, name, path: lane, text: '@all later ' + marker, request: 'after-leave' });
   const pending = await cli('mentions', name);
   assert.deepEqual(
     pending.items.map((n: { message: string; reason: string; seen: boolean }) => [n.message, n.reason, n.seen]),
@@ -80,14 +80,14 @@ export async function verifyForumChannelMentions({ board, store, config, rest, p
     await send('/messages/' + message + '/edit', { text: marker });
     assert((await pick()).content.includes('changed or is unavailable'));
     await send('/messages/' + message + '/edit', { text: marker + ' @[' + boardPrincipal(person) + ']' });
-    const edited = (await spaces.mentions(reader, name, lane)).items;
+    const edited = (await spaces.mentions({ reader, name, path: lane })).items;
     assert.deepEqual(
       edited.map((m) => [m.message, m.reason, m.seen]),
       [[message, 'direct', false]]
     );
     assert.equal((await send('/messages', body)).message.id, message);
-    assert.equal((await spaces.mentions(reader, name, lane)).items.length, 1);
-    await spaces.revoke(reader, name, grant.id, 'deny-notices');
+    assert.equal((await spaces.mentions({ reader, name, path: lane })).items.length, 1);
+    await spaces.revoke({ reader, name, id: grant.id, request: 'deny-notices' });
     await assert.rejects(cli('mentions', name, lane), /unavailable/);
     assert.equal((await fetch(conn.url + '/attachments/' + file, { headers })).status, 404);
     assert(!JSON.stringify(board.tasks.events(0, task)).includes(marker));

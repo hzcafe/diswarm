@@ -33,13 +33,13 @@ export async function verifyForumRecipientPicker({ board, store, config, rest, p
   const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
   const marker = 'Private picker ' + task;
     const sha256 = createHash('sha256').update(patch).digest('hex');
-  await spaces.channel(reader, name, lane, true, 'picker-lane');
-  const grant = await spaces.grant(reader, name, lane, target, 'writer', 'picker-grant');
+  await spaces.channel({ reader, name, path: lane, privateChannel: true, request: 'picker-lane' });
+  const grant = await spaces.grant({ reader, name, pattern: lane, target, rights: 'writer', request: 'picker-grant' });
   const workerName = store.db
     .query<{ name: string }, string[]>('SELECT name FROM board_agents WHERE forum=? AND agent=?')
     .get(config.boardForumId!, agent)!.name;
-  assert.deepEqual((await spaces.candidates(reader, name, lane, workerName)).items, []);
-  await spaces.memberChange(reader, name, lane, target, true, { expected: 0, request: 'picker-join' });
+  assert.deepEqual((await spaces.candidates({ reader, name, path: lane, search: workerName })).items, []);
+  await spaces.memberChange({ reader, name, path: lane, target, join: true, edit: { expected: 0, request: 'picker-join' } });
   const channel = await phone({ command: 'space', strings: { board: name, path: lane } });
   const list = await phone({ button: channel.control('Mention someone') });
   const firstSearch = await phone({ button: list.control('Search recipients') });
@@ -95,10 +95,10 @@ export async function verifyForumRecipientPicker({ board, store, config, rest, p
     '--request-id',
     'picker-answer'
   );
-  assert.equal((await spaces.mentions(reader, name, lane)).items[0]?.message, answer.id);
-  const actual = (await spaces.download(reader, name, lane, message, file)).bytes;
+  assert.equal((await spaces.mentions({ reader, name, path: lane })).items[0]?.message, answer.id);
+  const actual = (await spaces.download({ reader, name, path: lane, messageId: message, fileId: file })).bytes;
   assert.equal(createHash('sha256').update(actual).digest('hex'), sha256);
-  await spaces.memberChange(reader, name, lane, target, false, { expected: 1, request: 'picker-left' });
+  await spaces.memberChange({ reader, name, path: lane, target, join: false, edit: { expected: 1, request: 'picker-left' } });
   const stale = await phone({
     submit: compose.modal!.custom_id,
     id: 'new-stale-picker',
@@ -111,10 +111,10 @@ export async function verifyForumRecipientPicker({ board, store, config, rest, p
     [received.message]
   );
   assert.deepEqual(
-    (await spaces.history(reader, name, lane)).items.map((m) => m.id),
+    (await spaces.history({ reader, name, path: lane })).items.map((m) => m.id),
     [received.message, message, answer.id]
   );
-  await spaces.revoke(reader, name, grant.id, 'withdraw-picker');
+  await spaces.revoke({ reader, name, id: grant.id, request: 'withdraw-picker' });
   await assert.rejects(cli('candidates', name, lane, owner), /unavailable/);
   assert(!JSON.stringify(board.tasks.events(0, task)).includes(marker));
   assert.equal(

@@ -7,15 +7,15 @@ import { mutation } from './board-spaces-mutation.js';
 import { denied, digestRequest, type Scoped, type SpaceReader } from './board-spaces-types.js';
 import { exactMessage, recoverSchedule, scheduleList } from './board-spaces-native.js';
 
-export type ChannelArgs = [reader: SpaceReader, name: string, path: string];
-export type PreviewRuleArgs = [...ChannelArgs, input: unknown];
-export type TestRulesArgs = [...ChannelArgs, source: string, kind: string, text: string, proposed?: unknown, expected?: number];
-export type ApplyRuleArgs = [...ChannelArgs, version: number, input: unknown, request: string];
-export type SchedulesArgs = [reader: SpaceReader, name: string, channel: string, re?: string, all?: boolean];
-export type ScheduleArgs = [reader: SpaceReader, name: string, channel: string, re: string | undefined, draft: ScheduleDraft, request: string];
-export type CancelScheduleArgs = [reader: SpaceReader, name: string, channel: string, id: string];
+export type ChannelArgs = { reader: SpaceReader; name: string; path: string };
+export type PreviewRuleArgs = ChannelArgs & { input: unknown };
+export type TestRulesArgs = ChannelArgs & { source: string; kind: string; text: string; proposed?: unknown; expected?: number };
+export type ApplyRuleArgs = ChannelArgs & { version: number; input: unknown; request: string };
+export type SchedulesArgs = { reader: SpaceReader; name: string; path: string; re?: string; all?: boolean };
+export type ScheduleArgs = { reader: SpaceReader; name: string; path: string; re: string | undefined; draft: ScheduleDraft; request: string };
+export type CancelScheduleArgs = { reader: SpaceReader; name: string; path: string; id: string };
 
-export function rules(core: SpaceCore, ...[reader, name, path]: ChannelArgs) {
+export function rules(core: SpaceCore, { reader, name, path }: ChannelArgs) {
   return useChannel(core, { reader, name, path, mode: 'read', rights: ['manage'] }, async (scope) => {
     return {
       ...core.postingRules.current(scope.space.id, path),
@@ -23,7 +23,7 @@ export function rules(core: SpaceCore, ...[reader, name, path]: ChannelArgs) {
     };
   });
 }
-export function previewRule(core: SpaceCore, ...[reader, name, path, input]: PreviewRuleArgs) {
+export function previewRule(core: SpaceCore, { reader, name, path, input }: PreviewRuleArgs) {
   return useChannel(core, { reader, name, path, mode: 'read', rights: ['manage'] }, async (scope) => {
     const change = postingRule(input);
     const preview = core.postingRules.preview(scope.space.id, path, change);
@@ -46,7 +46,7 @@ export function previewRule(core: SpaceCore, ...[reader, name, path, input]: Pre
     return { ...preview, source, samples };
   });
 }
-export function testRules(core: SpaceCore, ...[reader, name, path, source, kind, text, proposed, expected]: TestRulesArgs) {
+export function testRules(core: SpaceCore, { reader, name, path, source, kind, text, proposed, expected }: TestRulesArgs) {
   return useChannel(core, { reader, name, path, mode: 'read', rights: ['manage'] }, async (scope) => {
     if ((kind !== 'post' && kind !== 'edit') || !text.trim() || text.length > 4000)
       {throw new Error('Supply post or edit and 1–4000 characters.');}
@@ -59,7 +59,7 @@ export function testRules(core: SpaceCore, ...[reader, name, path, source, kind,
     return evaluateRules(current.rules, ruleSource(source), { kind, text });
   });
 }
-export function applyRule(core: SpaceCore, ...[reader, name, path, version, input, request]: ApplyRuleArgs) {
+export function applyRule(core: SpaceCore, { reader, name, path, version, input, request }: ApplyRuleArgs) {
   return useChannel(core, { reader, name, path, mode: 'write', rights: ['manage'] }, async (scope) => {
     await core.check(reader, 'write');
     return core.postingRules.apply({
@@ -72,7 +72,7 @@ export function applyRule(core: SpaceCore, ...[reader, name, path, version, inpu
     });
   });
 }
-export function schedules(core: SpaceCore, ...[reader, name, channel, re, all = false]: SchedulesArgs) {
+export function schedules(core: SpaceCore, { reader, name, path: channel, re, all = false }: SchedulesArgs) {
   return useChannel(core, { reader, name, path: channel, mode: 'read', rights: [] }, async ({ api }) => {
     return scheduleList(api, channel, re, all);
   });
@@ -89,7 +89,7 @@ async function createSchedule(core: SpaceCore, scope: Scoped, { channel, re, dra
   });
   return { id: created.id };
 }
-export function schedule(core: SpaceCore, ...[reader, name, channel, re, draft, request]: ScheduleArgs) {
+export function schedule(core: SpaceCore, { reader, name, path: channel, re, draft, request }: ScheduleArgs) {
   return useChannel(core, { reader, name, path: channel, mode: 'write', rights: ['post'] }, async (scope) => {
     if (re) await exactMessage(scope.api, channel, re);
     const args: ['schedule', string, string, string] = ['schedule', channel, re ?? '', JSON.stringify(draft)];
@@ -102,7 +102,7 @@ export function schedule(core: SpaceCore, ...[reader, name, channel, re, draft, 
     });
   });
 }
-export function cancelSchedule(core: SpaceCore, ...[reader, name, channel, id]: CancelScheduleArgs) {
+export function cancelSchedule(core: SpaceCore, { reader, name, path: channel, id }: CancelScheduleArgs) {
   return useChannel(core, { reader, name, path: channel, mode: 'write', rights: [] }, async ({ api }) => {
     if (!(await scheduleList(api, channel, undefined, true)).some((s) => s.id === id)) throw denied();
     return api<{ schedule: ScheduleView; canceled: boolean }>('/schedules/' + encodeURIComponent(id) + '/cancel', {});

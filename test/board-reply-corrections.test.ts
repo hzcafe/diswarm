@@ -98,14 +98,14 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
       const hash = Bun.SHA256.hash(data, 'hex');
     const file: UploadFile = { name: 'poster.txt', hash, kind: 'file', size: data.length, data };
     const { data: _, ...artifact } = file;
-    const entry = f.board.post(
-      'discord:' + alice,
-      'original',
-      { text: 'initial' },
-      task.id,
-      { text: 'initial caption', after: before.entry, files: [artifact] },
-      [file]
-    ).seq;
+    const entry = f.board.post({
+      actor: 'discord:' + alice,
+      request: 'original',
+      input: { text: 'initial' },
+      id: task.id,
+      entry: { text: 'initial caption', after: before.entry, files: [artifact] },
+      files: [file]
+    }).seq;
     const key = 'board-entry:' + forum + ':' + entry;
       const message = '400';
     const first = f.store.outgoing().find((r) => r.key === key)!;
@@ -317,19 +317,19 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
     expect((await press(f, confirm)).content).toContain('unavailable');
     f.access(async () => true);
     const laterSource = { channel: '90', message: '903', replyTo: message };
-    const later = await f.board.recordDiscordReply(
-      'discord:' + bob,
-      'discord-message:903:0',
-      { action: 'discord-post', task: task.id, source: laterSource },
+    const later = await f.board.recordDiscordReply({
+      actor: 'discord:' + bob,
+      request: 'discord-message:903:0',
+      input: { action: 'discord-post', task: task.id, source: laterSource },
       task,
-      { text: 'late reply to withdrawn parent', source: laterSource },
-      []
-    );
+      entry: { text: 'late reply to withdrawn parent', source: laterSource },
+      files: []
+    });
     if (later === 'deferred') throw new Error('Expected the managed writer to record the child.');
     const nativeBody = 'Long reply from the managed writer. '.repeat(107);
-    const nativeReply = await f.board.postLocal('discord:' + bob, 'managed-composer', task.id, nativeBody, {
+    const nativeReply = await f.board.postLocal({ actor: 'discord:' + bob, request: 'managed-composer', id: task.id, text: nativeBody, options: {
       after: later.seq
-    });
+    } });
     const generated = { id: '905', name: 'reply.txt', hash: Bun.SHA256.hash(nativeBody, 'hex') };
     const deliverNative = () =>
       f.board.deliverNativeCards(
@@ -365,13 +365,13 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
         .quiet()
         .json();
     const db = new Store(join(restored.directory, 'discordex.sqlite'));
-    const archive = new BoardService(
-      db,
+    const archive = new BoardService({
+      store: db,
       forum,
-      () => {},
-      undefined,
-      async () => true
-    );
+      flush: () => {},
+      config: undefined,
+      discordAccess: async () => true
+    });
     try {
       await replay({ store: db, board: archive });
       await expect(archive.readEvidence(task.id, entry, hash, true)).rejects.toThrow(/removed|No such/);
@@ -426,7 +426,7 @@ async function checkPublicationAndTampering(
     await native.close();
   }
   const db = new Store(join(source, 'discordex.sqlite'));
-  const registry = new BoardService(db, forum, () => {});
+  const registry = new BoardService({ store: db, forum, flush: () => {} });
   registry.listen(source);
   try {
     const args = ['publish-reply', task, stage, fork, child, '--profile', 'publisher'];
@@ -639,14 +639,14 @@ test('managed author controls preserve staged and new replies, scoped evidence, 
     };
     const { data: _, ...artifact } = file;
     const { entry: tip } = await f.run('reply-tip', task.id);
-    const staged = f.board.post(
-      'discord:' + alice,
-      'compose',
-      { text: 'before transfer' },
-      task.id,
-      { text: 'before transfer', after: tip, files: [artifact] },
-      [file]
-    ).seq;
+    const staged = f.board.post({
+      actor: 'discord:' + alice,
+      request: 'compose',
+      input: { text: 'before transfer' },
+      id: task.id,
+      entry: { text: 'before transfer', after: tip, files: [artifact] },
+      files: [file]
+    }).seq;
     const key = 'board-entry:' + forum + ':' + staged;
     const original = JSON.parse(f.store.outgoing().find((r) => r.key === key)!.payload) as Delivery;
     await f.run('drain');
@@ -764,7 +764,7 @@ test('managed author controls preserve staged and new replies, scoped evidence, 
     await drain();
     expect(writes).toEqual(['810']);
     expect(copies.get('810')!.files).toEqual(receipt);
-    const second = await f.board.postLocal('discord:' + bob, 'native-compose', task.id, nativeBody, { after: staged });
+    const second = await f.board.postLocal({ actor: 'discord:' + bob, request: 'native-compose', id: task.id, text: nativeBody, options: { after: staged } });
     await drain();
     expect((await inspect(f, second.seq, alice)).components).toEqual([]);
     const other = await modalFor(second.seq, bob);
@@ -784,14 +784,14 @@ test('managed author controls preserve staged and new replies, scoped evidence, 
     expect(copies.get('810')!.files).toEqual([]);
     expect(JSON.parse(f.store.getMeta('attachments:90:810')!)).toEqual(receipt);
     const childSource = { channel: '90', message: '930', replyTo: '920' };
-    await f.board.recordDiscordReply(
-      'discord:' + alice,
-      'discord-message:930:0',
-      { action: 'discord-post', task: task.id, source: childSource },
+    await f.board.recordDiscordReply({
+      actor: 'discord:' + alice,
+      request: 'discord-message:930:0',
+      input: { action: 'discord-post', task: task.id, source: childSource },
       task,
-      { text: 'still attached to the same parent', source: childSource },
-      []
-    );
+      entry: { text: 'still attached to the same parent', source: childSource },
+      files: []
+    });
     await drain();
     const head = await f.run('seal-native', ticket);
     const cli = (process.env.DISWARM_ACCEPTANCE_BINARY ?? process.env.DISCORDEX_ACCEPTANCE_BINARY)
@@ -827,13 +827,13 @@ test('managed author controls preserve staged and new replies, scoped evidence, 
         .quiet()
         .json();
     const db = new Store(join(recovered.directory, 'discordex.sqlite'));
-    const board = new BoardService(
-      db,
+    const board = new BoardService({
+      store: db,
       forum,
-      () => {},
-      undefined,
-      async () => true
-    );
+      flush: () => {},
+      config: undefined,
+      discordAccess: async () => true
+    });
     try {
       expect((await press({ board, store: db }, other, { member: bob, text: 'Short native reply' })).content).toBe(
         changed.content

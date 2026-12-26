@@ -42,7 +42,7 @@ async function host(previous?: { dir: string; sdk: ReturnType<typeof fakeSdk> })
   const harness = new ClaudeSdkSessions(bridge, sdk.port, { ownerUserId: 'owner' }, () => {});
   bridge.runtimes.register(harness);
   const denied = new Set<string>();
-  const board = new BoardService(store, forum, () => {}, config, async (_, channel) => !denied.has(channel));
+  const board = new BoardService({ store, forum, flush: () => {}, config, discordAccess: async (_, channel) => !denied.has(channel) });
   board.listen(join(dir, 'board'));
   bridge.start();
   let closed = false;
@@ -138,8 +138,8 @@ test('a superseded lease cannot block another post or settle under the replaceme
   await h.pickup.pick(starter('stale'));
   await h.pickup.pick(starter('fresh'));
   const task = h.board.inThread('stale')!;
-  await h.board.workerControl(topicPrincipal('stale'), 'release', 'release', task.id, task.epoch);
-  const replacement = await h.board.workerControl('swarm:other', 'other', 'claim', task.id, task.epoch);
+  await h.board.workerControl({ actor: topicPrincipal('stale'), request: 'release', action: 'release', id: task.id, epoch: task.epoch });
+  const replacement = await h.board.workerControl({ actor: 'swarm:other', request: 'other', action: 'claim', id: task.id, epoch: task.epoch });
   const before = h.board.inThread('fresh')!.until!;
   h.tick(6 * 60_000);
   await h.pickup.settle();
@@ -154,8 +154,8 @@ for (const cut of ['create', 'claim', 'offer', 'saved']) {
     const topic = starter('lost-' + cut);
     const create = h.board.createTask.bind(h.board); const control = h.board.workerControl.bind(h.board);
     const submit = h.bridge.submit.bind(h.bridge);
-    if (cut === 'create') h.board.createTask = async (...args) => { await create(...args); throw new Error('offline'); };
-    if (cut === 'claim') h.board.workerControl = async (...args) => { await control(...args); throw new Error('offline'); };
+    if (cut === 'create') h.board.createTask = async (args) => { await create(args); throw new Error('offline'); };
+    if (cut === 'claim') h.board.workerControl = async (args) => { await control(args); throw new Error('offline'); };
     if (cut === 'offer' || cut === 'saved') {h.bridge.submit = async (...args) => {
       if (cut === 'saved') await submit(...args);
       throw new Error('offline');
@@ -216,9 +216,9 @@ test('a fork with an uncertain outcome is reported once, even after a second out
   const topic = starter('ambiguous');
   const fork = h.sessions.fork; const control = h.board.workerControl.bind(h.board);
   h.sessions.fork = async (...args) => { await fork(...args); throw new Error('connection lost'); };
-  h.board.workerControl = async (...args) => {
-    if (args[2] === 'fail') throw new Error('board offline');
-    return control(...args);
+  h.board.workerControl = async (args) => {
+    if (args.action === 'fail') throw new Error('board offline');
+    return control(args);
   };
   await expect(h.pickup.pick(topic)).rejects.toThrow('board offline');
   await h.close();
@@ -259,7 +259,7 @@ test('a lost claim while the SDK is forking prevents the first prompt', async ()
   const fork = h.sessions.fork;
   h.sessions.fork = async (...args) => {
     const task = h.board.inThread(topic.post)!;
-    await h.board.workerControl(topicPrincipal(topic.post), 'lost', 'release', task.id, task.epoch);
+    await h.board.workerControl({ actor: topicPrincipal(topic.post), request: 'lost', action: 'release', id: task.id, epoch: task.epoch });
     return fork(...args);
   };
   await h.pickup.pick(topic);
@@ -296,12 +296,12 @@ test('a failed renewal leaves other posts live and retries only the affected pos
   await h.pickup.pick(starter('live'));
   const control = h.board.workerControl.bind(h.board);
   const renewals: string[] = [];
-  h.board.workerControl = async (...args) => {
-    if (args[2] === 'renew') {
-      renewals.push(args[0]);
-      if (args[0] === topicPrincipal('blocked') && renewals.length === 1) throw new Error('temporary');
+  h.board.workerControl = async (args) => {
+    if (args.action === 'renew') {
+      renewals.push(args.actor);
+      if (args.actor === topicPrincipal('blocked') && renewals.length === 1) throw new Error('temporary');
     }
-    return control(...args);
+    return control(args);
   };
   h.tick(6 * 60_000);
   await expect(h.pickup.settle()).rejects.toThrow('reconcile');
@@ -321,7 +321,7 @@ test('a legacy pickup settles from the final receipt even with older progress an
   const next = await host(h);
   const control = next.board.workerControl.bind(next.board);
   let calls = 0;
-  next.board.workerControl = async (...args) => { calls++; await control(...args); throw new Error('reply lost'); };
+  next.board.workerControl = async (args) => { calls++; await control(args); throw new Error('reply lost'); };
   await expect(next.pickup.settle()).rejects.toThrow('reconcile');
   await next.pickup.settle();
   expect(next.board.inThread(topic.post)).toMatchObject({ state: 'completed', result: 'Done once' });

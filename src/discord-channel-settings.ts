@@ -17,7 +17,7 @@ type ChannelInfo = Awaited<ReturnType<Context['spaces']['channelInfo']>>;
 
 async function applyMember({ spaces, channel, panel, request }: Pick<Context, 'spaces' | 'channel' | 'panel' | 'request'>) {
   const draft = panelValue(panel.memberChange, 'Open Members again.');
-  await spaces.memberChange(...channel, draft.target, draft.join, { expected: draft.version, request });
+  await spaces.memberChange({ ...channel, target: draft.target, join: draft.join, edit: { expected: draft.version, request } });
 }
 
 function memberLines(items: Array<{ actor: string; addedAt: number }>, actor: string) {
@@ -36,11 +36,11 @@ function infoLines(info: ChannelInfo, title: string) {
 
 export const channelSettings = [
   ...on(['join-channel', 'leave-channel', 'submit-add-member', 'remove-member'], async ({ spaces, channel, item, value, nav, save, show }, action) => {
-    const [reader, , path] = channel; const actor = 'discord:' + reader.member;
+    const { reader, path } = channel; const actor = 'discord:' + reader.member;
     const selected = action === 'remove-member' ? item : action === 'submit-add-member' ? value('target').trim() : actor;
     const target = panelValue(selected, 'Select a channel member.').replace(/^\d{15,20}$/, 'discord:$&');
     const join = action === 'join-channel' || action === 'submit-add-member';
-    const member = await spaces.memberChange(...channel, target, join);
+    const member = await spaces.memberChange({ ...channel, target, join });
     if (member.joined === join) throw new Error(join ? 'Already a channel member.' : 'This person has already left.');
     const token = save({ memberChange: { target, join, version: member.version } });
     const change = join ? { verb: 'Add', prep: 'to', self: 'join', other: 'add' }
@@ -50,11 +50,11 @@ export const channelSettings = [
       button('Confirm ' + (target === actor ? change.self : change.other), 'apply-member', token), button('Back', 'members', nav))]);
   }),
   ...on(['members', 'more-members', 'member-audience', 'apply-member'], async ({ spaces, channel, panel, item, request, nav, save, show }, action) => {
-    const [reader, , path] = channel; const actor = 'discord:' + reader.member;
+    const { reader, path } = channel; const actor = 'discord:' + reader.member;
     if (action === 'apply-member') await applyMember({ spaces, channel, panel, request });
     const more = action === 'more-members';
     const group = action === 'member-audience' ? item : more ? panel.memberGroup : '';
-    const list = await spaces.members(...channel, more ? panel.next : '', group);
+    const list = await spaces.members({ ...channel, after: more ? panel.next : '', group });
     const choices = list.items.filter(m => m.canRemove && m.actor !== actor).map(m => m.actor);
     const token = save({ next: list.next ?? undefined, memberGroup: group, choices });
     const audience = ['all', 'humans', 'agents', 'myagents'];
@@ -76,10 +76,10 @@ export const channelSettings = [
   ...on(['channel-info', 'archive-preview', 'reopen-preview', 'confirm-archive'], async ({ spaces, channel, nav, request, panel, save, show }, action) => {
     if (action === 'confirm-archive') {
       const change = panelValue(panel.archiveChange, 'Open Channel info again.');
-      await spaces.changeArchive(...channel, change.revision, change.archived, request);
+      await spaces.changeArchive({ ...channel, expected: change.revision, archived: change.archived, request });
     }
-    const info = await spaces.channelInfo(...channel);
-    const title = channelLabel(channel[2]);
+    const info = await spaces.channelInfo(channel.reader, channel.name, channel.path);
+    const title = channelLabel(channel.path);
     const preview = info.archived ? 'reopen-preview' : 'archive-preview';
     if (action === 'archive-preview' || action === 'reopen-preview') {
       if (!info.canArchive || action !== preview) throw new Error('Channel access or state changed. Reopen Channel info.');
@@ -93,8 +93,8 @@ export const channelSettings = [
   }),
   ...on(['access'], async ({ channel, rights, nav, show }) => show('Your rights · ' + rights.can.join(', '),
     [row(channelButton(nav), button('Channels', 'channels', nav))], [
-      { title: 'Channel', description: channel[2] }, { title: 'Winning pattern', description: rights.pattern ?? 'none' }])),
-  ...on(['submit-install'], async ({ spaces, channel: [reader, name, path], manager, value, nav, save, show }) => {
+      { title: 'Channel', description: channel.path }, { title: 'Winning pattern', description: rights.pattern ?? 'none' }])),
+  ...on(['submit-install'], async ({ spaces, channel: { reader, name, path }, manager, value, nav, save, show }) => {
     if (!manager) throw new Error('Manage permission is required.');
     const spec = { key: value('key').trim(), platform: value('platform').trim(), agent: value('agent').trim(),
       channel: path, destination: value('destination').trim() };
@@ -110,20 +110,20 @@ export const channelSettings = [
     ]);
   }),
   ...on(['pick-integration'], async ({ spaces, channel, item, nav, show, jsonFile }) => {
-    const all = await spaces.integrationStatus(...channel);
+    const all = await spaces.integrationStatus({ reader: channel.reader, name: channel.name, channel: channel.path });
     const spec = panelValue(all.find(s => s.key === item), 'Refresh the integration list.');
     const file = jsonFile(spec.key + '.json', spec);
     const controls = buttonsFor(nav, ['Integrations', 'integrations'], ['Manage grants', 'grants']);
     return show(escapeMarkdown(spec.key) + (spec.grant ? ' · Enabled' : ' · Disabled'), [row(...controls)], [], [file]);
   }),
   ...on(['integrations', 'apply-install', 'prev-integrations', 'next-integrations'], async ({ spaces, channel, panel, key, nav, save, show }, action) => {
-    const [reader, name, path] = channel;
+    const { reader, name, path } = channel;
     if (action === 'apply-install') {
       const draft = panel.installation;
       if (!draft || draft.spec.channel !== path) throw new Error('Reopen the installation preview.');
-      await spaces.install(reader, name, draft.spec, 'space-install:' + key, draft.version);
+      await spaces.install({ reader, name, spec: draft.spec, request: 'space-install:' + key, expected: draft.version });
     }
-    const all = await spaces.integrationStatus(...channel);
+    const all = await spaces.integrationStatus({ reader, name, channel: path });
     const page = listPage(all, { size: 10, current: panel.page ?? 0, action, previous: 'prev-integrations', next: 'next-integrations' });
     const { token, rows } = choiceMenu('Inspect an installation', 'pick-integration',
       page.items.map(s => ({ id: s.key, label: s.key + ' · ' + (s.grant ?? 'Disabled') })),

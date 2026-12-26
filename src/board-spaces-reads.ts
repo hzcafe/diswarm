@@ -6,12 +6,12 @@ import { use } from './board-spaces-access.js';
 import { channelAccess, exactMessage, existingChannel, readable, readableChannels } from './board-spaces-native.js';
 import type { Scoped, SpaceReader } from './board-spaces-types.js';
 
-export type MentionsArgs = [reader: SpaceReader, name: string, path?: string, cursor?: string];
-export type UnreadArgs = [reader: SpaceReader, name: string, path?: string, message?: string, after?: string];
-export type FollowArgs = [reader: SpaceReader, name: string, path: string, message: string, follow: boolean];
-export type OpenMentionArgs = [reader: SpaceReader, name: string, path: string, id: string, version: number];
+export type MentionsArgs = { reader: SpaceReader; name: string; path?: string; cursor?: string };
+export type UnreadArgs = { reader: SpaceReader; name: string; path?: string; message?: string; after?: string };
+export type FollowArgs = { reader: SpaceReader; name: string; path: string; message: string; follow: boolean };
+export type OpenMentionArgs = { reader: SpaceReader; name: string; path: string; id: string; version: number };
 
-export function mentions(core: SpaceCore, ...[reader, name, path, cursor]: MentionsArgs) {
+export function mentions(core: SpaceCore, { reader, name, path, cursor }: MentionsArgs) {
   if (cursor && (!/^[1-9]\d*$/.test(cursor) || !Number.isSafeInteger(Number(cursor))))
     {throw new Error('Use the mention cursor returned by the previous page.');}
   return use(core, { reader, name, mode: 'read' }, async (scope) => {
@@ -41,7 +41,7 @@ async function readScope(scope: Scoped, path?: string, message?: string): Promis
   if (m.re) await exactMessage(scope.api, path, m.re);
   return { paths: [path], path, root: Number(m.re ?? m.id) };
 }
-export function unread(core: SpaceCore, ...[reader, name, path, message, after]: UnreadArgs) {
+export function unread(core: SpaceCore, { reader, name, path, message, after }: UnreadArgs) {
   return use(core, { reader, name, mode: 'read' }, async (scope) => {
     if (after && path && !/^[1-9][0-9]{0,14}$/.test(after))
       {throw new Error('Use the unread cursor from the previous page.');}
@@ -75,7 +75,7 @@ export function markRead(core: SpaceCore, reader: SpaceReader, name: string, rec
     return core.readPositions.mark(id, actor, c, new Set(current.paths));
   });
 }
-export function followThread(core: SpaceCore, ...[reader, name, path, message, follow]: FollowArgs) {
+export function followThread(core: SpaceCore, { reader, name, path, message, follow }: FollowArgs) {
   return use(core, { reader, name, mode: 'read' }, async (scope) => {
     const { root } = await readScope(scope, path, message);
     const head = await core.readPositions.sync(scope.space.id, core.nativeDir(scope.space.id));
@@ -84,7 +84,7 @@ export function followThread(core: SpaceCore, ...[reader, name, path, message, f
     return core.readPositions.follow(scope.space.id, scope.who.actor, { root, follow, head });
   });
 }
-export function openMention(core: SpaceCore, ...[reader, name, path, id, version]: OpenMentionArgs) {
+export function openMention(core: SpaceCore, { reader, name, path, id, version }: OpenMentionArgs) {
   return use(core, { reader, name, mode: 'read' }, async (scope) => {
     const found = await exactMessage(scope.api, path, id);
     await core.mentionRecords.sync(scope.space.id, core.nativeDir(scope.space.id));

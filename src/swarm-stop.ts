@@ -107,7 +107,7 @@ export class WorkerStops {
     const release = this.releaseOnStop(j, reason);
     if (release) {
       if (holdsLease(j, core.board.scopedTask(j.task)))
-        {await core.board.workerControl(principal(j.id), release, 'release', j.task, j.epoch);}
+        {await core.board.workerControl({ actor: principal(j.id), request: release, action: 'release', id: j.task, epoch: j.epoch });}
       core.end(j);
       return;
     }

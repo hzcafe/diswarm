@@ -57,7 +57,7 @@ function messageDetail(m: SpaceMessage) {
 
 export async function showMessagePage(c: ChannelContext, message: string) {
   const { panel, saveChannel } = c;
-  const m = c.opened?.kind === 'message' ? c.opened.message : await c.spaces.message(c.reader, c.name, c.path, message);
+  const m = c.opened?.kind === 'message' ? c.opened.message : await c.spaces.message({ reader: c.reader, name: c.name, path: c.path, id: message });
   const messageToken: MessageToken = (page, filePage) => saveChannel({ message: m.id, page, filePage });
   const groups = buttonGroups(await messageButtons(c, m, messageToken));
   const controls: Rows = [];

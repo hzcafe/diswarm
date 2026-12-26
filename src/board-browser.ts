@@ -253,7 +253,7 @@ export class BoardBrowser {
         return current;
       }
       if (current.epoch!==first.epoch || (current.assignmentRevision ?? 0)!==first.assignment) throw unavailable();
-      const task = this.board.takeReady(actor,request,query.owners,first.id,query.filter);
+      const task = this.board.takeReady({ actor,request,owners: query.owners,id: first.id,filter: query.filter });
       if (!task) throw unavailable();
       return task;
     });
@@ -262,7 +262,7 @@ export class BoardBrowser {
     return this.withCandidate(member,channel,token,(actor,current,_first,query)=>{
       const held = this.queueReceipt(actor, 'queue-'+token, query);
       if (!held || !holdsLeaseAtEpoch(current, actor, held.epoch)) throw unavailable();
-      return this.board.work(actor,request,action,current.id,held.epoch,result);
+      return this.board.work({ actor,request,action,id: current.id,epoch: held.epoch,result });
     });
   }
   private async readablePost<T>(member:string,channel:string,read:(task:Task,scope:Binding[])=>T) {

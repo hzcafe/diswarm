@@ -119,10 +119,10 @@ function watchBoardEvents(client: Client, inbox: BoardInbox, guildId: string) {
 /** Starts the task board on the configured forum, with its inbox, pickup and swarm. */
 export function connectBoard(host: DiscordHost, bridge: Bridge, forum: string): void {
   const { client, config, store } = host;
-  const board = new BoardService(store, forum, () => { void bridge.flush(); }, config,
-    discordBoardAccess(client, config),
-    (owner,marker,retry,allowed) => inboxNotice(host, { owner, forum, marker, retry, allowed }),
-    (kind,id)=>discordDirectoryNames(client,{ guildId: config.guildId, forum },kind,id));
+  const board = new BoardService({ store, forum, flush: () => { void bridge.flush(); }, config,
+    discordAccess: discordBoardAccess(client, config),
+    sendNotice: (owner,marker,retry,allowed) => inboxNotice(host, { owner, forum, marker, retry, allowed }),
+    directoryNames: (kind,id)=>discordDirectoryNames(client,{ guildId: config.guildId, forum },kind,id) });
   host.board = board;
   board.onNativeCard = () => { void host.deliverNativeCards().catch(error => console.error('Native task card:',error)); };
   board.listen(config.stateDir);

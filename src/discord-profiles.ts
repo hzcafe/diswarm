@@ -107,7 +107,7 @@ function profileReader(board: BoardService, panel: ProfilePanel, { member, chann
     if (!panel.board) return board.analytics.profile(member, channel, panel.target);
     if (!panel.path || !panel.identity || !board.spaces?.matches(panel.board, panel.identity))
       {throw new Error('The original named Board is unavailable.');}
-    return board.spaces.profile({ member }, panel.board, panel.target, panel.path, channel);
+    return board.spaces.profile({ reader: { member }, name: panel.board, target: panel.target, origin: panel.path, context: channel });
   };
 }
 

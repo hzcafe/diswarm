@@ -24,7 +24,7 @@ function fixture() {
   const db = join(dir,'db.sqlite');
   const file = join(dir,'plan.json');
   let store = new Store(db);
-  let service = new BoardService(store,'forum',() => {},undefined,access);
+  let service = new BoardService({ store,forum: 'forum',flush: () => {},config: undefined,discordAccess: access });
   service.listen(dir);
   const run = boardCommands(dir);
   return { get store() { return store; }, get service() { return service; }, run, setWritable(value:boolean) { writable = value; },
@@ -33,7 +33,7 @@ function fixture() {
     async restart(rebuild = false) {
       await service.close();
       if (rebuild) { store.db.query('DELETE FROM board_tasks').run(); store.db.query('DELETE FROM board_needs').run(); }
-      store.close(); store = new Store(db); service = new BoardService(store,'forum',() => {},undefined,access); service.listen(dir);
+      store.close(); store = new Store(db); service = new BoardService({ store,forum: 'forum',flush: () => {},config: undefined,discordAccess: access }); service.listen(dir);
     },
     async close() { await service.close(); store.close(); rmSync(dir,{recursive:true,force:true}); }
   };

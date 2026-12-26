@@ -31,7 +31,7 @@ export class BoardAnalytics {
           'Use board analytics OPERATOR_ID space BOARD CHANNEL|* [FROM_UTC TO_UTC] on an enabled named Board.'
         );}
       const { from, to } = analyticsCommandWindow(['analytics', member, ...bounds], 7);
-      return this.board.spaces.analytics(member, name, path === '*' ? undefined : path, from, to, signal);
+      return this.board.spaces.analytics({ member, name, path: path === '*' ? undefined : path, from, to, signal });
     }
     const { member, from, to } = analyticsCommandWindow(args, 7);
     return this.report(member, from, to, signal);

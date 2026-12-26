@@ -11,7 +11,7 @@ test('a forum drain survives restart, fences new work and preserves admitted ret
   const dir = await mkdtemp(join(tmpdir(), 'dx-drain-'));
   const db = join(dir, 'discordex.sqlite');
   let store = new Store(db);
-    let board = new BoardService(store, '7', () => {});
+    let board = new BoardService({ store, forum: '7', flush: () => {} });
   const run = (...args: string[]) => boardCli(dir, [...args, '--profile', 'operator']).then(JSON.parse);
   try {
     board.listen(dir);
@@ -31,7 +31,7 @@ test('a forum drain survives restart, fences new work and preserves admitted ret
     await board.close();
     store.close();
     store = new Store(db);
-    board = new BoardService(store, '7', () => {});
+    board = new BoardService({ store, forum: '7', flush: () => {} });
     board.listen(dir);
     const next = await run('create', 'Queued during drain');
     await expect(run('claim', next.id)).rejects.toThrow('draining');
@@ -61,13 +61,13 @@ test('a forum drain survives restart, fences new work and preserves admitted ret
 test('the private operations panel checks the operator, destination, audience and button revision', async () => {
   const store = new Store(':memory:');
   let writable = true;
-  const board = new BoardService(
+  const board = new BoardService({
     store,
-    '7',
-    () => {},
-    undefined,
-    async (_member, _forum, mode) => mode === 'read' || writable
-  );
+    forum: '7',
+    flush: () => {},
+    config: undefined,
+    discordAccess: async (_member, _forum, mode) => mode === 'read' || writable
+  });
   const partialConfig: Partial<Config> = { guildId: '6', boardForumId: '7', boardOperatorUserIds: ['10', '11'] };
   const config = partialConfig as Config;
   const click = async (member: string, customId: string, channelId = '7') => {

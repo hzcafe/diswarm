@@ -42,15 +42,15 @@ export { agentCredential, boardSocketRequest, socketPath } from './board-service
 export { boardCli } from './board-service-cli.js';
 export { BoardEvidenceFull, boardUsage };
 
-type ServiceArgs = [
-  store: Store,
-  forum: string,
-  flush: () => void,
-  config?: ServiceConfig,
-  discordAccess?: DecisionAccess,
-  sendNotice?: InboxNoticeSender,
-  directoryNames?: (kind: 'actor' | 'post', id: string) => Promise<string[]>
-];
+type ServiceArgs = {
+  store: Store;
+  forum: string;
+  flush: () => void;
+  config?: ServiceConfig;
+  discordAccess?: DecisionAccess;
+  sendNotice?: InboxNoticeSender;
+  directoryNames?: (kind: 'actor' | 'post', id: string) => Promise<string[]>;
+};
 const bodyLimit = 4 * 1024 * 1024;
 
 const artifactLimits = (config?: ServiceConfig) => config?.artifacts ?? defaultArtifacts;
@@ -113,7 +113,7 @@ export class BoardService extends BoardServiceRequests {
   readonly directoryNames: (kind: 'actor' | 'post', id: string) => Promise<string[]>;
   protected readonly secret: string;
   protected readonly managed: ManagedTaskWriter;
-  constructor(...[store, forum, flush, config, discordAccess = async () => false, sendNotice, directoryNames = async () => []]: ServiceArgs) {
+  constructor({ store, forum, flush, config, discordAccess = async () => false, sendNotice, directoryNames = async () => [] }: ServiceArgs) {
     super(store, flush, config);
     this.directoryNames = directoryNames;
     const { people, operators } = audiences(config);

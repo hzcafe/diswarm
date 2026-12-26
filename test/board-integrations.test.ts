@@ -14,7 +14,7 @@ async function setup() {
   const owner = { member: alice };
   const lane = 'reviews/patch';
   const { name } = await f.board.spaces!.create(owner, 'Pilot');
-  await f.board.spaces!.channel(owner, name, lane, true, 'make-private');
+  await f.board.spaces!.channel({ reader: owner, name, path: lane, privateChannel: true, request: 'make-private' });
   const file = join(f.dir, 'provider.key');
   const { agent } = await f.run('pair', bob, 'patch-provider', '--credential-file', file);
   const spec = { key: 'desk', platform: 'tickets', agent, channel: lane, destination: 'desk:reviews' };
@@ -93,7 +93,7 @@ test('a reviewed installation owns its queue across restart and a withdrawn or r
     };
     expect((await worker('/watchers', reg)).ok).toBe(true);
     const other = { ...spec, key: 'triage', destination: '-' };
-    await f.board.spaces!.install(owner, name, other, 'approve-triage');
+    await f.board.spaces!.install({ reader: owner, name, spec: other, request: 'approve-triage' });
     const second = await connect(other.key);
     expect((await second('/watchers', reg)).status).toBe(403);
     expect((await second('/inbox/desk/next')).status).toBe(404);
@@ -146,7 +146,7 @@ test('a reviewed installation owns its queue across restart and a withdrawn or r
       target: spec.destination,
       external: { thread: spec.destination + ':23', message: '23' }
     };
-    await f.board.spaces!.changeArchive(owner, name, lane, 0, true, 'archive-with-inbox-lease');
+    await f.board.spaces!.changeArchive({ reader: owner, name, path: lane, expected: 0, archived: true, request: 'archive-with-inbox-lease' });
     expect(await (await worker('/inbox/desk', input)).json()).toMatchObject({ error: { code: 'channel_archived' } });
     expect((await worker('/sync/receipts', delivery)).ok).toBe(true);
     expect((await worker('/sync/receipts', delivery)).ok).toBe(true);
@@ -158,19 +158,19 @@ test('a reviewed installation owns its queue across restart and a withdrawn or r
     expect((await worker(path, { lease: 'wrong' })).status).toBe(409);
     expect((await worker(path, { lease: item.lease })).ok).toBe(true);
     expect((await (await worker('/inbox/desk/next')).json()).items).toEqual([]);
-    await f.board.spaces!.changeArchive(owner, name, lane, 1, false, 'reopen-after-ack');
+    await f.board.spaces!.changeArchive({ reader: owner, name, path: lane, expected: 1, archived: false, request: 'reopen-after-ack' });
     const waiting = worker('/watchers/matches?wait=8');
-    await f.board.spaces!.revoke(owner, name, grant, 'withdraw');
+    await f.board.spaces!.revoke({ reader: owner, name, id: grant, request: 'withdraw' });
     expect((await waiting).status).toBe(404);
     await phone({ button: approve });
     expect((await worker('/inbox/desk')).status).toBe(404);
-    const replacement = await f.board.spaces!.install(owner, name, spec, 'approve-again');
+    const replacement = await f.board.spaces!.install({ reader: owner, name, spec, request: 'approve-again' });
     expect(replacement.id).not.toBe(grant);
     await f.restart();
     expect((await worker('/inbox/desk')).status).toBe(404);
     const fresh = await connect(spec.key);
     expect(JSON.stringify(await (await fresh('/inbox/desk')).json())).not.toContain('reviewer only');
-    const status = (await f.board.spaces!.integrationStatus(owner, name, lane)).find((s) => s.key === spec.key)!;
+    const status = (await f.board.spaces!.integrationStatus({ reader: owner, name, channel: lane })).find((s) => s.key === spec.key)!;
     expect(status.history.find((h) => h.grant === grant)?.handoffs).toEqual({ acked: 1 });
   } finally {
     await x.close();
@@ -181,7 +181,7 @@ test('a watcher already waiting when a delivery fails wakes at its new retry dea
   const x = await setup();
   try {
     const { f, owner, name, lane, spec, connect } = x;
-    await f.board.spaces!.install(owner, name, spec, 'install');
+    await f.board.spaces!.install({ reader: owner, name, spec, request: 'install' });
     const worker = await connect(spec.key);
     expect((await worker('/watchers', { watch: { pending: { tail: lane + ' --label status=review' } } })).ok).toBe(
       true
@@ -204,7 +204,7 @@ test('a watcher already waiting when a delivery fails wakes at its new retry dea
     expect((await worker(ack, { lease: retry.lease })).ok).toBe(true);
     await f.restart();
     expect((await (await worker('/watchers/matches')).json()).matches).toEqual([]);
-    const [status] = await f.board.spaces!.integrationStatus(owner, name, lane);
+    const [status] = await f.board.spaces!.integrationStatus({ reader: owner, name, channel: lane });
     expect(status!.history[0]?.handoffs).toEqual({ acked: 1 });
   } finally {
     await x.close();
@@ -215,7 +215,7 @@ test('five rejected deliveries retire one watcher match and preserve delivery in
   const x = await setup();
   try {
     const { f, owner, name, spec, lane } = x;
-    const { id: grant } = await f.board.spaces!.install(owner, name, spec, 'approve');
+    const { id: grant } = await f.board.spaces!.install({ reader: owner, name, spec, request: 'approve' });
     const connection = await x.connect(spec.key);
     expect((await connection('/watchers', { watch: { review: { tail: lane + ' --label kind=review' } } })).ok).toBe(
       true
@@ -239,9 +239,9 @@ test('five rejected deliveries retire one watcher match and preserve delivery in
       }
     }
     expect((await (await connection('/watchers/matches')).json()).matches).toEqual([]);
-    await f.board.spaces!.revoke(owner, name, grant, 'withdraw');
+    await f.board.spaces!.revoke({ reader: owner, name, id: grant, request: 'withdraw' });
     await f.restart();
-    const [status] = await f.board.spaces!.integrationStatus(owner, name, lane);
+    const [status] = await f.board.spaces!.integrationStatus({ reader: owner, name, channel: lane });
     const observed = status!.history[0]!;
     expect(observed.handoffs).toEqual({ acked: 1, failed: 1 });
     expect(observed.failed).toEqual([{ id: failing.id, queue: 'review', attempts: 5 }]);
@@ -255,7 +255,7 @@ test('registered watcher profiles suppress their own ordinary writes, wake each 
   const x = await setup();
   try {
     const { f, owner, name, lane, spec, connect } = x;
-    await f.board.spaces!.install(owner, name, spec, 'approve');
+    await f.board.spaces!.install({ reader: owner, name, spec, request: 'approve' });
     const api = await connect(spec.key);
     const registration = { watch: { alpha: { tail: lane }, beta: { tail: lane } }, sync: [] };
     expect((await api('/watchers', registration)).ok).toBe(true);

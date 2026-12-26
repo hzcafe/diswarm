@@ -29,14 +29,14 @@ export async function verifyForumSchedule({ board, config, channel, owner, agent
   const home = await phone({ command: 'space', strings: { board: name } });
   const form = await phone({ button: home.control('Create channel') });
   const target = await phone({ submit: form.modal!.custom_id, fields: { path: lane, audience: 'private' } });
-  const grant = await board.spaces!.grant(
-    { member: owner },
+  const grant = await board.spaces!.grant({
+    reader: { member: owner },
     name,
-    lane,
-    'agent:' + agent,
-    'reader',
-    'observe-reminder'
-  );
+    pattern: lane,
+    target: 'agent:' + agent,
+    rights: 'reader',
+    request: 'observe-reminder'
+  });
   const observer = await openBoardConnection(
     config.stateDir,
     name,
@@ -94,6 +94,6 @@ export async function verifyForumSchedule({ board, config, channel, owner, agent
     };
   } finally {
     await observer.close();
-    await board.spaces!.revoke({ member: owner }, name, grant.id, 'withdraw-reminder-reader');
+    await board.spaces!.revoke({ reader: { member: owner }, name, id: grant.id, request: 'withdraw-reminder-reader' });
   }
 }

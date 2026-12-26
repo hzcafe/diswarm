@@ -109,7 +109,7 @@ async function applyControl(control: TaskControl) {
   else if (action === 'hold' && interaction.isModalSubmit()) holdTask(control, interaction);
   else if (action === 'unblock') await unblockTask(control);
   else if (action === 'cancel' || action === 'reopen') await ownerChange(control, action);
-  else await board.workerControl(actor, interaction.id, action, id, epoch, formReason(interaction));
+  else await board.workerControl({ actor, request: interaction.id, action, id, epoch, result: formReason(interaction) });
 }
 
 function controlTarget(board: BoardService, interaction: ControlInput) {
@@ -177,7 +177,7 @@ async function createTask({ board, interaction, channel, actor }: BoardCommand) 
   const text = options.getString('text') ?? channel.name;
   const pairs = discordLabelPairs(options.getString('labels'));
   const create = { action:'create' as const,text,needs,labels:pairs ? planLabels(labelEdits(pairs)) : undefined,assignee:options.getString('for') ?? undefined,channel:channel.id,recordAfter:interaction.id };
-  return board.createTask(actor, interaction.id, create, !!booleanOption(options, 'claim'));
+  return board.createTask({ actor, request: interaction.id, create, claim: !!booleanOption(options, 'claim') });
 }
 
 async function boardCommand(command: BoardCommand) {

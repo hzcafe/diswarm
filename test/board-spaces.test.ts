@@ -36,9 +36,9 @@ test('named Board commands reject malformed arguments before performing the oper
     await expect(cli('schedules', 'board', 'channel', 'closed')).rejects.toThrow('Choose pending or all');
     expect((await f.board.spaces!.list(admin)).items).toEqual([]);
     const space = f.board.spaces!;
-    expect(await space.command(admin, ['list'], 'first-page', null)).toEqual(await space.list(admin));
-    expect(() => space.command(admin, ['list'], 'bad-cursor', {})).toThrow('cursor');
-    const created = await space.command(admin, ['create', 'unpaged'], 'ignore-unused-cursor', {});
+    expect(await space.command({ reader: admin, words: ['list'], request: 'first-page', cursor: null })).toEqual(await space.list(admin));
+    expect(() => space.command({ reader: admin, words: ['list'], request: 'bad-cursor', cursor: {} })).toThrow('cursor');
+    const created = await space.command({ reader: admin, words: ['create', 'unpaged'], request: 'ignore-unused-cursor', cursor: {} });
     expect(created).toMatchObject({ name: 'unpaged' });
   } finally {
     await f.close();
@@ -66,21 +66,21 @@ test('named upstream Boards start closed, resolve hierarchy and membership indep
     const ordinary = 'work/queue';
       const secret = 'work/review';
     for (const board of ['first', 'second']) {
-      await spaces().channel(admin, board, ordinary, false, 'open-lane');
-      await spaces().post(admin, board, ordinary, 'only ' + board, 'shared-key');
+      await spaces().channel({ reader: admin, name: board, path: ordinary, privateChannel: false, request: 'open-lane' });
+      await spaces().post({ reader: admin, name: board, path: ordinary, text: 'only ' + board, request: 'shared-key' });
     }
-    await spaces().channel(admin, 'first', secret, true, 'private-lane');
-    const read = await spaces().grant(admin, 'first', '*', 'discord:' + bob, 'reader', 'human-read');
-    await spaces().grant(admin, 'first', 'work/', 'agent:' + agent, 'writer', 't1');
+    await spaces().channel({ reader: admin, name: 'first', path: secret, privateChannel: true, request: 'private-lane' });
+    const read = await spaces().grant({ reader: admin, name: 'first', pattern: '*', target: 'discord:' + bob, rights: 'reader', request: 'human-read' });
+    await spaces().grant({ reader: admin, name: 'first', pattern: 'work/', target: 'agent:' + agent, rights: 'writer', request: 't1' });
     expect((await cli('list')).items).toEqual([first]);
     expect((await spaces().list(member)).items).toEqual([first]);
     expect((await cli('channels', 'first')).items).toEqual([ordinary]);
     await expect(cli('history', 'first', secret)).rejects.toThrow('unavailable');
     await expect(cli('post', 'first', secret, 'denied')).rejects.toThrow('unavailable');
-    await expect(spaces().post(member, 'first', ordinary, 'denied', 'denied')).rejects.toThrow('unavailable');
-    await expect(spaces().channel(admin, 'first', 'work', true, 'bad-private')).rejects.toThrow('occupies');
-    const allowed = await spaces().grant(admin, 'first', secret, 'agent:' + agent, 'reader', 'private-read');
-    await spaces().post(admin, 'first', secret, 'review evidence', 'private-note');
+    await expect(spaces().post({ reader: member, name: 'first', path: ordinary, text: 'denied', request: 'denied' })).rejects.toThrow('unavailable');
+    await expect(spaces().channel({ reader: admin, name: 'first', path: 'work', privateChannel: true, request: 'bad-private' })).rejects.toThrow('occupies');
+    const allowed = await spaces().grant({ reader: admin, name: 'first', pattern: secret, target: 'agent:' + agent, rights: 'reader', request: 'private-read' });
+    await spaces().post({ reader: admin, name: 'first', path: secret, text: 'review evidence', request: 'private-note' });
     expect((await cli('access', 'first', secret)).can).toEqual(['read']);
     expect((await cli('history', 'first', secret)).items[0].text).toBe('review evidence');
     const one = await cli('post', 'first', ordinary, 'from agent', '--request-id', 'worker-1');
@@ -92,12 +92,12 @@ test('named upstream Boards start closed, resolve hierarchy and membership indep
       'only first',
       'from agent'
     ]);
-    expect((await spaces().history(admin, 'second', ordinary)).items.map((m) => m.text)).toEqual(['only second']);
+    expect((await spaces().history({ reader: admin, name: 'second', path: ordinary })).items.map((m) => m.text)).toEqual(['only second']);
     expect((await f.run('space', 'list', '--credential-file', twinKey)).items).toEqual([]);
-    const revoked = await spaces().revoke(admin, 'first', allowed.id, 'withdraw');
-    expect(await spaces().revoke(admin, 'first', allowed.id, 'withdraw')).toEqual(revoked);
+    const revoked = await spaces().revoke({ reader: admin, name: 'first', id: allowed.id, request: 'withdraw' });
+    expect(await spaces().revoke({ reader: admin, name: 'first', id: allowed.id, request: 'withdraw' })).toEqual(revoked);
     await expect(cli('history', 'first', secret)).rejects.toThrow('unavailable');
-    await spaces().revoke(admin, 'first', read.id, 'remove-member');
+    await spaces().revoke({ reader: admin, name: 'first', id: read.id, request: 'remove-member' });
     expect((await spaces().list(member)).items).toEqual([]);
     f.access(async () => false);
     await expect(cli('history', 'first', ordinary)).rejects.toThrow('unavailable');
@@ -172,19 +172,19 @@ test('an interrupted native grant cannot come back on a late retry after someone
   try {
     const b = () => f.board.spaces!;
     await b().create(admin, 'work');
-    const grant = () => b().grant(admin, 'work', '*', 'discord:' + bob, 'reader', 'lost-grant');
+    const grant = () => b().grant({ reader: admin, name: 'work', pattern: '*', target: 'discord:' + bob, rights: 'reader', request: 'lost-grant' });
     f.store.db.exec(
       "CREATE TEMP TRIGGER drop_ack BEFORE UPDATE OF result ON board_space_requests BEGIN SELECT RAISE(ABORT,'lost acknowledgement'); END"
     );
     await expect(grant()).rejects.toThrow('lost acknowledgement');
     await f.restart();
     const previous = (await b().grants(admin, 'work')).find((g) => g.principals.includes('discord:' + bob))!;
-    await b().revoke(admin, 'work', previous.id, 'remove-after-crash');
+    await b().revoke({ reader: admin, name: 'work', id: previous.id, request: 'remove-after-crash' });
     expect((await grant()).id).toBe(previous.id);
     expect((await b().list(member)).items).toEqual([]);
     const view = await b().policy(admin, 'work');
-    await b().grant(admin, 'work', 'docs/', 'discord:' + bob, 'reader', 'new-policy');
-    await expect(b().grant(admin, 'work', '*', 'discord:' + bob, 'writer', 'stale', view.version)).rejects.toThrow(
+    await b().grant({ reader: admin, name: 'work', pattern: 'docs/', target: 'discord:' + bob, rights: 'reader', request: 'new-policy' });
+    await expect(b().grant({ reader: admin, name: 'work', pattern: '*', target: 'discord:' + bob, rights: 'writer', request: 'stale', expected: view.version })).rejects.toThrow(
       'changed'
     );
     expect((await b().info(member, 'work')).can).toEqual({ 'docs/': ['read'] });
@@ -202,12 +202,12 @@ test('native history and channel cursors, long paths, and a rotating credential 
     const { agent } = await f.run('pair', bob, 'reader', '--credential-file', key);
       const cli = credentialCommands(f.run, key, 'space');
     await b.create(admin, 'page');
-    await b.grant(admin, 'page', '*', 'agent:' + agent, 'reader', 'grant');
-    for (let n = 0; n < 14; n++) await b.channel(admin, 'page', 'work/c' + String(n).padStart(2, '0'), false, 'c' + n);
+    await b.grant({ reader: admin, name: 'page', pattern: '*', target: 'agent:' + agent, rights: 'reader', request: 'grant' });
+    for (let n = 0; n < 14; n++) await b.channel({ reader: admin, name: 'page', path: 'work/c' + String(n).padStart(2, '0'), privateChannel: false, request: 'c' + n });
     const page = await cli('channels', 'page', 'work/');
     expect(page.items).toHaveLength(12);
     expect((await cli('channels', 'page', 'work/', '--cursor', page.next)).items).toEqual(['work/c12', 'work/c13']);
-    for (let n = 0; n < 8; n++) await b.post(admin, 'page', 'work/c00', 'note ' + n, 'p' + n);
+    for (let n = 0; n < 8; n++) await b.post({ reader: admin, name: 'page', path: 'work/c00', text: 'note ' + n, request: 'p' + n });
     expect((await cli('history', 'page', 'work/c00')).items.map((m: { text: string }) => m.text)).toEqual([
       'note 5',
       'note 6',
@@ -246,8 +246,8 @@ test('discovery checks native visibility and revalidates captured grants across 
     const spaces = f.board.spaces!;
     const b = await spaces.create(admin, 'Café Design');
       const p = await spaces.create(admin, 'Public');
-    await spaces.grant(admin, p.name, '*', 'discord:' + bob, 'reader', 'allow-p');
-    const grant = await spaces.grant(admin, b.name, '*', 'discord:' + bob, 'reader', 'allow-b');
+    await spaces.grant({ reader: admin, name: p.name, pattern: '*', target: 'discord:' + bob, rights: 'reader', request: 'allow-p' });
+    const grant = await spaces.grant({ reader: admin, name: b.name, pattern: '*', target: 'discord:' + bob, rights: 'reader', request: 'allow-b' });
     const entered = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
     let reads = 0;
@@ -263,15 +263,15 @@ test('discovery checks native visibility and revalidates captured grants across 
       (err: Error) => err.message
     );
     await entered.promise;
-    await spaces.revoke(admin, b.name, grant.id, 'remove-b');
+    await spaces.revoke({ reader: admin, name: b.name, id: grant.id, request: 'remove-b' });
     release.resolve();
     expect(await pending).toContain('changed during discovery');
     expect(reads).toBe(2);
     expect((await spaces.list(member)).items).toEqual([p]);
     const long = 'work/' + 'x'.repeat(1020);
-    await spaces.channel(admin, b.name, long, true, 'long-path');
-    await spaces.post(admin, b.name, long, 'full channel path', 'long-note');
-    expect((await spaces.history(admin, b.name, long)).items[0]?.channel).toBe(long);
+    await spaces.channel({ reader: admin, name: b.name, path: long, privateChannel: true, request: 'long-path' });
+    await spaces.post({ reader: admin, name: b.name, path: long, text: 'full channel path', request: 'long-note' });
+    expect((await spaces.history({ reader: admin, name: b.name, path: long })).items[0]?.channel).toBe(long);
   } finally {
     await f.close();
   }
@@ -287,8 +287,8 @@ test('Discord routes the private Board picker and fences its controls by member,
     const phone = (viewer = alice, post = '81', guild = '6') =>
       chatDevice({ invoke: (i) => new DiscordAdapter(gate, f.store, f.board)['interact'](i), guild, forum, channel: post, owner: viewer });
     const board = await f.board.spaces!.create(admin, 'Research');
-    await f.board.spaces!.channel(admin, board.name, 'docs', false, 'doc');
-    await f.board.spaces!.post(admin, board.name, 'docs', 'For the research team', 'note');
+    await f.board.spaces!.channel({ reader: admin, name: board.name, path: 'docs', privateChannel: false, request: 'doc' });
+    await f.board.spaces!.post({ reader: admin, name: board.name, path: 'docs', text: 'For the research team', request: 'note' });
     const entry = await phone()({ command: 'space' });
     const select = entry.control('Choose a Board');
     await f.restart();
@@ -300,10 +300,10 @@ test('Discord routes the private Board picker and fences its controls by member,
     expect((await phone(alice, '81', 'other')({ select: pick, values: ['0'] })).content).toContain('not configured');
     const history = await phone()({ select: pick, values: ['0'] });
     expect(history.embeds[0]!.description).toBe('For the research team');
-    const grant = await f.board.spaces!.grant(admin, board.name, 'docs', 'discord:' + bob, 'reader', 'give-read');
+    const grant = await f.board.spaces!.grant({ reader: admin, name: board.name, pattern: 'docs', target: 'discord:' + bob, rights: 'reader', request: 'give-read' });
     const mine = await phone(bob)({ command: 'space', strings: { board: board.name, path: 'docs' } });
     expect(mine.controls.some((c: { label?: string }) => c.label === 'Write')).toBe(false);
-    await f.board.spaces!.revoke(admin, board.name, grant.id, 'withdraw');
+    await f.board.spaces!.revoke({ reader: admin, name: board.name, id: grant.id, request: 'withdraw' });
     const hidden = await phone(bob)({ select: mine.control('Open a message'), values: ['0'] });
     expect(hidden.embeds).toEqual([]);
     expect(hidden.content).toContain('unavailable');
@@ -323,7 +323,7 @@ test('recovery finishes a channel that already has its private grants before a l
       const path = 'lane/security';
       const pattern = path + '/';
       const actor = 'discord:' + alice;
-    await f.board.spaces!.grant(admin, where.name, '*', 'discord:' + bob, 'writer', 'general');
+    await f.board.spaces!.grant({ reader: admin, name: where.name, pattern: '*', target: 'discord:' + bob, rights: 'writer', request: 'general' });
     const args = ['channel', path, 'true'];
     f.store.db
       .query('INSERT INTO board_space_requests(space,actor,request,digest,phase) VALUES(?,?,?,?,?)')
@@ -349,9 +349,9 @@ test('recovery finishes a channel that already has its private grants before a l
     }
     await f.restart();
     const spaces = f.board.spaces!;
-    await expect(spaces.post(member, where.name, path, 'Hidden', 'bad')).rejects.toThrow('unavailable');
-    await spaces.post(member, where.name, 'general', 'After restart', 'next');
-    expect(await spaces.channel(admin, where.name, path, true, 'partial-channel')).toEqual({
+    await expect(spaces.post({ reader: member, name: where.name, path, text: 'Hidden', request: 'bad' })).rejects.toThrow('unavailable');
+    await spaces.post({ reader: member, name: where.name, path: 'general', text: 'After restart', request: 'next' });
+    expect(await spaces.channel({ reader: admin, name: where.name, path, privateChannel: true, request: 'partial-channel' })).toEqual({
       channel: path,
       private: true
     });
@@ -371,7 +371,7 @@ test('credential rotation during the last Discord write check prevents the nativ
     const { agent } = await f.run('pair', bob, 'writer', '--credential-file', path);
       const b = f.board.spaces!;
     await b.create(admin, 'controlled');
-    await b.grant(admin, 'controlled', 'work', 'agent:' + agent, 'writer', 'writer');
+    await b.grant({ reader: admin, name: 'controlled', pattern: 'work', target: 'agent:' + agent, rights: 'writer', request: 'writer' });
     const rotation = await f.run('prepare-rotation', agent, '--credential-file', newKey);
     let writes = 0;
     const at = Promise.withResolvers<void>();
@@ -390,10 +390,10 @@ test('credential rotation during the last Discord write check prevents the nativ
     f.board.decisions.rotation(bob, rotation.request, true);
     release.resolve();
     expect(await inFlight).toContain('unavailable');
-    expect((await b.history(admin, 'controlled', 'work')).items).toEqual([]);
+    expect((await b.history({ reader: admin, name: 'controlled', path: 'work' })).items).toEqual([]);
     const accepted = await run(newKey);
     expect(accepted.author).toBe('agent:' + agent);
-    expect((await b.history(admin, 'controlled', 'work')).items.map((m) => m.id)).toEqual([accepted.id]);
+    expect((await b.history({ reader: admin, name: 'controlled', path: 'work' })).items.map((m) => m.id)).toEqual([accepted.id]);
   } finally {
     await f.close();
   }

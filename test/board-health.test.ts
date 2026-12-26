@@ -176,7 +176,7 @@ test('host sees named Board queue contention without exposing a private Board th
     const release = Promise.withResolvers<void>();
   try {
     await spaces.create(who, 'team');
-    await spaces.channel(who, 'team', 'review', false, 'channel');
+    await spaces.channel({ reader: who, name: 'team', path: 'review', privateChannel: false, request: 'channel' });
     let gate = true;
     f.access(async () => {
       if (gate) {
@@ -188,7 +188,7 @@ test('host sees named Board queue contention without exposing a private Board th
     });
     const read = spaces.info(who, 'team');
     await entered.promise;
-    const write = spaces.post(who, 'team', 'review', 'Checked.', 'queue-write');
+    const write = spaces.post({ reader: who, name: 'team', path: 'review', text: 'Checked.', request: 'queue-write' });
     const state = await f.run('health');
     expect(state.host.namedBoards).toMatchObject({ read: { active: 1, queued: 0 }, write: { active: 0, queued: 1 } });
     expect((await f.run('health', bob)).host).toBeUndefined();
@@ -211,8 +211,8 @@ test('native uploads are measured while admitted bytes wait on the named Board',
   try {
     const { agent } = await f.run('pair', alice, 'uploader', '--credential-file', key);
     const { id } = await spaces.create(member, 'evidence');
-    await spaces.channel(member, 'evidence', 'work', false, 'add');
-    await spaces.grant(member, 'evidence', 'work', 'agent:' + agent, 'writer', 'grant');
+    await spaces.channel({ reader: member, name: 'evidence', path: 'work', privateChannel: false, request: 'add' });
+    await spaces.grant({ reader: member, name: 'evidence', pattern: 'work', target: 'agent:' + agent, rights: 'writer', request: 'grant' });
     let gate = true;
     f.access(async () => {
       if (gate) {

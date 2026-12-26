@@ -17,14 +17,14 @@ test('the owner delegates one post through Discord and a worker reads its patch,
     const bytes = Buffer.from('Downloaded candidate\n');
       const hash = Bun.SHA256.hash(bytes, 'hex');
     const art = { name: 'candidate.patch', hash, kind: 'file' as const, size: bytes.length };
-    const { seq } = f.board.post(
-      'discord:' + alice,
-      'candidate',
-      {},
-      task.id,
-      { text: 'Candidate patch', files: [art] },
-      [{ ...art, data: bytes }]
-    );
+    const { seq } = f.board.post({
+      actor: 'discord:' + alice,
+      request: 'candidate',
+      input: {},
+      id: task.id,
+      entry: { text: 'Candidate patch', files: [art] },
+      files: [{ ...art, data: bytes }]
+    });
     const receipt = await verifyDelegatedInbox({
       board: f.board,
       dir: f.dir,
