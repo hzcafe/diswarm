@@ -90,7 +90,7 @@ test.each(['count', 'file bytes', 'total bytes'])('files omitted by %s retain th
   const result = prepareUploads({ content: '[Plan](docs/plan.md) [Other](/work/other.md)' }, [first, second], limits);
   expect(result.files.map(f => f.name)).toEqual([first.name]);
   expect(result.delivery.content).toBe('Plan — `plan-12345678-1.md` [Other](/work/other.md)');
-  expect(result.delivery.artifactNotes!.length).toBeGreaterThan(0);
+  expect(result.delivery.artifactNotes.length).toBeGreaterThan(0);
 });
 
 test('retained attachments support reference replacement and still count against byte limits', () => {

@@ -20,7 +20,7 @@ const sid = '0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b0c'; const forum = 'forum';
 
 function reply(q: ReturnType<typeof fakeSdk>['queries'][number], post: string, result: string) {
   q.emit({ type: 'result', subtype: 'success', is_error: false, result, user_message_uuid: messageUuid(post),
-    usage: { input_tokens: 1, output_tokens: 1 } } as never);
+    usage: { input_tokens: 1, output_tokens: 1 } });
 }
 
 function starter(post: string) {

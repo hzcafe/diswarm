@@ -2019,7 +2019,7 @@ for (const writer of ['source', 'native'])
         const peerId = (await peerWorker('list', run))[0].invitation;
         const attempts = await Promise.allSettled([worker('claim', invite), peerWorker('claim', peerId)]);
         expect(attempts.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-        const first = attempts[0]!.status === 'fulfilled';
+        const first = attempts[0].status === 'fulfilled';
           const winning = first ? worker : peerWorker;
           const which = first ? invite : peerId;
         const result = await winning('claim', which);

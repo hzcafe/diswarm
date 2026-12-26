@@ -8,20 +8,22 @@ import type { Config } from '../src/config.js';
 import type { ChatPort, CodexPort, Delivery, Turn } from '../src/types.js';
 
 const cleanup: Array<() => void | Promise<void>> = [];
-afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+afterEach(async () => { for (const close of cleanup.splice(0).toReversed()) await close(); });
+
+type RpcParams = Record<string, unknown> & { limit?: number; clientUserMessageId?: string; collaborationMode?: { mode: string } };
 
 function host(startError?: Error) {
   const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', sessionForumId: '300000000000000001', projectRoots: ['/work'], allowedUserIds: ['owner', 'member'],
     approverUserIds: ['owner'], autoDiscover: false, socketPath: '/unused' };
-  const calls: Array<{ method: string; params: any }> = [];
+  const calls: Array<{ method: string; params: RpcParams }> = [];
   const state = { turns: [] as Turn[], status: 'idle', queue: [] as Array<{ id: string }>, autoStart: false, mode: 'plan' };
   const codex = Object.assign(new EventEmitter(), { epoch: 'e1', connected: true, respond: async () => {},
-    async request(method: string, params: any) {
+    async request(method: string, params: RpcParams) {
       calls.push({ method, params });
       if (method === 'thread/read' || method === 'thread/resume') {return { thread: { id: 't1', cwd: '/work/app', status: { type: state.status }, threadSource: null }, model: 'gpt-6.2-astra', reasoningEffort: 'medium',
         collaborationMode: { mode: state.mode } };}
-      if (method === 'thread/settings/update') { state.mode = params.collaborationMode.mode; return {}; }
-      if (method === 'thread/turns/list') return { data: [...state.turns].reverse().slice(0, params.limit ?? 50) };
+      if (method === 'thread/settings/update') { state.mode = params.collaborationMode?.mode ?? state.mode; return {}; }
+      if (method === 'thread/turns/list') return { data: state.turns.toReversed().slice(0, params.limit ?? 50) };
       if (method === 'thread/queue/list') return { data: state.autoStart ? [] : state.queue };
       if (method === 'thread/queue/start' && startError) throw startError;
       if (method === 'thread/queue/add') { const q = { id: 'queued-' + params.clientUserMessageId }; state.queue.push(q); return { queuedSubmission: q }; }

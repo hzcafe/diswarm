@@ -51,7 +51,7 @@ test.each([
   const results = await Promise.allSettled(originals.map((bytes, i) => cache.save('m', String(i), bytes, gif)));
   expect(results[0]!.status).toBe('fulfilled');
   expect(results[1]).toMatchObject({ status: 'rejected', reason: expect.any(MediaCacheFull) });
-  expect((await cache.lookup('m', '0'))?.bytes).toEqual(originals[0]!);
+  expect((await cache.lookup('m', '0'))?.bytes).toEqual(originals[0]);
   expect(await readdir(cache.directory)).toHaveLength(1);
 });
 

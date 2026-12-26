@@ -141,7 +141,7 @@ test('two processes racing to start have one owner and SIGKILL releases ownershi
       const { value } = await child.stdout.getReader().read();
       return new TextDecoder().decode(value).trim();
     }));
-    expect([...results].sort()).toEqual(['Diswarm is already running in this state directory.', 'owner']);
+    expect(results.toSorted()).toEqual(['Diswarm is already running in this state directory.', 'owner']);
     const owner = children[results.indexOf('owner')]!;
     owner.kill('SIGKILL'); await owner.exited;
     const reader = new Store(path);
@@ -152,7 +152,7 @@ test('two processes racing to start have one owner and SIGKILL releases ownershi
       try { expect(reader.getMeta('pid')).toBe(String(process.pid)); } finally { successor.close(); }
     } finally { reader.close(); }
   } finally {
-    for (const child of children) child.stdin.end();
+    for (const child of children) void child.stdin.end();
     await Promise.all(children.map(child => child.exited));
   }
 });

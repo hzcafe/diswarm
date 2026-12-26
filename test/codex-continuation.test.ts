@@ -7,28 +7,30 @@ import type { Config } from '../src/config.js';
 import type { ChatPort, CodexPort, Delivery, Turn } from '../src/types.js';
 
 const cleanup: Array<() => void | Promise<void>> = [];
-afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+afterEach(async () => { for (const close of cleanup.splice(0).toReversed()) await close(); });
 const until = async (check: () => boolean, ms = 4000) => {
   const end = Date.now() + ms;
   while (!check()) { if (Date.now() > end) throw new Error('Timed out'); await Bun.sleep(10); }
 };
 const limited = (id: string): Turn => ({ id, status: 'failed', error: { message: 'You have hit your usage limit.', codexErrorInfo: 'usageLimitExceeded' } });
 
+type RpcParams = Record<string, unknown> & { limit?: number; cursor?: string; clientUserMessageId?: string; queuedSubmissionId?: string };
+
 function host(enabled = true, store = new Store(':memory:')) {
   const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner'],
     approverUserIds: ['owner'], autoDiscover: false, socketPath: '/unused', harnesses: { codex: { autoContinueAtUsageLimit: enabled } } };
-  const calls: Array<{ method: string; params: any }> = [];
-  const state = { turns: [] as Turn[], threadSource: null as string | null, status: 'idle', resetsIn: 1, autoStart: false, queue: [] as Array<{ id: string; clientUserMessageId: string }>,
-    windows: () => ({ primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + state.resetsIn },
-      secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: Math.floor(Date.now() / 1000) + 9000 } }) as object };
+  const calls: Array<{ method: string; params: RpcParams }> = [];
+  const state = { turns: [] as Turn[], threadSource: null as string | null, status: 'idle', resetsIn: 1, autoStart: false, queue: [] as Array<{ id: string; clientUserMessageId?: string }>,
+    windows: (): object => ({ primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + state.resetsIn },
+      secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: Math.floor(Date.now() / 1000) + 9000 } }) };
   const codex = Object.assign(new EventEmitter(), { epoch: 'e1', connected: true, respond: async () => {},
-    async request(method: string, params: any) {
+    async request(method: string, params: RpcParams) {
       calls.push({ method, params });
       if (method === 'thread/read' || method === 'thread/resume') return { thread: { id: 't1', cwd: '/work/app', status: { type: state.status }, threadSource: state.threadSource, canAcceptDirectInput: true } };
-      if (method === 'thread/turns/list') return { data: [...state.turns].reverse().slice(0, params.limit ?? 50) };
+      if (method === 'thread/turns/list') return { data: state.turns.toReversed().slice(0, params.limit ?? 50) };
       // An idle live daemon starts a queued submission at once, so the queue is empty again and a start call is refused.
       if (method === 'thread/queue/list') {
-        const start = Number(params.cursor); const end = start + params.limit;
+        const start = Number(params.cursor); const end = start + (params.limit ?? 100);
         return { data: state.autoStart ? [] : state.queue.slice(start, end), nextCursor: end < state.queue.length ? String(end) : null };
       }
       if (method === 'thread/queue/add') { const q = { id: 'queued-' + params.clientUserMessageId, clientUserMessageId: params.clientUserMessageId }; state.queue.push(q); return { queuedSubmission: q }; }

@@ -21,7 +21,7 @@ export class FakeQuery {
   constructor(readonly options: Options, prompt: AsyncIterable<SDKUserMessage>) {
     void (async () => { for await (const m of prompt) this.received.push(m); })();
   }
-  emit(message: Partial<SDKMessage> & { type: string }) { this.queue.push(message as SDKMessage); this.wake?.(); }
+  emit(message: Record<string, unknown> & { type: string }) { this.queue.push(message as unknown as SDKMessage); this.wake?.(); }
   fail(error: Error) { this.failure = error; this.wake?.(); }
   async *messages(): AsyncGenerator<SDKMessage, void> {
     for (;;) {

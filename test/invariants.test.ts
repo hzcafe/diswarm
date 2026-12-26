@@ -70,7 +70,7 @@ test('Claude discovery links at most five new sessions per check and never an ar
   h.store.setMeta('claude-sdk:discover-since', '1');
   const id = (n: number) => '0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b' + String(n).padStart(2, '0');
   for (let n = 1; n <= 7; n++) h.sdk.sessions.push({ sessionId: id(n), summary: 'Session ' + n, lastModified: 10, createdAt: 10, cwd: h.dir });
-  h.sdk.sessions.push({ sessionId: id(8), summary: 'Archived', lastModified: 10, createdAt: 10, cwd: h.dir, archived: true } as never,
+  h.sdk.sessions.push({ sessionId: id(8), summary: 'Archived', lastModified: 10, createdAt: 10, cwd: h.dir, archived: true },
     { sessionId: id(9), summary: 'Worker', lastModified: 10, createdAt: 10, cwd: workers + '/w1' });
   await h.harness.discover();
   expect(h.store.bindings()).toHaveLength(5);
@@ -85,7 +85,7 @@ test('steering a Claude session declines its open permission request instead of 
   const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
   await h.bridge.serial(() => h.bridge.submit(b.channelId, '701', 'owner', 'Alice', 'Deploy'));
   const q = h.sdk.queries[0]!;
-  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('701')] } as never);
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('701')] });
   const verdict = (q.options.canUseTool as CanUseTool)('Bash', { command: 'make deploy' }, { signal: new AbortController().signal, toolUseID: 'tool-1' } as never);
   await until(() => h.store.pendingApprovals().length === 1);
   const token = h.store.pendingApprovals()[0]!.token;

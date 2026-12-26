@@ -108,7 +108,7 @@ test('another contributor can operate goals, but unauthorized users, channels, a
   const reply = response(async () => 'reply');
   await f.bridge.showGoal('channel', 'alice', reply);
   await f.bridge.goalAction('channel', 'bob', 'root', f.version(), 'pause');
-  expect(f.codex.goal!.status).toBe('paused');
+  expect(f.codex.goal.status).toBe('paused');
   f.codex.calls = [];
   await expect(f.bridge.showGoal('channel', 'eve', reply)).rejects.toThrow('not configured');
   await expect(f.bridge.showGoal('index', 'alice', reply)).rejects.toThrow('linked Discord thread');
@@ -150,7 +150,7 @@ test('stale buttons and submitted modals cannot overwrite a replaced or edited g
   expect(f.codex.calls.some(c => c.method === 'thread/goal/set' || c.method === 'thread/goal/clear')).toBe(false);
   const beforeEdit = f.version(); await f.action('budget', { budget: '20000' });
   await expect(f.action('budget', { budget: '30000' }, beforeEdit)).rejects.toThrow('goal changed');
-  expect(f.codex.goal!.tokenBudget).toBe(20000);
+  expect(f.codex.goal.tokenBudget).toBe(20000);
 });
 
 test('resuming an exhausted goal requires a budget change and never resets usage accounting', async () => {

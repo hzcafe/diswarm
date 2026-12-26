@@ -8,10 +8,12 @@ import { defaultArtifacts } from '../src/config.js';
 
 const binding: Binding = { threadId: 'thread-123', parentThreadId: null, channelId: 'channel', label: 'Fix login flow',
   cwd: '/work/app', since: 0, initialTurnId: null, checkpoint: null };
-function reply(binding: Binding, item: Item, active = false) {
-  return turnDelivery(binding, { turn: { id: 't', status: active ? 'inProgress' : 'completed', items: [item] }, completedItemIds: [item.id], lastItemId: item.id });
+function reply(bound: Binding, item: Item, active = false) {
+  return turnDelivery(bound, { turn: { id: 't', status: active ? 'inProgress' : 'completed', items: [item] }, completedItemIds: [item.id], lastItemId: item.id });
 }
-function flatten(components: any[]): any[] {
+type WireNode = { type?: number; content?: string; components?: WireNode[]; custom_id?: string; style?: number; file?: { url: string };
+  items?: Array<{ media: { url: string } }> };
+function flatten(components: readonly WireNode[]): WireNode[] {
   return components.flatMap(c => [c, ...flatten(c.components ?? [])]);
 }
 function wire(payload: ReturnType<typeof discordPayload>) { return payload.components.map(c => c.toJSON()); }
@@ -33,10 +35,10 @@ test('assistant replies use a small attribution footer without repeating the thr
   expect(flatten(wire(discordPayload(subagent))).filter(c => c.type === ComponentType.TextDisplay).map(c => c.content))
     .toEqual(['Review complete.', '-# ✓ Reviewer · Complete']);
   const progress = reply(binding, { id: 'p', type: 'agentMessage', phase: 'commentary', text: 'Checking the logs.' }, true);
-  expect(flatten(wire(discordPayload(progress))).at(-1).content).toBe('-# ◦ Codex · Working');
+  expect(flatten(wire(discordPayload(progress))).at(-1)?.content).toBe('-# ◦ Codex · Working');
   const labeled = turnDelivery(binding, { turn: { id: 't', status: 'inProgress' }, lastItemId: null, completedItemIds: [],
     model: { name: 'example-model', effort: 'high', source: 'selected' } });
-  expect(flatten(wire(discordPayload(labeled))).at(-1).content).toBe('-# ◦ Codex · example-model · high · Working');
+  expect(flatten(wire(discordPayload(labeled))).at(-1)?.content).toBe('-# ◦ Codex · example-model · high · Working');
 });
 
 test('long replies keep more text inline and explicitly expose the full attachment in V2', () => {
@@ -49,9 +51,9 @@ test('long replies keep more text inline and explicitly expose the full attachme
   const components = flatten(wire(payload));
   expect(delivery.file!.content).toBe(text);
   expect(payload.files).toHaveLength(1);
-  expect(components.find(c => c.type === ComponentType.File).file.url).toBe('attachment://response.md');
-  expect(components.at(-1).content).toBe('-# ✓ Codex · Complete');
-  expect(components.filter(c => c.type === ComponentType.TextDisplay).reduce((n, c) => n + c.content.length, 0)).toBeLessThanOrEqual(4000);
+  expect(components.find(c => c.type === ComponentType.File)?.file?.url).toBe('attachment://response.md');
+  expect(components.at(-1)?.content).toBe('-# ✓ Codex · Complete');
+  expect(components.filter(c => c.type === ComponentType.TextDisplay).reduce((n, c) => n + (c.content?.length ?? 0), 0)).toBeLessThanOrEqual(4000);
   expect((delivery.content.match(/^```/gm)?.length ?? 0) % 2).toBe(0);
 });
 
@@ -75,7 +77,7 @@ test('approval controls remain scoped and disappear on resolution, including con
 test('persisted legacy deliveries remain readable and retain their action IDs', () => {
   const payload = discordEditPayload({ content: 'Old pending approval', buttons: [{ id: 'dx:old:decline', label: 'Decline', danger: true }] });
   const components = flatten(wire(payload));
-  expect(components.find(c => c.type === ComponentType.Button).custom_id).toBe('dx:old:decline');
+  expect(components.find(c => c.type === ComponentType.Button)?.custom_id).toBe('dx:old:decline');
   expect(components.some(c => c.content?.includes('Old pending approval'))).toBe(true);
   expect(payload.content).toBeNull();
 });
@@ -84,10 +86,10 @@ test('empty completion and failures use the same card shape as live progress', (
   const complete = wire(discordPayload(turnDelivery(binding, { turn: { id: 't', status: 'completed' }, completedItemIds: [], lastItemId: null })));
   expect(complete).toHaveLength(1);
   expect(complete[0]!.type).toBe(ComponentType.Container);
-  expect(flatten(complete).at(-1).content).toBe('-# ✓ Codex · Complete');
+  expect(flatten(complete).at(-1)?.content).toBe('-# ✓ Codex · Complete');
   const failed = flatten(wire(discordPayload(turnDelivery(binding, { turn: { id: 't', status: 'failed', error: { message: 'Connection lost' } }, completedItemIds: [], lastItemId: null }))));
   expect(failed.some(c => c.content?.includes('Connection lost'))).toBe(true);
-  expect(failed[0].type).toBe(ComponentType.Container);
+  expect(failed[0]?.type).toBe(ComponentType.Container);
 });
 
 test('documents and media stay visible without injecting file text, and notices respect the V2 text budget', () => {
@@ -104,12 +106,12 @@ test('documents and media stay visible without injecting file text, and notices 
   const payload = discordPayload(delivery, files);
   const components = flatten(wire(payload));
   expect(payload.files).toHaveLength(3);
-  expect(components.find(c => c.type === ComponentType.File).file.url).toBe('attachment://plan.md');
-  expect(components.find(c => c.type === ComponentType.MediaGallery).items.map((i: any) => i.media.url))
+  expect(components.find(c => c.type === ComponentType.File)?.file?.url).toBe('attachment://plan.md');
+  expect(components.find(c => c.type === ComponentType.MediaGallery)?.items?.map(i => i.media.url))
     .toEqual(['attachment://shot.png', 'attachment://demo.mp4']);
   const texts = components.filter(c => c.type === ComponentType.TextDisplay).map(c => c.content);
   expect(texts.join()).toContain('Missing file');
-  expect(texts.reduce((n, text) => n + text.length, 0)).toBeLessThanOrEqual(4000);
+  expect(texts.reduce((n, text) => n + (text?.length ?? 0), 0)).toBeLessThanOrEqual(4000);
   expect(payload.allowedMentions.parse).toEqual([]);
   expect(flatten(wire(discordPayload({ content: 'Done' }, files)))
     .filter(c => c.type === ComponentType.TextDisplay).map(c => c.content)).toEqual(['**Diswarm**\nDone']);
@@ -164,13 +166,14 @@ test('review and Board pages keep astral characters intact at their Discord limi
   }
 });
 
+const footer = (meta: Parameters<typeof taskReplyCard>[3]) => taskReplyCard('agent:worker', 'reply', [], meta).card?.footer;
+
 test('task reply footers identify the original receipt when writer and audience metadata overlap', () => {
   const root = { forum: '7', id: 'task', state: 'ready', entry: 42, scopedNonce: true } as const;
   const scope = { task: 'task', channel: '20', recordAfter: '30' }; const marker = 'same-receipt';
   const assigned = { actor: 'agent:worker', scope, recordAfter: '30', marker };
   const managedReply = { origin: 'stage', native: '5', recordAfter: '30', marker };
   const contributor = { member: '8', recordAfter: '30', marker };
-  const footer = (binding: Parameters<typeof taskReplyCard>[3]) => taskReplyCard('agent:worker', 'reply', [], binding).card?.footer;
   expect(footer(root)).toBeUndefined();
   expect(footer({ ...root, assigned })).toBe('Worker entry 42 · same-receipt');
   expect(footer({ ...root, assigned, managedReply })).toBe('Board reply 42 · same-receipt');

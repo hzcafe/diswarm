@@ -202,7 +202,7 @@ test('a provider link without media metadata forwards immediately without sleepi
   const f = fixture();
   f.msg.content = 'https://klipy.com/gifs/firefly-hsr-10'; f.msg.attachments.clear();
   (f.msg as any).fetch = async () => { throw new Error('Must not refresh'); };
-  const sleep = spyOn(Bun, 'sleep').mockImplementation((() => { throw new Error('Must not sleep'); }) as typeof Bun.sleep);
+  const sleep = spyOn(Bun, 'sleep').mockImplementation((() => { throw new Error('Must not sleep'); }));
   const download = mockDownload(async () => { throw new Error('Must not fetch the webpage'); });
   try {
     await f.receive();

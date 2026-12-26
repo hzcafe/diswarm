@@ -76,7 +76,9 @@ test('publish a Diswarm forum post and recover current or legacy starters after 
     },
     rest: api
   } as unknown as Client;
-  const p = discordPlanPublisher(client, { guildId, boardForumId: forumId } as Config);
+  const partial: Partial<Config> = { guildId, boardForumId: forumId };
+  const planConfig = partial as Config;
+  const p = discordPlanPublisher(client, planConfig);
   await p.check(origin, launcher);
   const create = spyOn(REST.prototype, 'post').mockResolvedValue(thread('95'));
   try {

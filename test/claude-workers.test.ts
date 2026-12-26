@@ -14,7 +14,7 @@ import { interactRun } from '../src/discord-runs.js';
 import { Store } from '../src/store.js';
 import { Swarm } from '../src/swarm.js';
 import { workerSpec } from '../src/swarm-provider.js';
-import type { ChatPort, CodexPort, Delivery } from '../src/types.js';
+import type { Binding, ChatPort, CodexPort, Delivery } from '../src/types.js';
 
 const actor = '11111111111111111'; const other = '22222222222222222';
 
@@ -70,6 +70,22 @@ function fakeSdk() {
 }
 const offline = () => Object.assign(new EventEmitter(), { epoch: 'codex', connected: false,
   request: async () => { throw new Error('Codex was contacted.'); }, respond: async () => { throw new Error('Codex was contacted.'); } }) as CodexPort;
+type WorkerHost = ConstructorParameters<typeof ClaudeWorkers>[0];
+type ToolOptions = Parameters<CanUseTool>[2];
+type FakeInteraction = Record<string, unknown> & { deferred?: boolean };
+type RunReply = { content?: string; components?: Array<{ components: Array<{ data: { label?: string; custom_id?: string } }> }>;
+  files?: Array<{ attachment: { toString(): string } }> };
+const workerHost = (fake: object): WorkerHost => fake as WorkerHost;
+const toolOptions = (fields: Partial<ToolOptions>): ToolOptions => fields as ToolOptions;
+function sessionBinding(harness: string, s: { id: string; cwd: string; name: string }): Binding {
+  const fields = { threadId: harness + '/' + s.id, channelId: 'session-1', cwd: s.cwd, label: s.name, harness: { id: harness, nativeId: s.id } };
+  return fields as unknown as Binding;
+}
+function refreshRunId(reply: RunReply): string {
+  const id = reply.components?.[0]?.components.find(b => b.data.label === 'Refresh')?.data.custom_id?.split(':')[3];
+  if (!id) throw new Error('The reply has no Refresh button');
+  return id;
+}
 const until = async (check: () => unknown, ms = 8000) => {
   const end = Date.now() + ms;
   while (!check()) { if (Date.now() > end) throw new Error('Timed out'); await Bun.sleep(10); }
@@ -144,12 +160,13 @@ test('a Review run on Claude uses only read-only tools, confirms them, and compl
   } }, sdk.port);
   bridge.start();
   const phone = async (command: string, args: Record<string, string>, channel = post) => {
-    let response: any;
-    const input: any = { id: crypto.randomUUID(), user: { id: actor }, guildId: '71', channelId: channel, channel: { isThread: () => true, parentId: forum },
+    let response: RunReply | undefined;
+    const input: FakeInteraction = { id: crypto.randomUUID(), user: { id: actor }, guildId: '71', channelId: channel, channel: { isThread: () => true, parentId: forum },
       options: { getSubcommand: () => command, getInteger: () => null, getString: (k: string) => args[k] ?? null },
       isChatInputCommand: () => true, isButton: () => false, isStringSelectMenu: () => false, isModalSubmit: () => false,
-      deferReply: async () => { input.deferred = true; }, editReply: async (r: any) => { response = r; } };
-    await interactRun(input, swarm.runs, config, async () => false);
+      deferReply: async () => { input.deferred = true; }, editReply: async (r: RunReply) => { response = r; } };
+    await interactRun(input as unknown as Parameters<typeof interactRun>[0], swarm.runs, config, async () => false);
+    if (!response) throw new Error('The command did not reply');
     return response;
   };
   type Live = { id: string; task: string; thread: string; turn: string; cwd: string; role: string };
@@ -158,7 +175,7 @@ test('a Review run on Claude uses only read-only tools, confirms them, and compl
     await board.createTask('discord:' + actor, post, { action: 'create', channel: post, recordAfter: post, text: 'Review range lengths.', needs: [] }, false);
     const started = await phone('review', {});
     expect(started.content).toContain('**Review run**');
-    const run = started.components[0].components.find((b: any) => b.data.label === 'Refresh').data.custom_id.split(':')[3];
+    const run = refreshRunId(started);
     const seen = new Set<string>();
     for (let i = 0; i < 3; i++) {
       await until(() => live() && !seen.has(live()!.thread) && sdk.queries[i]?.received.length);
@@ -169,12 +186,12 @@ test('a Review run on Claude uses only read-only tools, confirms them, and compl
       expect(q.options).toMatchObject({ cwd: j.cwd, sessionId: workerSession(j.id), tools: ['Read', 'Grep', 'Glob'], allowedTools: [], settingSources: [],
         strictMcpConfig: true, mcpServers: {}, permissionMode: 'dontAsk', outputFormat: { type: 'json_schema' } });
       expect(q.options.disallowedTools).toEqual(expect.arrayContaining(['Bash', 'Edit', 'Write', 'WebFetch', 'Task']));
-      expect(await (q.options.canUseTool as CanUseTool)('Read', { file_path: '/etc/passwd' }, { signal: new AbortController().signal, toolUseID: 't' } as never))
+      expect(await (q.options.canUseTool as CanUseTool)('Read', { file_path: '/etc/passwd' }, toolOptions({ signal: new AbortController().signal, toolUseID: 't' })))
         .toMatchObject({ behavior: 'deny' });
       expect(JSON.stringify(q.received[0]!.message.content)).toContain('.git/discordex-review.json');
       const packet = JSON.parse(readFileSync(join(j.cwd, '.git/discordex-review.json'), 'utf8'));
       expect(packet).toMatchObject({ revision, role: j.role, run });
-      const finding = { file: packet.files?.find((p: any) => p.path === 'calculator.ts')?.id ?? 1, line: 2, severity: 'high',
+      const finding = { file: packet.files?.find((p: { path: string; id: number }) => p.path === 'calculator.ts')?.id ?? 1, line: 2, severity: 'high',
         observation: 'Exclusive range counts an extra unit.', evidence: 'Returns end - start + 1.' };
       q.init();
       q.emit({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: join(j.cwd, 'calculator.ts') } }] } });
@@ -186,22 +203,22 @@ test('a Review run on Claude uses only read-only tools, confirms them, and compl
       expect(q.calls).toContain('close');
     }
     await until(() => store.db.query("SELECT 1 FROM board_runs WHERE id=? AND phase='completed'").get(run));
-    const report = (await phone('report', { id: run })).files[0].attachment.toString();
+    const report = (await phone('report', { id: run })).files?.[0]?.attachment.toString();
     expect(report).toContain('[confirmed] 1.1');
     for (const thread of seen) expect(report).toContain('session ' + thread + ' · turn');
     // Each worker has a Discord session thread that mirrors progress. A message there has nothing to join once the turn is over.
     const binding = store.binding([...seen][0]!)!;
     expect(binding.harness).toMatchObject({ id: 'claude-swarm', nativeId: workerSession(store.db.query<{ id: string }, [string]>('SELECT id FROM board_workers WHERE thread=?').get(binding.threadId)!.id) });
-    expect(sent.some(d => d.content?.includes('Claude find result'))).toBe(true);
+    expect(sent.some(d => d.content.includes('Claude find result'))).toBe(true);
     await bridge.serial(() => bridge.submit(binding.channelId, 'dm-1', actor, 'Alice', 'Please also check tests'));
     await until(() => store.input('dm-1')?.state === 'delivered');
-    expect(sent.some(d => d.content?.includes('This worker is not running a turn, so the message was not delivered.'))).toBe(true);
+    expect(sent.some(d => d.content.includes('This worker is not running a turn, so the message was not delivered.'))).toBe(true);
 
     // Stopping a run interrupts its running Claude reviewer.
     const stopPost = '83';
     await board.createTask('discord:' + actor, stopPost, { action: 'create', channel: stopPost, recordAfter: stopPost, text: 'Review to stop', needs: [] }, false);
     const second = await phone('review', {}, stopPost);
-    const stopId = second.components[0].components.find((b: any) => b.data.label === 'Refresh').data.custom_id.split(':')[3];
+    const stopId = refreshRunId(second);
     await until(() => sdk.queries[3]?.received.length && live());
     const finder = live()!; const q = sdk.queries[3]!;
     q.init();
@@ -242,7 +259,7 @@ test('a Claude worker that loads extra tools fails its turn, and a turn cut off 
   const store = new Store(join(dir, 'state.sqlite'));
   try {
     const sdk = fakeSdk();
-    const host = { store, bindSession: async () => { throw new Error('unused'); }, eligible: () => true, flush: async () => {} } as never;
+    const host = workerHost({ store, bindSession: async () => { throw new Error('unused'); }, eligible: () => true, flush: async () => {} });
     const workers = new ClaudeWorkers(host, sdk.port, undefined, () => {});
     const spec = { id: 'w1', cwd: join(dir, 'w1'), repository: '/r', revision: 'x', readOnly: true as const, provider: 'claude' as const };
     await expect(workers.open({ ...spec, provider: undefined })).rejects.toThrow('not configured for Claude');
@@ -336,7 +353,7 @@ test('a Claude worker that loads extra tools fails its turn, and a turn cut off 
 
 const implementerInit = { tools: ['Bash', 'Edit', 'Glob', 'Grep', 'Read', 'StructuredOutput', 'Write'], permissionMode: 'acceptEdits' };
 const ask = (q: FakeQuery, command: string, signal = new AbortController().signal) =>
-  (q.options.canUseTool as CanUseTool)('Bash', { command }, { signal, toolUseID: 'tool-' + command.length, title: 'Run ' + command } as never);
+  (q.options.canUseTool as CanUseTool)('Bash', { command }, toolOptions({ signal, toolUseID: 'tool-' + command.length, title: 'Run ' + command }));
 
 test('a Claude implementer edits its checkout, asks Discord for other commands, and hands in its result', async () => {
   const dir = mkdtempSync('/tmp/dx-claude-implement-'); const repository = join(dir, 'seed'); const state = join(dir, 'state');
@@ -409,9 +426,9 @@ test('a Claude implementer edits its checkout, asks Discord for other commands, 
     q.answer({ status: 'completed', summary: 'Fixed add() to return a + b.' });
     await until(() => job()?.stage === 'ended');
     expect(board.tasks.get(task.id).state).toBe('completed');
-    await until(() => sent.some(s => s.channel === binding.channelId && s.delivery.content?.includes('Fixed add()')));
-    expect(sent.some(s => s.channel === post && s.delivery.content?.includes('Fixed add()'))).toBe(true);
-    expect(sent.some(s => s.channel === post && s.delivery.content?.includes('Claude worker session <#' + binding.channelId + '>. Approvals and steering are available there.'))).toBe(true);
+    await until(() => sent.some(s => s.channel === binding.channelId && s.delivery.content.includes('Fixed add()')));
+    expect(sent.some(s => s.channel === post && s.delivery.content.includes('Fixed add()'))).toBe(true);
+    expect(sent.some(s => s.channel === post && s.delivery.content.includes('Claude worker session <#' + binding.channelId + '>. Approvals and steering are available there.'))).toBe(true);
   } finally {
     await swarm.close(); await bridge.stop(); await board.close(); store.close();
     rmSync(dir, { recursive: true, force: true });
@@ -424,11 +441,11 @@ test('a stopped Claude implementer task ends its open approvals, and init must c
   let stopped = false;
   try {
     const sdk = fakeSdk(); const bound: string[] = [];
-    const host = { store, eligible: () => true, flush: async () => {},
+    const host = workerHost({ store, eligible: () => true, flush: async () => {},
       bindSession: async (harness: string, s: { id: string; cwd: string; name: string }) => {
-        const binding = { threadId: harness + '/' + s.id, channelId: 'session-1', cwd: s.cwd, label: s.name, harness: { id: harness, nativeId: s.id } } as never;
+        const binding = sessionBinding(harness, s);
         store.saveBinding(binding); bound.push(s.id); return binding;
-      } } as never;
+      } });
     const workers = new ClaudeWorkers(host, sdk.port, () => stopped, () => {});
     const spec = { id: 'w2', cwd: join(dir, 'w2'), repository: '/r', revision: 'x', provider: 'claude' as const };
     const thread = await workers.open(spec);
@@ -454,7 +471,7 @@ test('a stopped Claude implementer task ends its open approvals, and init must c
     // Once the swarm stops the task, the approval is no longer current and is denied.
     stopped = true;
     expect(workers.harness.approvals!.current(store.binding(thread.id)!, approval)).toBe(false);
-    await expect(workers.harness.approvals!.decide(store.binding(thread.id)!, approval, { actor, action: 'accept' } as never)).rejects.toThrow('no longer holds');
+    await expect(workers.harness.approvals!.decide(store.binding(thread.id)!, approval, { actor, action: 'accept' })).rejects.toThrow('no longer holds');
     expect(await pending).toMatchObject({ behavior: 'deny' });
     expect(store.approval(approval.token)?.state).toBe('expired');
     // New requests are refused while stopped, and an interrupt ends the turn.
@@ -490,11 +507,11 @@ test('a steer reaches a running Claude worker, declines its open approval, and t
   const store = new Store(join(dir, 'state.sqlite'));
   try {
     const sdk = fakeSdk();
-    const host = { store, eligible: () => true, flush: async () => {},
+    const host = workerHost({ store, eligible: () => true, flush: async () => {},
       bindSession: async (harness: string, s: { id: string; cwd: string; name: string }) => {
-        const binding = { threadId: harness + '/' + s.id, channelId: 'session-1', cwd: s.cwd, label: s.name, harness: { id: harness, nativeId: s.id } } as never;
+        const binding = sessionBinding(harness, s);
         store.saveBinding(binding); return binding;
-      } } as never;
+      } });
     const workers = new ClaudeWorkers(host, sdk.port, () => false, () => {});
     const spec = { id: 'w3', cwd: join(dir, 'w3'), repository: '/r', revision: 'x', provider: 'claude' as const };
     const thread = await workers.open(spec);
@@ -551,11 +568,11 @@ test('a run model reaches a Claude worker, Claude must confirm it, and usage is 
   const store = new Store(join(dir, 'state.sqlite'));
   try {
     const sdk = fakeSdk();
-    const host = { store, eligible: () => true, flush: async () => {},
+    const host = workerHost({ store, eligible: () => true, flush: async () => {},
       bindSession: async (harness: string, s: { id: string; cwd: string; name: string }) => {
-        const binding = { threadId: harness + '/' + s.id, channelId: 'session-1', cwd: s.cwd, label: s.name, harness: { id: harness, nativeId: s.id } } as never;
+        const binding = sessionBinding(harness, s);
         store.saveBinding(binding); return binding;
-      } } as never;
+      } });
     const workers = new ClaudeWorkers(host, sdk.port, () => false, () => {});
     expect(await workers.models()).toEqual([{ model: 'default', name: 'Default', efforts: ['low', 'high'] }, { model: 'sonnet', name: 'Sonnet', efforts: ['low', 'high'] }]);
     const selection = { model: 'sonnet', effort: 'high', provider: 'claude' as const };
@@ -565,7 +582,7 @@ test('a run model reaches a Claude worker, Claude must confirm it, and usage is 
     expect(thread).toMatchObject({ model: 'sonnet', reasoningEffort: 'high' });
     expect(await workers.read(spec, thread.id)).toMatchObject({ model: 'sonnet', reasoningEffort: 'high' });
     const events: Array<{ method: string; tokens?: number; status?: string }> = [];
-    workers.on('notification', p => events.push({ method: p.method!, tokens: p.params?.tokenUsage?.total?.totalTokens, status: p.params?.turn?.status }));
+    workers.on('notification', p => events.push({ method: p.method, tokens: p.params?.tokenUsage?.total?.totalTokens, status: p.params?.turn?.status }));
 
     // An empty session meters as no turns and no usage, with a dollar meter to take a baseline from.
     expect(await workers.meter.turns(thread.id)).toEqual({ data: [], nextCursor: null });
@@ -627,11 +644,11 @@ test('a Claude worker’s card reads like a Codex worker’s: the remark stays a
   const store = new Store(join(dir, 'state.sqlite'));
   try {
     const sdk = fakeSdk();
-    const host = { store, eligible: () => true, flush: async () => {},
+    const host = workerHost({ store, eligible: () => true, flush: async () => {},
       bindSession: async (harness: string, s: { id: string; cwd: string; name: string }) => {
-        const binding = { threadId: harness + '/' + s.id, channelId: 'session-1', cwd: s.cwd, label: s.name, harness: { id: harness, nativeId: s.id } } as never;
+        const binding = sessionBinding(harness, s);
         store.saveBinding(binding); return binding;
-      } } as never;
+      } });
     const workers = new ClaudeWorkers(host, sdk.port, () => false, () => {});
     const spec = { id: 'w6', cwd: join(dir, 'w6'), repository: '/r', revision: 'x', provider: 'claude' as const };
     const thread = await workers.open(spec);
@@ -674,7 +691,7 @@ test('a Claude worker’s card reads like a Codex worker’s: the remark stays a
 
 test('Cancel turn on a Claude worker’s request declines it and ends the turn, as on a Codex worker’s request', () => {
   let cancelled = 0; let verdict: unknown;
-  const review = toolPermissionReview('Bash', { command: 'curl https://example.com' }, { signal: new AbortController().signal, toolUseID: 't1' } as never,
+  const review = toolPermissionReview('Bash', { command: 'curl https://example.com' }, toolOptions({ signal: new AbortController().signal, toolUseID: 't1' }),
     { turnId: 'turn-1', cancelled: () => { cancelled++; } });
   expect(review.params).toMatchObject({ turnId: 'turn-1', cancellable: true });
   if (review.method !== 'harness/permission') throw new Error('unexpected request kind');

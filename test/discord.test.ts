@@ -648,7 +648,7 @@ test('only specific Discord 404s trigger replacement; archived threads stay reus
       Object.assign(new Error('Missing Permissions'), { code: 50013, status: 403 }),
       Object.assign(new Error('Forbidden'), { code: 10003, status: 403 }),
       Object.assign(new Error('Proxy error'), { status: 404 }), new Error('Network failed')]) {
-      f.adapter.client.channels.fetch = (async () => { throw error; }) as any;
+      f.adapter.client.channels.fetch = (async () => { throw error; });
       await expect(f.adapter.checkThread('missing')).rejects.toBe(error);
     }
     f.adapter.client.channels.fetch = f.fetchChannel as any;
