@@ -44,15 +44,15 @@ test('guest invitations limit channel history, worker writes, lookup, existing S
     expect(send.ok).toBe(true);
     const { schedule } = await send.json();
     const phone = (member: string) =>
-      chatDevice(
-        async (i) => {
+      chatDevice({
+        invoke: async (i) => {
           if (i.isButton() || i.isChatInputCommand()) await interactGuests(i, f.board);
         },
-        config.guildId,
+        guild: config.guildId,
         forum,
-        '81',
-        member
-      );
+        channel: '81',
+        owner: member,
+      });
     const change = async (member: string, target: string, action: string, label: string, path?: string) => {
       const ui = phone(member);
         const preview = await ui({

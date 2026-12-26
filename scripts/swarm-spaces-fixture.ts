@@ -23,13 +23,13 @@ export async function verifyForumSpaces(
   sha256: string,
   patch?: string
 ) {
-  const phone = chatDevice(
-    (i) => interactSpaces(i, board, config),
-    config.guildId,
-    config.boardForumId!,
+  const phone = chatDevice({
+    invoke: (i) => interactSpaces(i, board, config),
+    guild: config.guildId,
+    forum: config.boardForumId!,
     channel,
-    owner
-  );
+    owner,
+  });
   const worker = credentialCommands(boardCommands(config.stateDir), join(config.stateDir, 'replacement-agent.key'), 'space');
   const list = await phone({ command: 'space' });
   assert.equal(list.flags, MessageFlags.Ephemeral);

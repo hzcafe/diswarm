@@ -67,7 +67,7 @@ test('private phone and worker recheck source, exact destination and edits on ta
     const text = '#art/review and [reviewed reply](#msg/' + reply + ') and #absent';
     const post = await b().post(owner, name, source, text, 'link');
     const phone = (id: string) =>
-      chatDevice((i) => interactSpaces(i, f.board, { ...config, ...options }), config.guildId, forum, '81', id);
+      chatDevice({ invoke: (i) => interactSpaces(i, f.board, { ...config, ...options }), guild: config.guildId, forum, channel: '81', owner: id });
     async function open(id: string) {
       const device = phone(id);
       const view = await device({ command: 'space', strings: { board: name, path: source } });

@@ -15,8 +15,13 @@ import { fixture, alice, bob, config, forum } from './board-navigation-fixture.j
 
 const settings = { allowedUserIds:[alice,bob], boardFileQuotaBytes:32 };
 const a = { member:alice }; const b = { member:bob };
-const phone = (f: ReturnType<typeof fixture>, member: string, channel = '80') => chatDevice(
-  input => new DiscordAdapter(config,f.store,f.board)['interact'](input), config.guildId,forum,channel,member);
+const phone = (f: ReturnType<typeof fixture>, member: string, channel = '80') => chatDevice({
+  invoke: input => new DiscordAdapter(config,f.store,f.board)['interact'](input),
+  guild: config.guildId,
+  forum,
+  channel,
+  owner: member,
+});
 const attachment = { name:'report.txt',size:4,contentType:'text/plain',url:'https://cdn.discordapp.com/attachments/80/456/report.txt' };
 const data = (text: string) => async () => Buffer.from(text);
 

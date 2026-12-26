@@ -11,18 +11,18 @@ import type { Store } from '../src/store.js';
 import { interactSpaces } from '../src/discord-spaces.js';
 import { chatDevice, verifyPrivateForumBodies } from './swarm-chat-fixture.js';
 
-export async function verifyForumChannelMentions(
-  board: BoardService,
-  store: Store,
-  config: Config,
-  rest: REST,
-  post: string,
-  owner: string,
-  name: string,
-  task: string,
-  agent: string,
-  patch: Uint8Array
-) {
+export async function verifyForumChannelMentions({ board, store, config, rest, post, owner, name, task, agent, patch }: {
+  board: BoardService;
+  store: Store;
+  config: Config;
+  rest: REST;
+  post: string;
+  owner: string;
+  name: string;
+  task: string;
+  agent: string;
+  patch: Uint8Array;
+}) {
   const spaces = board.spaces!;
     const reader = { member: owner };
     const lane = 'mentions/review-' + task.slice(0, 8);
@@ -30,7 +30,7 @@ export async function verifyForumChannelMentions(
     const person = 'discord:' + owner;
   const marker = 'Private mention review ' + task;
     const sha256 = createHash('sha256').update(patch).digest('hex');
-  const phone = chatDevice((i) => interactSpaces(i, board, config), config.guildId, config.boardForumId!, post, owner);
+  const phone = chatDevice({ invoke: (i) => interactSpaces(i, board, config), guild: config.guildId, forum: config.boardForumId!, channel: post, owner });
   const inbox = async () =>
     phone({ button: (await phone({ command: 'space', strings: { board: name } })).control('My mentions') });
   const key = join(config.stateDir, 'replacement-agent.key');
@@ -45,7 +45,7 @@ export async function verifyForumChannelMentions(
   await spaces.post(reader, name, lane, '@all later ' + marker, 'after-leave');
   const pending = await cli('mentions', name);
   assert.deepEqual(
-    pending.items.map((n: any) => [n.message, n.reason, n.seen]),
+    pending.items.map((n: { message: string; reason: string; seen: boolean }) => [n.message, n.reason, n.seen]),
     [[addressed, 'myagents', false]]
   );
   assert((await cli('read-mention', name, lane, addressed, String(pending.items[0].version))).seen);

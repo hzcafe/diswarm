@@ -6,24 +6,24 @@ import type { Config } from '../src/config.js';
 import { interactSpaces } from '../src/discord-spaces.js';
 import { chatDevice } from './swarm-chat-fixture.js';
 
-export async function verifyIntegration(
-  board: BoardService,
-  config: Config,
-  forumPost: string,
-  owner: string,
-  agent: string,
-  file: string,
-  name: string,
-  task: string,
-  sha: string
-) {
-  const phone = chatDevice(
-    (i) => interactSpaces(i, board, config),
-    config.guildId,
-    config.boardForumId!,
-    forumPost,
-    owner
-  );
+export async function verifyIntegration({ board, config, forumPost, owner, agent, file, name, task, sha }: {
+  board: BoardService;
+  config: Config;
+  forumPost: string;
+  owner: string;
+  agent: string;
+  file: string;
+  name: string;
+  task: string;
+  sha: string;
+}) {
+  const phone = chatDevice({
+    invoke: (i) => interactSpaces(i, board, config),
+    guild: config.guildId,
+    forum: config.boardForumId!,
+    channel: forumPost,
+    owner,
+  });
   const root = await phone({ command: 'space', strings: { board: name } });
   const newChannel = await phone({ button: root.control('Create channel') });
   const lane = 'integrations/review';
@@ -59,10 +59,10 @@ export async function verifyIntegration(
     const receipt = JSON.parse(out);
     assert.equal(receipt.rawEvents, 1);
     const history = await phone({ command: 'space', strings: { board: name, path: lane } });
-    assert(history.embeds.some((e: any) => e.description === 'Private provider receipt ' + task + ' ' + sha));
+    assert(history.embeds.some((e: { description?: string }) => e.description === 'Private provider receipt ' + task + ' ' + sha));
     const grants = await phone({ button: detail.control('Manage grants') });
-    const select = grants.controls.find((c: any) => c.placeholder === 'Review a grant to revoke');
-    const option = select.options.find((o: any) => o.label.startsWith(grant + ' ·'));
+    const select = grants.controls.find((c: { placeholder?: string }) => c.placeholder === 'Review a grant to revoke');
+    const option = select.options.find((o: { label: string }) => o.label.startsWith(grant + ' ·'));
     assert(option);
     const revoke = await phone({ select: select.custom_id, values: [option.value] });
     await phone({ button: revoke.control('Revoke grant') });

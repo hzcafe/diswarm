@@ -191,13 +191,13 @@ test('mobile schedules have a stable preview and receipt, an exact thread audien
     const { chatDevice } = await import('../scripts/swarm-chat-fixture.js');
     const { interactSpaces } = await import('../src/discord-spaces.js');
     const { config, forum } = await import('./board-navigation-fixture.js');
-    const device = chatDevice(
-      (i) => interactSpaces(i, f.board, { ...config, boardSpaces: true, boardOperatorUserIds: [alice] }),
-      '6',
+    const device = chatDevice({
+      invoke: (i) => interactSpaces(i, f.board, { ...config, boardSpaces: true, boardOperatorUserIds: [alice] }),
+      guild: '6',
       forum,
-      '81',
-      alice
-    );
+      channel: '81',
+      owner: alice,
+    });
     const { id } = await f.board.spaces!.post(owner, name, lane, 'Please review', 'review');
     const home = await device({ command: 'space', strings: { board: name, path: lane } });
     const thread = await device({ select: home.control('Open a message'), values: ['0'] });

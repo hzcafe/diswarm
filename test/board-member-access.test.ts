@@ -48,7 +48,7 @@ test('member suspension cascades through worker credentials and controls, preser
     await f.run('pair', bob, 'other', '--credential-file', other);
     const disable = await f.board.agentAccess.preview(alice, sibling.agent, 'disable');
     await f.board.agentAccess.confirm(alice, disable.panel, 'disable-first');
-    const receipt = await verifyMemberAccess(f.board, { ...cfg, stateDir: f.dir }, forum, alice, operator, agent, key);
+    const receipt = await verifyMemberAccess({ board: f.board, config: { ...cfg, stateDir: f.dir }, channel: forum, member: alice, operator, agent, key });
     expect(receipt).toMatchObject({ membersAreDistinct: true, version: 2 });
     await expect(f.run('presence', '--credential-file', disabled)).rejects.toThrow();
     const oldAgentControl = await f.board.agentAccess.preview(operator, agent, 'suspend');

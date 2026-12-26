@@ -30,13 +30,13 @@ test('operator analytics measures the original author and clock, resolved addres
     const f = fixture(undefined, cfg);
   const report = (member = operator, end = base + 86400000) => f.run('analytics', member, iso(base), iso(end));
   const device = (member: string) =>
-    chatDevice(
-      (i) => new DiscordAdapter(cfg, f.store, f.board)['interact'](i),
-      cfg.guildId,
+    chatDevice({
+      invoke: (i) => new DiscordAdapter(cfg, f.store, f.board)['interact'](i),
+      guild: cfg.guildId,
       forum,
-      forum,
-      member
-    );
+      channel: forum,
+      owner: member,
+    });
   try {
     const key = join(f.dir, 'key');
       const { agent } = await f.run('pair', alice, 'Reviewer', '--credential-file', key);
@@ -233,13 +233,13 @@ test('named Board reports keep each native thread, private grant, published uplo
   const conf = { ...cfg, boardSpaces: true, boardOperatorUserIds: [alice, bob] };
     const f = fixture(undefined, conf);
   const phone = (member: string) =>
-    chatDevice(
-      (i) => new DiscordAdapter(conf, f.store, f.board)['interact'](i),
-      conf.guildId,
+    chatDevice({
+      invoke: (i) => new DiscordAdapter(conf, f.store, f.board)['interact'](i),
+      guild: conf.guildId,
       forum,
-      forum,
-      member
-    );
+      channel: forum,
+      owner: member,
+    });
   const name = 'analytics';
     const path = 'reviews';
     const owner = { member: alice };

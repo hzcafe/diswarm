@@ -27,15 +27,15 @@ function setup() {
       file(key)
     );
   const phone = (member: string) =>
-    chatDevice(
-      async (i) => {
+    chatDevice({
+      invoke: async (i) => {
         if (i.isButton() || i.isStringSelectMenu() || i.isChatInputCommand()) await interactEnrollment(i, f.board);
       },
-      config.guildId,
+      guild: config.guildId,
       forum,
-      '81',
-      member
-    );
+      channel: '81',
+      owner: member,
+    });
   const show = (member: string, id: string) => phone(member)({ command: 'invitations', strings: { id } });
   const activate = async (id: string) => {
     const preview = await show(alice, id);

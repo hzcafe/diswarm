@@ -25,19 +25,19 @@ test('the owner delegates one post through Discord and a worker reads its patch,
       { text: 'Candidate patch', files: [art] },
       [{ ...art, data: bytes }]
     );
-    const receipt = await verifyDelegatedInbox(
-      f.board,
-      f.dir,
-      config.guildId,
-      '80',
-      alice,
-      task.id,
-      seq,
+    const receipt = await verifyDelegatedInbox({
+      board: f.board,
+      dir: f.dir,
+      guild: config.guildId,
+      post: '80',
+      owner: alice,
+      task: task.id,
+      source: seq,
       hash,
-      bytes,
-      key,
-      id
-    );
+      expected: bytes,
+      proposerKey: key,
+      hiddenItem: id,
+    });
     expect(receipt.withdrawn).toBe(true);
     await f.restart();
     const helper = join(f.dir, 'inbox-helper.key');

@@ -284,7 +284,7 @@ test('Discord routes the private Board picker and fences its controls by member,
       const { config } = await import('./board-navigation-fixture.js');
     const gate = { ...config, boardSpaces: true, boardOperatorUserIds: [alice] };
     const phone = (viewer = alice, post = '81', guild = '6') =>
-      chatDevice((i) => (new DiscordAdapter(gate, f.store, f.board) as any).interact(i), guild, forum, post, viewer);
+      chatDevice({ invoke: (i) => (new DiscordAdapter(gate, f.store, f.board) as any).interact(i), guild, forum, channel: post, owner: viewer });
     const board = await f.board.spaces!.create(admin, 'Research');
     await f.board.spaces!.channel(admin, board.name, 'docs', false, 'doc');
     await f.board.spaces!.post(admin, board.name, 'docs', 'For the research team', 'note');

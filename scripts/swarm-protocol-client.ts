@@ -14,7 +14,7 @@ const file = await sdk.upload({ name: 'reviewed.patch', data: bytes });
 const text = 'SDK verified patch ' + digest;
 const reply = await sdk.reply(source, { text, attachments: [file], id: 'reviewed-patch' });
 assert.equal((await sdk.posted('reviewed-patch')).id, reply.id);
-assert.equal(reply.attachments?.[0]?.id, file.id);
+assert.equal(reply.attachments[0]?.id, file.id);
 const response = await fetch(process.env.BOARD_URL + '/attachments/' + file.id, {
   headers: { authorization: 'Bearer ' + process.env.BOARD_TOKEN }
 });

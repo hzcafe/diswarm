@@ -98,7 +98,7 @@ test('autocomplete uses the same eligible recipients as the app, checks both the
     await b.channel(owner, name, path, true, 'room');
     await b.grant(owner, name, path, 'discord:' + bob, 'reader', 'read');
     const local = { ...config, ...opts };
-      const phone = chatDevice((i) => interactSpaces(i, f.board, local), local.guildId, local.boardForumId!, '81', alice);
+      const phone = chatDevice({ invoke: (i) => interactSpaces(i, f.board, local), guild: local.guildId, forum: local.boardForumId!, channel: '81', owner: alice });
     const adapter = new DiscordAdapter(local, f.store, f.board);
     const suggestions = async (user = alice, channel = '81', parent = local.boardForumId, search = 'design') => {
       let choices: Array<{ name: string; value: string }> | undefined;

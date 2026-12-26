@@ -20,7 +20,7 @@ export class FixtureImplementer extends CodexClient {
     if (completedReceipt && existsSync(completedReceipt)) {
       const saved = JSON.parse(readFileSync(completedReceipt, 'utf8')) as {thread: Thread; turn: Turn};
       assert(saved.thread.id.startsWith('fixture-') && saved.turn.status === 'completed');
-      assert.equal(dirname(realpathSync(saved.thread.cwd!)), realpathSync(workers));
+      assert.equal(dirname(realpathSync(saved.thread.cwd)), realpathSync(workers));
       this.thread = saved.thread;
       this.turn = saved.turn;
     }
@@ -28,21 +28,27 @@ export class FixtureImplementer extends CodexClient {
   }
 
   override async request<T>(method: string, params: JsonObject = {}): Promise<T> {
-    if (method === 'thread/start' && !this.thread) {
-      assert(typeof params.cwd === 'string' && (params.threadSource == null || typeof params.threadSource === 'string'));
-      const cwd = realpathSync(params.cwd);
-      assert.equal(dirname(cwd), realpathSync(this.workers));
-      this.thread = { id: this.fixtureThread, cwd, threadSource: params.threadSource, ephemeral: false, status: { type: 'idle' } };
-      return { thread: this.thread, cwd, runtimeWorkspaceRoots: [cwd], activePermissionProfile: { id: params.permissions },
-        approvalPolicy: 'on-request', approvalsReviewer: 'user' } as T;
-    }
+    if (method === 'thread/start' && !this.thread) return this.startThread(params) as T;
     if (params.threadId !== this.fixtureThread) return super.request<T>(method, params);
+    return this.answer(method, params) as T;
+  }
+
+  private startThread(params: JsonObject): object {
+    assert(typeof params.cwd === 'string' && (params.threadSource == null || typeof params.threadSource === 'string'));
+    const cwd = realpathSync(params.cwd);
+    assert.equal(dirname(cwd), realpathSync(this.workers));
+    this.thread = { id: this.fixtureThread, cwd, threadSource: params.threadSource, ephemeral: false, status: { type: 'idle' } };
+    return { thread: this.thread, cwd, runtimeWorkspaceRoots: [cwd], activePermissionProfile: { id: params.permissions },
+      approvalPolicy: 'on-request', approvalsReviewer: 'user' };
+  }
+
+  private answer(method: string, params: JsonObject): object {
     assert(this.thread);
     switch (method) {
       case 'thread/read':
-      case 'thread/resume': return { thread: this.thread } as T;
-      case 'thread/goal/get': return { goal: null } as T;
-      case 'thread/turns/list': return { data: this.turn ? [structuredClone(this.turn)] : [], nextCursor: null } as T;
+      case 'thread/resume': return { thread: this.thread };
+      case 'thread/goal/get': return { goal: null };
+      case 'thread/turns/list': return { data: this.turn ? [structuredClone(this.turn)] : [], nextCursor: null };
       case 'turn/start': {
         assert(!this.turn);
         assert.equal(params.clientUserMessageId, basename(this.thread.cwd));
@@ -51,13 +57,13 @@ export class FixtureImplementer extends CodexClient {
         this.emit('serverRequest', { id: this.fixtureRequest, method: 'item/commandExecution/requestApproval', params: {
           threadId: this.fixtureThread, turnId: this.turn.id, itemId: 'receipt-copy', cwd: this.thread.cwd,
           command: this.command, availableDecisions: ['accept', 'decline'] } });
-        return { turn: structuredClone(this.turn) } as T;
+        return { turn: structuredClone(this.turn) };
       }
       case 'turn/interrupt':
         assert(this.turn && params.turnId === this.turn.id);
         this.turn.status = 'interrupted';
         this.emit('notification', { method: 'turn/completed', params: { threadId: this.fixtureThread, turn: this.turn } });
-        return {} as T;
+        return {};
       default: throw new Error('Unexpected fixture method ' + method);
     }
   }

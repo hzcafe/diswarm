@@ -274,13 +274,13 @@ test('a manager previews an immutable schema and a scoped worker posts validated
     const { chatDevice } = await import('../scripts/swarm-chat-fixture.js');
     const { config, forum } = await import('./board-navigation-fixture.js');
     const { block } = await import('@vercel/board/schemas');
-    const phone = chatDevice(
-      (i) => interactSpaces(i, f.board, { ...config, boardSpaces: true, boardOperatorUserIds: [alice] }),
-      '6',
+    const phone = chatDevice({
+      invoke: (i) => interactSpaces(i, f.board, { ...config, boardSpaces: true, boardOperatorUserIds: [alice] }),
+      guild: '6',
       forum,
-      '81',
-      alice
-    );
+      channel: '81',
+      owner: alice,
+    });
     const entry = await phone({ command: 'space', strings: { board: name } });
     const schemas = await phone({ button: entry.control('Schemas') });
     const form = await phone({ button: schemas.control('Register schema') });

@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 /** Snapshot an unrelated session before the pilot, then check the production bridge by exact routing IDs. */
 export function observeProduction(stateDir: string) {
   const path = registryPath(stateDir);
-  if (!existsSync(path)) return;
+  if (!existsSync(path)) return undefined;
   const read = <T>(work: (db: Database) => T) => {
     const db = new Database(path, { readonly: true });
     try { return db.transaction(() => work(db))(); } finally { db.close(); }

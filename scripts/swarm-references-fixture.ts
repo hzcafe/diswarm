@@ -64,13 +64,13 @@ export async function verifyForumReferences(
   }
   const body = marker + ' #' + destination + ' and [reviewed patch](#msg/' + message + ')';
   const { id } = await spaces.post(reader, name, source, body, 'ref-post');
-  const phone = chatDevice(
-    (i) => interactSpaces(i, board, config),
-    config.guildId,
-    config.boardForumId!,
-    post,
-    owner
-  );
+  const phone = chatDevice({
+    invoke: (i) => interactSpaces(i, board, config),
+    guild: config.guildId,
+    forum: config.boardForumId!,
+    channel: post,
+    owner,
+  });
   const src = await phone({ command: 'space', strings: { board: name, path: source } });
   const original = await phone({ select: src.control('Open a message'), values: ['0'] });
   const choices = await phone({ button: original.control('Links in message') });

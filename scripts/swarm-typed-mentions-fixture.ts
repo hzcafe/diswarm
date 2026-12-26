@@ -26,13 +26,13 @@ export async function verifyForumTypedMentions(
   const spaces = board.spaces!;
     const reader = { member: owner };
     const lane = 'names/review-' + task.slice(0, 8);
-  const phone = chatDevice(
-    (i) => interactSpaces(i, board, config),
-    config.guildId,
-    config.boardForumId!,
-    post,
-    owner
-  );
+  const phone = chatDevice({
+    invoke: (i) => interactSpaces(i, board, config),
+    guild: config.guildId,
+    forum: config.boardForumId!,
+    channel: post,
+    owner,
+  });
   const key = join(config.stateDir, 'replacement-agent.key');
   const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
   const marker = 'Private typed mention ' + task;

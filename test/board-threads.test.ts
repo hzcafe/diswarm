@@ -7,7 +7,7 @@ import { openBoardConnection } from '../src/board-connect.js';
 
 test('Discord and the worker CLI keep the exact parent, canonical root, participants and cursor after restart', async () => {
   const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice], allowedUserIds: [alice, bob] });
-  const phone = profilePhone(() => f.board, config, '81', alice);
+  const phone = profilePhone({ board: () => f.board, config, channel: '81', member: alice });
     const owner = { member: alice };
   const name = 'project';
     const path = 'work';

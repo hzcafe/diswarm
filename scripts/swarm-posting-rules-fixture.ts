@@ -5,27 +5,27 @@ import type { Config } from '../src/config.js';
 import { interactSpaces } from '../src/discord-spaces.js';
 import { chatDevice } from './swarm-chat-fixture.js';
 
-export async function verifyForumPostingRules(
-  board: BoardService,
-  config: Config,
-  channel: string,
-  owner: string,
-  agent: string,
-  keyFile: string,
-  name: string,
-  task: string,
-  sha256: string
-) {
+export async function verifyForumPostingRules({ board, config, channel, owner, agent, keyFile, name, task, sha256 }: {
+  board: BoardService;
+  config: Config;
+  channel: string;
+  owner: string;
+  agent: string;
+  keyFile: string;
+  name: string;
+  task: string;
+  sha256: string;
+}) {
   const member = { member: owner };
     const lane = 'automation/posting-rules';
   const marker = 'Private rule review ' + task + ' ' + sha256;
-  const phone = chatDevice(
-    (i) => interactSpaces(i, board, config),
-    config.guildId,
-    config.boardForumId!,
+  const phone = chatDevice({
+    invoke: (i) => interactSpaces(i, board, config),
+    guild: config.guildId,
+    forum: config.boardForumId!,
     channel,
-    owner
-  );
+    owner,
+  });
   await board.spaces!.channel(member, name, lane, true, 'rules-channel');
   const writer = await board.spaces!.grant(member, name, lane, 'agent:' + agent, 'writer', 'rules-writer');
   const client = await openBoardConnection(config.stateDir, name, lane, keyFile);
@@ -90,7 +90,7 @@ export async function verifyForumPostingRules(
     assert.equal((await request('/messages/' + message.id + '/edit', { text: 'Draft: ' + marker })).status, 422);
     const history = (await request('/messages?channel=' + lane)).data.messages;
     assert.deepEqual(
-      history.map((m: any) => m.id),
+      history.map((m: { id: string }) => m.id),
       [message.id]
     );
     assert.equal(history[0].text, marker);

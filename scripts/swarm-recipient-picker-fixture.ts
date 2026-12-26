@@ -28,7 +28,7 @@ export async function verifyForumRecipientPicker(
     const lane = 'picker/review-' + task.slice(0, 8);
     const target = 'agent:' + agent;
     const person = 'discord:' + owner;
-  const phone = chatDevice((i) => interactSpaces(i, board, config), config.guildId, config.boardForumId!, post, owner);
+  const phone = chatDevice({ invoke: (i) => interactSpaces(i, board, config), guild: config.guildId, forum: config.boardForumId!, channel: post, owner });
   const key = join(config.stateDir, 'replacement-agent.key');
   const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
   const marker = 'Private picker ' + task;

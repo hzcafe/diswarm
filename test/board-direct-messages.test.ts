@@ -16,7 +16,7 @@ const opts = {
 const human = (id: string) => 'discord:' + id;
 test('two members open one pair on Discord, see their readers and mark through the displayed page across devices', async () => {
   const f = fixture(undefined, opts);
-  const phone = (id: string) => chatDevice((i) => interactDirectMessages(i, f.board), config.guildId, forum, '81', id);
+  const phone = (id: string) => chatDevice({ invoke: (i) => interactDirectMessages(i, f.board), guild: config.guildId, forum, channel: '81', owner: id });
   const a = phone(alice);
     const b = phone(bob);
   try {
@@ -64,7 +64,7 @@ test('two members open one pair on Discord, see their readers and mark through t
 test('a conversation with a hundred operators fits one Discord message and pages its whole reader list', async () => {
   const operators = Array.from({ length: 100 }, (_, i) => String(600000000000000000n + BigInt(i)));
   const f = fixture(undefined, { ...opts, boardOperatorUserIds: operators, allowedUserIds: [alice, bob, ...operators] });
-  const a = chatDevice((i) => interactDirectMessages(i, f.board), config.guildId, forum, '81', alice);
+  const a = chatDevice({ invoke: (i) => interactDirectMessages(i, f.board), guild: config.guildId, forum, channel: '81', owner: alice });
   try {
     const view = await a({ command: 'dm', strings: { with: bob } });
     expect(view.content.length).toBeLessThanOrEqual(2000);
@@ -91,7 +91,7 @@ test('peer messaging uses enrolled workers, current owner consent and read-only 
     const { agent } = await f.run('pair', alice, 'reviewer', '--credential-file', key);
       const id = 'agent:' + agent;
     const d = () => f.board.directMessages!;
-    const phone = chatDevice((i) => interactDirectMessages(i, f.board), config.guildId, forum, '81', alice);
+    const phone = chatDevice({ invoke: (i) => interactDirectMessages(i, f.board), guild: config.guildId, forum, channel: '81', owner: alice });
     const settings = await phone({ command: 'dm', strings: { 'agent-access': agent } });
     await expect(cli('open', human(bob))).rejects.toThrow();
     await phone({ button: settings.control('Enable peer messaging') });
@@ -140,17 +140,17 @@ test('the pilot sends the reviewed binary once, downloads it privately from Disc
     const file = join(f.dir, 'candidate.bin');
     await writeFile(file, Buffer.from([0, 127, 128, 255, 10]));
     const { verifyForumDirectMessages } = await import('../scripts/swarm-dm-fixture.js');
-    const res = await verifyForumDirectMessages(
-      f.board,
-      f.store,
-      { ...config, ...opts, stateDir: f.dir },
-      { get: async () => [{ id: '1', content: 'public' }] } as unknown as REST,
-      '81',
-      alice,
-      agent,
-      task.id,
-      file
-    );
+    const res = await verifyForumDirectMessages({
+      board: f.board,
+      store: f.store,
+      config: { ...config, ...opts, stateDir: f.dir },
+      rest: { get: async () => [{ id: '1', content: 'public' }] } as unknown as REST,
+      post: '81',
+      owner: alice,
+      worker: agent,
+      task: task.id,
+      patchFile: file,
+    });
     expect(res.bytes).toBe(5);
     await f.restart();
     await f.board.directMessages!.permission(alice, res.peer, { expected: 2, enabled: true, request: 'restore' });
@@ -226,8 +226,8 @@ test('mobile upload needs a private audience preview and a second tap, and prese
       contentType: 'image/png'
     };
     let reads = 0;
-    const phone = chatDevice(
-      async (i) => {
+    const phone = chatDevice({
+      invoke: async (i) => {
         if (i.isChatInputCommand()) Object.assign(i.options, { getAttachment: () => file });
         await interactDirectMessages(i, f.board, async (input) => {
           reads++;
@@ -235,11 +235,11 @@ test('mobile upload needs a private audience preview and a second tap, and prese
           return Buffer.from([1, 0, 255]);
         });
       },
-      config.guildId,
+      guild: config.guildId,
       forum,
-      '81',
-      alice
-    );
+      channel: '81',
+      owner: alice,
+    });
     const preview = await phone({ command: 'dm', strings: { with: bob } });
     expect(preview.content).toContain('<@' + admin + '>');
     expect(reads).toBe(0);

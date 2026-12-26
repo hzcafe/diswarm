@@ -163,7 +163,7 @@ let droppedEvidence: string | undefined;
 let evidencePosts = 0;
 const publishedAnalyticsReply=Promise.withResolvers<string>();
 const publishedActivity=Promise.withResolvers<string>();
-const activityNote=(delivery:Delivery)=>activityFixture && Boolean(delivery.boardTask?.entry) && delivery.content?.startsWith(activityFixtureText);
+const activityNote=(delivery:Delivery)=>activityFixture && Boolean(delivery.boardTask?.entry) && delivery.content.startsWith(activityFixtureText);
 const publishedWorkerFile = Promise.withResolvers<string>();
 function capture(channelId: string, delivery: Delivery) {
   if (delivery.approvalReview?.state === 'ready') approvalCard.resolve({ channelId, delivery });
@@ -173,19 +173,22 @@ const control = new AbortController();
 function openPilot() {
   const codex = fixtureApproval ? new FixtureImplementer(config.socketPath, workspaceRoot) : new CodexClient(config.socketPath);
   const store = new Store(managedPair ? registryPath(root) : join(root, 'board.sqlite'));
-  let adapter: DiscordAdapter | undefined;
-  const board = new BoardService(store, forum, () => { void bridge.flush(); }, config,
-    (user,post,mode,message) => adapter ? discordDecisionAccess(adapter.client,config,(memberFixture && user===pilotModerator || (guestFixture||startingFixture||profileFixture||composerFixture||threadFixture) && user===pilotGuest)?actor:user,post,mode,message) : Promise.resolve(false),undefined,
-    (pickerFixture || typedFixture)?(kind,id)=>adapter?discordDirectoryNames(adapter.client,config.guildId,forum,kind,id):Promise.resolve([]):undefined);
-  adapter = discord && new DiscordAdapter(config, store, board);
+  // The board's callbacks run only after the adapter and bridge below exist.
+  const late: { adapter?: DiscordAdapter; bridge?: Bridge } = {};
+  const board = new BoardService(store, forum, () => { void late.bridge?.flush(); }, config,
+    (user,post,mode,message) => late.adapter ? discordDecisionAccess(late.adapter.client,config,(memberFixture && user===pilotModerator || (guestFixture||startingFixture||profileFixture||composerFixture||threadFixture) && user===pilotGuest)?actor:user,post,mode,message) : Promise.resolve(false),undefined,
+    (pickerFixture || typedFixture)?(kind,id)=>late.adapter?discordDirectoryNames(late.adapter.client,config.guildId,forum,kind,id):Promise.resolve([]):undefined);
+  const adapter = discord && new DiscordAdapter(config, store, board);
+  late.adapter = adapter;
   const chat: ChatPort = {
     createThread: async thread => 'smoke-' + thread.id, checkThread: async () => {},
-    send: async (id, delivery, nonce, revised, unconfirmed) => {
+    send: async (...args) => {
+      const [id, delivery, , , unconfirmed] = args;
       capture(id, delivery);
-      if ((guidedPipeline || joinedPipeline || automaticPipeline || reviewScenario || budgetPilot) && adapter && delivery.swarmRun) {assert(id===channel || joinedPosts.has(id)); return adapter.send(id,delivery,nonce,revised,unconfirmed);}
-      if(adapter && activityFixture && delivery.boardTask?.assigned && delivery.content?.startsWith(analyticsReply)) {
+      if ((guidedPipeline || joinedPipeline || automaticPipeline || reviewScenario || budgetPilot) && adapter && delivery.swarmRun) {assert(id===channel || joinedPosts.has(id)); return adapter.send(...args);}
+      if(adapter && activityFixture && delivery.boardTask?.assigned && delivery.content.startsWith(analyticsReply)) {
         assert.equal(id,channel);
-        const sent=await adapter.send(id,delivery,nonce,revised,unconfirmed);
+        const sent=await adapter.send(...args);
         publishedAnalyticsReply.resolve(typeof sent==='string'?sent:sent.id);
         return sent;
       }
@@ -198,8 +201,8 @@ function openPilot() {
         else decisionHttpPosts++;
       };
       if (inboxFixture && (delivery.boardTask.decision || delivery.boardTask.assigned || planSummary(delivery))) adapter.client.rest.on(RESTEvents.Response,countPost);
-      const receipt = await adapter.send(id, delivery, nonce, revised, unconfirmed)
-        .finally(() => adapter?.client.rest.off(RESTEvents.Response,countPost));
+      const receipt = await adapter.send(...args)
+        .finally(() => adapter.client.rest.off(RESTEvents.Response,countPost));
       if(activityNote(delivery)) {assert.equal(typeof receipt,'string');publishedActivity.resolve(receipt as string);}
       if (inboxFixture && delivery.boardTask.decision) {
         assert.equal(typeof receipt,'string');
@@ -208,7 +211,7 @@ function openPilot() {
           throw new Error('Fixture discarded the Discord decision acknowledgement after publication');
         }
         assert(unconfirmed && receipt === missingDecisionAcknowledgement);
-        recoveredDecision.resolve(receipt as string);
+        recoveredDecision.resolve(receipt);
       }
       if (planSummary(delivery)) {
         assert.equal(typeof receipt,'string');
@@ -217,7 +220,7 @@ function openPilot() {
           throw new Error('Fixture discarded the Discord plan acknowledgement after publication');
         }
         assert(unconfirmed && receipt === droppedPlan);
-        publishedPlan.resolve(receipt as string);
+        publishedPlan.resolve(receipt);
       }
       if (assignmentFixture && delivery.boardTask.assigned) {
         if (!droppedEvidence) {
@@ -234,7 +237,7 @@ function openPilot() {
     edit: async (id, message, delivery) => {
       capture(id, delivery);
       if ((guidedPipeline || joinedPipeline || automaticPipeline || reviewScenario || budgetPilot) && adapter && delivery.swarmRun) {assert(id===channel || joinedPosts.has(id)); return adapter.edit(id,message,delivery);}
-      if (!adapter || (!delivery.artifacts?.length && !delivery.boardTask?.decision && !planSummary(delivery) && !activityNote(delivery)) || delivery.boardTask?.entry === undefined) return;
+      if (!adapter || (!delivery.artifacts?.length && !delivery.boardTask?.decision && !planSummary(delivery) && !activityNote(delivery)) || delivery.boardTask?.entry === undefined) return undefined;
       assert.equal(id, channel);
       const receipt = await adapter.edit(id, message, delivery);
       if (assignmentFixture && delivery.boardTask.assigned && !receipt.retryAttachments) publishedWorkerFile.resolve(message);
@@ -243,10 +246,11 @@ function openPilot() {
     }
   };
   const bridge: Bridge = new Bridge(config, codex, store, chat);
+  late.bridge = bridge;
   codex.on('serverRequest', (packet: ServerRequest) => {
     if (!store.binding(packet.params?.threadId)) return;
     if (codex instanceof FixtureImplementer && packet.id === codex.fixtureRequest && packet.params?.threadId === codex.fixtureThread) return;
-    approvals.push(packet.method!);
+    approvals.push(packet.method);
     if (!probe || packet.method !== 'item/commandExecution/requestApproval' || approvals.length > 1)
       {control.abort(new Error('Unexpected human decision during the unattended fixture: ' + packet.method));}
   });
@@ -254,11 +258,15 @@ function openPilot() {
 }
 let { codex, store, bridge, board, adapter } = openPilot();
 let supervisor!: Swarm;
+interface PlanReply {
+  content: string;
+  components: Array<{ toJSON(): { components: Array<{ label: string; custom_id: string }> } }>;
+}
 async function startPilot() {
   if (adapter) {
     adapter.client.rest.setToken(discordToken()!);
     if(managedPair) {
-      const parent=await adapter.client.rest.get(Routes.channel(forum)) as {type:number;name:string;guild_id:string};
+      const parent=await adapter.client.rest.get(Routes.channel(forum)) as {type:ChannelType;name:string;guild_id:string};
       assert(parent.type===ChannelType.GuildForum && parent.name==='swarm-pilot' && parent.guild_id===config.guildId);
       adapter.client.user=Reflect.construct(ClientUser as Function,[adapter.client,await adapter.client.rest.get(Routes.user('@me'))]);
     }
@@ -266,14 +274,14 @@ async function startPilot() {
   }
   board.listen(root);
   const publisher=(automaticPipeline || reviewScenario) && adapter ? discordPlanPublisher(adapter.client,config) : undefined;
-  supervisor = new Swarm(bridge,board,automaticPipeline && publisher ? {check:publisher.check,publish:async (step,begin,authorize)=>{
-    let sent=false;
-    const post=await publisher.publish(step,()=>{sent=begin();return sent;},authorize);
+  supervisor = new Swarm(bridge,board,automaticPipeline && publisher ? {check:publisher.check.bind(publisher),publish:async (step,begin,authorize)=>{
+    const attempt={sent:false};
+    const post=await publisher.publish(step,()=>{attempt.sent=begin();return attempt.sent;},authorize);
     if(!firstPlannedPost){
-      assert(sent); firstPlannedPost=post;
+      assert(attempt.sent); firstPlannedPost=post;
       throw new Error('Fixture discarded the created forum post acknowledgement.');
     }
-    assert(!sent && post===firstPlannedPost);
+    assert(!attempt.sent && post===firstPlannedPost);
     recoveredPlannedPost=post;
     return post;
   }} : publisher);
@@ -354,12 +362,12 @@ async function checkPair(signal: AbortSignal) {
     const source = { channel, message: inputs.reply.id, replyTo: inputs.starter.id };
     const { seq } = managedPair ? await board.postLocal(owner,inputs.reply.id,task.id,inputs.reply.content) : board.post(owner, inputs.reply.id, source, task.id, { text: inputs.reply.content, source });
     if (inboxFixture && discord) {
-      const decision = await answerPilotDecision(board,root,actor,forum,discord.guild,channel,task.id,seq,inputs.reply.id,delegationFixture || process.argv[2] === '--forum-inbox-fixture');
+      const decision = await answerPilotDecision({ board, root, owner: actor, forum, guild: discord.guild, post: channel, task: task.id, source: seq, message: inputs.reply.id, rich: delegationFixture || process.argv[2] === '--forum-inbox-fixture' });
       const recovered = await Promise.race([recoveredDecision.promise,once(signal,'abort').then((): never => { throw signal.reason; })]);
       await bridge.flush();
       const message = store.messageId(`board-entry:${forum}:${decision.entry}`);
       assert(message && recovered === message, 'The scripted decision did not recover the original message');
-      await discord.decision(channel,message,decision.anchor,decision.text,decision.question);
+      await discord.decision(channel,{message,anchor:decision.anchor,text:decision.text,question:decision.question});
       assert.equal(decisionHttpPosts,1,'Recover the missing receipt without a second Discord POST');
       const richEvidence = decision.evidencePages ? {
         pages: decision.evidencePages, sourceTasks: decision.sourceTasks, checkedForumMessages: 0
@@ -373,18 +381,26 @@ async function checkPair(signal: AbortSignal) {
     const post = await adapter.client.channels.fetch(channel);
     assert(post?.isThread() && post.parentId === forum);
     if (assignmentFixture && decisionReceipt) {
-      assignedEvidence=await shareAssignedEvidence(board,config,actor,post,decisionReceipt.rotatedAgent,task.id,workspaceRoot,
-        Promise.race([publishedWorkerFile.promise,once(signal,'abort').then(():never=>{throw signal.reason;})]),async(seq,message,bytes)=>{
+      assignedEvidence=await shareAssignedEvidence({
+        board,
+        config,
+        owner: actor,
+        channel: post,
+        agent: decisionReceipt.rotatedAgent,
+        task: task.id,
+        workspaceRoot,
+        received: Promise.race([publishedWorkerFile.promise,once(signal,'abort').then(():never=>{throw signal.reason;})]),
+        verify: async(seq,message,bytes)=>{
           await bridge.flush();
           const uploaded: UploadedFile[] = JSON.parse(store.getMeta(`attachments:${channel}:${message}`) ?? '[]');
           const [file]=uploaded;
           assert(file && uploaded.length===1 && file.name==='assignment-note.txt' && file.hash===sha256(bytes));
-          const original=await discord!.candidate(channel,message,file,bytes.length);
-          assert(original.bytes.equals(bytes)); assert.equal(message,droppedEvidence); assert.equal(evidencePosts,1);
+          const uploadedCopy=await discord.candidate(channel,message,file,bytes.length);
+          assert(uploadedCopy.bytes.equals(bytes)); assert.equal(message,droppedEvidence); assert.equal(evidencePosts,1);
           assert.equal(message,store.messageId(`board-entry:${forum}:${seq}`));
           if (reactionsFixture) {reactionReceipt=await verifyForumReactions(board,store,config,adapter!.client.rest,actor,
-            decisionReceipt!.rotatedAgent,channel,task.id,seq,message);}
-          if (notesFixture) notesReceipt=await verifyForumNotes(board,root,post,actor,task.id,message,bytes,original.source);
+            decisionReceipt.rotatedAgent,channel,task.id,seq,message);}
+          if (notesFixture) notesReceipt=await verifyForumNotes({ board, dir: root, channel: post, member: actor, task: task.id, message, bytes, file: uploadedCopy.source });
           if (searchFixture) {
             const query='"assigned worker" has:file by:agent';
             const args=['search',task.id,query,'--credential-file',join(root,'replacement-agent.key')];
@@ -409,17 +425,30 @@ async function checkPair(signal: AbortSignal) {
             assert(destinations.includes('https://discord.com/channels/'+discord.guild+'/'+channel));
             searchReceipt={entry:seq,message,member:actor,agent:found.hits[0].actor,workerAndMobileAgreed:true,foundAgentByName:true,foundPostByName:true};
           }
-          if(activityFixture) {activity.receipt=await verifyForumActivity(board,root,discord!,post,actor,task.id,decisionReceipt!.rotatedAgent,
-            seq,message,Promise.race([publishedActivity.promise,once(signal,'abort').then(():never=>{throw signal.reason;})]),process.argv[2] === '--forum-activity-fixture' ? config : undefined,process.argv[2] === '--forum-activity-fixture' ? Promise.race([publishedAnalyticsReply.promise,once(signal,'abort').then(():never=>{throw signal.reason;})]) : undefined);}
+          if(activityFixture) {activity.receipt=await verifyForumActivity({
+            board,
+            dir: root,
+            discord,
+            post,
+            owner: actor,
+            task: task.id,
+            agent: decisionReceipt.rotatedAgent,
+            evidence: seq,
+            evidenceMessage: message,
+            delivery: Promise.race([publishedActivity.promise,once(signal,'abort').then(():never=>{throw signal.reason;})]),
+            historyConfig: process.argv[2] === '--forum-activity-fixture' ? config : undefined,
+            answerDelivery: process.argv[2] === '--forum-activity-fixture' ? Promise.race([publishedAnalyticsReply.promise,once(signal,'abort').then(():never=>{throw signal.reason;})]) : undefined,
+          });}
           if (process.argv[2] === '--forum-activity-fixture') {
             board.presence.flush();
             const snapshot=join(root,'assigned-presence.sqlite');
             writeFileSync(snapshot,'',{mode:0o600,flag:'wx'});
             store.db.query('VACUUM main INTO ?').run(snapshot);
           }
-          if(chatFixture)chat.receipt=await verifyForumChat(board,store,root,adapter!.client.rest,discord!.guild,forum,channel,actor,task.id,decisionReceipt!.rotatedAgent);
+          if(chatFixture)chat.receipt=await verifyForumChat({ board, store, dir: root, rest: adapter!.client.rest, guild: discord.guild, forum, channel, owner: actor, task: task.id, agent: decisionReceipt.rotatedAgent });
           return file.hash;
-        });
+        },
+      });
     }
     if (process.argv[2] === '--forum-activity-fixture') {
       const observed=JSON.parse(await boardCli(root,['presence','--credential-file',join(root,'replacement-agent.key')]));
@@ -434,15 +463,15 @@ async function checkPair(signal: AbortSignal) {
     if (searchFixture) await assert.rejects(boardCli(root,['search',task.id,'has:file','--credential-file',join(root,'replacement-agent.key')]),/unavailable/);
     if (queueFixture) queueReceipt = await exerciseReadyQueue(board,actor,post,task.id);
     const interact = async (custom?:string) => {
-      let response: any;
+      let response: PlanReply | undefined;
       await interactPlan({ channel:post,channelId:channel,guildId:discord.guild,user:{id:actor},id:original.message,
         isChatInputCommand:()=>!custom,isButton:()=>!!custom,isModalSubmit:()=>false,customId:custom,
         options:{getSubcommand:()=>'plan',getString:()=>null,getAttachment:()=>original.file},
-        deferReply:async()=>{},deferUpdate:async()=>{},editReply:async(value:any)=>{response=value;}
+        deferReply:async()=>{},deferUpdate:async()=>{},editReply:async(value:PlanReply)=>{response=value;}
       } as unknown as Parameters<typeof interactPlan>[0],board,discord.guild,forum);
-      return response;
+      return response!;
     };
-    const preview = await interact(); const apply = preview.components[0].toJSON().components[0];
+    const preview = await interact(); const apply = preview.components[0]!.toJSON().components[0]!;
     assert.equal(apply.label,'Apply plan');
     assert.match(preview.content,/2 tasks owned by/);
     const receipts = await Promise.all([interact(apply.custom_id),interact(apply.custom_id)]);
@@ -493,7 +522,7 @@ async function checkPair(signal: AbortSignal) {
     assert(approval?.threadId === codex.fixtureThread && approval.channel === channelId && approval.reviewDelivery === 'ready');
     const request = storedApproval(approval);
     assert.equal(request.id, codex.fixtureRequest);
-    assert.equal(request.params?.command, codex.command);
+    assert.equal(request.params.command, codex.command);
     assert(delivery.buttons?.some(b => b.id === `dx:${token}:accept`));
     if(runId) runGuidance=await guidePilotReviewer({adapter:adapter!,store,forum:discord!,task},runId);
     await bridge.decide(token, 'accept', channelId, fixtureActor, undefined, 'fixture-' + randomUUID());
@@ -537,7 +566,7 @@ async function checkPair(signal: AbortSignal) {
       { threadId: job.thread, limit: 2, itemsView: 'full', sortDirection: 'desc' });
     assert(!page.nextCursor && page.data.length === 1);
     const [turn] = page.data;
-    assert.equal(turn?.id, job.turn); assert.equal(turn?.status, 'completed');
+    assert.equal(turn?.id, job.turn); assert.equal(turn.status, 'completed');
     const expectedInputs = runSteer && job.thread === runSteer.thread ? [job.id,runSteer.id] : [job.id];
     assert.deepEqual(turn.items?.filter(item => item.type === 'userMessage').map(item => item.clientId), expectedInputs);
   }
@@ -548,7 +577,7 @@ async function checkPair(signal: AbortSignal) {
   const [file] = evidence.files;
   assert(file);
   const handoff = store.db.query<{ reviewer: string; hash: string }, [string]>('SELECT reviewer,hash FROM board_worker_reviews WHERE implementer=?').get(implementer.id);
-  assert.equal(handoff?.reviewer, reviewer.id); assert.equal(handoff?.hash, file.hash);
+  assert.equal(handoff?.reviewer, reviewer.id); assert.equal(handoff.hash, file.hash);
   const patch = join(root, 'candidate.patch.txt');
   await boardCli(root, ['file', task.id, String(evidence.seq), file.hash, '--output', patch]);
   assert.equal(sha256(readFileSync(patch)), file.hash);
@@ -610,14 +639,25 @@ async function checkPair(signal: AbortSignal) {
   }
   let forumReceipt;
   if (discord && inputs && published) {
-    const message = await discord.verified(channel, published.message, verdict, file.hash, fixtureApproval);
+    const message = await discord.verified(channel, published.message, { verdict, hash: file.hash, fixture: fixtureApproval });
     forumReceipt = { guild: discord.guild, forum, post: channel, starter: inputs.starter.id, reply: inputs.reply.id,
       candidate: published.message, attachment: published.attachment, bytes: published.bytes.length, verdict: message, reactedBy: actor };
     console.log('Verified Discord result: https://discord.com/channels/' + discord.guild + '/' + channel + '/' + message);
   }
   const delegatedInbox=delegationFixture && discord && decisionReceipt && published ?
-    await verifyDelegatedInbox(board,root,discord.guild,channel,actor,task.id,evidence.seq,file.hash,published.bytes,
-      join(root,'replacement-agent.key'),decisionReceipt.item) : undefined;
+    await verifyDelegatedInbox({
+      board,
+      dir: root,
+      guild: discord.guild,
+      post: channel,
+      owner: actor,
+      task: task.id,
+      source: evidence.seq,
+      hash: file.hash,
+      expected: published.bytes,
+      proposerKey: join(root,'replacement-agent.key'),
+      hiddenItem: decisionReceipt.item,
+    }) : undefined;
   if(delegatedInbox)privateDecisionMarkers.push(delegatedInbox.title);
   if (planReceipt) {
     assert.equal(board.tasks.get(planReceipt.dependent).state,'ready');
@@ -647,13 +687,13 @@ async function checkPair(signal: AbortSignal) {
   const activityReceipt=activity.receipt;
   const spaceReceipt=spacesFixture&&decisionReceipt?await verifyForumSpaces(board,store,config,adapter!.client.rest,channel,actor,decisionReceipt.rotatedAgent,task.id,sha256(readFileSync(patch)),protocolFixture||readerFixture||guestFixture||enrollmentFixture||startingFixture||profileFixture||composerFixture||threadFixture?patch:undefined):undefined;
   const dmReceipt = dmFixture && spaceReceipt && decisionReceipt ?
-    await verifyForumDirectMessages(board,store,config,adapter!.client.rest,channel,actor,decisionReceipt.rotatedAgent,task.id,patch) : undefined;
+    await verifyForumDirectMessages({ board, store, config, rest: adapter!.client.rest, post: channel, owner: actor, worker: decisionReceipt.rotatedAgent, task: task.id, patchFile: patch }) : undefined;
   const threadReceipt=threadFixture && spaceReceipt ? await verifyForumThread(board,config,adapter!.client.rest,actor,pilotGuest,spaceReceipt):undefined;
-  const composerReceipt=composerFixture && spaceReceipt ? await verifyForumComposer(board,config,adapter!.client.rest,actor,pilotGuest,spaceReceipt):undefined;
-  const profileReceipt=profileFixture && spaceReceipt ? await verifyForumProfiles(board,config,pilotGuest,spaceReceipt,readFileSync(patch),actor,adapter!.client.rest):undefined;
+  const composerReceipt=composerFixture && spaceReceipt ? await verifyForumComposer({ board, config, rest: adapter!.client.rest, owner: actor, guest: pilotGuest, proof: spaceReceipt }):undefined;
+  const profileReceipt=profileFixture && spaceReceipt ? await verifyForumProfiles({ board, config, viewer: pilotGuest, proof: spaceReceipt, patch: readFileSync(patch), owner: actor, rest: adapter!.client.rest }):undefined;
   const startingReceipt=startingFixture && spaceReceipt ? await verifyStartingChannels(board,config,channel,actor,pilotGuest,spaceReceipt,readFileSync(patch)):undefined;
-  const enrollmentReceipt = enrollmentFixture && spaceReceipt ? await verifyForumEnrollment(board,config,channel,actor,spaceReceipt,readFileSync(patch)) : undefined;
-  const guestReceipt = guestFixture && spaceReceipt ? await verifyForumGuests(board,config,channel,actor,pilotGuest,spaceReceipt,readFileSync(patch)) : undefined;
+  const enrollmentReceipt = enrollmentFixture && spaceReceipt ? await verifyForumEnrollment({ board, config, post: channel, owner: actor, proof: spaceReceipt, patch: readFileSync(patch) }) : undefined;
+  const guestReceipt = guestFixture && spaceReceipt ? await verifyForumGuests({ board, config, post: channel, manager: actor, owner: pilotGuest, proof: spaceReceipt, candidate: readFileSync(patch) }) : undefined;
   let readerReceipt;
   if(readerFixture && dmReceipt && spaceReceipt) {
     // The DM pilot ends by withdrawing peer consent. Restore consent on this disposable pair before reading it.
@@ -669,8 +709,8 @@ async function checkPair(signal: AbortSignal) {
     }
   }
   const accessReceipt = accessFixture && dmReceipt
-    ? await verifyAgentAccess(board,config,channel,actor,actor,dmReceipt.peer,join(root,'dm-peer.key')) : undefined;
-  const memberReceipt=memberFixture && accessReceipt ? await verifyMemberAccess(board,config,channel,actor,pilotModerator,accessReceipt.agent,join(root,'reinstated.key')) : undefined;
+    ? await verifyAgentAccess({ board, config, channel, owner: actor, operator: actor, agent: dmReceipt.peer, originalKey: join(root,'dm-peer.key') }) : undefined;
+  const memberReceipt=memberFixture && accessReceipt ? await verifyMemberAccess({ board, config, channel, member: actor, operator: pilotModerator, agent: accessReceipt.agent, key: join(root,'reinstated.key') }) : undefined;
   const readPositionsReceipt = readPositionsFixture && spaceReceipt && decisionReceipt ?
     await verifyForumReadPositions(board,store,config,adapter!.client.rest,channel,actor,spaceReceipt.board,task.id,decisionReceipt.rotatedAgent,readFileSync(patch)) : undefined;
   const referenceReceipt = referencesFixture && spaceReceipt && decisionReceipt ?
@@ -680,15 +720,23 @@ async function checkPair(signal: AbortSignal) {
   const pickerReceipt=pickerFixture && spaceReceipt && decisionReceipt ?
     await verifyForumRecipientPicker(board,store,config,adapter!.client.rest,channel,actor,spaceReceipt.board,task.id,decisionReceipt.rotatedAgent,readFileSync(patch)) : undefined;
   const mentionReceipt = mentionFixture && spaceReceipt && decisionReceipt ?
-    await verifyForumChannelMentions(board,store,config,adapter!.client.rest,channel,actor,spaceReceipt.board,task.id,decisionReceipt.rotatedAgent,readFileSync(patch)) : undefined;
+    await verifyForumChannelMentions({ board, store, config, rest: adapter!.client.rest, post: channel, owner: actor, name: spaceReceipt.board, task: task.id, agent: decisionReceipt.rotatedAgent, patch: readFileSync(patch) }) : undefined;
   const membersReceipt = membersFixture && spaceReceipt && decisionReceipt ?
-    await verifyForumChannelMembers(board,store,config,adapter!.client.rest,channel,actor,spaceReceipt.board,task.id,decisionReceipt.rotatedAgent,readFileSync(patch)) : undefined;
+    await verifyForumChannelMembers({ board, store, config, rest: adapter!.client.rest, post: channel, owner: actor, name: spaceReceipt.board, task: task.id, agent: decisionReceipt.rotatedAgent, patch: readFileSync(patch) }) : undefined;
   const archiveReceipt = archiveFixture && spaceReceipt && decisionReceipt ?
-    await verifyForumChannelArchive(board,store,config,adapter!.client.rest,channel,actor,spaceReceipt.board,task.id,decisionReceipt.rotatedAgent,readFileSync(patch)) : undefined;
+    await verifyForumChannelArchive({ board, store, config, rest: adapter!.client.rest, post: channel, owner: actor, name: spaceReceipt.board, task: task.id, agent: decisionReceipt.rotatedAgent, patch: readFileSync(patch) }) : undefined;
   const groupsReceipt = groupsFixture && spaceReceipt && decisionReceipt ?
-    await verifyForumChannelGroups(board,store,config,adapter!.client.rest,channel,actor,decisionReceipt.rotatedAgent,spaceReceipt.board,task.id) : undefined;
-  const historyReceipt = historyFixture && spaceReceipt ? await verifyForumHistory(board,config,adapter!.client.rest,
-    channel,actor,spaceReceipt.board,task.id,spaceReceipt.reviewedPatchSha256) : undefined;
+    await verifyForumChannelGroups({ board, store, config, rest: adapter!.client.rest, post: channel, member: actor, agent: decisionReceipt.rotatedAgent, name: spaceReceipt.board, task: task.id }) : undefined;
+  const historyReceipt = historyFixture && spaceReceipt ? await verifyForumHistory({
+    board,
+    config,
+    rest: adapter!.client.rest,
+    channel,
+    owner: actor,
+    name: spaceReceipt.board,
+    task: task.id,
+    patchSha256: spaceReceipt.reviewedPatchSha256,
+  }) : undefined;
   let scheduleReceipt;
   if(scheduleFixture && spaceReceipt && decisionReceipt){
     const verified=await verifyForumSchedule(board,config,channel,actor,decisionReceipt.rotatedAgent,spaceReceipt.board,task.id,spaceReceipt.reviewedPatchSha256);
@@ -709,7 +757,7 @@ async function checkPair(signal: AbortSignal) {
   }
   let rulesReceipt;
   if(rulesFixture && spaceReceipt && decisionReceipt){
-    const verified=await verifyForumPostingRules(board,config,channel,actor,decisionReceipt.rotatedAgent,join(root,'replacement-agent.key'),spaceReceipt.board,task.id,spaceReceipt.reviewedPatchSha256);
+    const verified=await verifyForumPostingRules({ board, config, channel, owner: actor, agent: decisionReceipt.rotatedAgent, keyFile: join(root,'replacement-agent.key'), name: spaceReceipt.board, task: task.id, sha256: spaceReceipt.reviewedPatchSha256 });
     const marker='Private rule review '+task.id+' '+spaceReceipt.reviewedPatchSha256;
     const checked=await verifyPrivateForumBodies(adapter!.client.rest,channel,[marker]);
     assert(!JSON.stringify(board.tasks.events(0,task.id)).includes(marker));
@@ -718,7 +766,7 @@ async function checkPair(signal: AbortSignal) {
   }
   let integrationReceipt;
   if(integrationFixture && spaceReceipt && decisionReceipt) {
-    const verified=await verifyIntegration(board,config,channel,actor,decisionReceipt.rotatedAgent,join(root,'replacement-agent.key'),spaceReceipt.board,task.id,spaceReceipt.reviewedPatchSha256);
+    const verified=await verifyIntegration({ board, config, forumPost: channel, owner: actor, agent: decisionReceipt.rotatedAgent, file: join(root,'replacement-agent.key'), name: spaceReceipt.board, task: task.id, sha: spaceReceipt.reviewedPatchSha256 });
     const marker='Private provider receipt '+task.id+' '+spaceReceipt.reviewedPatchSha256;
     const checked=await verifyPrivateForumBodies(adapter!.client.rest,channel,[marker]);
     assert(!JSON.stringify(board.tasks.events(0,task.id)).includes(marker));
@@ -732,12 +780,12 @@ async function checkPair(signal: AbortSignal) {
   }
   const joinContext=nativeChild && joinedPipeline && {adapter:adapter!,store,forum:discord!,task:nativeChild};
   const joined=joinContext && await submitJoinedPatch(joinContext,root,signal);
-  const nativeDependent=nativeChild && await runNativeDependent({adapter:adapter!,store,forum:discord!,version:swarmLaunchVersion(swarm)},board,await board.readTask(task.id),nativeChild,sha256(expected),id=>waitForOutcome(id,signal),Boolean(joined));
+  const nativeDependent=nativeChild && await runNativeDependent({ ctx: {adapter:adapter!,store,forum:discord!,version:swarmLaunchVersion(swarm)}, board, root: await board.readTask(task.id), child: nativeChild, expected: sha256(expected), wait: id=>waitForOutcome(id,signal), joined: Boolean(joined) });
   const runJoin=joinContext && joined && await readJoinedPatch(joinContext,board,joined);
   let nativeRecovery;
   if(managedPair){
-    await boardCli(root,['drain']);const handoff=board.writerHandoff()!;
-    const seal=JSON.parse(await boardCli(root,['seal-native',handoff.ticket]));
+    await boardCli(root,['drain']);const parked=board.writerHandoff()!;
+    const seal=JSON.parse(await boardCli(root,['seal-native',parked.ticket]));
     const restored=await recoverBoardTasks(root,seal.stage,seal.writer,join(cache,'restored-'+root.split('/').at(-1)));
     const copy=new Store(registryPath(restored.directory));
     try {
@@ -772,7 +820,7 @@ async function checkDependent(first: Awaited<ReturnType<typeof checkPair>>, sign
   await startPilot();
   const task = board.act('discord:' + actor, randomUUID(), { action: 'create', needs: [first.task], channel: 'smoke-consumer',
     recordAfter: '200', text: 'Read receipt.txt from the inherited checkout and create digest.txt with its lowercase SHA-256 followed by a single LF. Change only digest.txt. The reviewer should verify the digest against receipt.txt in the supplied checkout.' });
-  supervisor.launch(actor, randomUUID(), task.channel!, task.id, task.epoch, swarmLaunchVersion(swarm), 'pair');
+  void supervisor.launch(actor, randomUUID(), task.channel!, task.id, task.epoch, swarmLaunchVersion(swarm), 'pair');
   const outcome = await waitForOutcome(task.id, signal);
   assert.equal(outcome.state, 'completed', outcome.reason ?? outcome.question ?? 'Dependent task must complete');
   const output = outcome.reviewedPatch;
@@ -814,10 +862,10 @@ async function checkApproval(signal: AbortSignal) {
   const profile = 'smoke-launcher';
   const task = board.act(`local:${process.getuid!()}+${profile}`, randomUUID(), { action: 'create', needs: [], channel, recordAfter: '100',
     text: `The source is a synthetic file outside your checkout. Request one-time approval to run the following command from your assigned checkout and wait for the decision.\n\n${command}` });
-  supervisor.launch(actor, randomUUID(), channel, task.id, task.epoch, swarmLaunchVersion(swarm), 'pair');
+  void supervisor.launch(actor, randomUUID(), channel, task.id, task.epoch, swarmLaunchVersion(swarm), 'pair');
   const outcome = waitForOutcome(task.id, signal);
-  const { channelId, delivery } = await Promise.race([approvalCard.promise, outcome.then(task => {
-    throw new Error(`Task became ${task.state} before a reviewable approval card arrived: ${task.reason ?? task.question ?? task.result}`);
+  const { channelId, delivery } = await Promise.race([approvalCard.promise, outcome.then(ended => {
+    throw new Error(`Task became ${ended.state} before a reviewable approval card arrived: ${ended.reason ?? ended.question ?? ended.result}`);
   })]);
   await bridge.flush();
   const token = delivery.approvalReview!.token;
@@ -830,8 +878,8 @@ async function checkApproval(signal: AbortSignal) {
   assert(delivery.buttons?.some(button => button.id === `dx:${token}:accept`));
   const packet = storedApproval(approval);
   assert.equal(packet.method, 'item/commandExecution/requestApproval');
-  assert.equal(packet.params?.turnId, job.turn); assert.equal(packet.params?.cwd, join(workspaceRoot, job.id));
-  assert(String(packet.params?.command).includes(command), 'The request must identify the copy source and destination');
+  assert.equal(packet.params.turnId, job.turn); assert.equal(packet.params.cwd, join(workspaceRoot, job.id));
+  assert(String(packet.params.command).includes(command), 'The request must identify the copy source and destination');
   const receipt = join(workspaceRoot, job.id, 'receipt.txt');
   const placeholder = readFileSync(join(repo, 'receipt.txt'));
   assert(readFileSync(receipt).equals(placeholder), 'Receipt changed before approval');
@@ -857,12 +905,25 @@ async function checkApproval(signal: AbortSignal) {
   assert.deepEqual(workerRows().map(row => row.stage), ['ended']);
   assert(!board.tasks.events(0, task.id).some(e => e.files?.length));
   assert(readFileSync(receipt).equals(placeholder), 'Receipt changed after interruption');
-  const result = { task: task.id, worker: job.thread, turn: job.turn, command: packet.params?.command,
-    scope: packet.params?.cwd, request: packet.method, cardDelivered: true, approvalState: 'expired', humanDecisions: 0,
+  const result = { task: task.id, worker: job.thread, turn: job.turn, command: packet.params.command,
+    scope: packet.params.cwd, request: packet.method, cardDelivered: true, approvalState: 'expired', humanDecisions: 0,
     taskState: stopped.state, stopConfirmedAtEntry: confirmed.seq, outcome: 'interrupted',
     receiptSha256BeforeAndAfter: sha256(placeholder) };
   writeFileSync(join(root, 'approval-probe.json'), JSON.stringify(result, null, 2) + '\n', { mode: 0o600 });
   console.log('Task canceled with a pending approval. Worker interruption confirmed. Evidence:', join(root, 'approval-probe.json'));
+}
+
+/** The supervisor is unset when the run failed before the pilot started. */
+async function shutDown(current: Swarm | undefined) {
+  await current?.close();
+  try {
+    for (const job of current ? workerRows() : []) {
+      if (job.stage === 'sent' && job.thread && job.turn && codex.connected)
+        {await codex.request('turn/interrupt', { threadId: job.thread, turnId: job.turn });}
+    }
+  } finally {
+    await disconnectPilot();
+  }
 }
 
 try {
@@ -884,9 +945,9 @@ try {
     const task=await board.createTask('discord:'+actor,channel,{action:'create',channel,recordAfter:channel,text:goal,needs:[]},false);
     const ctx={store,board,adapter,forum:discord,task,codex};
     const receipt = budgetPilot ? await verifyBudgetRun(ctx,signal) : reviewScenario ? await verifyReviewScenario(ctx,revision,root,signal) :
-      await verifyGeneratedPlan(ctx,repo,root,signal,selectedModel).then(result=>{
+      await verifyGeneratedPlan({ ctx, seed: repo, dir: root, signal, chooseModel: selectedModel }).then(result=>{
         assert.equal(result.post,firstPlannedPost);assert.equal(result.post,recoveredPlannedPost);
-        return {...result,recoveredPlannedPost,messages:[channel,result.summary!,result.post,result.card,result.message]};
+        return {...result,recoveredPlannedPost,messages:[channel,result.summary,result.post,result.card,result.message]};
       });
     await boardCli(root,['drain']);
     await adapter.deliverNativeCards();
@@ -903,13 +964,5 @@ try {
   if (discord && channel !== 'smoke-post') await discord.failed(channel).catch(console.error);
   throw error;
 } finally {
-  await supervisor?.close();
-  try {
-    for (const job of supervisor ? workerRows() : []) {
-      if (job.stage === 'sent' && job.thread && job.turn && codex.connected)
-        {await codex.request('turn/interrupt', { threadId: job.thread, turnId: job.turn });}
-    }
-  } finally {
-    await disconnectPilot();
-  }
+  await shutDown(supervisor);
 }

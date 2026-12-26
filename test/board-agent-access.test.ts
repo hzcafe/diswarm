@@ -21,15 +21,15 @@ test('moderator suspension, owner key replacement, stable receipts and restart t
       const other = join(f.dir, 'peer');
     const { agent } = await f.run('pair', alice, 'painter', '--credential-file', key);
     await f.run('pair', bob, 'reader', '--credential-file', other);
-    const receipt = await verifyAgentAccess(
-      f.board,
-      { ...config, stateDir: f.dir },
-      forum,
-      alice,
+    const receipt = await verifyAgentAccess({
+      board: f.board,
+      config: { ...config, stateDir: f.dir },
+      channel: forum,
+      owner: alice,
       operator,
       agent,
-      key
-    );
+      originalKey: key,
+    });
     expect(receipt.activeKeyRestored).toBe(true);
     await expect(f.board.agentAccess.inspect(bob, agent)).rejects.toThrow('unavailable');
     await expect(f.board.agentAccess.preview(alice, agent, 'suspend', 'no')).rejects.toThrow('unavailable');
@@ -152,15 +152,15 @@ test('private lists page by enrollment, autocomplete enforces ownership, and a s
   const { autocompleteAgentAccess, interactAgentAccess } = await import('../src/discord-agent-access.js');
   const f = fixture(undefined, options);
   const phone = (member: string) =>
-    chatDevice(
-      async (i) => {
+    chatDevice({
+      invoke: async (i) => {
         if (i.isButton() || i.isChatInputCommand()) await interactAgentAccess(i, f.board);
       },
-      config.guildId,
+      guild: config.guildId,
       forum,
-      forum,
-      member
-    );
+      channel: forum,
+      owner: member,
+    });
   const picks = async (member: string, text: string) => {
     let choices: Array<{ name: string; value: string }> = [];
     await autocompleteAgentAccess(
@@ -219,7 +219,7 @@ test('private lists page by enrollment, autocomplete enforces ownership, and a s
     // The gateway reads this persisted marker to choose which controls survive a writer transfer.
     f.store.setMeta('board-source-handoff:' + forum, JSON.stringify({ state: 'native' }));
     const adapter = new DiscordAdapter({ ...config, ...options }, f.store, f.board);
-    const gateway = chatDevice((input) => adapter['interact'](input), config.guildId, forum, forum, alice);
+    const gateway = chatDevice({ invoke: (input) => adapter['interact'](input), guild: config.guildId, forum, channel: forum, owner: alice });
     const visibility = await gateway({ command: 'agent-access', agent });
     expect(visibility.content).toContain(agent);
     const rotate = await gateway({ command: 'rotate', strings: { request: r.request } });

@@ -9,16 +9,16 @@ import type { Config } from '../src/config.js';
 import { interactSpaces } from '../src/discord-spaces.js';
 import { chatDevice, verifyPrivateForumBodies } from './swarm-chat-fixture.js';
 
-export async function verifyForumHistory(
-  board: BoardService,
-  config: Config,
-  rest: REST,
-  channel: string,
-  owner: string,
-  name: string,
-  task: string,
-  patchSha256: string
-) {
+export async function verifyForumHistory({ board, config, rest, channel, owner, name, task, patchSha256 }: {
+  board: BoardService;
+  config: Config;
+  rest: REST;
+  channel: string;
+  owner: string;
+  name: string;
+  task: string;
+  patchSha256: string;
+}) {
   const path = 'archive/illustration';
     const forum = config.boardForumId!;
   const localConfig = join(config.stateDir, 'history-local-config.json');
@@ -57,7 +57,7 @@ export async function verifyForumHistory(
   ]);
   assert.equal(code, 0, err);
   const prepared = JSON.parse(out);
-  const phone = chatDevice((i) => interactSpaces(i, board, config), config.guildId, forum, channel, owner);
+  const phone = chatDevice({ invoke: (i) => interactSpaces(i, board, config), guild: config.guildId, forum, channel, owner });
   const manager = await phone({ command: 'space', strings: { board: name } });
   const form = await phone({ button: manager.control('Create channel') });
   const home = await phone({ submit: form.modal.custom_id, fields: { path, audience: 'inherited' } });
@@ -70,7 +70,7 @@ export async function verifyForumHistory(
   assert(confirmed.content.includes('History imported'));
   const imported = await phone({ button: confirmed.control('Channel') });
   assert.deepEqual(
-    imported.embeds.map((e: any) => e.title.split(' · ').at(-1)),
+    imported.embeds.map((e: { title: string }) => e.title.split(' · ').at(-1)),
     ['h1', 'h3', 'h2']
   );
   const doc = await phone({ button: imported.control('Channel document') });

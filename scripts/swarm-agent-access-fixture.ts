@@ -6,25 +6,25 @@ import { interactDecisions } from '../src/discord-decisions.js';
 import { chatDevice } from './swarm-chat-fixture.js';
 import type { Config } from '../src/config.js';
 
-export async function verifyAgentAccess(
-  board: BoardService,
-  config: Config,
-  channel: string,
-  owner: string,
-  operator: string,
-  agent: string,
-  originalKey: string
-) {
+export async function verifyAgentAccess({ board, config, channel, owner, operator, agent, originalKey }: {
+  board: BoardService;
+  config: Config;
+  channel: string;
+  owner: string;
+  operator: string;
+  agent: string;
+  originalKey: string;
+}) {
   const phone = (member: string) =>
-    chatDevice(
-      async (input) => {
+    chatDevice({
+      invoke: async (input) => {
         if (input.isChatInputCommand() || input.isButton()) await interactAgentAccess(input, board);
       },
-      config.guildId,
-      board.tasks.forum,
+      guild: config.guildId,
+      forum: board.tasks.forum,
       channel,
-      member
-    );
+      owner: member,
+    });
   const ownerPhone = phone(owner);
     const operatorPhone = phone(operator);
   const cli = (key: string, ...args: string[]) =>
@@ -50,13 +50,13 @@ export async function verifyAgentAccess(
   assert((await ownerPhone({ button: revoke.control('Revoke current key') })).content.includes('Key revoked'));
   await assert.rejects(cli(originalKey, 'presence'), /credential|unavailable/i);
   const prepared = await cli(replacement, 'prepare-rotation', agent);
-  const rotate = chatDevice(
-    (i) => interactDecisions(i, board.decisions, board.tasks.forum),
-    config.guildId,
-    board.tasks.forum,
+  const rotate = chatDevice({
+    invoke: (i) => interactDecisions(i, board.decisions, board.tasks.forum),
+    guild: config.guildId,
+    forum: board.tasks.forum,
     channel,
-    owner
-  );
+    owner,
+  });
   const preview = await rotate({ command: 'rotate', strings: { request: prepared.request } });
   assert((await rotate({ button: preview.control('Replace credential') })).content.includes(agent));
   await cli(replacement, 'presence');

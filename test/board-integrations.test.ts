@@ -28,7 +28,7 @@ async function setup() {
         timeout: false
       });
   };
-  const phone = chatDevice((i) => interactSpaces(i, f.board, { ...config, ...options }), '6', forum, '81', alice);
+  const phone = chatDevice({ invoke: (i) => interactSpaces(i, f.board, { ...config, ...options }), guild: '6', forum, channel: '81', owner: alice });
   return {
     f,
     owner,
@@ -49,17 +49,17 @@ async function setup() {
 test('a signed ticket webhook lands once and the SDK reconciles a lost outbound acknowledgment against the remote copy', async () => {
   const x = await setup();
   try {
-    const checked = await verifyIntegration(
-      x.f.board,
-      { ...config, boardSpaces: true, boardOperatorUserIds: [alice], stateDir: x.f.dir },
-      '81',
-      alice,
-      x.agent,
-      x.file,
-      x.name,
-      'local-task',
-      'f'.repeat(64)
-    );
+    const checked = await verifyIntegration({
+      board: x.f.board,
+      config: { ...config, boardSpaces: true, boardOperatorUserIds: [alice], stateDir: x.f.dir },
+      forumPost: '81',
+      owner: alice,
+      agent: x.agent,
+      file: x.file,
+      name: x.name,
+      task: 'local-task',
+      sha: 'f'.repeat(64),
+    });
     expect(checked.deliveries).toBe(1);
     expect(checked.lookups).toBe(2);
     expect(checked.rawEvents).toBe(1);

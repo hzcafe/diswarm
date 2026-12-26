@@ -39,20 +39,25 @@ const chat = { createThread: async (thread: { id: string }) => 'channel-' + thre
   send: async () => '1', edit: async () => {} } as unknown as ChatPort;
 const noCodex = Object.assign(new EventEmitter(), { epoch: 'none', connected: false, request: async () => { throw new Error('Codex is not part of this check.'); }, respond: async () => {} }) as unknown as CodexPort;
 
+const cardStatus = (d?: Delivery) => d?.card?.footer?.split(' · ').at(-1);
+const editableReply = (id: string) => ({ id, edit: async () => 'reply-' + id });
+
 /** A scratch bridge on a real store, with the helpers a check reads the thread through. */
 function scratch(config: (dir: string) => Partial<Config>, codex: CodexPort = noCodex) {
   const dir = mkdtempSync(join(tmpdir(), 'diswarm-live-'));
   mkdirSync(join(dir, 'work'));
   const work = join(dir, 'work'); const file = join(dir, 'state.sqlite');
-  const settings = { stateDir: dir, guildId: 'guild', channelId: 'parent', projectRoots: [work], allowedUserIds: [owner], approverUserIds: [owner],
-    autoDiscover: false, socketPath: '/unused', ...config(work) } as Config;
+  // A scratch bridge has no session forum, which a full Config names.
+  const partial: Partial<Config> = { stateDir: dir, guildId: 'guild', channelId: 'parent', projectRoots: [work], allowedUserIds: [owner], approverUserIds: [owner],
+    autoDiscover: false, socketPath: '/unused', ...config(work) };
+  const settings = partial as Config;
   let store = new Store(file); let bridge = new Bridge(settings, codex, store, chat, () => {});
   bridge.start();
   const delivery = (key: string) => {
     const row = store.db.query<{ payload: string }, [string]>('SELECT payload FROM outbox WHERE key LIKE ? ORDER BY rowid DESC LIMIT 1').get(key);
     return row ? JSON.parse(row.payload) as Delivery : undefined;
   };
-  const status = (d?: Delivery) => d?.card?.footer?.split(' · ').at(-1);
+  const status = cardStatus;
   return {
     dir, work, settings,
     get store() { return store; }, get bridge() { return bridge; },
@@ -85,7 +90,7 @@ function scratch(config: (dir: string) => Partial<Config>, codex: CodexPort = no
 
 /** A real Claude session, saved and linked to a faked Discord thread. */
 async function claudeSession(claudeSdk: Record<string, unknown> = {}) {
-  const s = scratch(() => ({ harnesses: { codex: { enabled: false }, claudeSdk: { ownerUserId: owner, permissionMode: 'acceptEdits', allowedTools: ['Bash'], ...claudeSdk } } } as Partial<Config>));
+  const s = scratch(() => ({ harnesses: { codex: { enabled: false }, claudeSdk: { ownerUserId: owner, permissionMode: 'acceptEdits', allowedTools: ['Bash'], ...claudeSdk } } }));
   let session = '';
   for await (const message of query({ prompt: 'Reply with the single word: ok', options: { cwd: s.work, model: cheap, settingSources: [], tools: [], maxTurns: 1 } }))
     {if (message.type === 'result') session = message.session_id;}
@@ -199,10 +204,9 @@ const claudeChecks: Record<string, () => Promise<void>> = {
   async 'goal: pausing stops the turn and posts no card of its own'() {
     const c = await claudeSession();
     try {
-      const reply = (id: string) => ({ id, edit: async () => 'reply-' + id });
       const version = () => c.store.goalCard(c.thread)!.version;
-      await c.bridge.serial(() => c.bridge.showGoal(c.channel, owner, reply('1')));
-      await c.bridge.serial(() => c.bridge.goalAction(c.channel, owner, c.thread, version(), 'create', { objective: 'Three separate Bash commands have each run `sleep 6`, one after another, and then the file done.txt exists' }, reply('2')));
+      await c.bridge.serial(() => c.bridge.showGoal(c.channel, owner, editableReply('1')));
+      await c.bridge.serial(() => c.bridge.goalAction(c.channel, owner, c.thread, version(), 'create', { objective: 'Three separate Bash commands have each run `sleep 6`, one after another, and then the file done.txt exists' }, editableReply('2')));
       await until(() => c.all().some(d => d.key.startsWith('turn:') && d.content.includes('Running')), 'the goal turn to run a command');
       const receipt = await c.bridge.serial(() => c.bridge.goalAction(c.channel, owner, c.thread, version(), 'pause'));
       expectThat(receipt === 'Goal paused. Claude stops at its next tool boundary.', 'Unexpected pause receipt: ' + receipt);
@@ -281,10 +285,8 @@ const claudeChecks: Record<string, () => Promise<void>> = {
       const q = query({ prompt: input, options: { cwd: dir, model: cheap, settingSources: [], permissionMode: 'acceptEdits', allowedTools: ['Bash'], maxTurns: 6 } });
       const models: string[] = [];
       for await (const message of q) {
-        if (message.type === 'assistant') {
-          models.push(message.message.model);
-          if (models.length === 1) await q.setModel('claude-sonnet-5-5');
-        }
+        if (message.type === 'assistant') models.push(message.message.model);
+        if (message.type === 'assistant' && models.length === 1) await q.setModel('claude-sonnet-5-5');
         if (message.type === 'result') { release(); break; }
       }
       expectThat(models[0] === cheap && models.length > 1 && models.slice(1).every(model => model === 'claude-sonnet-5-5'), 'The change did not apply from the next response: ' + models.join(', '));
@@ -320,7 +322,7 @@ const claudeChecks: Record<string, () => Promise<void>> = {
       expectThat(w.card(key)?.content === 'Diswarm stopped during this turn. It continues when Diswarm is back.', 'The stopped worker card does not say it continues: ' + w.card(key)?.content);
       const next = w.again();
       await next.recover();
-      await until(() => /· Complete$/.test(w.card(key)?.card?.footer ?? ''), 'the picked-up turn to finish', 240);
+      await until(() => (w.card(key)?.card?.footer ?? '').endsWith('· Complete'), 'the picked-up turn to finish', 240);
       const row = w.store.db.query<{ status: string; resumes: number }, [string]>('SELECT status, resumes FROM claude_worker_turns WHERE turn=?').get(turn.id);
       expectThat(row?.status === 'completed' && row.resumes === 1, 'The turn was not picked up once and completed: ' + JSON.stringify(row));
       next.close();
@@ -331,8 +333,9 @@ const claudeChecks: Record<string, () => Promise<void>> = {
     try {
       const done: string[] = [];
       w.workers.on('notification', packet => { if (packet.method === 'turn/completed') done.push((packet.params as { turn: { status: string } }).turn.status); });
-      const turn = await w.workers.start(w.thread, { clientId: 'job-1', spec: w.spec, selection: w.selection, outputSchema: w.schema,
-        text: 'Run exactly this command with the Bash tool: curl -s https://example.com -o /dev/null. Then report "done" in summary.' } as never);
+      const request = { clientId: 'job-1', spec: w.spec, selection: w.selection, outputSchema: w.schema,
+        text: 'Run exactly this command with the Bash tool: curl -s https://example.com -o /dev/null. Then report "done" in summary.' };
+      const turn = await w.workers.start(w.thread, request as Parameters<typeof w.workers.start>[1]);
       const approval = await until(() => w.store.pendingApprovals()[0], 'the worker to ask for the command');
       const buttons = (w.card('approval:' + approval.token)!.buttons ?? []).map(b => b.label);
       expectThat(buttons.join() === 'Approve once,Decline,Cancel turn', 'Unexpected choices on a worker request: ' + buttons.join(', '));
@@ -376,7 +379,7 @@ async function worker(readOnly: boolean) {
 const codexChecks: Record<string, () => Promise<void>> = {
   async 'codex: a message becomes a turn, and the thread shows its answer or the allowance that stopped it'() {
     const codex = new CodexClient(defaultSocket(), 30000);
-    const s = scratch(() => ({ socketPath: defaultSocket(), harnesses: { codex: { autoContinueAtUsageLimit: true } } } as Partial<Config>), codex as unknown as CodexPort);
+    const s = scratch(() => ({ socketPath: defaultSocket(), harnesses: { codex: { autoContinueAtUsageLimit: true } } }), codex);
     codex.start();
     try {
       await until(() => codex.connected, 'the Codex daemon to accept the connection', 15);
@@ -394,7 +397,7 @@ const codexChecks: Record<string, () => Promise<void>> = {
       if (s.status(turn) === 'Complete') expectThat(/ready/i.test(turn.content), 'Unexpected answer: ' + turn.content);
       else {
         expectThat(/^Turn failed: .*usage limit/s.test(turn.content), 'The turn failed for another reason than the allowance: ' + turn.content);
-        await until(() => s.all().some(d => /^Usage limit reached\. /.test(d.content)), 'the usage-limit notice', 20);
+        await until(() => s.all().some(d => d.content.startsWith('Usage limit reached. ')), 'the usage-limit notice', 20);
       }
       expectThat(s.store.input('9401')?.state === 'delivered', 'The message was not confirmed as delivered.');
       const usage = (await s.bridge.usage(binding.channelId, owner)).content;

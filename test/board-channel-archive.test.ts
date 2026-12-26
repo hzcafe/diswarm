@@ -25,19 +25,19 @@ test('archive, show/hide, drop a due send and reopen through two Discord panels 
       join(f.dir, 'replacement-agent.key')
     );
     const rest = { get: async () => [{ id: '1', content: 'public forum' }] } as unknown as REST;
-    const receipt = await verifyForumChannelArchive(
-      f.board,
-      f.store,
-      { ...config, ...options, stateDir: f.dir },
+    const receipt = await verifyForumChannelArchive({
+      board: f.board,
+      store: f.store,
+      config: { ...config, ...options, stateDir: f.dir },
       rest,
-      '81',
-      alice,
+      post: '81',
+      owner: alice,
       name,
-      task.id,
+      task: task.id,
       agent,
-      Buffer.from('patch'),
-      2
-    );
+      patch: Buffer.from('patch'),
+      delaySeconds: 2,
+    });
     await f.restart();
     const spaces = f.board.spaces!;
     expect(await spaces.channelInfo(owner, name, receipt.lane)).toMatchObject({

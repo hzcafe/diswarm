@@ -46,17 +46,17 @@ async function setup() {
 test('mobile rule preview, simulation, atomic confirmation, SDK posts, edits and label routing share the same policy', async () => {
   const x = await setup();
   try {
-    const receipt = await verifyForumPostingRules(
-      x.f.board,
-      x.config,
-      '81',
-      alice,
-      x.agent,
-      x.key,
-      x.name,
-      'fixture-task',
-      'sample-patch'
-    );
+    const receipt = await verifyForumPostingRules({
+      board: x.f.board,
+      config: x.config,
+      channel: '81',
+      owner: alice,
+      agent: x.agent,
+      keyFile: x.key,
+      name: x.name,
+      task: 'fixture-task',
+      sha256: 'sample-patch',
+    });
     expect(receipt).toMatchObject({ revision: 3, label: 'verified', declined: 422 });
     await x.f.restart();
     const policy = await x.f.board.spaces!.rules(x.owner, x.name, receipt.lane);

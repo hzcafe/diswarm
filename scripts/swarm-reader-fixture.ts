@@ -23,15 +23,15 @@ export async function verifyReaderAgent(
 ) {
   const cli = (key: string, ...args: string[]) =>
     boardCli(config.stateDir, [...args, '--credential-file', key]).then(JSON.parse);
-  const phone = chatDevice(
-    async (i) => {
+  const phone = chatDevice({
+    invoke: async (i) => {
       if (i.isChatInputCommand() || i.isButton()) await interactAgentAccess(i, board);
     },
-    config.guildId,
-    board.tasks.forum,
-    post,
-    operator
-  );
+    guild: config.guildId,
+    forum: board.tasks.forum,
+    channel: post,
+    owner: operator,
+  });
   const key = join(config.stateDir, 'reader-agent.key');
     const sibling = join(config.stateDir, 'ordinary-observer-sibling.key');
   const { agent } = await cli(key, 'pair', operator, 'archive-reader');

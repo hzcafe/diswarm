@@ -17,7 +17,7 @@ test('the Discord picker binds a display name to the sender, including typed and
     const b = 'discord:' + bob;
     const path = 'work';
     const name = 'test';
-  const phone = (member: string) => profilePhone(() => f.board, config, '81', member);
+  const phone = (member: string) => profilePhone({ board: () => f.board, config, channel: '81', member });
     const owner = phone(alice);
     const guest = phone(bob);
   const page = (who: ReturnType<typeof phone>) => who({ command: 'space', strings: { board: name, path } });

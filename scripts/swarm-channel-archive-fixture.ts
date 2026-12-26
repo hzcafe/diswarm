@@ -10,23 +10,23 @@ import { interactSpaces } from '../src/discord-spaces.js';
 import type { Store } from '../src/store.js';
 import { chatDevice, verifyPrivateForumBodies } from './swarm-chat-fixture.js';
 
-export async function verifyForumChannelArchive(
-  board: BoardService,
-  store: Store,
-  config: Config,
-  rest: REST,
-  post: string,
-  owner: string,
-  name: string,
-  task: string,
-  agent: string,
-  patch: Uint8Array,
-  delaySeconds = 45
-) {
+export async function verifyForumChannelArchive({ board, store, config, rest, post, owner, name, task, agent, patch, delaySeconds = 45 }: {
+  board: BoardService;
+  store: Store;
+  config: Config;
+  rest: REST;
+  post: string;
+  owner: string;
+  name: string;
+  task: string;
+  agent: string;
+  patch: Uint8Array;
+  delaySeconds?: number;
+}) {
   const viewer = { member: owner };
     const spaces = board.spaces!;
     const lane = 'archive/review-' + task.slice(0, 8);
-  const phone = chatDevice((i) => interactSpaces(i, board, config), config.guildId, config.boardForumId!, post, owner);
+  const phone = chatDevice({ invoke: (i) => interactSpaces(i, board, config), guild: config.guildId, forum: config.boardForumId!, channel: post, owner });
   const open = () => phone({ command: 'space', strings: { board: name, path: lane } });
   const details = async () => phone({ button: (await open()).control('Channel info') });
   const key = join(config.stateDir, 'replacement-agent.key');
@@ -74,7 +74,7 @@ export async function verifyForumChannelArchive(
     const oldControl = await phone({ button: preview.control('Confirm archive') });
     assert(oldControl.content.includes('state changed'));
     const archived = await open();
-    assert(archived.content.includes('Archived') && !archived.controls.some((b: any) => b.label === 'Write'));
+    assert(archived.content.includes('Archived') && !archived.controls.some((b: { label?: string }) => b.label === 'Write'));
     assert.equal((await sdk('/messages', { channel: lane, text: marker + ' blocked' })).status, 409);
     assert.equal((await sdk('/messages/' + message + '/delete', {})).status, 409);
     const newId = await sdk('/messages', { ...body, id: 'new-' + task });
@@ -103,14 +103,14 @@ export async function verifyForumChannelArchive(
     assert(shown.content.includes('Archived'));
     let send;
     const end = Date.now() + (delaySeconds + 45) * 1000;
-    do {
+    for (;;) {
       const list = await sdk('/schedules?all=1');
       assert(list.ok);
-      send = (await list.json()).schedules.find((s: any) => s.id === scheduled);
+      send = (await list.json()).schedules.find((s: { id: unknown }) => s.id === scheduled);
       if (send?.state !== 'pending') break;
       assert(Date.now() < end, 'The due schedule failed to settle.');
       await Bun.sleep(Math.min(delaySeconds * 100, 1500));
-    } while (true);
+    }
     assert.equal(send?.canceled?.reason, 'dropped');
     assert.equal(send.sent, 0);
     const reopen = await phone({ button: confirmed.control('Reopen channel') });

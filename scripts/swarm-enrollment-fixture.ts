@@ -7,30 +7,30 @@ import type { Config } from '../src/config.js';
 import { interactEnrollment } from '../src/discord-enrollment.js';
 import { chatDevice } from './swarm-chat-fixture.js';
 
-export async function verifyForumEnrollment(
-  board: BoardService,
-  config: Config,
-  post: string,
-  owner: string,
+export async function verifyForumEnrollment({ board, config, post, owner, proof, patch }: {
+  board: BoardService;
+  config: Config;
+  post: string;
+  owner: string;
   proof: {
     board: string;
     path: string;
     task: string;
     protocol?: { reply: string; file: string };
     reviewedPatchSha256: string;
-  },
-  patch: Buffer
-) {
+  };
+  patch: Buffer;
+}) {
   assert(proof.protocol);
-  const mobile = chatDevice(
-    async (i) => {
+  const mobile = chatDevice({
+    invoke: async (i) => {
       if (i.isButton() || i.isStringSelectMenu() || i.isChatInputCommand()) await interactEnrollment(i, board);
     },
-    config.guildId,
-    board.tasks.forum,
-    post,
-    owner
-  );
+    guild: config.guildId,
+    forum: board.tasks.forum,
+    channel: post,
+    owner,
+  });
   const cli = boardCommands(config.stateDir);
   const file = (name: string) => join(config.stateDir, name);
   const invite = file('enrollment-invitation.key');

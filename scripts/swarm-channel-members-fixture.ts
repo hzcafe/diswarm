@@ -10,24 +10,24 @@ import type { Config } from '../src/config.js';
 import type { Store } from '../src/store.js';
 import { chatDevice, verifyPrivateForumBodies } from './swarm-chat-fixture.js';
 
-export async function verifyForumChannelMembers(
-  board: BoardService,
-  store: Store,
-  config: Config,
-  rest: REST,
-  post: string,
-  owner: string,
-  name: string,
-  task: string,
-  agent: string,
-  patch: Uint8Array
-) {
+export async function verifyForumChannelMembers({ board, store, config, rest, post, owner, name, task, agent, patch }: {
+  board: BoardService;
+  store: Store;
+  config: Config;
+  rest: REST;
+  post: string;
+  owner: string;
+  name: string;
+  task: string;
+  agent: string;
+  patch: Uint8Array;
+}) {
   const viewer = { member: owner };
     const spaces = board.spaces!;
     const lane = 'members/review-' + task.slice(0, 8);
     const target = 'agent:' + agent;
     const creator = 'discord:' + owner;
-  const phone = chatDevice((i) => interactSpaces(i, board, config), config.guildId, config.boardForumId!, post, owner);
+  const phone = chatDevice({ invoke: (i) => interactSpaces(i, board, config), guild: config.guildId, forum: config.boardForumId!, channel: post, owner });
   const open = async () => {
     const channel = await phone({ command: 'space', strings: { board: name, path: lane } });
     const info = await phone({ button: channel.control('Channel info') });

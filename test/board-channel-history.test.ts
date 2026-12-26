@@ -98,7 +98,7 @@ test('a Discord operator imports a reviewed channel quietly and a newly authoriz
   const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] });
   const gate = { ...config, boardSpaces: true, boardOperatorUserIds: [alice] };
   const phone = (owner = alice) =>
-    chatDevice((i) => new DiscordAdapter(gate, f.store, f.board)['interact'](i), '6', forum, '81', owner);
+    chatDevice({ invoke: (i) => new DiscordAdapter(gate, f.store, f.board)['interact'](i), guild: '6', forum, channel: '81', owner });
   const admin = { member: alice };
   try {
     const b = await f.board.spaces!.create(admin, 'archive');
@@ -286,13 +286,13 @@ test('an operator exports mixed history through Discord and the CLI with a fresh
     const name = 'illustration';
     const path = 'work/art';
   const gate = { ...config, boardSpaces: true, boardOperatorUserIds: [alice] };
-  const phone = chatDevice(
-    (i) => new DiscordAdapter(gate, f.store, f.board)['interact'](i),
-    '6',
+  const phone = chatDevice({
+    invoke: (i) => new DiscordAdapter(gate, f.store, f.board)['interact'](i),
+    guild: '6',
     forum,
-    '81',
-    alice
-  );
+    channel: '81',
+    owner: alice,
+  });
   const key = join(f.dir, 'operator.key');
     const output = join(f.dir, 'channel.zip');
   const spaces = () => f.board.spaces!;
@@ -345,10 +345,13 @@ test('an operator exports mixed history through Discord and the CLI with a fresh
     const current = await phone({ button: (await openSpace()).control('Export history') });
     const exported = await phone({ button: current.control('Download ZIP') });
     expect(exported.files[0]?.name).toBe('channel-history.zip');
-    const small = chatDevice(
-      (i) => new DiscordAdapter({ ...gate, artifacts: { ...defaultArtifacts, maxFileBytes: 1 } }, f.store, f.board)['interact'](i),
-      '6', forum, '81', alice
-    );
+    const small = chatDevice({
+      invoke: (i) => new DiscordAdapter({ ...gate, artifacts: { ...defaultArtifacts, maxFileBytes: 1 } }, f.store, f.board)['interact'](i),
+      guild: '6',
+      forum,
+      channel: '81',
+      owner: alice,
+    });
     const overLimit = await small({ button: current.control('Download ZIP') });
     expect(overLimit.content).toContain('exceeds the Discord upload limit');
     expect(overLimit.files).toEqual([]);

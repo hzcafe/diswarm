@@ -69,13 +69,13 @@ test('channel, thread and board acknowledgements advance only to the displayed h
     expect(own).toMatchObject({ unread: 1, forMe: 1, threads: 1 });
     expect(other).toMatchObject({ unread: 1, forMe: 0, threads: 0 });
     await expect(b().markRead(peer, board, own.receipt)).rejects.toThrow();
-    const mobile = chatDevice(
-      (i) => interactSpaces(i, f.board, { ...config, ...options }),
-      config.guildId,
+    const mobile = chatDevice({
+      invoke: (i) => interactSpaces(i, f.board, { ...config, ...options }),
+      guild: config.guildId,
       forum,
-      '81',
-      alice
-    );
+      channel: '81',
+      owner: alice,
+    });
     const panel = await mobile({ command: 'space', strings: { board, path } });
     const info = await mobile({ button: panel.control('Channel info') });
     const unread = await mobile({ button: info.control('Unread') });

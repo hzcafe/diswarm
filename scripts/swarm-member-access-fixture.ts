@@ -5,26 +5,26 @@ import { interactMemberAccess } from '../src/discord-member-access.js';
 import { chatDevice } from './swarm-chat-fixture.js';
 import type { Config } from '../src/config.js';
 
-export async function verifyMemberAccess(
-  board: BoardService,
-  config: Config,
-  channel: string,
-  member: string,
-  operator: string,
-  agent: string,
-  key: string
-) {
-  const phone = chatDevice(
-    async (i) => {
+export async function verifyMemberAccess({ board, config, channel, member, operator, agent, key }: {
+  board: BoardService;
+  config: Config;
+  channel: string;
+  member: string;
+  operator: string;
+  agent: string;
+  key: string;
+}) {
+  const phone = chatDevice({
+    invoke: async (i) => {
       if (i.isChatInputCommand() || i.isButton()) await interactMemberAccess(i, board);
     },
-    config.guildId,
-    board.tasks.forum,
+    guild: config.guildId,
+    forum: board.tasks.forum,
     channel,
-    operator
-  );
-  const call = (key: string, ...args: string[]) =>
-    boardCli(config.stateDir, [...args, '--credential-file', key]).then(JSON.parse);
+    owner: operator,
+  });
+  const call = (keyFile: string, ...args: string[]) =>
+    boardCli(config.stateDir, [...args, '--credential-file', keyFile]).then(JSON.parse);
   const preview = await phone({
     command: 'member-access',
     strings: { member, action: 'suspend', reason: 'Member access pilot' }

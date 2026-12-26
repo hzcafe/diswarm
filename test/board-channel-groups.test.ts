@@ -15,17 +15,17 @@ test('two mobile devices group a later channel, preserve collapse, and lose acce
     await f.board.spaces!.create({ member: alice }, name);
     const { agent } = await f.run('pair', alice, 'review', '--credential-file', join(f.dir, 'replacement-agent.key'));
     const rest = { get: async () => [{ id: '1', content: 'public' }] } as unknown as REST;
-    const result = await verifyForumChannelGroups(
-      f.board,
-      f.store,
-      { ...config, ...options, stateDir: f.dir },
+    const result = await verifyForumChannelGroups({
+      board: f.board,
+      store: f.store,
+      config: { ...config, ...options, stateDir: f.dir },
       rest,
-      '81',
-      alice,
+      post: '81',
+      member: alice,
       agent,
       name,
-      task.id
-    );
+      task: task.id,
+    });
     expect(result).toMatchObject({
       nativePage: 2,
       homePage: 1,
@@ -94,7 +94,7 @@ test('multi-page layouts preserve member order on restart and reject stale or cr
     const boardConfig = { ...config, ...options, stateDir: f.dir };
     const adapter = new DiscordAdapter(boardConfig, f.store, f.board);
     const device = (member: string) =>
-      chatDevice((i) => adapter['interact'](i), config.guildId, forum, forum, member);
+      chatDevice({ invoke: (i) => adapter['interact'](i), guild: config.guildId, forum, channel: forum, owner: member });
     const phone = device(bob);
     const panel = await phone({ command: 'space', strings: { board: name } });
     const main = await phone({ button: panel.control('My channels') });

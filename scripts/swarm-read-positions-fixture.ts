@@ -56,13 +56,13 @@ export async function verifyForumReadPositions(
     file = (await upload.json()).attachment.id;
     attachmentMessage = await send({ re: root, text: marker + ' reviewed candidate', attachments: [file] });
     await send({ channel: path, text: marker + ' ready' });
-    const phone = chatDevice(
-      (i) => interactSpaces(i, board, config),
-      config.guildId,
-      config.boardForumId!,
-      post,
-      owner
-    );
+    const phone = chatDevice({
+      invoke: (i) => interactSpaces(i, board, config),
+      guild: config.guildId,
+      forum: config.boardForumId!,
+      channel: post,
+      owner,
+    });
     const page = await phone({ command: 'space', strings: { board: name, path } });
     const info = await phone({ button: page.control('Channel info') });
     const inbox = await phone({ button: info.control('Unread') });

@@ -40,7 +40,7 @@ export async function verifyForumThread(
     'writer',
     'thread-guest'
   );
-  const phone = (member: string) => profilePhone(() => board, config, channel, member);
+  const phone = (member: string) => profilePhone({ board: () => board, config, channel, member });
   const openFileDiscussion = async (member: string) => {
     const device = phone(member);
     const page = await device({ command: 'space', strings: { board: name, path } });

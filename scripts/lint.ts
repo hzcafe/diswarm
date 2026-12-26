@@ -19,7 +19,7 @@ export async function lintCounts(): Promise<Record<string, number>> {
     const key = filename.split('/')[0] + ' ' + code;
     counts[key] = (counts[key] ?? 0) + 1;
   }
-  return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b)));
+  return Object.fromEntries(Object.entries(counts).toSorted(([a], [b]) => a.localeCompare(b)));
 }
 
 export async function updateBaseline(path: string, counts: Record<string, number>) {

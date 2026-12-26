@@ -9,14 +9,14 @@ import { interactAgentChat } from '../src/discord-agent-chat.js';
 import type { Store } from '../src/store.js';
 
 type ChatInput = Parameters<typeof interactAgentChat>[0];
-export function chatDevice(
-  invoke: (input: ChatInput) => Promise<void>,
-  guild: string,
-  forum: string,
-  channel: string,
-  owner: string,
-  parent: string | null = forum
-) {
+export function chatDevice({ invoke, guild, forum, channel, owner, parent = forum }: {
+  invoke: (input: ChatInput) => Promise<void>;
+  guild: string;
+  forum: string;
+  channel: string;
+  owner: string;
+  parent?: string | null;
+}) {
   return async (
     options: {
       button?: string;
@@ -63,7 +63,7 @@ export function chatDevice(
       },
       fields: { fields: new Map(Object.entries(options.selectedFields ?? {})), getStringSelectValues:(key:string)=>options.selectedFields?.[key] ?? [], getUploadedFiles: () => ({first:()=>options.upload}), getTextInputValue: (key: string) => options.fields?.[key] ?? (options.selectedFields && key !== 'body' ? '' : options.body) ?? '' },
       deferred: false,
-      deferReply: async (v: any) => {
+      deferReply: async (v: { flags?: number }) => {
         flags = v.flags;
         input.deferred = true;
       },
@@ -99,19 +99,19 @@ export function chatDevice(
   };
 }
 
-export async function verifyForumChat(
-  board: BoardService,
-  store: Store,
-  dir: string,
-  rest: REST,
-  guild: string,
-  forum: string,
-  channel: string,
-  owner: string,
-  task: string,
-  agent: string
-) {
-  const mobile = chatDevice((input) => interactAgentChat(input, board), guild, forum, channel, owner);
+export async function verifyForumChat({ board, store, dir, rest, guild, forum, channel, owner, task, agent }: {
+  board: BoardService;
+  store: Store;
+  dir: string;
+  rest: REST;
+  guild: string;
+  forum: string;
+  channel: string;
+  owner: string;
+  task: string;
+  agent: string;
+}) {
+  const mobile = chatDevice({ invoke: (input) => interactAgentChat(input, board), guild, forum, channel, owner });
   const key = join(dir, 'replacement-agent.key');
     const worker = credentialCommands(boardCommands(dir), key);
   const denied = await worker('chat-read').then(
@@ -134,7 +134,7 @@ export async function verifyForumChat(
   await mobile({ submit: compose.modal.custom_id, body: human, id });
   const heard = await worker('chat-wait', '0', '--wait-seconds', '20');
   assert.deepEqual(
-    heard.items.map((m: any) => [m.author, m.body]),
+    heard.items.map((m: { author: string; body: string }) => [m.author, m.body]),
     [['discord:' + owner, human]]
   );
   const sent = await worker('chat-send', agentText, '--request-id', 'chat-reply');
@@ -159,14 +159,14 @@ export async function verifyForumChat(
     String(heard.items[0].position)
   );
   assert.equal(item.destination, 'chat');
-  const inbox = chatDevice((input) => interactDecisions(input, board.decisions, forum), guild, forum, channel, owner);
+  const inbox = chatDevice({ invoke: (input) => interactDecisions(input, board.decisions, forum), guild, forum, channel, owner });
   const listing = await inbox({ command: 'inbox', view: 'open' });
-  const pick = listing.controls.find((c: any) => c.options?.some((o: any) => o.value === String(item.id)));
+  const pick = listing.controls.find((c: { options?: Array<{ value: string }> }) => c.options?.some((o) => o.value === String(item.id)));
   assert(pick, 'Private question missing from Inbox');
   const detail = await inbox({ select: pick.custom_id, values: [String(item.id)] });
   assert(detail.content.includes('Answer goes to your private chat'));
   assert(detail.content.includes(human));
-  const choice = detail.controls.find((c: any) => c.placeholder === 'Choose an answer');
+  const choice = detail.controls.find((c: { placeholder?: string }) => c.placeholder === 'Choose an answer');
   const reply = await inbox({ select: choice.custom_id, values: ['0'] });
   assert.equal(reply.modal.title, 'Send answer to private agent chat');
   const submit = { submit: reply.modal.custom_id, body: note, id: randomUUID() };
@@ -188,10 +188,10 @@ export async function verifyForumChat(
   assert(closed.content.includes('Agent access is off'));
   await assert.rejects(worker('chat-read'), /unavailable/);
   const bytes = JSON.stringify(board.tasks.events(0, task));
-  for (const note of privateBodies) {
-    assert(!bytes.includes(note));
+  for (const text of privateBodies) {
+    assert(!bytes.includes(text));
     assert.equal(
-      store.db.query<{ n: number }, [string]>('SELECT count(*) AS n FROM outbox WHERE instr(payload,?)>0').get(note)!.n,
+      store.db.query<{ n: number }, [string]>('SELECT count(*) AS n FROM outbox WHERE instr(payload,?)>0').get(text)!.n,
       0
     );
   }

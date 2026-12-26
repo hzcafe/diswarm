@@ -39,7 +39,7 @@ async function checkInterruption(codex: CodexPort, w: { thread: string; turn: st
   });
   assert.equal(data.length, 1);
   assert.equal(data[0]?.id, w.turn);
-  assert.equal(data[0]?.status, 'interrupted');
+  assert.equal(data[0].status, 'interrupted');
   assert(data[0].items?.some((i) => i.type === 'userMessage' && i.clientId === w.id));
   return data[0].status;
 }
@@ -54,6 +54,12 @@ export async function verifyBudgetRun(
     const origin = task.channel!;
   console.log('Budgeted run', run, 'in post', origin);
   const key = 'board-run:' + forum.forum + ':' + run;
+  const stoppedCard = async (reason: string) => {
+    const message = store.messageId(key);
+    if (!message) return undefined;
+    const card = JSON.stringify((await forum.read(origin, message)).components);
+    return card.includes('Stopped') && card.includes(reason) ? message : undefined;
+  };
   let summary: string;
   for (;;) {
     signal.throwIfAborted();
@@ -64,13 +70,10 @@ export async function verifyBudgetRun(
     assert(['active', 'stopping', 'stopped'].includes(r.phase), r.reason ?? r.phase);
     if (r.phase === 'stopped') {
       assert.equal(r.reason, 'Run reached its observed token budget.');
-      const message = store.messageId(key);
-      if (message) {
-        const card = JSON.stringify((await forum.read(origin, message)).components);
-        if (card.includes('Stopped') && card.includes(r.reason)) {
-          summary = message;
-          break;
-        }
+      const stopped = await stoppedCard(r.reason);
+      if (stopped) {
+        summary = stopped;
+        break;
       }
     }
     await Bun.sleep(700);

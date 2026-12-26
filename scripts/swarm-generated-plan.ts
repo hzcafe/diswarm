@@ -16,7 +16,7 @@ import { reviewerFile } from '../src/swarm-provider.js';
 import type { WorkerModel } from '../src/models.js';
 import { CodexClient } from '../src/codex.js';
 import { once } from 'node:events';
-import { readConfig } from '../src/config.js';
+import { readConfig, type Config } from '../src/config.js';
 import { writerHandoff } from '../src/board-writer-park.js';
 import { observeProduction } from './swarm-isolation.js';
 
@@ -59,13 +59,13 @@ async function checkWorkerModels(
   return receipts;
 }
 
-export async function verifyGeneratedPlan(
-  ctx: { store: Store; board: BoardService; adapter: DiscordAdapter; forum: PilotForum; task: Task; codex: CodexPort },
-  seed: string,
-  dir: string,
-  signal: AbortSignal,
-  chooseModel = false
-) {
+export async function verifyGeneratedPlan({ ctx, seed, dir, signal, chooseModel = false }: {
+  ctx: { store: Store; board: BoardService; adapter: DiscordAdapter; forum: PilotForum; task: Task; codex: CodexPort };
+  seed: string;
+  dir: string;
+  signal: AbortSignal;
+  chooseModel?: boolean;
+}) {
   const { store, board, adapter, forum, task } = ctx;
   const workerModel = chooseModel ? await choosePilotModel(ctx) : undefined;
   const run = await startPilotPipeline(ctx, undefined, true, undefined, workerModel);
@@ -105,7 +105,7 @@ export async function verifyGeneratedPlan(
   assert.deepEqual(child.needs, [task.id]);
   assert.equal(child.state, 'completed');
   const patch = child.reviewedPatch!;
-  assert(patch?.hash && patch.entry);
+  assert(patch.hash && patch.entry);
   const history = await board.history(0, s.task);
   const evidence = history.find((e) => e.seq === patch.entry)!.files![0]!;
   const message = store.db
@@ -177,13 +177,142 @@ export async function verifyGeneratedPlan(
   };
 }
 
+type SavedPlan = Awaited<ReturnType<typeof verifyGeneratedPlan>> & { recoveredPlannedPost: string };
+
+async function checkModelReplay({ db, forum, config, saved, workerModel }: {
+  db: Database;
+  forum: PilotForum;
+  config: Config;
+  saved: SavedPlan;
+  workerModel: WorkerModel;
+}) {
+  const stored = db.query<{ input: string }, string[]>('SELECT input FROM board_runs WHERE id=?').get(saved.run)!;
+  assert.deepEqual(JSON.parse(stored.input).workerModel, workerModel);
+  const summary = JSON.stringify((await forum.read(saved.origin, saved.summary)).components);
+  assert(summary.includes(workerModel.model) && summary.includes(workerModel.effort!));
+  const daemon = new CodexClient(config.socketPath);
+  try {
+    const ready = once(daemon, 'ready', { signal: AbortSignal.timeout(15000) });
+    daemon.start();
+    await ready;
+    assert.deepEqual(await checkWorkerModels(daemon, saved.workers, workerModel), saved.modelReceipts);
+  } finally {
+    daemon.stop();
+  }
+}
+
+async function checkReviewerCheckout({ input, scratch, saved, patch, bytes }: {
+  input: string;
+  scratch: string;
+  saved: SavedPlan;
+  patch: NonNullable<Task['reviewedPatch']>;
+  bytes: Uint8Array;
+}) {
+  const reviewer = saved.workers[2]!;
+  assert.match(reviewer.id,/^[a-f0-9-]{36}$/);
+  const cwd = join(input,'workers',reviewer.id);
+  assert.equal(execFileSync('git',['-C',cwd,'rev-parse','HEAD'],{encoding:'utf8'}).trim(),patch.base ?? patch.revision);
+  assert.deepEqual(await readFile(join(cwd,reviewerFile(saved.sha256,true))),bytes);
+  assert.deepEqual(await readFile(join(cwd,'receipt.txt')),await readFile(join(scratch,'evaluator','receipt.txt')));
+  assert.equal(execFileSync('git',['-C',cwd,'diff','--name-only','HEAD','--'],{encoding:'utf8'}).trim(),'receipt.txt');
+  assert.equal(execFileSync('git',['-C',cwd,'ls-files','--others'],{encoding:'utf8'}).trim(),'');
+}
+
+async function replayRestored({ directory, input, scratch, saved, forum, config, isolation }: {
+  directory: string;
+  input: string;
+  scratch: string;
+  saved: SavedPlan;
+  forum: PilotForum;
+  config: Config;
+  isolation: ReturnType<typeof observeProduction>;
+}) {
+  const db = new Database(registryPath(directory), { readonly: true });
+  try {
+    const root = db
+      .query<
+        { task: string; phase: string },
+        string[]
+      >('SELECT task,phase FROM board_runs WHERE id=? AND forum=? AND channel=?')
+      .get(saved.run, forum.forum, saved.origin)!;
+    assert.equal(root.phase, 'completed');
+    const plan = db
+      .query<
+        { worker: string; thread: string; turn: string; document: string },
+        string[]
+      >('SELECT worker,thread,turn,document FROM board_pipeline_plans WHERE run=?')
+      .get(saved.run)!;
+    const [step] = JSON.parse(plan.document);
+    assert.equal(plan.worker, saved.workers[0]!.id);
+    assert.equal(plan.thread, saved.planner);
+    assert.equal(plan.turn, saved.turn);
+    assert.deepEqual(db.query('SELECT task,post,title,brief FROM board_pipeline_steps WHERE run=?').all(saved.run), [
+      { task: saved.task, post: saved.post, ...step }
+    ]);
+    assert.equal(saved.post, saved.recoveredPlannedPost);
+    assert.deepEqual(
+      db.query('SELECT task,outcome FROM board_run_tasks WHERE run=? ORDER BY position').all(saved.run),
+      [root.task, saved.task].map((task) => ({ task, outcome: 'completed' }))
+    );
+    assert.deepEqual(
+      db
+        .query(
+          'SELECT w.id,w.thread,w.turn,w.task,w.stage FROM board_run_workers m JOIN board_workers w ON w.id=m.worker WHERE m.run=? ORDER BY w.rowid'
+        )
+        .all(saved.run),
+      saved.workers
+    );
+    assert.deepEqual(
+      db.query('SELECT reviewer,hash FROM board_worker_reviews WHERE implementer=?').get(saved.workers[1]!.id),
+      { reviewer: saved.workers[2]!.id, hash: saved.sha256 }
+    );
+    if (saved.workerModel) await checkModelReplay({ db, forum, config, saved, workerModel: saved.workerModel });
+    const child = JSON.parse(
+      db
+        .query<{ view: string }, string[]>('SELECT view FROM board_tasks WHERE forum=? AND id=?')
+        .get(forum.forum, saved.task)!.view
+    ) as Task;
+    assert.deepEqual(child.needs, [root.task]);
+    assert.equal(child.channel, saved.post);
+    assert.equal(child.text, step.title + '\n\n' + step.brief);
+    const patch = child.reviewedPatch!;
+    assert.equal(patch.hash, saved.sha256);
+    const uploads = JSON.parse(
+      db
+        .query<{ value: string }, string[]>('SELECT value FROM meta WHERE key=?')
+        .get('attachments:' + saved.post + ':' + saved.message)!.value
+    ) as UploadedFile[];
+    assert.equal(uploads.length, 1);
+    assert.equal(uploads[0]!.id, saved.attachment);
+    assert.equal(uploads[0]!.hash, patch.hash);
+    const { bytes } = await forum.candidate(saved.post, saved.message, uploads[0]!, saved.bytes);
+    assert.equal(Bun.SHA256.hash(bytes, 'hex'), patch.hash);
+    await applyDownloadedPatch(join(input, 'seed'), join(scratch, 'evaluator'), patch.base ?? patch.revision, bytes);
+    if (saved.workerModel) await checkReviewerCheckout({ input, scratch, saved, patch, bytes });
+
+    assert(JSON.stringify((await forum.read(saved.origin, saved.summary)).components).includes('Completed'));
+    assert(JSON.stringify((await forum.read(saved.post, saved.card)).components).includes('completed'));
+    assert((await forum.read(saved.post, saved.post)).content.includes(saved.run));
+    console.log(
+      JSON.stringify({
+        run: saved.run,
+        planner: plan.thread,
+        reviewer: saved.reviewer,
+        attachment: saved.attachment,
+        sha256: patch.hash,
+        isolation: isolation?.(saved.workers, [saved.origin, saved.summary, saved.post, saved.card, saved.message])
+      })
+    );
+  } finally {
+    db.close();
+  }
+}
+
 if (import.meta.main) {
   const [directory, executable] = process.argv.slice(2);
   assert(directory && executable, 'Supply the planning pilot directory and a release executable.');
   const input = resolve(directory);
-    const saved = JSON.parse(await readFile(join(input, 'result.json'), 'utf8')) as Awaited<
-      ReturnType<typeof verifyGeneratedPlan>
-    > & { recoveredPlannedPost: string };
+    const saved = JSON.parse(await readFile(join(input, 'result.json'), 'utf8')) as SavedPlan;
   const config = await readConfig();
     const forum = await PilotForum.connect(config.guildId, config.boardForumId);
   const isolation = observeProduction(config.stateDir);
@@ -198,108 +327,7 @@ if (import.meta.main) {
       await Bun.$`${resolve(executable)} board recover-task-delta ${input} ${join(writer, 'stage')} ${join(writer, 'upstream')} ${join(scratch, 'restored')}`
         .quiet()
         .json();
-    const db = new Database(registryPath(restored.directory), { readonly: true });
-    try {
-      const root = db
-        .query<
-          { task: string; phase: string },
-          string[]
-        >('SELECT task,phase FROM board_runs WHERE id=? AND forum=? AND channel=?')
-        .get(saved.run, forum.forum, saved.origin)!;
-      assert.equal(root.phase, 'completed');
-      const plan = db
-        .query<
-          { worker: string; thread: string; turn: string; document: string },
-          string[]
-        >('SELECT worker,thread,turn,document FROM board_pipeline_plans WHERE run=?')
-        .get(saved.run)!;
-      const [step] = JSON.parse(plan.document);
-      assert.equal(plan.worker, saved.workers[0]!.id);
-      assert.equal(plan.thread, saved.planner);
-      assert.equal(plan.turn, saved.turn);
-      assert.deepEqual(db.query('SELECT task,post,title,brief FROM board_pipeline_steps WHERE run=?').all(saved.run), [
-        { task: saved.task, post: saved.post, ...step }
-      ]);
-      assert.equal(saved.post, saved.recoveredPlannedPost);
-      assert.deepEqual(
-        db.query('SELECT task,outcome FROM board_run_tasks WHERE run=? ORDER BY position').all(saved.run),
-        [root.task, saved.task].map((task) => ({ task, outcome: 'completed' }))
-      );
-      assert.deepEqual(
-        db
-          .query(
-            'SELECT w.id,w.thread,w.turn,w.task,w.stage FROM board_run_workers m JOIN board_workers w ON w.id=m.worker WHERE m.run=? ORDER BY w.rowid'
-          )
-          .all(saved.run),
-        saved.workers
-      );
-      assert.deepEqual(
-        db.query('SELECT reviewer,hash FROM board_worker_reviews WHERE implementer=?').get(saved.workers[1]!.id),
-        { reviewer: saved.workers[2]!.id, hash: saved.sha256 }
-      );
-      if (saved.workerModel) {
-        const stored = db.query<{ input: string }, string[]>('SELECT input FROM board_runs WHERE id=?').get(saved.run)!;
-        assert.deepEqual(JSON.parse(stored.input).workerModel, saved.workerModel);
-        const summary = JSON.stringify((await forum.read(saved.origin, saved.summary)).components);
-        assert(summary.includes(saved.workerModel.model) && summary.includes(saved.workerModel.effort!));
-        const daemon = new CodexClient(config.socketPath);
-        try {
-          const ready = once(daemon, 'ready', { signal: AbortSignal.timeout(15000) });
-          daemon.start();
-          await ready;
-          assert.deepEqual(await checkWorkerModels(daemon, saved.workers, saved.workerModel), saved.modelReceipts);
-        } finally {
-          daemon.stop();
-        }
-      }
-      const child = JSON.parse(
-        db
-          .query<{ view: string }, string[]>('SELECT view FROM board_tasks WHERE forum=? AND id=?')
-          .get(forum.forum, saved.task)!.view
-      ) as Task;
-      assert.deepEqual(child.needs, [root.task]);
-      assert.equal(child.channel, saved.post);
-      assert.equal(child.text, step.title + '\n\n' + step.brief);
-      const patch = child.reviewedPatch!;
-      assert.equal(patch.hash, saved.sha256);
-      const uploads = JSON.parse(
-        db
-          .query<{ value: string }, string[]>('SELECT value FROM meta WHERE key=?')
-          .get('attachments:' + saved.post + ':' + saved.message)!.value
-      ) as UploadedFile[];
-      assert.equal(uploads.length, 1);
-      assert.equal(uploads[0]!.id, saved.attachment);
-      assert.equal(uploads[0]!.hash, patch.hash);
-      const { bytes } = await forum.candidate(saved.post, saved.message, uploads[0]!, saved.bytes);
-      assert.equal(Bun.SHA256.hash(bytes, 'hex'), patch.hash);
-      await applyDownloadedPatch(join(input, 'seed'), join(scratch, 'evaluator'), patch.base ?? patch.revision, bytes);
-      if (saved.workerModel) {
-        const reviewer = saved.workers[2]!;
-        assert.match(reviewer.id,/^[a-f0-9-]{36}$/);
-        const cwd = join(input,'workers',reviewer.id);
-        assert.equal(execFileSync('git',['-C',cwd,'rev-parse','HEAD'],{encoding:'utf8'}).trim(),patch.base ?? patch.revision);
-        assert.deepEqual(await readFile(join(cwd,reviewerFile(saved.sha256,true))),bytes);
-        assert.deepEqual(await readFile(join(cwd,'receipt.txt')),await readFile(join(scratch,'evaluator','receipt.txt')));
-        assert.equal(execFileSync('git',['-C',cwd,'diff','--name-only','HEAD','--'],{encoding:'utf8'}).trim(),'receipt.txt');
-        assert.equal(execFileSync('git',['-C',cwd,'ls-files','--others'],{encoding:'utf8'}).trim(),'');
-      }
-
-      assert(JSON.stringify((await forum.read(saved.origin, saved.summary)).components).includes('Completed'));
-      assert(JSON.stringify((await forum.read(saved.post, saved.card)).components).includes('completed'));
-      assert((await forum.read(saved.post, saved.post)).content.includes(saved.run));
-      console.log(
-        JSON.stringify({
-          run: saved.run,
-          planner: plan.thread,
-          reviewer: saved.reviewer,
-          attachment: saved.attachment,
-          sha256: patch.hash,
-          isolation: isolation?.(saved.workers, [saved.origin, saved.summary, saved.post, saved.card, saved.message])
-        })
-      );
-    } finally {
-      db.close();
-    }
+    await replayRestored({ directory: restored.directory, input, scratch, saved, forum, config, isolation });
   } finally {
     original.close();
     await rm(scratch, { recursive: true, force: true });

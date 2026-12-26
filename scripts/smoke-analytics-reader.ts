@@ -22,7 +22,7 @@ if (isMainThread) {
         to: Date.now() + 1,
         tasks: []
       }
-    } satisfies ReaderJob);
+    } satisfies ReaderJob, []);
     const [reply] = (await received) as [ReaderReply];
     if ('error' in reply) throw new Error(reply.error);
     assert('report' in reply.data);

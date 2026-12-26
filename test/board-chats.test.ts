@@ -15,7 +15,7 @@ test('owner opt-in, chat from the Inbox, private exchange and separate answers t
     const file = join(f.dir, 'agent.key');
     const twinFile = join(f.dir, 'twin.key');
   const phone = (member = alice, channel = '81') =>
-    chatDevice((i) => new DiscordAdapter(config, f.store, f.board)['interact'](i), '6', forum, channel, member);
+    chatDevice({ invoke: (i) => new DiscordAdapter(config, f.store, f.board)['interact'](i), guild: '6', forum, channel, owner: member });
   const mobile = phone();
     const other = phone(bob);
   try {
@@ -34,14 +34,14 @@ test('owner opt-in, chat from the Inbox, private exchange and separate answers t
     expect(initial.content).toContain(agent);
     expect((await other({ button: fromItem })).content).toContain('unavailable');
     const opened = await mobile({ button: initial.control('Enable chat') });
-    const elsewhere = chatDevice(
-      (i) => new DiscordAdapter(config, f.store, f.board)['interact'](i),
-      '6',
+    const elsewhere = chatDevice({
+      invoke: (i) => new DiscordAdapter(config, f.store, f.board)['interact'](i),
+      guild: '6',
       forum,
-      '900',
-      alice,
-      null
-    );
+      channel: '900',
+      owner: alice,
+      parent: null,
+    });
     expect((await elsewhere({ agent })).content).toContain('Board forum');
     const fromInbox = await elsewhere({ button: fromItem });
     expect(fromInbox.flags).toBe(MessageFlags.Ephemeral);
@@ -111,7 +111,7 @@ test('Activity shows private unread chats and its captured read-all preserves a 
   const f = fixture();
   try {
     const mobile = (id: string) =>
-      chatDevice((i) => new DiscordAdapter(config, f.store, f.board)['interact'](i), '6', forum, forum, id);
+      chatDevice({ invoke: (i) => new DiscordAdapter(config, f.store, f.board)['interact'](i), guild: '6', forum, channel: forum, owner: id });
     const chat = async (owner: string, filename: string) => {
       const key = join(f.dir, filename);
         const { agent } = await f.run('pair', owner, 'same-name', '--credential-file', key);
@@ -216,13 +216,13 @@ test('saved drafts are private to the owner and agent, with conflict recovery an
   try {
     const { agent } = await f.run('pair', alice, 'Companion', '--credential-file', file);
     const { agent: twin } = await f.run('pair', alice, 'Companion', '--credential-file', join(f.dir, 'twin'));
-    const phone = chatDevice(
-      (i) => new DiscordAdapter(config, f.store, f.board)['interact'](i),
-      '6',
+    const phone = chatDevice({
+      invoke: (i) => new DiscordAdapter(config, f.store, f.board)['interact'](i),
+      guild: '6',
       forum,
-      '81',
-      alice
-    );
+      channel: '81',
+      owner: alice,
+    });
     const worker = credentialCommands(f.run, file);
     const opened = await phone({ agent });
     const enabled = await phone({ button: opened.control('Enable chat') });
@@ -356,7 +356,7 @@ test('the mobile pilot submits a private Inbox decision through the displayed co
     const rest = {
       get: async () => [{ id: '81', content: 'Public task history' }]
     } as unknown as import('discord.js').REST;
-    const proof = await verifyForumChat(f.board, f.store, f.dir, rest, '6', forum, '81', alice, task.id, agent);
+    const proof = await verifyForumChat({ board: f.board, store: f.store, dir: f.dir, rest, guild: '6', forum, channel: '81', owner: alice, task: task.id, agent });
     expect(proof).toMatchObject({
       agent,
       owner: alice,
@@ -377,13 +377,13 @@ test('large multi-choice answers stay readable on Discord and keep adjacent hist
   try {
     const { agent } = await f.run('pair', alice, '_'.repeat(80), '--credential-file', key);
     const worker = credentialCommands(f.run, key);
-    const phone = chatDevice(
-      (i) => new DiscordAdapter(config, f.store, f.board)['interact'](i),
-      '6',
+    const phone = chatDevice({
+      invoke: (i) => new DiscordAdapter(config, f.store, f.board)['interact'](i),
+      guild: '6',
       forum,
-      '81',
-      alice
-    );
+      channel: '81',
+      owner: alice,
+    });
     await f.board.chats.toggle(alice, agent, 0, true, 'enable');
     for (let i = 0; i < 5; i++) await worker('chat-send', '*'.repeat(1800));
     const labels = Array.from({ length: 20 }, (_, i) => String(i).padStart(2, '0') + 'x'.repeat(98));

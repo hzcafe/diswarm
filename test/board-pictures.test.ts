@@ -15,13 +15,13 @@ test('worker pictures survive restart, original upload retries and concurrent ed
     const path = join(f.dir, 'upload');
   const worker = credentialCommands(f.run, key);
   const phone = (member: string) =>
-    profilePhone(
-      () => f.board,
+    profilePhone({
+      board: () => f.board,
       config,
-      forum,
+      channel: forum,
       member,
-      async () => await readFile(path)
-    );
+      fetchPicture: async () => await readFile(path),
+    });
   const owner = phone(alice);
     const guest = phone(bob);
     const operator = phone(mod);
@@ -147,7 +147,7 @@ test('withdrawing the originating channel blocks a pending upload, cached pictur
     }
     const before = await worker('space', 'message', space, path, first.id);
     expect(before.participant).toMatchObject({ actor, picture: { source: 'pattern', revision: 0 } });
-    const member = profilePhone(() => f.board, config, '81', bob);
+    const member = profilePhone({ board: () => f.board, config, channel: '81', member: bob });
     const lane = () => member({ command: 'space', strings: { board: space, path } });
     const page = await worker('space', 'history', space, path);
     const attributed = page.items.find((m: { text: string }) => m.text === 'Signed work');
@@ -174,18 +174,18 @@ test('withdrawing the originating channel blocks a pending upload, cached pictur
     expect(latest.id).toBe(first.id);
     expect(latest.author).toBe(before.author);
     expect(latest.participant.picture.revision).toBe(1);
-    const guest = profilePhone(
-      () => f.board,
+    const guest = profilePhone({
+      board: () => f.board,
       config,
-      '81',
-      bob,
-      async () => {
+      channel: '81',
+      member: bob,
+      fetchPicture: async () => {
         await spaces.revoke(founder, space, memberGrant.id, 'withdraw-owner');
         return sharp({ create: { width: 3, height: 3, channels: 3, background: 'red' } })
           .png()
           .toBuffer();
-      }
-    );
+      },
+    });
     const card = await rosterProfile(guest, space, path, actor);
       const modal = await guest({ button: card.control('Change picture') });
     const rejected = await guest({

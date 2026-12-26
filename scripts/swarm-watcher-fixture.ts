@@ -20,7 +20,7 @@ export async function verifyForumWatchers(
     const member = { member: owner };
     const marker = 'Private watcher review ' + task + ' ' + sha256;
   const spaces = board.spaces!;
-    const phone = chatDevice((i) => interactSpaces(i, board, config), config.guildId, config.boardForumId!, channel, owner);
+    const phone = chatDevice({ invoke: (i) => interactSpaces(i, board, config), guild: config.guildId, forum: config.boardForumId!, channel, owner });
   await spaces.channel(member, name, lane, true, 'watch-channel');
   const grant = await spaces.grant(member, name, lane, 'agent:' + agent, 'writer', 'watch-reader');
   const client = await openBoardConnection(config.stateDir, name, lane, key);

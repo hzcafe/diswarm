@@ -7,19 +7,19 @@ import type { Store } from '../src/store.js';
 import { interactSpaces } from '../src/discord-spaces.js';
 import { chatDevice, verifyPrivateForumBodies } from './swarm-chat-fixture.js';
 
-export async function verifyForumChannelGroups(
-  board: BoardService,
-  store: Store,
-  config: Config,
-  rest: REST,
-  post: string,
-  member: string,
-  agent: string,
-  name: string,
-  task: string
-) {
+export async function verifyForumChannelGroups({ board, store, config, rest, post, member, agent, name, task }: {
+  board: BoardService;
+  store: Store;
+  config: Config;
+  rest: REST;
+  post: string;
+  member: string;
+  agent: string;
+  name: string;
+  task: string;
+}) {
   const phone = () =>
-    chatDevice((i) => interactSpaces(i, board, config), config.guildId, config.boardForumId!, post, member);
+    chatDevice({ invoke: (i) => interactSpaces(i, board, config), guild: config.guildId, forum: config.boardForumId!, channel: post, owner: member });
   const first = phone();
     const second = phone();
   const creatorKey = join(config.stateDir, 'navigation-creator.key');
@@ -52,8 +52,8 @@ export async function verifyForumChannelGroups(
   const more = await first({ button: flat.control('More channels') });
   type Reply = Awaited<ReturnType<typeof first>>;
   const pick = (reply: Reply, label: string, text: string) => {
-    const menu = reply.controls.find((c: any) => c.placeholder === label);
-    const choice = menu?.options.find((o: any) => o.label === text);
+    const menu = reply.controls.find((c: { placeholder?: string }) => c.placeholder === label);
+    const choice = menu?.options.find((o: { label: string }) => o.label === text);
     assert(choice, 'Missing ' + text + ' in ' + label + ' on ' + reply.content);
     return { select: menu.custom_id as string, values: [choice.value as string] };
   };

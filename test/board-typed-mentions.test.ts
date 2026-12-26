@@ -206,13 +206,13 @@ test('phone offers its recipient picker on a shared name, and withdrawn visibili
     const { chatDevice } = await import('../scripts/swarm-chat-fixture.js');
     const { interactSpaces } = await import('../src/discord-spaces.js');
     const { config } = await import('./board-navigation-fixture.js');
-    const phone = chatDevice(
-      (i) => interactSpaces(i, f.board, { ...config, boardSpaces: true }),
-      config.guildId,
-      config.boardForumId!,
-      '81',
-      alice
-    );
+    const phone = chatDevice({
+      invoke: (i) => interactSpaces(i, f.board, { ...config, boardSpaces: true }),
+      guild: config.guildId,
+      forum: config.boardForumId!,
+      channel: '81',
+      owner: alice,
+    });
     const page = await phone({ command: 'space', strings: { board: name, path } });
     const composer = await phone({ button: page.control('Write') });
     const published = await phone({

@@ -11,13 +11,13 @@ const operator = '333333333333333333';
 const setup = () => fixture(undefined, { boardOperatorUserIds: [operator], allowedUserIds: [alice, bob, operator] });
 function device(f: ReturnType<typeof setup>, member: string) {
   const cfg = { ...config, allowedUserIds: [alice, bob, operator], boardOperatorUserIds: [operator] };
-  return chatDevice(
-    (i) => (new DiscordAdapter(cfg, f.store, f.board) as any).interact(i),
-    cfg.guildId,
+  return chatDevice({
+    invoke: (i) => (new DiscordAdapter(cfg, f.store, f.board) as any).interact(i),
+    guild: cfg.guildId,
     forum,
-    forum,
-    member
-  );
+    channel: forum,
+    owner: member,
+  });
 }
 
 test('owner and operator presence pages check current authority, distinguish quiet and delayed listeners, and restore observations', async () => {

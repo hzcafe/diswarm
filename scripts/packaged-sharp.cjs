@@ -24,6 +24,6 @@ try {
   rmSync(directory, { recursive: true, force: true });
 }
 
-if (target === 'linux-x64' && !module.exports._isUsingX64V2()) {
+if (target === 'linux-x64' && !module.exports['_isUsingX64V2']()) {
   throw new Error('sharp requires a CPU with x86-64-v2 support');
 }

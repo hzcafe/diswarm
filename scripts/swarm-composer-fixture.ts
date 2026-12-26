@@ -9,12 +9,12 @@ import type { Config } from '../src/config.js';
 import { profilePhone } from './swarm-profile-fixture.js';
 import { verifyPrivateForumBodies } from './swarm-chat-fixture.js';
 
-export async function verifyForumComposer(
-  board: BoardService,
-  config: Config,
-  rest: REST,
-  owner: string,
-  guest: string,
+export async function verifyForumComposer({ board, config, rest, owner, guest, proof }: {
+  board: BoardService;
+  config: Config;
+  rest: REST;
+  owner: string;
+  guest: string;
   proof: {
     task: string;
     channel: string;
@@ -23,8 +23,8 @@ export async function verifyForumComposer(
     agent: string;
     reviewedPatchSha256: string;
     protocol?: { reply: string; file: string };
-  }
-) {
+  };
+}) {
   assert(proof.protocol);
   const spaces = board.spaces!;
     const founder = { member: owner };
@@ -32,8 +32,8 @@ export async function verifyForumComposer(
     const human = 'discord:' + owner;
   const key = join(config.stateDir, 'replacement-agent.key');
   const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
-  const user = profilePhone(() => board, config, proof.channel, owner);
-    const viewer = profilePhone(() => board, config, proof.channel, guest);
+  const user = profilePhone({ board: () => board, config, channel: proof.channel, member: owner });
+    const viewer = profilePhone({ board: () => board, config, channel: proof.channel, member: guest });
   const lane = () => user({ command: 'space', strings: { board: proof.board, path: proof.path } });
   const grant = await spaces.grant(founder, proof.board, proof.path, actor, 'writer', 'composer-worker');
   const guestGrant = await spaces.grant(
@@ -62,8 +62,8 @@ export async function verifyForumComposer(
     )
   );
   const picker = await user({ button: first.control('Write') });
-  const opts = picker.modal.components.find((x: any) => x.component?.custom_id === 'as').component.options;
-  assert(opts.some((o: any) => o.value === 'profile:' + alias));
+  const opts = picker.modal.components.find((x: { component?: { custom_id: string } }) => x.component?.custom_id === 'as').component.options;
+  assert(opts.some((o: { value: string }) => o.value === 'profile:' + alias));
   const selection = await user({
     submit: picker.modal.custom_id,
     fields: { body: body + ' again' },
@@ -120,8 +120,8 @@ export async function verifyForumComposer(
     )
   });
   assert(
-    !privateForm.modal.components.some((c: any) =>
-      c.component?.options?.some((o: any) => o.value === 'profile:' + alias)
+    !privateForm.modal.components.some((c: { component?: { options?: Array<{ value: string }> } }) =>
+      c.component?.options?.some((o) => o.value === 'profile:' + alias)
     )
   );
   await spaces.revoke(founder, proof.board, guestGrant.id, 'composer-withdraw-member');

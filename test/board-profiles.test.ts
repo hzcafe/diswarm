@@ -13,7 +13,7 @@ test('task profiles use readable discussions, count original authors and preserv
     if (kind === 'actor' && id === alice) withdrawOnLookup();
     return [];
   }, opts);
-  const phone = (member: string) => profilePhone(() => f.board, config, forum, member);
+  const phone = (member: string) => profilePhone({ board: () => f.board, config, channel: forum, member });
   const key = join(f.dir, 'worker.key');
     const otherKey = join(f.dir, 'other.key');
   let showSecret = false;
@@ -113,7 +113,7 @@ test('runtime and picture edits replay independently and roll back with their re
 test('a named Board profile keeps private channels out of counts and a withdrawn roster clears old attachments', async () => {
   const f = fixture(undefined, { boardSpaces: true, allowedUserIds: [alice, bob], boardOperatorUserIds: [alice] });
   const founder = { member: alice };
-    const guest = profilePhone(() => f.board, config, '81', bob);
+    const guest = profilePhone({ board: () => f.board, config, channel: '81', member: bob });
   const key = join(f.dir, 'worker.key');
   try {
     const { agent } = await f.run('pair', alice, 'Worker', '--credential-file', key);
@@ -170,7 +170,7 @@ test('a directory profile returns to its original page across a restart', async 
       const { agent } = await f.run('pair', alice, 'Reviewer', '--credential-file', join(f.dir, i + '.key'));
       f.post(task.id, { text: 'Reviewed' }, 'agent:' + agent);
     }
-    const phone = profilePhone(() => f.board, config, forum, alice);
+    const phone = profilePhone({ board: () => f.board, config, channel: forum, member: alice });
     const first = await phone({ command: 'directory', strings: { query: 'Reviewer' } });
     const next = first.control('Next page');
     await f.restart();

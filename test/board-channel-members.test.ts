@@ -42,18 +42,18 @@ test('Discord, paired CLI and existing SDK share membership across replay, invit
     await f.board.spaces!.create(owner, name);
     const { agent } = await f.run('pair', bob, 'worker', '--credential-file', join(f.dir, 'replacement-agent.key'));
     const rest = { get: async () => [{ id: '1', content: 'public' }] } as unknown as REST;
-    const g = await verifyForumChannelMembers(
-      f.board,
-      f.store,
-      { ...config, ...options, stateDir: f.dir },
+    const g = await verifyForumChannelMembers({
+      board: f.board,
+      store: f.store,
+      config: { ...config, ...options, stateDir: f.dir },
       rest,
-      '81',
-      alice,
+      post: '81',
+      owner: alice,
       name,
-      task.id,
+      task: task.id,
       agent,
-      Buffer.from('patch')
-    );
+      patch: Buffer.from('patch'),
+    });
     await f.restart();
     const spaces = f.board.spaces!;
     expect((await spaces.members(owner, name, g.lane)).items.map((m) => m.actor)).toEqual(['discord:' + alice]);

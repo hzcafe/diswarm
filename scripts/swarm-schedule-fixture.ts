@@ -17,13 +17,13 @@ export async function verifyForumSchedule(
   task: string,
   sha: string
 ) {
-  const phone = chatDevice(
-    (i) => interactSpaces(i, board, config),
-    config.guildId,
-    config.boardForumId!,
+  const phone = chatDevice({
+    invoke: (i) => interactSpaces(i, board, config),
+    guild: config.guildId,
+    forum: config.boardForumId!,
     channel,
-    owner
-  );
+    owner,
+  });
   const lane = 'automation/reminders';
     const marker = 'Private scheduled review ' + task + ' ' + sha;
   const home = await phone({ command: 'space', strings: { board: name } });

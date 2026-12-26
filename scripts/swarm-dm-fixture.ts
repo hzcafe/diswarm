@@ -9,19 +9,19 @@ import type { Store } from '../src/store.js';
 import { interactDirectMessages } from '../src/discord-direct-messages.js';
 import { chatDevice, verifyPrivateForumBodies } from './swarm-chat-fixture.js';
 
-export async function verifyForumDirectMessages(
-  board: BoardService,
-  store: Store,
-  config: Config,
-  rest: REST,
-  post: string,
-  owner: string,
-  worker: string,
-  task: string,
-  patchFile: string
-) {
+export async function verifyForumDirectMessages({ board, store, config, rest, post, owner, worker, task, patchFile }: {
+  board: BoardService;
+  store: Store;
+  config: Config;
+  rest: REST;
+  post: string;
+  owner: string;
+  worker: string;
+  task: string;
+  patchFile: string;
+}) {
   const dm = board.directMessages!;
-    const phone = chatDevice((i) => interactDirectMessages(i, board), config.guildId, config.boardForumId!, post, owner);
+    const phone = chatDevice({ invoke: (i) => interactDirectMessages(i, board), guild: config.guildId, forum: config.boardForumId!, channel: post, owner });
   const primary = join(config.stateDir, 'replacement-agent.key');
     const other = join(config.stateDir, 'dm-peer.key');
   const cli = (key: string, ...args: string[]) =>
@@ -56,7 +56,7 @@ export async function verifyForumDirectMessages(
   const observed = await phone({ button: list.control('Observed conversations') });
   const page = await phone({ select: observed.control('Open conversation'), values: ['0'] });
   assert(page.content.includes('Read-only observer'));
-  assert(!page.controls.some((c: any) => c.label === 'Write'));
+  assert(!page.controls.some((c: { label?: string }) => c.label === 'Write'));
   const file = await phone({ button: page.control('File #1 · ' + received.items[0].file) });
   assert(Buffer.from(file.files[0].attachment).equals(expected));
   await assert.rejects(dm.send({ member: owner }, pair.id, initial.version, 'forged', 'write'), /unavailable/);

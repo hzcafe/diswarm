@@ -23,7 +23,7 @@ test('host counts physical waits, each operator sees only currently readable hel
   const f = fixture(undefined, cfg);
     const key = join(f.dir, 'worker.key');
   const phone = (owner: string) =>
-    chatDevice((i) => (new DiscordAdapter(cfg, f.store, f.board) as any).interact(i), cfg.guildId, forum, forum, owner);
+    chatDevice({ invoke: (i) => (new DiscordAdapter(cfg, f.store, f.board) as any).interact(i), guild: cfg.guildId, forum, channel: forum, owner });
   try {
     const { agent } = await f.run('pair', alice, 'test', '--credential-file', key);
     await f.board.chats.toggle(alice, agent, 0, true, 'open');

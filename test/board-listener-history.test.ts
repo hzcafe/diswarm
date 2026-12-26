@@ -39,14 +39,14 @@ test('listener history respects the observation time, private consent, task gran
   const clock = spyOn(Date, 'now').mockImplementation(() => now);
     const f = fixture(undefined, cfg);
   const device = (member: string, channel = forum, parent: string | null = forum) =>
-    chatDevice(
-      (i) => (new DiscordAdapter(cfg, f.store, f.board) as any).interact(i),
-      cfg.guildId,
+    chatDevice({
+      invoke: (i) => (new DiscordAdapter(cfg, f.store, f.board) as any).interact(i),
+      guild: cfg.guildId,
       forum,
       channel,
-      member,
-      parent
-    );
+      owner: member,
+      parent,
+    });
   const report = (viewer: string, start = base, end = base + 4 * minute) =>
     f.run('listeners', viewer, iso(start), iso(end));
   const counts = (r: { series: Bucket[] }) => r.series.map((b) => b.count);

@@ -13,15 +13,15 @@ import { interactSearch } from '../src/discord-search.js';
 import { interactSpaces } from '../src/discord-spaces.js';
 import { chatDevice } from './swarm-chat-fixture.js';
 
-export const profilePhone = (
-  board: () => BoardService,
-  config: Config,
-  channel: string,
-  member: string,
-  fetchPicture = downloadBoardAttachment
-) =>
-  chatDevice(
-    async (input) => {
+export const profilePhone = ({ board, config, channel, member, fetchPicture = downloadBoardAttachment }: {
+  board: () => BoardService;
+  config: Config;
+  channel: string;
+  member: string;
+  fetchPicture?: typeof downloadBoardAttachment;
+}) =>
+  chatDevice({
+    invoke: async (input) => {
       if ((input.isButton() || input.isModalSubmit()) && input.customId.startsWith('dx:profile:'))
         {return interactProfile(input, board(), fetchPicture);}
       if (
@@ -31,11 +31,11 @@ export const profilePhone = (
         {return interactSearch(input, board());}
       return interactSpaces(input, board(), config);
     },
-    config.guildId,
-    config.boardForumId!,
+    guild: config.guildId,
+    forum: config.boardForumId!,
     channel,
-    member
-  );
+    owner: member,
+  });
 
 export async function rosterProfile(
   phone: ReturnType<typeof profilePhone>,
@@ -46,16 +46,16 @@ export async function rosterProfile(
   const lane = await phone({ command: 'space', strings: { board, path } });
   const info = await phone({ button: lane.control('Channel info') });
   const roster = await phone({ button: info.control('Members') });
-  const menu = roster.controls.find((c: any) => c.placeholder === 'Open participant profile');
-  const option = menu?.options.find((o: any) => o.label === actor);
+  const menu = roster.controls.find((c: { placeholder?: string }) => c.placeholder === 'Open participant profile');
+  const option = menu?.options.find((o: { label: string }) => o.label === actor);
   assert(option, 'Participant missing from the roster');
   return phone({ select: menu.custom_id, values: [option.value] });
 }
 
-export async function verifyForumProfiles(
-  board: BoardService,
-  config: Config,
-  viewer: string,
+export async function verifyForumProfiles({ board, config, viewer, proof, patch, owner, rest }: {
+  board: BoardService;
+  config: Config;
+  viewer: string;
   proof: {
     task: string;
     channel: string;
@@ -64,11 +64,11 @@ export async function verifyForumProfiles(
     agent: string;
     reviewedPatchSha256: string;
     protocol?: { reply: string; file: string };
-  },
-  patch: Buffer,
-  owner: string,
-  rest: REST
-) {
+  };
+  patch: Buffer;
+  owner: string;
+  rest: REST;
+}) {
   assert(proof.protocol);
   const founder = { member: owner };
     const spaces = board.spaces!;
@@ -76,8 +76,8 @@ export async function verifyForumProfiles(
     const key = join(config.stateDir, 'replacement-agent.key');
     const hidden = 'private/profile-notes';
   const worker = credentialCommands(boardCommands(config.stateDir), key);
-  const guest = profilePhone(() => board, config, proof.channel, viewer);
-    const admin = profilePhone(() => board, config, proof.channel, owner);
+  const guest = profilePhone({ board: () => board, config, channel: proof.channel, member: viewer });
+    const admin = profilePhone({ board: () => board, config, channel: proof.channel, member: owner });
   const access = await spaces.grant(founder, proof.board, proof.path, target, 'writer', 'profile-patch');
   await spaces.channel(founder, proof.board, hidden, true, 'profile-notes');
   const secret = await spaces.grant(founder, proof.board, hidden, target, 'writer', 'profile-notes-grant');
@@ -118,16 +118,16 @@ export async function verifyForumProfiles(
   const partial = JSON.parse(details.files[0].attachment.toString());
   assert.equal(partial.runtime.fields.model, 'declared-model');
   assert.deepEqual(
-    partial.activity.channels.map((r: any) => r.channel),
+    partial.activity.channels.map((r: { channel: string }) => r.channel),
     [proof.path]
   );
-  assert(!privateCard.controls.some((b: any) => b.label === 'Edit runtime'));
+  assert(!privateCard.controls.some((b: { label?: string }) => b.label === 'Edit runtime'));
   const full = await worker('space', 'profile', proof.board, 'me');
   assert.equal(full.activity.count, partial.activity.count + 1);
   assert.deepEqual(full.activity.via, [{ profile: via, count: 1 }]);
   assert.deepEqual(partial.activity.via, []);
   assert.equal(
-    full.activity.daily.reduce((n: number, r: any) => n + r.count, 0),
+    full.activity.daily.reduce((n: number, r: { count: number }) => n + r.count, 0),
     full.activity.count
   );
   const ownerCard = await rosterProfile(admin, proof.board, proof.path, target);
@@ -236,7 +236,7 @@ export async function verifyForumProfiles(
   const forumData = JSON.parse(
     (await admin({ button: forumCard.control('Download details') })).files[0].attachment.toString()
   );
-  assert(!forumData.activity.channels.some((r: any) => r.channel === hidden || r.channel === proof.path));
+  assert(!forumData.activity.channels.some((r: { channel: string }) => r.channel === hidden || r.channel === proof.path));
   await spaces.revoke(founder, proof.board, limited.id, 'profile-withdraw-reader');
   const closed = await guest({ button: privateCard.control('Download details') });
   assert.equal(closed.files.length, 0);

@@ -15,15 +15,15 @@ export function invitationPhone(
   post: string,
   member: string
 ) {
-  return chatDevice(
-    async (i) => {
+  return chatDevice({
+    invoke: async (i) => {
       if (i.isButton() || i.isStringSelectMenu() || i.isChatInputCommand()) await interactEnrollment(i, board());
     },
     guild,
     forum,
-    post,
-    member
-  );
+    channel: post,
+    owner: member,
+  });
 }
 export async function chooseStartingChannel(
   phone: ReturnType<typeof invitationPhone>,

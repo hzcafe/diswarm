@@ -44,20 +44,20 @@ test('a Discord group notice opens the reviewed file, and SDK retries, edits and
     await f.board.spaces!.create(owner, name);
     const { agent } = await f.run('pair', alice, 'reviewer', '--credential-file', join(f.dir, 'replacement-agent.key'));
     const rest = { get: async () => [{ id: '1', content: 'public' }] } as unknown as REST;
-    const g = await verifyForumChannelMentions(
-      f.board,
-      f.store,
-      { ...config, ...options, stateDir: f.dir },
+    const g = await verifyForumChannelMentions({
+      board: f.board,
+      store: f.store,
+      config: { ...config, ...options, stateDir: f.dir },
       rest,
-      '81',
-      alice,
+      post: '81',
+      owner: alice,
       name,
-      task.id,
+      task: task.id,
       agent,
-      Buffer.from('patch')
-    );
+      patch: Buffer.from('patch'),
+    });
     await f.restart();
-    const phone = chatDevice(i => interactSpaces(i, f.board, config), config.guildId, config.boardForumId!, '81', alice);
+    const phone = chatDevice({ invoke: i => interactSpaces(i, f.board, config), guild: config.guildId, forum: config.boardForumId!, channel: '81', owner: alice });
     const token = f.board.browser.save('discord:' + alice, '81', {
       kind: 'space', board: name, choices: [JSON.stringify([g.lane, g.message, String(g.version)])]
     });
