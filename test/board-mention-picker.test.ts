@@ -19,18 +19,18 @@ test('picker delivery, departed agent, replay, file and original private search 
     await f.board.spaces!.create(owner, name);
     const { agent } = await f.run('pair', alice, 'reviewer', '--credential-file', join(f.dir, 'replacement-agent.key'));
     const rest = { get: async () => [{ id: '1', content: 'public' }] } as unknown as REST;
-    const result = await verifyForumRecipientPicker(
-      f.board,
-      f.store,
-      { ...config, ...opts, stateDir: f.dir },
+    const result = await verifyForumRecipientPicker({
+      board: f.board,
+      store: f.store,
+      config: { ...config, ...opts, stateDir: f.dir },
       rest,
-      '81',
-      alice,
+      post: '81',
+      owner: alice,
       name,
-      task.id,
+      task: task.id,
       agent,
-      Buffer.from('patch')
-    );
+      patch: Buffer.from('patch'),
+    });
     await f.restart();
     expect((await f.board.spaces!.mentions(owner, name, result.lane)).items.map((m) => m.message)).toEqual([
       result.answer

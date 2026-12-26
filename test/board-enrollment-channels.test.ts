@@ -15,8 +15,8 @@ test('a multi-Board invitation checks every authority before spending a slot and
   });
   const creator = { member: manager };
     const guest = 'discord:' + alice;
-  const phone = invitationPhone(() => f.board, config.guildId, forum, '81', alice);
-    const staff = invitationPhone(() => f.board, config.guildId, forum, '81', otherOperator);
+  const phone = invitationPhone({ board: () => f.board, guild: config.guildId, forum, post: '81', member: alice });
+    const staff = invitationPhone({ board: () => f.board, guild: config.guildId, forum, post: '81', member: otherOperator });
   const src = join(f.dir, 'i.key');
     const key = join(f.dir, 'worker.key');
     const next = join(f.dir, 'next.key');
@@ -47,8 +47,8 @@ test('a multi-Board invitation checks every authority before spending a slot and
     const { id } = await f.run('enrollment', 'prepare', alice, '2', 'never', '--invite-file', src);
     const home = () => phone({ command: 'invitations', strings: { id } });
     const old = (await home()).control('Activate invitation');
-    await chooseStartingChannel(phone, id, 'alpha', 'scope', 'read');
-    await chooseStartingChannel(phone, id, 'beta', 'scope', 'write');
+    await chooseStartingChannel(phone, { id, board: 'alpha', path: 'scope', rights: 'read' });
+    await chooseStartingChannel(phone, { id, board: 'beta', path: 'scope', rights: 'write' });
     expect((await phone({ button: old })).content).toContain('changed');
     const oph = await staff({ command: 'invitations', strings: { id } });
     const priv = await staff({ button: oph.control('Starting channels') });
@@ -91,7 +91,7 @@ test('a channel manager can enroll their worker on the managed path and remove i
   });
   const founder = { member: manager };
     const spaces = f.board.spaces!;
-  const phone = invitationPhone(() => f.board, config.guildId, forum, '81', alice);
+  const phone = invitationPhone({ board: () => f.board, guild: config.guildId, forum, post: '81', member: alice });
   const src = join(f.dir, 'invite.key');
     const key = join(f.dir, 'worker.key');
   try {
@@ -100,7 +100,7 @@ test('a channel manager can enroll their worker on the managed path and remove i
     await spaces.channel(founder, 'studio', 'shared', false, 'shared');
     await spaces.grant(founder, 'studio', 'owned', 'discord:' + alice, 'manager', 'manage-owned');
     const { id } = await f.run('enrollment', 'prepare', alice, '1', 'never', '--invite-file', src);
-    const edited = await chooseStartingChannel(phone, id, 'studio', 'owned', 'write');
+    const edited = await chooseStartingChannel(phone, { id, board: 'studio', path: 'owned', rights: 'write' });
     const legacy = {
       kind: 'enrollmentInvite' as const,
       id,
@@ -130,7 +130,7 @@ test('a failed guest grant rolls back the worker, every grant and the invitation
   const f = fixture(undefined, { allowedUserIds: [alice], boardOperatorUserIds: [alice], boardSpaces: true });
   const founder = { member: alice };
     const spaces = f.board.spaces!;
-  const phone = invitationPhone(() => f.board, config.guildId, forum, '81', alice);
+  const phone = invitationPhone({ board: () => f.board, guild: config.guildId, forum, post: '81', member: alice });
   const src = join(f.dir, 'invite.key');
     const key = join(f.dir, 'worker.key');
     const next = join(f.dir, 'other.key');
@@ -139,7 +139,7 @@ test('a failed guest grant rolls back the worker, every grant and the invitation
     for (const name of ['zeta', 'alpha']) {
       await spaces.create(founder, name);
       await spaces.channel(founder, name, 'notes', true, 'notes');
-      await chooseStartingChannel(phone, id, name, 'notes', 'write');
+      await chooseStartingChannel(phone, { id, board: name, path: 'notes', rights: 'write' });
     }
     const card = await phone({ command: 'invitations', strings: { id } });
     expect((await phone({ button: card.control('Activate invitation') })).content).toContain('Active');

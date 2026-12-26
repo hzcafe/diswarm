@@ -165,18 +165,18 @@ test('mobile and paired CLI follow a source reference to the reviewed attachment
     );
     const task = f.root('Reviewed channel references', '81');
     const { verifyForumReferences } = await import('../scripts/swarm-references-fixture.js');
-    const result = await verifyForumReferences(
-      f.board,
-      f.store,
-      { ...config, ...options, stateDir: f.dir },
-      { get: async () => [{ id: '1', content: 'public' }] } as any,
-      '81',
-      alice,
+    const result = await verifyForumReferences({
+      board: f.board,
+      store: f.store,
+      config: { ...config, ...options, stateDir: f.dir },
+      rest: { get: async () => [{ id: '1', content: 'public' }] } as any,
+      post: '81',
+      owner: alice,
       name,
-      task.id,
+      task: task.id,
       agent,
-      Buffer.from('patch')
-    );
+      patch: Buffer.from('patch'),
+    });
     expect(result.bytes).toBe(5);
   } finally {
     await f.close();

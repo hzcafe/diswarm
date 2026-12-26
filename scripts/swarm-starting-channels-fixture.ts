@@ -8,13 +8,13 @@ import { interactEnrollment } from '../src/discord-enrollment.js';
 import { openBoardConnection } from '../src/board-connect.js';
 import { chatDevice } from './swarm-chat-fixture.js';
 
-export function invitationPhone(
-  board: () => BoardService,
-  guild: string,
-  forum: string,
-  post: string,
-  member: string
-) {
+export function invitationPhone({ board, guild, forum, post, member }: {
+  board: () => BoardService;
+  guild: string;
+  forum: string;
+  post: string;
+  member: string;
+}) {
   return chatDevice({
     invoke: async (i) => {
       if (i.isButton() || i.isStringSelectMenu() || i.isChatInputCommand()) await interactEnrollment(i, board());
@@ -27,14 +27,11 @@ export function invitationPhone(
 }
 export async function chooseStartingChannel(
   phone: ReturnType<typeof invitationPhone>,
-  id: string,
-  board: string,
-  path: string,
-  rights: 'read' | 'write'
+  { id, board, path, rights }: { id: string; board: string; path: string; rights: 'read' | 'write' }
 ) {
   const pick = async (card: Awaited<ReturnType<typeof phone>>, label: string, option: string) => {
-    const menu = card.controls.find((c: any) => c.placeholder === label);
-    const item = menu?.options.find((o: any) => o.label === option);
+    const menu = card.controls.find((c: { placeholder?: string }) => c.placeholder === label);
+    const item = menu?.options.find((o: { label: string }) => o.label === option);
     assert(item, 'Missing ' + option + ' in ' + label + ' ' + JSON.stringify(card.embeds));
     return phone({ select: card.control(label), values: [item.value] });
   };
@@ -48,23 +45,23 @@ export async function chooseStartingChannel(
   return edited;
 }
 
-export async function verifyStartingChannels(
-  board: BoardService,
-  config: Config,
-  post: string,
-  manager: string,
-  member: string,
+export async function verifyStartingChannels({ board, config, post, manager, member, proof, patch }: {
+  board: BoardService;
+  config: Config;
+  post: string;
+  manager: string;
+  member: string;
   proof: {
     task: string;
     board: string;
     path: string;
     protocol?: { reply: string; file: string };
     reviewedPatchSha256: string;
-  },
-  patch: Buffer
-) {
+  };
+  patch: Buffer;
+}) {
   assert(proof.protocol);
-  const phone = invitationPhone(() => board, config.guildId, board.tasks.forum, post, member);
+  const phone = invitationPhone({ board: () => board, guild: config.guildId, forum: board.tasks.forum, post, member });
   const cli = boardCommands(config.stateDir);
   const file = (name: string) => join(config.stateDir, name);
   const invite = file('starting-invite.key');
@@ -94,8 +91,8 @@ export async function verifyStartingChannels(
   await guest(secondBoard, 'invite-write', notes);
   const draft = await cli('enrollment', 'prepare', member, '3', 'never', '--invite-file', invite);
   const prior = await phone({ command: 'invitations', strings: { id: draft.id } });
-  await chooseStartingChannel(phone, draft.id, proof.board, proof.path, 'read');
-  await chooseStartingChannel(phone, draft.id, secondBoard, notes, 'write');
+  await chooseStartingChannel(phone, { id: draft.id, board: proof.board, path: proof.path, rights: 'read' });
+  await chooseStartingChannel(phone, { id: draft.id, board: secondBoard, path: notes, rights: 'write' });
   assert((await phone({ button: prior.control('Activate invitation') })).content.includes('changed'));
   const prepared = await phone({ command: 'invitations', strings: { id: draft.id } });
   assert((await phone({ button: prepared.control('Activate invitation') })).content.includes('Active'));

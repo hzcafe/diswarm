@@ -30,17 +30,17 @@ test('operator-designated reader observes a private channel and a disclosed Boar
     const pair = await f.run('dm', 'open', 'discord:' + bob, '--credential-file', key);
     const { version } = await dm.view({ member: bob }, pair.id);
     await dm.sendFile({ member: bob }, pair.id, version, 'send', '', 'reviewed.patch', async () => data);
-    const check = await verifyReaderAgent(
-      f.board,
-      { ...config, stateDir: f.dir },
-      '99',
+    const check = await verifyReaderAgent({
+      board: f.board,
+      config: { ...config, stateDir: f.dir },
+      post: '99',
       operator,
-      name,
-      'private',
-      pair.id,
-      key,
-      data
-    );
+      space: name,
+      path: 'private',
+      pair: pair.id,
+      senderKey: key,
+      patch: data,
+    });
     expect(check.sha256).toBe(sha);
     await expect(f.board.agentAccess.preview(alice, agent, 'make-reader')).rejects.toThrow('unavailable');
     await expect(f.board.agentAccess.preview(operator, agent, 'make-reader')).rejects.toThrow('unavailable');

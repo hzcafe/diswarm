@@ -68,7 +68,7 @@ export async function verifyGeneratedPlan({ ctx, seed, dir, signal, chooseModel 
 }) {
   const { store, board, adapter, forum, task } = ctx;
   const workerModel = chooseModel ? await choosePilotModel(ctx) : undefined;
-  const run = await startPilotPipeline(ctx, undefined, true, undefined, workerModel);
+  const run = await startPilotPipeline(ctx, { automatic: true, workerModel });
   console.log('Planning run', run, 'in post', task.channel);
   const key = 'board-run:' + forum.forum + ':' + run;
   for (;;) {

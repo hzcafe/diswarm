@@ -15,7 +15,7 @@ export async function submitJoinedPatch(ctx: Context, dir: string, signal: Abort
   const key = join(dir, 'pilot-member.key');
   const command = (...args: string[]) => boardCli(dir, [...args, '--credential-file', key], signal).then(JSON.parse);
   const { agent } = await command('pair', ctx.forum.bot, 'joined-checkout');
-  const run = await startPilotPipeline(ctx, agent);
+  const run = await startPilotPipeline(ctx, { agent });
   const offered = await command('run-work', 'list', run);
   assert.deepEqual(
     offered.map((i: { task: string }) => i.task),
@@ -59,7 +59,7 @@ export async function readJoinedPatch(
 ) {
   const task = await board.readTask(ctx.task.id);
   assert.equal(task.reviewedPatch?.hash, guest.hash);
-  const entry = task.reviewedPatch!.entry;
+  const entry = task.reviewedPatch.entry;
     const post = ctx.task.channel!;
   await ctx.adapter.deliverNativeCards();
   const receipt = ctx.store.db

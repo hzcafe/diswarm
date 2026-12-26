@@ -10,18 +10,18 @@ import type { Store } from '../src/store.js';
 import { interactSpaces } from '../src/discord-spaces.js';
 import { chatDevice, verifyPrivateForumBodies } from './swarm-chat-fixture.js';
 
-export async function verifyForumReferences(
-  board: BoardService,
-  store: Store,
-  config: Config,
-  rest: REST,
-  post: string,
-  owner: string,
-  name: string,
-  task: string,
-  agent: string,
-  patch: Buffer
-) {
+export async function verifyForumReferences({ board, store, config, rest, post, owner, name, task, agent, patch }: {
+  board: BoardService;
+  store: Store;
+  config: Config;
+  rest: REST;
+  post: string;
+  owner: string;
+  name: string;
+  task: string;
+  agent: string;
+  patch: Buffer;
+}) {
   const spaces = board.spaces!;
     const reader = { member: owner };
     const target = 'agent:' + agent;

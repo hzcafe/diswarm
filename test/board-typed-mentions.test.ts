@@ -125,18 +125,18 @@ test('scripted phone and paired SDK address one another by name and read back th
     );
     const { verifyForumTypedMentions } = await import('../scripts/swarm-typed-mentions-fixture.js');
     const { config } = await import('./board-navigation-fixture.js');
-    const result = await verifyForumTypedMentions(
-      f.board,
-      f.store,
-      { ...config, boardSpaces: true, stateDir: f.dir },
-      { get: async () => [{ id: '1', content: 'public' }] } as any,
-      '81',
-      alice,
+    const result = await verifyForumTypedMentions({
+      board: f.board,
+      store: f.store,
+      config: { ...config, boardSpaces: true, stateDir: f.dir },
+      rest: { get: async () => [{ id: '1', content: 'public' }] } as any,
+      post: '81',
+      owner: alice,
       name,
-      task.id,
+      task: task.id,
       agent,
-      Buffer.from('patch')
-    );
+      patch: Buffer.from('patch'),
+    });
     expect(result.bytes).toBe(5);
   } finally {
     await f.close();

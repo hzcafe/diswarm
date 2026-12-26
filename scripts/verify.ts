@@ -22,6 +22,8 @@ export const ruleChecks = ['test/prose.test.ts', 'test/invariants.test.ts', 'tes
 const timeout = '--timeout=20000';
 
 type Step = { name: string; command: string[] } | { name: string; skip: string };
+const types = () => ({ name: 'types', command: ['bun', 'run', 'check'] });
+const rules = (): Step => ({ name: 'rule checks', command: ['bun', 'test', ...ruleChecks, timeout] });
 const full = () => [types(), { name: 'every test', command: ['bun', 'test', timeout] }, { name: 'build', command: ['bun', 'run', 'build'] }];
 
 export const tiers = {
@@ -52,9 +54,6 @@ export const tiers = {
   forum: (mode?: string) => mode ? forumChecks(mode) : offlineForum(),
   live: (name?: string) => [{ name: 'live checks', command: ['bun', 'scripts/live/run.ts', ...(name ? [name] : [])] }],
 } satisfies Record<string, (argument?: string) => Step[]>;
-
-const types = () => ({ name: 'types', command: ['bun', 'run', 'check'] });
-const rules = (): Step => ({ name: 'rule checks', command: ['bun', 'test', ...ruleChecks, timeout] });
 
 function offlineForum() {
   const tests = readdirSync(new URL('../test/', import.meta.url))
@@ -105,7 +104,7 @@ if (import.meta.main) {
     const seconds = ((Date.now() - started) / 1000).toFixed(0);
     if (exitCode !== 0) {
       console.error(`✗ ${step.name} failed after ${seconds}s. Rerun it alone with: ${step.command.join(' ')}`);
-      process.exit(exitCode ?? 1);
+      process.exit(exitCode || 1);
     }
     console.log(`✓ ${step.name} (${seconds}s)`);
   }

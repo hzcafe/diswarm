@@ -162,18 +162,18 @@ test('the private read-position fixture verifies the same patch and keeps actor 
     const { agent } = await f.run('pair', alice, 'reviewer', '--credential-file', join(f.dir, 'replacement-agent.key'));
     const task = f.root('Channel read positions', '81');
     const { verifyForumReadPositions } = await import('../scripts/swarm-read-positions-fixture.js');
-    const result = await verifyForumReadPositions(
-      f.board,
-      f.store,
-      { ...config, ...options, stateDir: f.dir },
-      { get: async () => [{ id: '1', content: 'public' }] } as unknown as REST,
-      '81',
-      alice,
-      board,
-      task.id,
+    const result = await verifyForumReadPositions({
+      board: f.board,
+      store: f.store,
+      config: { ...config, ...options, stateDir: f.dir },
+      rest: { get: async () => [{ id: '1', content: 'public' }] } as unknown as REST,
+      post: '81',
+      owner: alice,
+      name: board,
+      task: task.id,
       agent,
-      Buffer.from('patch')
-    );
+      patch: Buffer.from('patch'),
+    });
     expect(result.bytes).toBe(5);
   } finally {
     await f.close();

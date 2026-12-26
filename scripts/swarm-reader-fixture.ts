@@ -9,18 +9,18 @@ import type { Config } from '../src/config.js';
 import { interactAgentAccess } from '../src/discord-agent-access.js';
 import { chatDevice } from './swarm-chat-fixture.js';
 
-export async function verifyReaderAgent(
-  board: BoardService,
-  config: Config,
-  post: string,
-  operator: string,
-  space: string,
-  path: string,
-  pair: string,
-  senderKey: string,
-  patch: Buffer,
-  channelFile?: { reply: string; file: string }
-) {
+export async function verifyReaderAgent({ board, config, post, operator, space, path, pair, senderKey, patch, channelFile }: {
+  board: BoardService;
+  config: Config;
+  post: string;
+  operator: string;
+  space: string;
+  path: string;
+  pair: string;
+  senderKey: string;
+  patch: Buffer;
+  channelFile?: { reply: string; file: string };
+}) {
   const cli = (key: string, ...args: string[]) =>
     boardCli(config.stateDir, [...args, '--credential-file', key]).then(JSON.parse);
   const phone = chatDevice({
@@ -71,7 +71,7 @@ export async function verifyReaderAgent(
   await assert.rejects(cli(key, 'space', 'post', space, path, 'reader write'), /unavailable/i);
   const connection = await openBoardConnection(config.stateDir, space, path, key);
   try {
-    const sdk = (route: string, options: RequestInit = {}) =>
+    const sdk = (route: string, options: Omit<RequestInit, 'headers'> & { headers?: Record<string, string> } = {}) =>
       fetch(connection.url + route, {
         ...options,
         headers: {

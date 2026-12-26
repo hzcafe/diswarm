@@ -153,17 +153,17 @@ test('a managed reply names its watcher as causal parent only under that watcher
 test('Discord previews, duplicate confirmation, scoped reads and stop controls complete the watcher workflow', async () => {
   const x = await setup();
   try {
-    const r = await verifyForumWatchers(
-      x.f.board,
-      { ...config, stateDir: x.f.dir, boardSpaces: true, boardOperatorUserIds: [alice] },
-      '81',
-      alice,
-      x.agent,
-      x.key,
-      x.name,
-      'fixture-task',
-      'fixture-sha'
-    );
+    const r = await verifyForumWatchers({
+      board: x.f.board,
+      config: { ...config, stateDir: x.f.dir, boardSpaces: true, boardOperatorUserIds: [alice] },
+      channel: '81',
+      owner: alice,
+      agent: x.agent,
+      key: x.key,
+      name: x.name,
+      task: 'fixture-task',
+      sha256: 'fixture-sha',
+    });
     expect(r.cycles).toBe(2);
     expect(r.replies).toHaveLength(4);
   } finally {

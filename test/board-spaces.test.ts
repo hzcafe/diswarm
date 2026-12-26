@@ -142,17 +142,18 @@ test('mobile grant confirmation and a paired worker use the same named authority
     const bytes=Buffer.from('fixture patch');
     await Bun.write(patch,bytes);
     const digest=new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
-    const result = await verifyForumSpaces(
-      f.board,
-      f.store,
-      { ...config, boardSpaces: true, stateDir: f.dir, boardOperatorUserIds: [alice] },
+    const result = await verifyForumSpaces({
+      board: f.board,
+      store: f.store,
+      config: { ...config, boardSpaces: true, stateDir: f.dir, boardOperatorUserIds: [alice] },
       rest,
-      '81',
-      alice,
+      channel: '81',
+      owner: alice,
       agent,
-      task.id,
-      digest,patch
-    );
+      task: task.id,
+      sha256: digest,
+      patch,
+    });
     expect(result).toMatchObject({
       task: task.id,
       path: 'reviews/patch',

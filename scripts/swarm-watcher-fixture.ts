@@ -5,17 +5,17 @@ import { interactSpaces } from '../src/discord-spaces.js';
 import type { Config } from '../src/config.js';
 import { chatDevice } from './swarm-chat-fixture.js';
 
-export async function verifyForumWatchers(
-  board: BoardService,
-  config: Config,
-  channel: string,
-  owner: string,
-  agent: string,
-  key: string,
-  name: string,
-  task: string,
-  sha256: string
-) {
+export async function verifyForumWatchers({ board, config, channel, owner, agent, key, name, task, sha256 }: {
+  board: BoardService;
+  config: Config;
+  channel: string;
+  owner: string;
+  agent: string;
+  key: string;
+  name: string;
+  task: string;
+  sha256: string;
+}) {
   const lane = 'automation/watchers';
     const member = { member: owner };
     const marker = 'Private watcher review ' + task + ' ' + sha256;
@@ -61,22 +61,23 @@ export async function verifyForumWatchers(
     const generations = (await spaces.listWatchers(member, name, lane)).items.map((w) => w.generation);
     assert.equal(generations.length, 2);
     const deadline = Date.now() + 360_000;
-    for (const gen of generations) {
+    const settle = async (gen: (typeof generations)[number]) => {
       for (;;) {
         const w = await spaces.inspectWatcher(member, name, lane, gen);
-        if (w.effects.some((e) => e.state === 'cycle' && e.acked)) break;
+        if (w.effects.some((e) => e.state === 'cycle' && e.acked)) return;
         if (Date.now() > deadline)
           {throw new Error('Watcher effects did not settle in time: ' + w.state + ' ' + (w.detail ?? ''));}
         await Bun.sleep(1000);
       }
-    }
+    };
+    for (const gen of generations) await settle(gen);
     const feed = await fetch(client.url + '/messages?channel=' + lane, {
       headers: { authorization: 'Bearer ' + client.token }
     });
     assert(feed.ok);
     const { messages } = await feed.json();
     assert.equal(messages.length, 5);
-    assert.equal(messages.filter((m: any) => m.re === source && m.noSync).length, 4);
+    assert.equal(messages.filter((m: { re?: unknown; noSync?: boolean }) => m.re === source && m.noSync).length, 4);
     const effects = (
       await Promise.all(generations.map((gen) => spaces.inspectWatcher(member, name, lane, gen)))
     ).flatMap((w) => w.effects);

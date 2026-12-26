@@ -11,18 +11,18 @@ import { openBoardConnection } from '../src/board-connect.js';
 import { interactSpaces } from '../src/discord-spaces.js';
 import { chatDevice, verifyPrivateForumBodies } from './swarm-chat-fixture.js';
 
-export async function verifyForumRecipientPicker(
-  board: BoardService,
-  store: Store,
-  config: Config,
-  rest: REST,
-  post: string,
-  owner: string,
-  name: string,
-  task: string,
-  agent: string,
-  patch: Uint8Array
-) {
+export async function verifyForumRecipientPicker({ board, store, config, rest, post, owner, name, task, agent, patch }: {
+  board: BoardService;
+  store: Store;
+  config: Config;
+  rest: REST;
+  post: string;
+  owner: string;
+  name: string;
+  task: string;
+  agent: string;
+  patch: Uint8Array;
+}) {
   const spaces = board.spaces!;
     const reader = { member: owner };
     const lane = 'picker/review-' + task.slice(0, 8);

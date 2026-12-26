@@ -11,18 +11,18 @@ import { chatDevice, verifyPrivateForumBodies } from './swarm-chat-fixture.js';
 import type { Config } from '../src/config.js';
 import type { Store } from '../src/store.js';
 
-export async function verifyForumSpaces(
-  board: BoardService,
-  store: Store,
-  config: Config,
-  rest: REST,
-  channel: string,
-  owner: string,
-  agent: string,
-  task: string,
-  sha256: string,
-  patch?: string
-) {
+export async function verifyForumSpaces({ board, store, config, rest, channel, owner, agent, task, sha256, patch }: {
+  board: BoardService;
+  store: Store;
+  config: Config;
+  rest: REST;
+  channel: string;
+  owner: string;
+  agent: string;
+  task: string;
+  sha256: string;
+  patch?: string;
+}) {
   const phone = chatDevice({
     invoke: (i) => interactSpaces(i, board, config),
     guild: config.guildId,
@@ -57,14 +57,14 @@ export async function verifyForumSpaces(
   assert.equal((await worker('list')).items[0].name, name);
   const read = await worker('history', name, path);
   assert.deepEqual(
-    read.items.map((m: any) => m.text),
+    read.items.map((m: { text: string }) => m.text),
     [ref]
   );
   const privateReply = 'Private worker read-back ' + randomUUID();
   const ack = await worker('post', name, path, privateReply, '--request-id', 'read-review');
   assert.deepEqual(await worker('post', name, path, privateReply, '--request-id', 'read-review'), ack);
   const newest = await phone({ command: 'space', strings: { board: name, path } });
-  assert(newest.embeds.some((e: any) => e.description === privateReply));
+  assert(newest.embeds.some((e: { description?: string }) => e.description === privateReply));
   const connection =
     patch && (await openBoardConnection(config.stateDir, name, path, join(config.stateDir, 'replacement-agent.key')));
   let protocol: { reply: string; file: string; actor: string; bytes: number; sha256: string } | undefined;
@@ -89,8 +89,8 @@ export async function verifyForumSpaces(
       assert.equal(receipt.actor, boardPrincipal('agent:' + agent));
       assert.equal(receipt.sha256, sha256);
       const history = await phone({ command: 'space', strings: { board: name, path } });
-      const pick = history.controls.find((c: any) => c.placeholder === 'Open a message');
-      const selected = pick.options.find((o: any) => o.label.startsWith(receipt.reply + ' ·'));
+      const pick = history.controls.find((c: { placeholder?: string }) => c.placeholder === 'Open a message');
+      const selected = pick.options.find((o: { label: string }) => o.label.startsWith(receipt.reply + ' ·'));
       assert(selected);
       const detail = await phone({ select: pick.custom_id, values: [selected.value] });
       const download = await phone({ select: detail.control('Download a file'), values: ['0'] });
@@ -99,8 +99,8 @@ export async function verifyForumSpaces(
       assert.equal(createHash('sha256').update(download.files[0].attachment).digest('hex'), sha256);
       protocol = receipt;
     }
-    const pick = granted.controls.find((c: any) => c.placeholder === 'Review a grant to revoke');
-    const option = pick.options.find((o: any) => o.label.includes(agent));
+    const pick = granted.controls.find((c: { placeholder?: string }) => c.placeholder === 'Review a grant to revoke');
+    const option = pick.options.find((o: { label: string }) => o.label.includes(agent));
     assert(option);
     grantId = option.label.split(' · ')[0];
     const preview = await phone({ select: pick.custom_id, values: [option.value] });

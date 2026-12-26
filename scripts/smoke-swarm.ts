@@ -398,8 +398,8 @@ async function checkPair(signal: AbortSignal) {
           const uploadedCopy=await discord.candidate(channel,message,file,bytes.length);
           assert(uploadedCopy.bytes.equals(bytes)); assert.equal(message,droppedEvidence); assert.equal(evidencePosts,1);
           assert.equal(message,store.messageId(`board-entry:${forum}:${seq}`));
-          if (reactionsFixture) {reactionReceipt=await verifyForumReactions(board,store,config,adapter!.client.rest,actor,
-            decisionReceipt.rotatedAgent,channel,task.id,seq,message);}
+          if (reactionsFixture) {reactionReceipt=await verifyForumReactions({board,store,config,rest:adapter!.client.rest,member:actor,
+            agent:decisionReceipt.rotatedAgent,channel,task:task.id,entry:seq,message});}
           if (notesFixture) notesReceipt=await verifyForumNotes({ board, dir: root, channel: post, member: actor, task: task.id, message, bytes, file: uploadedCopy.source });
           if (searchFixture) {
             const query='"assigned worker" has:file by:agent';
@@ -540,7 +540,7 @@ async function checkPair(signal: AbortSignal) {
     store.db.exec('DROP TRIGGER dx_interrupt_handoff');
     supervisor=new Swarm(bridge,board);Object.assign(adapter!,{swarm:supervisor});
   }
-  const steer=steeredPipeline && await steerPilotReviewer({adapter:adapter!,store,forum:discord!,task},runId!,supervisor.runs,config,signal);
+  const steer=steeredPipeline && await steerPilotReviewer({adapter:adapter!,store,forum:discord!,task},{run:runId!,runs:supervisor.runs,config,signal});
   const outcome = await completion;
   const runSteer=steer && {...steer,...await readPilotSteer({adapter:adapter!,store,forum:discord!,task},board,steer,signal)};
   if (draining) {
@@ -685,13 +685,13 @@ async function checkPair(signal: AbortSignal) {
     assignmentReceipt={evidence:assignedEvidence,evidencePosts,actor:agent,task:assigned.id,epoch:finished.epoch,result,nextReady:planReceipt.successor,exit};
   }
   const activityReceipt=activity.receipt;
-  const spaceReceipt=spacesFixture&&decisionReceipt?await verifyForumSpaces(board,store,config,adapter!.client.rest,channel,actor,decisionReceipt.rotatedAgent,task.id,sha256(readFileSync(patch)),protocolFixture||readerFixture||guestFixture||enrollmentFixture||startingFixture||profileFixture||composerFixture||threadFixture?patch:undefined):undefined;
+  const spaceReceipt=spacesFixture&&decisionReceipt?await verifyForumSpaces({board,store,config,rest:adapter!.client.rest,channel,owner:actor,agent:decisionReceipt.rotatedAgent,task:task.id,sha256:sha256(readFileSync(patch)),patch:protocolFixture||readerFixture||guestFixture||enrollmentFixture||startingFixture||profileFixture||composerFixture||threadFixture?patch:undefined}):undefined;
   const dmReceipt = dmFixture && spaceReceipt && decisionReceipt ?
     await verifyForumDirectMessages({ board, store, config, rest: adapter!.client.rest, post: channel, owner: actor, worker: decisionReceipt.rotatedAgent, task: task.id, patchFile: patch }) : undefined;
-  const threadReceipt=threadFixture && spaceReceipt ? await verifyForumThread(board,config,adapter!.client.rest,actor,pilotGuest,spaceReceipt):undefined;
+  const threadReceipt=threadFixture && spaceReceipt ? await verifyForumThread({board,config,rest:adapter!.client.rest,owner:actor,guest:pilotGuest,proof:spaceReceipt}):undefined;
   const composerReceipt=composerFixture && spaceReceipt ? await verifyForumComposer({ board, config, rest: adapter!.client.rest, owner: actor, guest: pilotGuest, proof: spaceReceipt }):undefined;
   const profileReceipt=profileFixture && spaceReceipt ? await verifyForumProfiles({ board, config, viewer: pilotGuest, proof: spaceReceipt, patch: readFileSync(patch), owner: actor, rest: adapter!.client.rest }):undefined;
-  const startingReceipt=startingFixture && spaceReceipt ? await verifyStartingChannels(board,config,channel,actor,pilotGuest,spaceReceipt,readFileSync(patch)):undefined;
+  const startingReceipt=startingFixture && spaceReceipt ? await verifyStartingChannels({board,config,post:channel,manager:actor,member:pilotGuest,proof:spaceReceipt,patch:readFileSync(patch)}):undefined;
   const enrollmentReceipt = enrollmentFixture && spaceReceipt ? await verifyForumEnrollment({ board, config, post: channel, owner: actor, proof: spaceReceipt, patch: readFileSync(patch) }) : undefined;
   const guestReceipt = guestFixture && spaceReceipt ? await verifyForumGuests({ board, config, post: channel, manager: actor, owner: pilotGuest, proof: spaceReceipt, candidate: readFileSync(patch) }) : undefined;
   let readerReceipt;
@@ -701,8 +701,8 @@ async function checkPair(signal: AbortSignal) {
     const peer = await dm.permission(actor,dmReceipt.peer);
     await dm.permission(actor,dmReceipt.peer,{expected:peer.version,enabled:true,request:'reader-peer-consent'});
     try {
-      readerReceipt=await verifyReaderAgent(board,config,channel,actor,spaceReceipt.board,spaceReceipt.path,
-        dmReceipt.pair,join(root,'replacement-agent.key'),readFileSync(patch),spaceReceipt.protocol);
+      readerReceipt=await verifyReaderAgent({board,config,post:channel,operator:actor,space:spaceReceipt.board,path:spaceReceipt.path,
+        pair:dmReceipt.pair,senderKey:join(root,'replacement-agent.key'),patch:readFileSync(patch),channelFile:spaceReceipt.protocol});
     } finally {
       const current=await dm.permission(actor,dmReceipt.peer);
       await dm.permission(actor,dmReceipt.peer,{expected:current.version,enabled:false,request:'reader-peer-withdrawal'});
@@ -712,13 +712,13 @@ async function checkPair(signal: AbortSignal) {
     ? await verifyAgentAccess({ board, config, channel, owner: actor, operator: actor, agent: dmReceipt.peer, originalKey: join(root,'dm-peer.key') }) : undefined;
   const memberReceipt=memberFixture && accessReceipt ? await verifyMemberAccess({ board, config, channel, member: actor, operator: pilotModerator, agent: accessReceipt.agent, key: join(root,'reinstated.key') }) : undefined;
   const readPositionsReceipt = readPositionsFixture && spaceReceipt && decisionReceipt ?
-    await verifyForumReadPositions(board,store,config,adapter!.client.rest,channel,actor,spaceReceipt.board,task.id,decisionReceipt.rotatedAgent,readFileSync(patch)) : undefined;
+    await verifyForumReadPositions({ board, store, config, rest: adapter!.client.rest, post: channel, owner: actor, name: spaceReceipt.board, task: task.id, agent: decisionReceipt.rotatedAgent, patch: readFileSync(patch) }) : undefined;
   const referenceReceipt = referencesFixture && spaceReceipt && decisionReceipt ?
-    await verifyForumReferences(board,store,config,adapter!.client.rest,channel,actor,spaceReceipt.board,task.id,decisionReceipt.rotatedAgent,readFileSync(patch)) : undefined;
+    await verifyForumReferences({ board, store, config, rest: adapter!.client.rest, post: channel, owner: actor, name: spaceReceipt.board, task: task.id, agent: decisionReceipt.rotatedAgent, patch: readFileSync(patch) }) : undefined;
   const typedMentionReceipt = typedFixture && spaceReceipt && decisionReceipt ?
-    await verifyForumTypedMentions(board,store,config,adapter!.client.rest,channel,actor,spaceReceipt.board,task.id,decisionReceipt.rotatedAgent,readFileSync(patch)) : undefined;
+    await verifyForumTypedMentions({ board, store, config, rest: adapter!.client.rest, post: channel, owner: actor, name: spaceReceipt.board, task: task.id, agent: decisionReceipt.rotatedAgent, patch: readFileSync(patch) }) : undefined;
   const pickerReceipt=pickerFixture && spaceReceipt && decisionReceipt ?
-    await verifyForumRecipientPicker(board,store,config,adapter!.client.rest,channel,actor,spaceReceipt.board,task.id,decisionReceipt.rotatedAgent,readFileSync(patch)) : undefined;
+    await verifyForumRecipientPicker({ board, store, config, rest: adapter!.client.rest, post: channel, owner: actor, name: spaceReceipt.board, task: task.id, agent: decisionReceipt.rotatedAgent, patch: readFileSync(patch) }) : undefined;
   const mentionReceipt = mentionFixture && spaceReceipt && decisionReceipt ?
     await verifyForumChannelMentions({ board, store, config, rest: adapter!.client.rest, post: channel, owner: actor, name: spaceReceipt.board, task: task.id, agent: decisionReceipt.rotatedAgent, patch: readFileSync(patch) }) : undefined;
   const membersReceipt = membersFixture && spaceReceipt && decisionReceipt ?
@@ -739,7 +739,7 @@ async function checkPair(signal: AbortSignal) {
   }) : undefined;
   let scheduleReceipt;
   if(scheduleFixture && spaceReceipt && decisionReceipt){
-    const verified=await verifyForumSchedule(board,config,channel,actor,decisionReceipt.rotatedAgent,spaceReceipt.board,task.id,spaceReceipt.reviewedPatchSha256);
+    const verified=await verifyForumSchedule({board,config,channel,owner:actor,agent:decisionReceipt.rotatedAgent,name:spaceReceipt.board,task:task.id,sha:spaceReceipt.reviewedPatchSha256});
     const marker='Private scheduled review '+task.id+' '+spaceReceipt.reviewedPatchSha256;
     const checked=await verifyPrivateForumBodies(adapter!.client.rest,channel,[marker]);
     assert(!JSON.stringify(board.tasks.events(0,task.id)).includes(marker));
@@ -748,7 +748,7 @@ async function checkPair(signal: AbortSignal) {
   }
   let watchersReceipt;
   if(watchersFixture && spaceReceipt && decisionReceipt){
-    const verified=await verifyForumWatchers(board,config,channel,actor,decisionReceipt.rotatedAgent,join(root,'replacement-agent.key'),spaceReceipt.board,task.id,spaceReceipt.reviewedPatchSha256);
+    const verified=await verifyForumWatchers({board,config,channel,owner:actor,agent:decisionReceipt.rotatedAgent,key:join(root,'replacement-agent.key'),name:spaceReceipt.board,task:task.id,sha256:spaceReceipt.reviewedPatchSha256});
     const marker='Private watcher review '+task.id+' '+spaceReceipt.reviewedPatchSha256;
     const checked=await verifyPrivateForumBodies(adapter!.client.rest,channel,[marker,'author checked the review','reviewer checked the review']);
     assert(!JSON.stringify(board.tasks.events(0,task.id)).includes(marker));

@@ -69,7 +69,9 @@ function runId(response: Panel) {
   assert(button && button.startsWith('dx:run:view:'), response.content ?? 'Start returned no run card.');
   return button.split(':')[3]!;
 }
-export async function startPilotPipeline(ctx: Context, agent?: string, automatic=false, publish?:string, workerModel?:WorkerModel) {
+export async function startPilotPipeline(ctx: Context, { agent, automatic = false, publish, workerModel }: {
+  agent?: string; automatic?: boolean; publish?: string; workerModel?: WorkerModel;
+} = {}) {
   const panel=await press(ctx, { command: automatic ? 'plan' : 'start', agent, publish, ...workerModel });
   if(workerModel)assert(panel.content?.includes(workerModel.model) && panel.content.includes(workerModel.effort!));
   return runId(panel);
@@ -146,10 +148,7 @@ export async function guidePilotReviewer(ctx: Context, run: string) {
 // The pilot's session transport creates local smoke-<thread> channels. Only the selected reviewer's binding is writable.
 export async function steerPilotReviewer(
   ctx: Context,
-  run: string,
-  runs: SwarmRuns,
-  config: Config,
-  signal: AbortSignal
+  { run, runs, config, signal }: { run: string; runs: SwarmRuns; config: Config; signal: AbortSignal }
 ) {
   const selected = ctx.store.db.query<{ id: string; thread: string; turn: string }, string[]>(`
     SELECT w.id,w.thread,w.turn FROM board_workers w JOIN board_worker_reviews r ON r.reviewer=w.id
@@ -204,7 +203,7 @@ export async function steerPilotReviewer(
     digest: Bun.SHA256.hash(text, 'hex'),
     outcome: 'Accepted'
   });
-  return { ...row[0]!, run, marker, sessionTransport: 'scripted local worker session' };
+  return { ...row[0], run, marker, sessionTransport: 'scripted local worker session' };
 }
 export async function readPilotSteer(
   ctx: Context,
@@ -213,7 +212,7 @@ export async function readPilotSteer(
   signal: AbortSignal
 ) {
   const audit = 'Run ' + steer.run + ' · Reviewer ' + steer.worker + ' · Steer active turn · Accepted';
-  while (true) {
+  for (;;) {
     signal.throwIfAborted();
     const history = await board.history(0, ctx.task.id);
     const entries = history.filter((e) => e.text === audit && e.actor === 'discord:' + ctx.forum.bot);
