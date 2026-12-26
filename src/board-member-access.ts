@@ -18,15 +18,23 @@ function createdAt(id: string) {
   return 1420070400000 + Number(BigInt(id) >> 22n);
 }
 
+export type MemberRoster = {
+  members: readonly string[];
+  operators: readonly string[];
+  changed: (member: string, agents: string[], suspended: boolean) => void;
+};
+
 export class BoardMemberAccess {
+  private readonly members: readonly string[];
+  private readonly operators: readonly string[];
+  private readonly changed: MemberRoster['changed'];
   constructor(
     private readonly store: Store,
     private readonly forum: string,
     private readonly board: BoardService,
-    private readonly members: readonly string[],
-    private readonly operators: readonly string[],
-    private readonly changed: (member: string, agents: string[], suspended: boolean) => void
+    roster: MemberRoster
   ) {
+    ({ members: this.members, operators: this.operators, changed: this.changed } = roster);
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_member_access (
       forum TEXT NOT NULL,member TEXT NOT NULL,version INTEGER NOT NULL,suspended INTEGER NOT NULL,at INTEGER NOT NULL,reason TEXT NOT NULL,
       PRIMARY KEY(forum,member));
@@ -85,7 +93,7 @@ export class BoardMemberAccess {
     const s = this.status(target);
     const count = this.store.db
       .query<{ n: number }, [string, string]>('SELECT count(*) AS n FROM board_agents WHERE forum=? AND owner=?')
-      .get(this.forum, target)!.n;
+      .get(this.forum, target)?.n ?? 0;
     return { target, version: s.version, suspended: !!s.suspended, reason: s.reason, enrollments: count };
   }
   async inspect(member: string, target: string) {
@@ -107,7 +115,7 @@ export class BoardMemberAccess {
       const view = this.inspectTarget(target);
     reason = reason.trim();
     if (member === target || view.suspended === suspend) throw unavailable();
-    if ([...reason].length > 500 || (!suspend && reason))
+    if (Array.from(reason).length > 500 || (!suspend && reason))
       {throw new Error('A suspension can include a reason of up to 500 characters.');}
     const panel: MemberChange = {
       kind: 'memberAccess',
@@ -119,21 +127,51 @@ export class BoardMemberAccess {
     };
     return { view, panel };
   }
+  private assertConfirmable(member: string, p: MemberChange, moderatorVersion: number) {
+    if (
+      this.checkModerator(member) !== moderatorVersion ||
+      p.moderatorVersion !== moderatorVersion ||
+      p.target === member
+    )
+      {throw unavailable();}
+  }
+  private priorChange(request: string) {
+    return this.store.db.query<{ member: string; moderator: string; version: number; reason: string; suspended: number }, [string, string]>(
+      'SELECT member,moderator,version,suspended,reason FROM board_member_access_events WHERE forum=? AND request=?'
+    ).get(this.forum, request);
+  }
+  private record(member: string, p: MemberChange, request: string, version: number) {
+    const at = Math.max(Date.now(), this.status(p.target).at);
+    this.store.db
+      .query(
+        `INSERT INTO board_member_access VALUES(?,?,?,?,?,?) ON CONFLICT(forum,member) DO UPDATE SET
+    version=excluded.version,suspended=excluded.suspended,at=excluded.at,reason=excluded.reason`
+      )
+      .run(this.forum, p.target, version, Number(p.suspend), at, p.reason);
+    this.store.db
+      .query('INSERT INTO board_member_access_events VALUES(?,?,?,?,?,?,?,?)')
+      .run(this.forum, p.target, version, Number(p.suspend), at, member, p.reason, request);
+  }
+  private revokeSuspended(target: string) {
+    this.board.decisions.invalidateMemberViews(target);
+    this.store.db
+      .query('DELETE FROM board_browser_controls WHERE forum=? AND member IN (?,?)')
+      .run(this.forum, 'discord:' + target, target);
+    this.store.db
+      .query(
+        `DELETE FROM board_agent_rotations WHERE forum=? AND applied IS NULL AND agent IN
+      (SELECT agent FROM board_agents WHERE forum=? AND owner=?)`
+      )
+      .run(this.forum, this.forum, target);
+  }
   async confirm(member: string, p: MemberChange, request: string) {
     const moderatorVersion = await this.authorize(member, 'write');
     const result = this.store.db
       .transaction(() => {
-        if (
-          this.checkModerator(member) !== moderatorVersion ||
-          p.moderatorVersion !== moderatorVersion ||
-          p.target === member
-        )
-          {throw unavailable();}
+        this.assertConfirmable(member, p, moderatorVersion);
         const view = this.inspectTarget(p.target);
         const change = { member: p.target, moderator: member, version: p.version + 1, reason: p.reason };
-        const prior = this.store.db.query<typeof change & { suspended: number }, [string, string]>(
-          'SELECT member,moderator,version,suspended,reason FROM board_member_access_events WHERE forum=? AND request=?'
-        ).get(this.forum, request);
+        const prior = this.priorChange(request);
         if (prior) {
           const { suspended, ...recorded } = prior;
           if (!!suspended !== p.suspend || !isDeepStrictEqual(recorded, change)) throw unavailable();
@@ -141,33 +179,12 @@ export class BoardMemberAccess {
         }
         if (view.version !== p.version || view.suspended === p.suspend)
           {throw new Error('Member access changed. Open the current status again.');}
-        const at = Math.max(Date.now(), this.status(p.target).at);
-          const version = view.version + 1;
-        this.store.db
-          .query(
-            `INSERT INTO board_member_access VALUES(?,?,?,?,?,?) ON CONFLICT(forum,member) DO UPDATE SET
-        version=excluded.version,suspended=excluded.suspended,at=excluded.at,reason=excluded.reason`
-          )
-          .run(this.forum, p.target, version, Number(p.suspend), at, p.reason);
-        this.store.db
-          .query('INSERT INTO board_member_access_events VALUES(?,?,?,?,?,?,?,?)')
-          .run(this.forum, p.target, version, Number(p.suspend), at, member, p.reason, request);
+        this.record(member, p, request, view.version + 1);
         const agents = this.store.db
           .query<{ agent: string }, [string, string]>('SELECT agent FROM board_agents WHERE forum=? AND owner=?')
           .all(this.forum, p.target)
           .map((r) => r.agent);
-        if (p.suspend) {
-          this.board.decisions.invalidateMemberViews(p.target);
-          this.store.db
-            .query('DELETE FROM board_browser_controls WHERE forum=? AND member IN (?,?)')
-            .run(this.forum, 'discord:' + p.target, p.target);
-          this.store.db
-            .query(
-              `DELETE FROM board_agent_rotations WHERE forum=? AND applied IS NULL AND agent IN
-          (SELECT agent FROM board_agents WHERE forum=? AND owner=?)`
-            )
-            .run(this.forum, this.forum, p.target);
-        }
+        if (p.suspend) this.revokeSuspended(p.target);
         return { view: this.inspectTarget(p.target), agents };
       })
       .immediate();

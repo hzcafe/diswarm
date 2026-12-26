@@ -23,8 +23,9 @@ export class BoardNotices {
   private deadline?: number;
   private running?: Promise<void>;
   private started = false;
+  private readonly now: () => number = Date.now;
   constructor(private readonly store: Store, private readonly forum: string, private readonly eligible: (owner: string, item: number) => Promise<boolean>,
-    private readonly send?: InboxNoticeSender, private readonly now = Date.now) {
+    private readonly send?: InboxNoticeSender) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_notice_preferences(
       forum TEXT NOT NULL,owner TEXT NOT NULL,minutes INTEGER NOT NULL,quietStart INTEGER,quietEnd INTEGER,blocked INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY(forum,owner));
@@ -70,7 +71,7 @@ export class BoardNotices {
   }
   private schedule() {
     if (!this.started || !this.send || this.running) return;
-    const next = this.store.db.query<{ due: number | null }, [string]>("SELECT MIN(due) AS due FROM board_notice_batches WHERE forum=? AND state IN ('pending','sending')").get(this.forum)!.due ?? undefined;
+    const next = this.store.db.query<{ due: number | null }, [string]>("SELECT MIN(due) AS due FROM board_notice_batches WHERE forum=? AND state IN ('pending','sending')").get(this.forum)?.due ?? undefined;
     if (next === this.deadline) return;
     clearTimeout(this.timer);
     this.deadline = next;
@@ -96,31 +97,40 @@ export class BoardNotices {
         continue;
       }
       this.store.db.query("UPDATE board_notice_batches SET state='sending' WHERE id=?").run(batch.id);
-      const current = () => this.started && Boolean(this.store.db.query(`SELECT 1 FROM board_notice_batches b JOIN board_notice_preferences p
-        ON p.forum=b.forum AND p.owner=b.owner WHERE b.id=? AND b.state='sending' AND b.due<=? AND p.minutes>0 AND p.blocked=0`).get(batch.id, this.now()));
-      const allowed = async () => {
-        if (!current()) return false;
-        const rows = this.store.db.query<{ item: number }, [number]>('SELECT item FROM board_notice_items WHERE batch=?').all(batch.id);
-        for (const { item } of rows) if (await this.eligible(batch.owner, item)) return current() && afterQuietHours(this.now(), this.preferences(batch.owner)) <= this.now();
-        return false;
-      };
-      try {
-        const message = await allowed() ? await this.send(batch.owner, batch.receipt, batch.state === 'sending', allowed) : null;
-        if (message) this.store.db.query("UPDATE board_notice_batches SET state='sent',message=? WHERE id=?").run(message, batch.id);
-        else if (current()) {
-          const due = afterQuietHours(this.now(), this.preferences(batch.owner));
-          if (due > this.now()) this.store.db.query('UPDATE board_notice_batches SET due=? WHERE id=?').run(due, batch.id);
-          else this.store.db.query("UPDATE board_notice_batches SET state=? WHERE id=?").run(batch.state === 'sending' ? 'unconfirmed' : 'skipped',batch.id);
-        }
-      } catch (error) {
-        if (error instanceof InboxDMUnavailable && current()) {
-          this.store.db.transaction(() => {
-            this.store.db.query('UPDATE board_notice_preferences SET blocked=1 WHERE forum=? AND owner=?').run(this.forum, batch.owner);
-            this.store.db.query("UPDATE board_notice_batches SET state='blocked' WHERE forum=? AND owner=? AND state IN ('sending','pending')").run(this.forum, batch.owner);
-          }).immediate();
-        } else {this.store.db.query("UPDATE board_notice_batches SET attempts=attempts+1,due=MAX(due,?) WHERE id=? AND state='sending'")
-          .run(this.now() + Math.min(300_000, 1000 * 2 ** Math.min(batch.attempts, 9)), batch.id);}
-      }
+      await this.deliverBatch(batch, this.send);
     }
+  }
+  private sending(batch: Batch) {
+    return this.started && Boolean(this.store.db.query(`SELECT 1 FROM board_notice_batches b JOIN board_notice_preferences p
+      ON p.forum=b.forum AND p.owner=b.owner WHERE b.id=? AND b.state='sending' AND b.due<=? AND p.minutes>0 AND p.blocked=0`).get(batch.id, this.now()));
+  }
+  private async allowed(batch: Batch) {
+    if (!this.sending(batch)) return false;
+    const rows = this.store.db.query<{ item: number }, [number]>('SELECT item FROM board_notice_items WHERE batch=?').all(batch.id);
+    for (const { item } of rows) if (await this.eligible(batch.owner, item)) return this.sending(batch) && afterQuietHours(this.now(), this.preferences(batch.owner)) <= this.now();
+    return false;
+  }
+  private async deliverBatch(batch: Batch, send: InboxNoticeSender) {
+    const allowed = () => this.allowed(batch);
+    try {
+      const message = await allowed() ? await send(batch.owner, batch.receipt, batch.state === 'sending', allowed) : null;
+      if (message) this.store.db.query("UPDATE board_notice_batches SET state='sent',message=? WHERE id=?").run(message, batch.id);
+      else if (this.sending(batch)) this.settleUnsent(batch);
+    } catch (error) {
+      if (error instanceof InboxDMUnavailable && this.sending(batch)) this.block(batch.owner);
+      else {this.store.db.query("UPDATE board_notice_batches SET attempts=attempts+1,due=MAX(due,?) WHERE id=? AND state='sending'")
+        .run(this.now() + Math.min(300_000, 1000 * 2 ** Math.min(batch.attempts, 9)), batch.id);}
+    }
+  }
+  private settleUnsent(batch: Batch) {
+    const due = afterQuietHours(this.now(), this.preferences(batch.owner));
+    if (due > this.now()) this.store.db.query('UPDATE board_notice_batches SET due=? WHERE id=?').run(due, batch.id);
+    else this.store.db.query("UPDATE board_notice_batches SET state=? WHERE id=?").run(batch.state === 'sending' ? 'unconfirmed' : 'skipped',batch.id);
+  }
+  private block(owner: string) {
+    this.store.db.transaction(() => {
+      this.store.db.query('UPDATE board_notice_preferences SET blocked=1 WHERE forum=? AND owner=?').run(this.forum, owner);
+      this.store.db.query("UPDATE board_notice_batches SET state='blocked' WHERE forum=? AND owner=? AND state IN ('sending','pending')").run(this.forum, owner);
+    }).immediate();
   }
 }

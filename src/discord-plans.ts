@@ -74,7 +74,9 @@ https://discord.com/channels/${guild}/${current.channel}` : '') +
       const previous = interaction.options.getString('key');
       const name = previous ?? interaction.id;
       if (!/^\d{1,20}$/.test(name)) throw new Error('Use the numeric plan key from the original preview');
-      const {steps,version} = board.plans.preview(actor,name,{task:task.id,channel:channel.id,recordAfter:task.recordAfter},JSON.parse(bytes.toString('utf8')),Boolean(previous));
+      const origin = {task:task.id,channel:channel.id,recordAfter:task.recordAfter};
+      const document: unknown = JSON.parse(bytes.toString('utf8'));
+      const {steps,version} = previous ? board.plans.replacePreview(actor,name,origin,document) : board.plans.preview(actor,name,origin,document);
       const graph = steps.map((step,i) => `${i+1}. ${step.key ? '['+step.key+'] ' : ''}${step.text}` +
         (step.labels ? ' · '+Object.entries(step.labels).map(([k,v])=>k+'='+v).join(', ') : '') +
         (step.for ? ' · assigned to '+step.for : '') + (step.needs.length ? ' · needs '+step.needs.map(n => 'key' in n ? n.key : n.id).join(', ') : ''));

@@ -44,6 +44,7 @@ export function nativeEdits(db: Database, native: string, thread: string, actor:
   }
   return changes;
 }
+const snapshot = (text: string): CopySnapshot => JSON.parse(text);
 export function copyEdits(store: Store, forum: string, origin: string, native: string): CopyEdit[] {
   return store.db
     .query<{ revision: number; journal: string; before_copy: string | null }, [string, string, string]>(
@@ -53,20 +54,20 @@ export function copyEdits(store: Store, forum: string, origin: string, native: s
     .map(({ revision, journal, before_copy }) => ({
       revision,
       journal,
-      ...(before_copy ? { before: JSON.parse(before_copy) as CopySnapshot } : {})
+      ...(before_copy ? { before: snapshot(before_copy) } : {})
     }));
 }
 
+export type RecordedEdit = {
+  copy: Pick<Publication, 'origin' | 'native' | 'entry' | 'actor' | 'task'>;
+  change: NativeEdit;
+  delivery: Delivery;
+  selected: boolean;
+  before?: CopySnapshot | undefined;
+};
 // Both live publication and rollback keep the audit event and its stable message identity together.
-export function recordCopyEdit(
-  store: Store,
-  board: TaskBoard,
-  copy: Pick<Publication, 'origin' | 'native' | 'entry' | 'actor' | 'task'>,
-  change: NativeEdit,
-  delivery: Delivery,
-  selected: boolean,
-  before?: CopySnapshot
-) {
+export function recordCopyEdit(store: Store, board: TaskBoard, edit: RecordedEdit) {
+  const { copy, change, delivery, selected, before } = edit;
   const task = board.get(copy.task);
   const entry = board.revisePublishedEntry(task, copy.actor, copy.entry, {
     text: change.text, files: delivery.artifacts, replyTo: delivery.boardTask?.replyTo, at: change.at, selected
@@ -100,27 +101,44 @@ export function revisedCopy(before: Delivery, change: Change, text: string, entr
     boardTask: { ...boardTask, entry, publication: { ...publication, revision: change.revision, previousFooter } }
   };
 }
-export function publishEdits(
-  store: Store,
-  board: TaskBoard,
-  copy: Publication,
-  changes: NativeEdit[],
-  files: UploadFile[],
-  limits: ArtifactConfig
-) {
-  const known = copyEdits(store, board.forum, copy.origin, copy.native);
+export type EditPublication = { changes: NativeEdit[]; files: UploadFile[]; limits: ArtifactConfig };
+function checkKnown(known: CopyEdit[], changes: NativeEdit[]) {
   if (!changes.length || known.some(({ revision, journal }, i) => {
     const step = changes[i];
     return !step || !matchesFields(step, { revision, journal });
   }))
     {throw new Error('This writer has stale or divergent native revisions.');}
+}
+function deliveredCopy(store: Store, key: string, copy: Extract<Publication, { state: 'delivered' }>, files: UploadFile[]): Delivery {
+  const row = store.db
+    .query<
+      { payload: string },
+      [string, string, string]
+    >('SELECT payload FROM outbox WHERE key=? AND channel=? AND message=?')
+    .get(key, copy.post, copy.message);
+  if (!row) throw new Error('The original Discord copy is missing from the outbox.');
+  const delivery: Delivery = JSON.parse(row.payload);
+  if (
+    !isDeepStrictEqual(
+      delivery.artifacts ?? [],
+      files.map(({ data: _data, ...a }) => a)
+    )
+  )
+    {throw new Error('The native correction changed its original evidence.');}
+  return delivery;
+}
+export function publishEdits(store: Store, board: TaskBoard, copy: Publication, publication: EditPublication) {
+  const { changes, files, limits } = publication;
+  const known = copyEdits(store, board.forum, copy.origin, copy.native);
+  checkKnown(known, changes);
   const added = changes.slice(known.length);
   if (!added.length && copy.state !== 'incomplete') return;
   const key = 'board-entry:' + board.forum + ':' + copy.entry;
   const retain = () => {
     for (const file of files) retainBoardFile(store, { id: key + ':' + file.hash, delivery: key, file, limits });
   };
-  if (!added.length) {
+  const updated = added.at(-1);
+  if (!updated) {
     retain();
     store.db
       .query('UPDATE outbox SET pending=1,partial=1,nextAttempt=0 WHERE key=? AND message=? AND blocked=0')
@@ -129,28 +147,14 @@ export function publishEdits(
   }
   if (copy.state !== 'delivered')
     {throw new Error('Settle the original Discord copy before publishing another revision.');}
-  const row = store.db
-    .query<
-      { payload: string },
-      [string, string, string]
-    >('SELECT payload FROM outbox WHERE key=? AND channel=? AND message=?')
-    .get(key, copy.post, copy.message)!;
-  const delivery: Delivery = JSON.parse(row.payload);
-  if (
-    !isDeepStrictEqual(
-      delivery.artifacts ?? [],
-      files.map(({ data, ...a }) => a)
-    )
-  )
-    {throw new Error('The native correction changed its original evidence.');}
+  const delivery = deliveredCopy(store, key, copy, files);
   const before: CopySnapshot = {
     delivery,
     files: JSON.parse(store.getMeta('attachments:' + copy.post + ':' + copy.message) ?? '[]')
   };
-  const updated = added.at(-1)!;
   const next = revisedCopy(delivery, updated, updated.text, copy.entry);
   retain();
   for (const [i, step] of added.entries())
-    {recordCopyEdit(store, board, copy, step, delivery, step === updated, i === 0 ? before : undefined);}
+    {recordCopyEdit(store, board, { copy, change: step, delivery, selected: step === updated, before: i === 0 ? before : undefined });}
   store.revise(key, next);
 }

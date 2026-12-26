@@ -81,7 +81,7 @@ export class BoardAnalytics {
       if (this.board.discussionPartition() !== scope.partition || this.board.writerHandoff()?.state === 'sealed' || this.discussionChanged(scope))
         {throw new Error('The recorded conversation changed. Reopen the profile.');}
       signal.throwIfAborted();
-      return this.board.profiles.view(viewer, target, authors, data.activity, label);
+      return this.board.profiles.view(viewer, target, { authors, activity: data.activity, label });
     };
   }
   profile(member: string, context: string, target: string, signal?: AbortSignal) {

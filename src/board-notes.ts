@@ -1,20 +1,18 @@
-import { checked } from './validation.js';
-import { z } from 'zod';
 import { boardBearer } from './board-agent-access.js';
 import { sha256Hex, sha256Json } from './digest.js';
 import { KeyedQueue } from './keyed-queue.js';
-import { nativeRequest, openBoardAuthority, decodeBoardActor } from './board-authority.js';
+import { nativeRequest, openBoardAuthority } from './board-authority.js';
 import { join } from 'node:path';
 import type { MessageView } from '@vercel/board';
 import type { BoardService } from './board-service.js';
 import type { Store } from './store.js';
+import { blank, noteMetadata, noteRevision, type NoteVersion } from './board-notes-revision.js';
 
 import { decodeNote, maxNoteBytes } from './note-text.js';
 export { decodeNote, maxNoteBytes };
+export { noteMessage, noteRevision, noteMetadata, readNoteBody, type NoteVersion } from './board-notes-revision.js';
 const mismatchedBackup = () =>
   new Error('The notes receipt and upstream history disagree. Restore the matching Board backup.');
-const blank = { version: 0, author: null, date: null, bytes: 0, digest: sha256Hex('') };
-export type NoteVersion = Omit<typeof blank, 'author' | 'date'> & { author: string | null; date: string | null };
 export type Note = NoteVersion & { body: string };
 export type NotesAccess = {
   channel: string;
@@ -22,51 +20,14 @@ export type NotesAccess = {
   actor: string;
   check: (write: boolean) => Promise<void>;
 };
+export type NoteCommand = { localActor: string; authorization: string | null; args: string[]; request: string; body: unknown };
+type TaskNotes = { token: string | undefined; actor: string; id: string; channel: string; boundary: string };
+type Save = { access: NotesAccess; request: string; base: number; data: Buffer; scope: string; digest: string; key: string; input: string };
 export class NotesConflict extends Error {
   constructor(readonly version: number) {
     super('The notes are now at version ' + version + '. Merge your draft with that version before saving.');
   }
 }
-export const noteMessage = z.object({
-  channel: z.string(), text: z.string(), createdAt: z.string(), deleted: z.boolean(), re: z.string().nullable(),
-  by: z.object({ actor: z.string() }), labels: z.record(z.string(), z.string()), attachments: z.array(z.object({ id: z.string() }))
-});
-type NoteMessage = z.infer<typeof noteMessage>;
-
-const revisionPayload = z.object({
-  version: z.int().positive(), bytes: z.int().min(0).max(maxNoteBytes), digest: z.string().regex(/^[0-9a-f]{64}$/),
-  inline: z.unknown().optional()
-});
-type Download = (id: string) => Promise<Response>;
-
-export function noteRevision(message: NoteMessage) {
-  const invalid = 'Invalid stored note revision.';
-  const { version, bytes, digest, inline } = checked(revisionPayload, JSON.parse(message.text), invalid);
-  const author = decodeBoardActor(message.by.actor);
-  if (message.deleted || message.re !== null || author === undefined ||
-      message.labels.version !== String(version) || !/^[0-9a-f]{64}$/.test(message.labels.request ?? ''))
-    {throw new Error(invalid);}
-  return {
-    metadata: { version, author, date: message.createdAt, bytes, digest },
-    async body(download: Download) {
-      let data: Buffer;
-      if (typeof inline === 'string') {
-        if (message.attachments.length) throw new Error('The saved note has unexpected attachments.');
-        data = Buffer.from(inline, 'base64');
-      } else {
-        const id = message.attachments[0]?.id;
-        if (!id || message.attachments.length !== 1) throw new Error('The note attachment is missing or ambiguous.');
-        const response = await download(id);
-        if (!response.ok) throw new Error('The note attachment is unavailable.');
-        data = Buffer.from(await response.arrayBuffer());
-      }
-      if (data.length !== bytes || sha256Hex(data) !== digest) throw new Error('The saved note failed verification.');
-      return decodeNote(data);
-    }
-  };
-}
-export const noteMetadata = (message: NoteMessage): NoteVersion => noteRevision(message).metadata;
-export const readNoteBody = async (message: NoteMessage, download: Download) => noteRevision(message).body(download);
 
 export class BoardNotes {
   private authority?: ReturnType<typeof openBoardAuthority>;
@@ -115,19 +76,19 @@ export class BoardNotes {
       }
     };
   }
-  async command(localActor: string, authorization: string | null, args: string[], request: string, body: unknown) {
-    const [action, id, position, base] = args;
-    if (!id) throw new Error('Supply a task ID.');
+  private commandActor(localActor: string, authorization: string | null) {
     const token = boardBearer(authorization);
     if (authorization !== null && !token) throw new Error('Invalid agent credential.');
-    const actor = token ? 'agent:' + this.service.decisions.agentIdentity(token) : localActor;
+    return token ? { token, actor: 'agent:' + this.service.decisions.agentIdentity(token) } : { token, actor: localActor };
+  }
+  private commandPost(token: string | undefined, actor: string, id: string) {
     const task = token ? undefined : this.service.tasks.get(id);
-    const { channel, boundary } = task
+    return task
       ? { channel: task.channel, boundary: task.recordAfter }
       : this.service.assigned.notePost(actor, id);
-    if (!channel || !boundary || (action === 'save-notes' && position !== boundary))
-      {throw new Error('Open the notes from the current task post.');}
-    const access: NotesAccess = {
+  }
+  private taskAccess({ token, actor, id, channel, boundary }: TaskNotes): NotesAccess {
+    return {
       actor,
       channel,
       boundary,
@@ -139,11 +100,24 @@ export class BoardNotes {
           {throw new Error('Open the notes from the current task post.');}
       }
     };
+  }
+  async command(input: NoteCommand) {
+    const [action, id, position] = input.args;
+    if (!id) throw new Error('Supply a task ID.');
+    const { token, actor } = this.commandActor(input.localActor, input.authorization);
+    const { channel, boundary } = this.commandPost(token, actor, id);
+    if (!channel || !boundary || (action === 'save-notes' && position !== boundary))
+      {throw new Error('Open the notes from the current task post.');}
+    const access = this.taskAccess({ token, actor, id, channel, boundary });
+    return { boundary, ...(await this.dispatch(access, input)) };
+  }
+  private async dispatch(access: NotesAccess, { args, request, body }: NoteCommand) {
+    const [action, , position, base] = args;
     if (action === 'notes' && args.length <= 3)
-      {return { boundary, ...(await this.read(access, position === undefined ? undefined : Number(position))) };}
-    if (action === 'note-history' && args.length <= 3) return { boundary, ...(await this.history(access, position)) };
+      {return this.read(access, position === undefined ? undefined : Number(position));}
+    if (action === 'note-history' && args.length <= 3) return this.history(access, position);
     if (action === 'save-notes' && args.length === 4 && typeof body === 'string')
-      {return { boundary, ...(await this.save(access, request, Number(base), body)) };}
+      {return this.save(access, request, Number(base), body);}
     throw new Error(
       'Use notes TASK [VERSION], note-history TASK [BEFORE], or save-notes TASK BOUNDARY VERSION --file NOTES.md.'
     );
@@ -158,7 +132,7 @@ export class BoardNotes {
     const response = await this.request(access.actor, '/threads?' + query);
     if (!response.ok) throw new Error('The Board could not read the note history.');
     const result: { threads: Array<{ message: MessageView }>; older: string | null } = await response.json();
-    return { messages: result.threads.map((t) => t.message).reverse(), older: result.older };
+    return { messages: result.threads.map((t) => t.message).toReversed(), older: result.older };
   }
   private async checkBackup(access: NotesAccess) {
     const scope = this.scope(access);
@@ -190,7 +164,7 @@ export class BoardNotes {
     return { versions: messages.map(noteMetadata), older };
   }
   private async find(access: NotesAccess, version?: number) {
-    if (version === 0) return;
+    if (version === 0) return undefined;
     if (version !== undefined && (!Number.isSafeInteger(version) || version < 0))
       {throw new Error('Use a nonnegative note version.');}
     const [message] = (await this.versions(access, 1, version === undefined ? undefined : 'version=' + version))
@@ -222,84 +196,86 @@ export class BoardNotes {
     await access.check(true);
     await this.checkBackup(access);
     const scope = this.scope(access);
-      const actor = access.actor;
-      const digest = sha256Hex(data);
-    const key = sha256Json([actor, request]);
-      const input = sha256Json([base, digest]);
+    const actor = access.actor;
+    const digest = sha256Hex(data);
+    const save: Save = { access, request, base, data, scope, digest, key: sha256Json([actor, request]), input: sha256Json([base, digest]) };
     const prior = this.store.db
       .query<
         { input: string; version: number },
         [string, string, string]
       >('SELECT input,version FROM board_note_receipts WHERE scope=? AND actor=? AND request=?')
       .get(scope, actor, request);
-    const recovered = (message: MessageView) => {
-      const saved = noteMetadata(message);
-      if (saved.version !== base + 1 || saved.digest !== digest || saved.author !== actor)
-        {throw new Error('This notes request ID was already used for different content.');}
-      return saved;
-    };
     let result: NoteVersion;
-    if (prior) {
-      if (prior.input !== input) throw new Error('This notes request ID was already used for different content.');
-      const message = await this.find(access, prior.version);
-      result = message ? noteMetadata(message) : blank;
-      if (result.digest !== digest) throw mismatchedBackup();
-    } else {
-      // A process can stop after the upstream commit and before the local receipt.
-      const previous = (await this.versions(access, 1, 'request=' + key)).messages[0];
-      if (previous) {
-        result = recovered(previous);
-      } else {
-        const head = await this.find(access);
-        result = head ? noteMetadata(head) : blank;
-        if (result.version !== base) {
-          await access.check(false);
-          throw new NotesConflict(result.version);
-        }
-        if (result.digest !== digest) {
-          let inline: string | undefined;
-            let attachments: string[] = [];
-          if (data.length <= 6000) inline = data.toString('base64');
-          else {
-            await access.check(true);
-            const response = await this.request(actor, '/attachments', {
-              method: 'POST',
-              headers: { 'content-type': 'text/plain', 'x-board-filename': 'notes.md' },
-              body: new Uint8Array(data)
-            });
-            if (!response.ok) throw new Error('The Board could not store the notes file.');
-            attachments = [(await response.json()).attachment.id];
-          }
-          const version = base + 1;
-          await access.check(true);
-          const response = await this.request(actor, '/messages', nativeRequest({
-            channel: scope,
-            id: 'discordex-note-' + sha256Json([scope, version]),
-            noSync: true,
-            text: JSON.stringify({ version, bytes: data.length, digest, inline }),
-            labels: { version: String(version), request: key },
-            attachments
-          }));
-          if (response.status === 409) {
-            await access.check(false);
-            const [committed] = (await this.versions(access, 1, 'request=' + key)).messages;
-            if (!committed) {
-              const latest = await this.find(access);
-              throw new NotesConflict(latest ? noteMetadata(latest).version : 0);
-            }
-            result = recovered(committed);
-          } else {
-            if (!response.ok) throw new Error('The Board could not save the notes revision.');
-            result = recovered((await response.json()).message);
-          }
-        }
-      }
+    if (prior) result = await this.replay(save, prior);
+    else {
+      result = await this.advance(save);
       this.store.db
         .query('INSERT INTO board_note_receipts VALUES (?,?,?,?,?) ON CONFLICT(scope,actor,request) DO NOTHING')
-        .run(scope, actor, request, input, result.version);
+        .run(scope, actor, request, save.input, result.version);
     }
     await access.check(false);
     return result;
+  }
+  private recovered(save: Save, message: MessageView) {
+    const saved = noteMetadata(message);
+    if (saved.version !== save.base + 1 || saved.digest !== save.digest || saved.author !== save.access.actor)
+      {throw new Error('This notes request ID was already used for different content.');}
+    return saved;
+  }
+  private async replay(save: Save, prior: { input: string; version: number }) {
+    if (prior.input !== save.input) throw new Error('This notes request ID was already used for different content.');
+    const message = await this.find(save.access, prior.version);
+    const result = message ? noteMetadata(message) : blank;
+    if (result.digest !== save.digest) throw mismatchedBackup();
+    return result;
+  }
+  private async advance(save: Save): Promise<NoteVersion> {
+    // A process can stop after the upstream commit and before the local receipt.
+    const previous = (await this.versions(save.access, 1, 'request=' + save.key)).messages[0];
+    if (previous) return this.recovered(save, previous);
+    const head = await this.find(save.access);
+    const result = head ? noteMetadata(head) : blank;
+    if (result.version !== save.base) {
+      await save.access.check(false);
+      throw new NotesConflict(result.version);
+    }
+    if (result.digest === save.digest) return result;
+    return this.publish(save);
+  }
+  private async upload({ access, data }: Save): Promise<{ inline: string | undefined; attachments: string[] }> {
+    if (data.length <= 6000) return { inline: data.toString('base64'), attachments: [] };
+    await access.check(true);
+    const response = await this.request(access.actor, '/attachments', {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain', 'x-board-filename': 'notes.md' },
+      body: new Uint8Array(data)
+    });
+    if (!response.ok) throw new Error('The Board could not store the notes file.');
+    return { inline: undefined, attachments: [(await response.json()).attachment.id] };
+  }
+  private async publish(save: Save) {
+    const { access, scope, data, digest, key } = save;
+    const { inline, attachments } = await this.upload(save);
+    const version = save.base + 1;
+    await access.check(true);
+    const response = await this.request(access.actor, '/messages', nativeRequest({
+      channel: scope,
+      id: 'discordex-note-' + sha256Json([scope, version]),
+      noSync: true,
+      text: JSON.stringify({ version, bytes: data.length, digest, inline }),
+      labels: { version: String(version), request: key },
+      attachments
+    }));
+    if (response.status === 409) return this.raced(save);
+    if (!response.ok) throw new Error('The Board could not save the notes revision.');
+    return this.recovered(save, (await response.json()).message);
+  }
+  private async raced(save: Save) {
+    await save.access.check(false);
+    const [committed] = (await this.versions(save.access, 1, 'request=' + save.key)).messages;
+    if (committed) return this.recovered(save, committed);
+    const latest = await this.find(save.access);
+    throw new NotesConflict(latest ? noteMetadata(latest).version : 0);
   }
   async close() {
     await this.lanes.settled();

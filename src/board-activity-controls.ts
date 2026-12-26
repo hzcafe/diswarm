@@ -181,7 +181,7 @@ export class ActivityControls {
   }
   private observe({ agent, ticket, target }: Call, { filter, audience, after, matching }: Observation, held: boolean) {
     if (agent && ticket && audience) {
-      this.board.presence.observe(agent, ticket, { kind: 'activity', task: target, filter, audience }, after, matching, held);
+      this.board.presence.observe(agent, ticket, { scope: { kind: 'activity', task: target, filter, audience }, cursor: after, matching, holding: held });
     }
   }
   private follow(call: Call, scopes: ActivityScope[]) {

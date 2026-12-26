@@ -93,9 +93,9 @@ export class BoardReplyCorrections {
     const input = correctionInput(selection, revision, text);
     const park = this.board.writerHandoff();
     if (park?.state === 'native')
-      {return this.managed.correct(park, member, request, selection, revision, text, () =>
+      {return this.managed.correct(park, { member, request, selection, previous: revision, text, authorize: () =>
         this.access(member, selection)
-      );}
+      });}
     return this.board.transaction(() => {
       const { copy, task, tip } = this.sourceReply(member, selection);
       return this.board.tasks.write(actor, request, input, () => {

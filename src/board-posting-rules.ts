@@ -18,6 +18,9 @@ export type PostingRule = { id: string; source: RuleSource | 'all'; prefix: stri
 export type RuleChange = PostingRule | { id: string; action: 'remove' };
 type Policy = { version: number; rules: PostingRule[] };
 type Stored = { version: number; rules: string };
+function parseChange(change: string): RuleChange {
+  return JSON.parse(change);
+}
 export function ruleSource(input: unknown) {
   return checked(sources, input, 'Choose api, sync, schedule, watcher or client.');
 }
@@ -50,38 +53,33 @@ function proposed(rules: PostingRule[], change: RuleChange) {
   if (rules.length === 16) throw new Error('A channel supports up to 16 posting rules.');
   return [...rules, change];
 }
-export function evaluateRules(
-  rules: PostingRule[],
-  source: RuleSource,
-  kind: 'post' | 'edit',
-  original: string,
-  hasFiles = false
-) {
-  let text = original;
-    let rejection: string | null = null;
-  const labels: Record<string, string> = {};
-    const matched: string[] = [];
-  for (const rule of rules) {
-    if (
-      (rule.source !== 'all' && rule.source !== source) ||
-      !text.startsWith(rule.prefix) ||
-      (rule.action === 'label' && kind === 'edit')
-    )
-      {continue;}
-    matched.push(rule.id);
-    if (rule.action === 'reject') {
-      rejection = rule.value;
-      break;
-    }
-    if (rule.action === 'strip') text = text.slice(rule.prefix.length).trimStart();
-    else {
-      const eq = rule.value.indexOf('=');
-      labels[rule.value.slice(0, eq)] = rule.value.slice(eq + 1);
-    }
+export type RuleWrite = { kind: 'post' | 'edit'; text: string; hasFiles?: boolean };
+export type RuleApplication = { space: string; channel: string; actor: string; request: string; version: number; change: RuleChange };
+type Evaluation = { text: string; labels: Record<string, string>; matched: string[]; rejection: string | null };
+function applies(rule: PostingRule, source: RuleSource, kind: RuleWrite['kind'], text: string) {
+  return (rule.source === 'all' || rule.source === source) &&
+    text.startsWith(rule.prefix) &&
+    !(rule.action === 'label' && kind === 'edit');
+}
+function applyRule(rule: PostingRule, result: Evaluation) {
+  result.matched.push(rule.id);
+  if (rule.action === 'reject') result.rejection = rule.value;
+  else if (rule.action === 'strip') result.text = result.text.slice(rule.prefix.length).trimStart();
+  else {
+    const eq = rule.value.indexOf('=');
+    result.labels[rule.value.slice(0, eq)] = rule.value.slice(eq + 1);
   }
-  if (!rejection && matched.length && !text.trim() && !hasFiles)
-    {rejection = 'The channel’s posting rules would leave the message empty.';}
-  return { text, labels, matched, rejection };
+}
+export function evaluateRules(rules: PostingRule[], source: RuleSource, write: RuleWrite) {
+  const result: Evaluation = { text: write.text, labels: {}, matched: [], rejection: null };
+  for (const rule of rules) {
+    if (!applies(rule, source, write.kind, result.text)) continue;
+    applyRule(rule, result);
+    if (result.rejection !== null) break;
+  }
+  if (!result.rejection && result.matched.length && !result.text.trim() && !write.hasFiles)
+    {result.rejection = 'The channel’s posting rules would leave the message empty.';}
+  return result;
 }
 
 export class BoardPostingRules {
@@ -106,7 +104,7 @@ export class BoardPostingRules {
         'SELECT version,actor,changedAt,change FROM board_space_rule_versions WHERE space=? AND channel=? ORDER BY version DESC LIMIT 16'
       )
       .all(space, channel)
-      .map((r) => ({ ...r, change: JSON.parse(r.change) as RuleChange }));
+      .map((r) => ({ ...r, change: parseChange(r.change) }));
   }
   preview(space: string, channel: string, change: RuleChange) {
     const current = this.current(space, channel);
@@ -116,7 +114,7 @@ export class BoardPostingRules {
       rules: proposed(current.rules, change)
     };
   }
-  apply(space: string, channel: string, actor: string, request: string, version: number, change: RuleChange): Policy {
+  apply({ space, channel, actor, request, version, change }: RuleApplication): Policy {
     if (!Number.isSafeInteger(version) || version < 0) throw new Error('Supply the revision from the preview.');
     const encoded = JSON.stringify(change);
     return this.store.db
@@ -155,18 +153,17 @@ export class BoardPostingRules {
       .get(space);
     if (!active) return [];
     return [
-      async ({ source, author, write, respond, next }) => {
+      async (context) => {
+        const { source, author, write } = context;
         const policy = this.current(space, write.channel);
         const result = evaluateRules(
           policy.rules,
-          source.kind === 'api' && managedGeneration(author.id.split('+')[0]!) ? 'watcher' : source.kind,
-          write.kind,
-          write.text,
-          write.kind === 'post' && write.attachments.length > 0
+          source.kind === 'api' && managedGeneration(author.id.split('+')[0] ?? '') ? 'watcher' : source.kind,
+          { kind: write.kind, text: write.text, hasFiles: write.kind === 'post' && write.attachments.length > 0 }
         );
-        if (result.rejection) return respond(result.rejection);
-        if (!result.matched.length) return next();
-        return next({ text: result.text, labels: result.labels });
+        if (result.rejection) return context.respond(result.rejection);
+        if (!result.matched.length) return context.next();
+        return context.next({ text: result.text, labels: result.labels });
       }
     ];
   }

@@ -260,8 +260,8 @@ export class BoardChats {
         const matching = action === 'chat-wait' ? result.items.length > 0 : Boolean(this.store.db.query(
           'SELECT 1 FROM board_chat_messages WHERE forum=? AND owner=? AND agent=? AND position>? AND author!=? LIMIT 1'
         ).get(this.forum, p.owner, agent, after, actor));
-        this.board.presence.observe(agent, ticket, { kind: 'chat', generation }, cursor === undefined ? null : after,
-          matching, action === 'chat-wait' && !matching);
+        this.board.presence.observe(agent, ticket, { scope: { kind: 'chat', generation }, cursor: cursor === undefined ? null : after,
+          matching, holding: action === 'chat-wait' && !matching });
         return action === 'chat-read' || result.items.length ? result : undefined;
       });
     if (action === 'chat-read') return read();

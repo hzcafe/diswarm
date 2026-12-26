@@ -15,28 +15,32 @@ const pictureFormat = z.enum(['png', 'jpeg', 'gif', 'webp']);
 type Format = z.infer<typeof pictureFormat>;
 type StoredPicture = { revision: number; seed: number; format: Format | null; sha256: string | null };
 
+function chunk(type: string, data: Buffer) {
+  const size = Buffer.alloc(4);
+  const body = Buffer.concat([Buffer.from(type), data]);
+  const checksum = Buffer.alloc(4);
+  size.writeUInt32BE(data.length);
+  checksum.writeUInt32BE(crc32(body));
+  return Buffer.concat([size, body, checksum]);
+}
+
+function patternCell(bits: Buffer, row: number, col: number) {
+  return row >= 0 && row < 5 && col >= 0 && col < 5 && (bits[row] ?? 0) & (1 << Math.min(col, 4 - col));
+}
+
 // A small, symmetric raster generated from the actor's seed. The PNG has one RGB scanline filter per row.
 function pattern(seed: number) {
   const bits = createHash('sha256').update(String(seed)).digest();
   const side = 56;
-    const stride = 1 + side * 3;
+  const stride = 1 + side * 3;
   const pixels = Buffer.alloc(side * stride);
   for (let y = 0; y < side; y++) {
     const row = (y >> 3) - 1;
     for (let x = 0; x < side; x++) {
-      const col = (x >> 3) - 1;
-      const filled = row >= 0 && row < 5 && col >= 0 && col < 5 && bits[row]! & (1 << Math.min(col, 4 - col));
+      const filled = patternCell(bits, row, (x >> 3) - 1);
       for (let c = 0; c < 3; c++)
-        {pixels[y * stride + 1 + x * 3 + c] = filled ? 40 + (bits[5 + c]! % 135) : 244;}
+        {pixels[y * stride + 1 + x * 3 + c] = filled ? 40 + ((bits[5 + c] ?? 0) % 135) : 244;}
     }
-  }
-  function chunk(type: string, data: Buffer) {
-    const size = Buffer.alloc(4);
-      const body = Buffer.concat([Buffer.from(type), data]);
-      const checksum = Buffer.alloc(4);
-    size.writeUInt32BE(data.length);
-    checksum.writeUInt32BE(crc32(body));
-    return Buffer.concat([size, body, checksum]);
   }
   const header = Buffer.alloc(13);
   header.writeUInt32BE(side);
@@ -98,12 +102,13 @@ export class BoardPictures {
   }
   metadata(actor: string) {
     const r = this.row(actor);
+    if (!r) return { revision: 0, seed: this.defaultSeed(actor), format: 'png' as const, source: 'pattern' as const, sha256: null };
     return {
-      revision: r?.revision ?? 0,
-      seed: r?.seed ?? this.defaultSeed(actor),
-      format: r?.format ?? 'png',
-      source: r?.sha256 ? ('upload' as const) : ('pattern' as const),
-      sha256: r?.sha256 ?? null
+      revision: r.revision,
+      seed: r.seed,
+      format: r.format ?? 'png',
+      source: r.sha256 ? ('upload' as const) : ('pattern' as const),
+      sha256: r.sha256 ?? null
     };
   }
   // Callers resolve the profile or message author within the current task or named Board audience.
@@ -141,19 +146,17 @@ export class BoardPictures {
     });
   }
   async prepare(change: PictureChange) {
-    switch (change.kind) {
-      case 'upload': {
-        const format = await uploadedFormat(change.bytes);
-        const digest = sha256Hex(change.bytes);
-        return { digest, format, bytes: change.bytes, sha256: digest, seed: null };
-      }
-      case 'pattern':
-        if (!Number.isInteger(change.seed) || change.seed < 0 || change.seed > 0xffffffff)
-          {throw new Error('Use a pattern number from 0 to 4294967295.');}
-        return { digest: 'pattern:' + change.seed, format: null, bytes: null, sha256: null, seed: change.seed };
-      case 'remove':
-        return { digest: 'remove', format: null, bytes: null, sha256: null, seed: null };
+    if (change.kind === 'upload') {
+      const format = await uploadedFormat(change.bytes);
+      const digest = sha256Hex(change.bytes);
+      return { digest, format, bytes: change.bytes, sha256: digest, seed: null };
     }
+    if (change.kind === 'pattern') {
+      if (!Number.isInteger(change.seed) || change.seed < 0 || change.seed > 0xffffffff)
+        {throw new Error('Use a pattern number from 0 to 4294967295.');}
+      return { digest: 'pattern:' + change.seed, format: null, bytes: null, sha256: null, seed: change.seed };
+    }
+    return { digest: 'remove', format: null, bytes: null, sha256: null, seed: null };
   }
   save(actor: string, revision: number, picture: Awaited<ReturnType<BoardPictures['prepare']>>) {
     this.store.db.query(

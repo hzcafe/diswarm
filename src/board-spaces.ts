@@ -978,7 +978,7 @@ export class BoardSpaces {
           if (origin) await channelAccess(api, origin);
           await this.check(reader, 'read');
           signal.throwIfAborted();
-          return this.board.profiles.view(who.actor, actor, activity.authors, activity.result(), label);
+          return this.board.profiles.view(who.actor, actor, { authors: activity.authors, activity: activity.result(), label });
         }),
       requestSignal
     );
@@ -2203,7 +2203,7 @@ export class BoardSpaces {
       const samples = page.messages
         .filter((m) => !m.deleted && m.channel === path)
         .map((m) => {
-          const result = evaluateRules(preview.rules, source, 'post', m.text, m.attachments.length > 0);
+          const result = evaluateRules(preview.rules, source, { kind: 'post', text: m.text, hasFiles: m.attachments.length > 0 });
           return {
             id: m.id,
             matched: result.matched,
@@ -2234,20 +2234,20 @@ export class BoardSpaces {
           : this.postingRules.preview(scope.space.id, path, postingRule(proposed));
       if (expected !== undefined && current.version !== expected)
         {throw new Error('The posting rules changed. Open a fresh preview.');}
-      return evaluateRules(current.rules, ruleSource(source), kind, text);
+      return evaluateRules(current.rules, ruleSource(source), { kind, text });
     });
   }
   applyRule(reader: SpaceReader, name: string, path: string, version: number, input: unknown, request: string) {
     return this.useChannel(reader, name, path, 'write', ['manage'], async (scope) => {
       await this.check(reader, 'write');
-      return this.postingRules.apply(
-        scope.space.id,
-        path,
-        scope.who.actor,
-        digestRequest(request),
+      return this.postingRules.apply({
+        space: scope.space.id,
+        channel: path,
+        actor: scope.who.actor,
+        request: digestRequest(request),
         version,
-        postingRule(input)
-      );
+        change: postingRule(input)
+      });
     });
   }
   schema(reader: SpaceReader, name: string, id: string) {

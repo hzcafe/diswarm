@@ -347,7 +347,7 @@ export async function publishNativeReply(
     if (prior) {
       if (prior.digest !== digest) throw new Error('A different native write already occupies this publication ID.');
       if (revision !== undefined) {
-        publishEdits(store, board.tasks, prior, m.changes, m.files, limits);
+        publishEdits(store, board.tasks, prior, { changes: m.changes, files: m.files, limits });
         return publicationReceipt(store, forum, origin, native)!;
       }
       return prior;

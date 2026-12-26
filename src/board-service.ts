@@ -181,13 +181,13 @@ export class BoardService {
     sendNotice?: InboxNoticeSender,
     readonly directoryNames: (kind: 'actor' | 'post', id: string) => Promise<string[]> = async () => [],
   ) {
-    this.memberAccess = new BoardMemberAccess(store,forum,this,config?.allowedUserIds??[],config?.boardOperatorUserIds??[],(member,agents,suspended)=>{
+    this.memberAccess = new BoardMemberAccess(store,forum,this,{members:config?.allowedUserIds??[],operators:config?.boardOperatorUserIds??[],changed:(member,agents,suspended)=>{
       this.changed.dispatchEvent(new Event('member:'+member));
       this.changed.dispatchEvent(new Event('dm-access:discord:'+member));
       if(config?.boardOperatorUserIds?.includes(member))this.changed.dispatchEvent(new Event('dm-observers'));
       for(const agent of agents)this.decisions.credentialChanged?.(agent);
       if(!suspended)this.onMemberReinstated?.();
-    });
+    }});
     this.postAccess = memberCheckedAccess(member => this.memberAccess.status(member), discordAccess);
     this.tasks = new TaskBoard(
       store,
@@ -234,13 +234,13 @@ export class BoardService {
     this.notified = this.tasks.lastSequence();
     this.secret = store.getMeta(key) ?? randomBytes(32).toString('hex');
     store.setMeta(key, this.secret);
-    this.managed = new ManagedTaskWriter(
+    this.managed = new ManagedTaskWriter({
       store,
-      this.tasks,
-      this.secret,
-      (tasks) => this.nativeChanged(tasks),
-      this.config?.artifacts ?? defaultArtifacts
-    );
+      tasks: this.tasks,
+      secret: this.secret,
+      committed: (tasks) => this.nativeChanged(tasks),
+      limits: this.config?.artifacts ?? defaultArtifacts
+    });
     this.corrections = new BoardReplyCorrections(store,this,this.managed);
     this.activity = new ActivityControls(this, this.secret);
     const restoredCards = 'board-recovered-cards:' + forum;
@@ -391,19 +391,18 @@ export class BoardService {
       return undefined;
     };
     if (entry.source.editedAt && this.discussionSource(entry.source.channel, entry.source.message))
-      {return this.managed.editDiscord(park, actor, request, input, task.id, entry, files, authorize);}
-    return this.managed.post(
-      park,
+      {return this.managed.editDiscord(park, { actor, request, input, id: task.id, entry, uploads: files, authorize });}
+    return this.managed.post(park, {
       actor,
       request,
-      task.id,
-      entry.text,
+      id: task.id,
+      text: entry.text,
       input,
-      this.config?.artifacts ?? defaultArtifacts,
-      async () => files,
+      limits: this.config?.artifacts ?? defaultArtifacts,
+      files: async () => files,
       authorize,
-      { incoming: { source: entry.source, notices: entry.notices ?? [] } }
-    );
+      incoming: { source: entry.source, notices: entry.notices ?? [] }
+    });
   }
   snapshotDiscussion(task: Task) {
     return this.tasks.snapshotDiscussion(task, this.discussionPartition());
@@ -477,7 +476,7 @@ export class BoardService {
           await guard?.();
         }
       : undefined;
-    return this.managed.create(park, actor, request, create, claim, authorize);
+    return this.managed.create(park, { actor, request, input: create, claim, authorize });
   }
   async readTask(id: string) {
     const handoff = this.activeNativeWriter();
@@ -486,7 +485,7 @@ export class BoardService {
   async history(after: number, id?: string, currentDiscussion = false, before?: number) {
     const park = this.activeNativeWriter();
     return park
-      ? this.managed.history(park, after, id, currentDiscussion, before)
+      ? this.managed.history(park, { after, id, currentDiscussion, before })
       : this.tasks.events(after, id, currentDiscussion, undefined, before);
   }
   async readReplyTip(id: string) {
@@ -519,7 +518,7 @@ export class BoardService {
       return this.act(actor, request, command);
     }
     try {
-      return await this.managed.control(handoff, actor, request, command, authorize);
+      return await this.managed.control(handoff, { actor, request, command, authorize });
     } finally {
       this.schedule();
     }
@@ -576,10 +575,12 @@ export class BoardService {
   ) {
     const park = this.writerHandoff();
     if (park?.state !== 'native') throw new Error('The native task writer is unavailable.');
-    return this.managed.post(park, actor, request, id, text, input, this.config?.artifacts ?? defaultArtifacts, files, async () => {
-      if (!(await this.workerCanPost(park.ticket, actor, id))) throw new Error('The launcher or original task post is unavailable.');
-      await authorize?.();
-      return undefined;
+    return this.managed.post(park, {
+      actor, request, id, text, input, limits: this.config?.artifacts ?? defaultArtifacts, files, authorize: async () => {
+        if (!(await this.workerCanPost(park.ticket, actor, id))) throw new Error('The launcher or original task post is unavailable.');
+        await authorize?.();
+        return undefined;
+      }
     });
   }
   reserveWorker(
@@ -683,18 +684,18 @@ export class BoardService {
     const condition = after === undefined ? {} : { after };
     const input = { action: 'post', id, text, path, ...condition };
     if (transfer)
-      {return this.managed.post(
-        transfer,
+      {return this.managed.post(transfer, {
         actor,
         request,
         id,
         text,
         input,
         limits,
-        readFiles,
-        () => withAccess(() => scope?.()),
-        { after, audit: options.audit ? true : undefined }
-      );}
+        files: readFiles,
+        authorize: () => withAccess(() => scope?.()),
+        after,
+        audit: options.audit ? true : undefined
+      });}
     const source = () => options.audit ? {audit:options.audit} : scope ? { actor, scope: scope() } : undefined;
     const prior = await withAccess(() => {
       this.tasks.get(id);
@@ -711,7 +712,7 @@ export class BoardService {
   async readEvidence(id: string, seq: number, hash: string, scoped = false) {
     const park = this.activeNativeWriter();
     return park
-      ? this.managed.file(park, id, seq, hash, scoped)
+      ? this.managed.file(park, { id, seq, hash, scope: scoped })
       : this.evidence(id, seq, hash, scoped);
   }
   evidence(id: string, seq: number, hash: string, scoped = false): Buffer {
@@ -799,7 +800,7 @@ export class BoardService {
   async changeAdmission(actor: string, request: string, draining: boolean, expected?: number) {
     const park = this.writerHandoff();
     if (park?.state !== 'native') return this.admission(actor, request, draining, expected);
-    const result = await this.managed.changeAdmission(park, actor, request, draining, expected);
+    const result = await this.managed.changeAdmission(park, { actor, request, draining, expected });
     this.changed.dispatchEvent(new Event('admission'));
     this.nativeChanged();
     return result;
@@ -1010,7 +1011,7 @@ export class BoardService {
       assigned?.check();
       if (park?.state === 'native') {
         try {
-          return await this.managed.ready(park, actor, request, owners, filter, signal, assigned?.allows);
+          return await this.managed.ready(park, { actor, request, owners, filter, signal, access: assigned?.allows });
         } finally {
           this.schedule();
         }
@@ -1238,7 +1239,7 @@ export class BoardService {
           }
           if (['notes', 'note-history', 'save-notes'].includes(action)) {
             if (!this.notes) throw new Error('Task notes are unavailable.');
-            return this.notes.command(actor, authorization, args, request, noteBody);
+            return this.notes.command({ localActor: actor, authorization, args, request, body: noteBody });
           }
           if(action==='run-work'){
             if(!bearer || !this.runWork)throw new Error('Run work requires an enrolled credential and a running swarm.');
