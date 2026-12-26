@@ -96,7 +96,7 @@ test('review coverage matches the pinned Git tree including empty, dot-only, wid
     expect(new Set(files.map((f) => f.id)).size).toBe(78);
     const spec = { id: 'worker', repository: repo, cwd: join(root, 'work'), revision, readOnly: true as const };
     const packet = JSON.stringify(files);
-    expect(await prepareWorkerCheckout(spec, undefined, undefined, [], packet)).toBe(revision);
+    expect(await prepareWorkerCheckout(spec, { reviewInput: packet })).toBe(revision);
     const cite = {
       file: files[0]!.id,
       line: 2,
@@ -112,7 +112,7 @@ test('review coverage matches the pinned Git tree including empty, dot-only, wid
     const input = join(spec.cwd, reviewInputFile);
     chmodSync(input, 0o600);
     writeFileSync(input, 'modified');
-    await expect(prepareWorkerCheckout(spec, undefined, undefined, [], packet)).rejects.toThrow('input changed');
+    await expect(prepareWorkerCheckout(spec, { reviewInput: packet })).rejects.toThrow('input changed');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -135,14 +135,14 @@ test('review evidence leaves a new worker tree clean and reopens legacy evidence
       const id = metadata ? 'new' : 'legacy';
         const cwd = join(root, id);
       const spec = { id, cwd, repository, revision, ...(metadata ? { reviewInMetadata: true as const } : {}) };
-      await prepareWorkerCheckout(spec, { data, hash });
+      await prepareWorkerCheckout(spec, { candidate: { data, hash } });
       const path = metadata ? `.git/review-${hash}.patch.txt` : `review-${hash}.patch.txt`;
       expect(gitIn(cwd, 'ls-files', '--others')).toBe(metadata ? '' : path);
-      expect(await prepareWorkerCheckout(spec, { data, hash })).toBe(revision);
+      expect(await prepareWorkerCheckout(spec, { candidate: { data, hash } })).toBe(revision);
       gitIn(cwd, 'apply', '--check', path);
       chmodSync(join(cwd, path), 0o600);
       writeFileSync(join(cwd, path), Buffer.alloc(data.length));
-      await expect(prepareWorkerCheckout(spec, { data, hash })).rejects.toThrow('evidence changed');
+      await expect(prepareWorkerCheckout(spec, { candidate: { data, hash } })).rejects.toThrow('evidence changed');
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

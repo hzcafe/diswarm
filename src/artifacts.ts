@@ -26,7 +26,7 @@ export interface RetainedBoardFile {
 
 export function retainBoardFile(store: Store, { id, delivery, file, limits, at = Date.now() }: RetainedBoardFile) {
   const expires = at + limits.retentionDays * 86_400_000;
-  if (!store.saveArtifact(id, delivery, JSON.stringify({ name: file.name }), file.hash, file.data, limits.cacheBytes, expires))
+  if (!store.saveArtifact({ id, deliveryKey: delivery, json: JSON.stringify({ name: file.name }), hash: file.hash, data: file.data, maxBytes: limits.cacheBytes, retainUntil: expires }))
     {throw new BoardEvidenceFull('Board evidence storage is full');}
 }
 
@@ -145,7 +145,7 @@ export class Artifacts {
     if (saved) return JSON.parse(saved);
     try {
       const { result, bytes } = await readSharedFile(ref.path, roots, Math.min(this.options.maxFileBytes, Math.max(0, remaining)));
-      if (!this.store.saveArtifact(id, deliveryKey, JSON.stringify(result), result.artifact.hash, bytes, this.options.cacheBytes)) {
+      if (!this.store.saveArtifact({ id, deliveryKey, json: JSON.stringify(result), hash: result.artifact.hash, data: bytes, maxBytes: this.options.cacheBytes })) {
         throw new Error('attachment cache is full');
       }
       return result;

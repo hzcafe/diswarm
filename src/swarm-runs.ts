@@ -454,7 +454,7 @@ export class SwarmRuns {
         if (limits) this.budgets.register(id, limits);
         if (mode === 'plan') this.planner.register(id);
         if (areas) this.reviews.register(id, origin.id, areas);
-        if (agent) this.participation.offer(id, steps[0]!.id, agent, actor, request);
+        if (agent) this.participation.offer({ run: id, task: steps[0]!.id, agent, member: actor, request });
         this.publish(this.get(id)!);
         return id;
       })
@@ -571,7 +571,7 @@ export class SwarmRuns {
     if (this.reviews.active(run)) throw new Error('Review assigns independent read-only workers.');
     if (row.position === 0 && this.planner.plan(run))
       {throw new Error('The run assigns its own planner. Invite workers to the generated tasks.');}
-    return this.db.transaction(() => this.participation.offer(run, task, agent, member, request)).immediate();
+    return this.db.transaction(() => this.participation.offer({ run, task, agent, member, request })).immediate();
   }
   async openGuidance(member: string, channel: string, id: string, position: number) {
     const task = await this.taskTarget(member, channel, id, position);
@@ -750,7 +750,7 @@ export class SwarmRuns {
     await this.steerScope(member, channel, token, access);
     if (this.closed || !connectedAt(launcher, epoch))
       {throw new Error('The worker connection changed. Open the run panel again.');}
-    const reservation = this.history.reserve(id, interaction, member, digest, target, () =>
+    const reservation = this.history.reserve({ id, interaction, member, digest, target }, () =>
       this.currentSteerTarget(member, target, true)
     );
     if (reservation.outcome) return reservation.outcome;
@@ -1107,7 +1107,7 @@ export class SwarmRuns {
         check();
       };
       try {
-        if (!(await this.planner.publishSteps(r, check, authorize, (t) => this.attachPlannedTask(r.id, t)))) {
+        if (!(await this.planner.publishSteps(r, { check, authorize, attach: (t) => this.attachPlannedTask(r.id, t) }))) {
           this.dirty = true;
           return;
         }

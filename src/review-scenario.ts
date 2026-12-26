@@ -4,8 +4,6 @@ import type { Database } from 'bun:sqlite';
 import type { BoardService } from './board-service.js';
 import type { Task } from './board.js';
 import type { Run } from './swarm-runs.js';
-import type { StepPost } from './pipeline-planner.js';
-import type { WorkerSpec } from './swarm-provider.js';
 import {
   acceptedFindings, acceptedReport, acceptedVerdicts,
   checkedFindings,
@@ -13,33 +11,15 @@ import {
   checkedReport,
   checkedVerdicts,
   InvalidReview,
-  type Finding,
-  type ReviewRole,
-  type ReviewReport,
   type TreeEntry
 } from './review-evidence.js';
+import {
+  acceptSummary, endedBadly, evidenceEntries, expectedNeeds, invalid, reportText, storedFiles,
+  type Area, type ReviewDocument, type ReviewSubmission, type Result, type Role, type Step, type VerifiedArea,
+} from './review-scenario-parts.js';
 
-type Area = { area: number; focus: string; files: string };
-type Step = StepPost & { position: number; dependency: number };
-type Result = { worker: string; thread: string; turn: string; epoch: number; document: string };
-type Role = { role: 'report'; area: 0 } | { role: Exclude<ReviewRole, 'report'>; area: number };
-type Evidence = {
-  id: string;
-  path: string;
-  line: number;
-  severity: Finding['severity'];
-  originalSeverity?: Finding['severity'];
-  observation: string;
-  evidence: string;
-  disposition: string;
-  reason: string;
-};
-type AcceptedWorker = { id: string; thread: string | null; task: string; epoch: number };
-function expectedNeeds(task: Task, step: Step, steps: Step[]) {
-  if (step.dependency < 0) return task.needs.length === 0;
-  return task.needs.length === 1 && task.needs[0] === steps[step.dependency]?.task;
-}
-const invalid = () => new InvalidReview('The Review run lost its original task, worker or verified evidence.');
+type Seed = { files: TreeEntry[]; focus: string; request?: string; selection?: string };
+type Gate = 'ready' | 'waiting' | 'lost';
 
 export class ReviewScenario {
   constructor(
@@ -62,81 +42,62 @@ export class ReviewScenario {
   }
   private steps(run: string) {
     return this.db
-      .query<
-        Step,
-        string[]
-      >('SELECT position,task,post,dependency FROM board_pipeline_steps WHERE run=? ORDER BY position')
+      .query<Step, string[]>('SELECT position,task,post,dependency FROM board_pipeline_steps WHERE run=? ORDER BY position')
       .all(run);
   }
-  private seed(run: string, area: number, files: TreeEntry[], focus: string, request?: string, selection?: string) {
+  private seed(run: string, area: number, seed: Seed) {
     this.db
       .query('INSERT INTO board_review_areas VALUES(?,?,?,?,?,?)')
-      .run(run, area, focus, JSON.stringify(files), request ?? null, selection ?? null);
-    const insert = this.db.query(
-      'INSERT INTO board_pipeline_steps(run,position,title,brief,dependency) VALUES(?,?,?,?,?)'
-    );
+      .run(run, area, seed.focus, JSON.stringify(seed.files), seed.request ?? null, seed.selection ?? null);
+    const insert = this.db.query('INSERT INTO board_pipeline_steps(run,position,title,brief,dependency) VALUES(?,?,?,?,?)');
     const position = 2 * (area - 1);
-    insert.run(
-      run,
-      position,
-      'Review area ' + area,
-      'Inspect the assigned Git files and cite the evidence for each finding.',
-      -1
-    );
-    insert.run(
-      run,
-      position + 1,
-      'Verify area ' + area,
-      'Independently check every finding from the paired review area.',
-      position
-    );
+    insert.run(run, position, 'Review area ' + area, 'Inspect the assigned Git files and cite the evidence for each finding.', -1);
+    insert.run(run, position + 1, 'Verify area ' + area, 'Independently check every finding from the paired review area.', position);
   }
   register(run: string, root: string, groups: TreeEntry[][]) {
     this.db.query('INSERT INTO board_review_runs VALUES(?,?)').run(run, root);
-    groups.forEach((files, i) => this.seed(run, i + 1, files, ''));
+    groups.forEach((files, i) => this.seed(run, i + 1, { files, focus: '' }));
   }
-  addArea(run: Run, path: string, focus: string, request: string) {
-    path = path.replace(/\/$/, '');
-    focus = focus.trim();
+  /** Answers whether this interaction already added the same area. */
+  private repeated(run: Run, request: string, selection: string, focus: string): boolean {
+    const old = this.db
+      .query<{ selection: string; focus: string }, string[]>('SELECT selection,focus FROM board_review_areas WHERE run=? AND request=?')
+      .get(run.id, request);
+    if (!old) return false;
+    if (old.selection !== selection || old.focus !== focus) throw new InvalidReview('This interaction already added another review area.');
+    return true;
+  }
+  private checkOpen(run: Run) {
+    const started = this.db
+      .query('SELECT 1 FROM board_workers w JOIN board_run_workers l ON l.worker=w.id WHERE l.run=? AND w.task=?')
+      .get(run.id, run.task);
+    if (run.phase !== 'active' || run.deadline <= Date.now() || started)
+      {throw new InvalidReview('Review areas can be added until the reporter starts.');}
+  }
+  private selectedFiles(run: string, path: string) {
+    return this.db
+      .query<{ files: string }, string[]>('SELECT files FROM board_review_areas WHERE run=? AND request IS NULL ORDER BY area')
+      .all(run)
+      .flatMap((a) => storedFiles(a.files).filter((f) => f.path === path || f.path.startsWith(path + '/')));
+  }
+  addArea(run: Run, selection: string, question: string, request: string) {
+    const path = selection.replace(/\/$/, '');
+    const focus = question.trim();
     if (!path || !focus || focus.length > 500 || !request)
       {throw new InvalidReview('Choose a tracked file or directory and a review question of up to 500 characters.');}
-    const old = this.db
-      .query<
-        { selection: string; focus: string },
-        string[]
-      >('SELECT selection,focus FROM board_review_areas WHERE run=? AND request=?')
-      .get(run.id, request);
-    if (old) {
-      if (old.selection !== path || old.focus !== focus)
-        {throw new InvalidReview('This interaction already added another review area.');}
-      return;
-    }
-    if (
-      run.phase !== 'active' ||
-      run.deadline <= Date.now() ||
-      this.db
-        .query('SELECT 1 FROM board_workers w JOIN board_run_workers l ON l.worker=w.id WHERE l.run=? AND w.task=?')
-        .get(run.id, run.task)
-    )
-      {throw new InvalidReview('Review areas can be added until the reporter starts.');}
+    if (this.repeated(run, request, path, focus)) return;
+    this.checkOpen(run);
     const areas = this.areas(run.id);
     if (areas.length >= 24) throw new InvalidReview('This run has reached its 24-area limit.');
-    const selected = this.db
-      .query<{ files: string }, string[]>(
-        'SELECT files FROM board_review_areas WHERE run=? AND request IS NULL ORDER BY area'
-      )
-      .all(run.id)
-      .flatMap((a) =>
-        (JSON.parse(a.files) as TreeEntry[]).filter((f) => f.path === path || f.path.startsWith(path + '/'))
-      );
+    const selected = this.selectedFiles(run.id, path);
     if (!selected.length) throw new InvalidReview('The selected path is absent from the pinned Git manifest.');
-    this.seed(run.id, areas.length + 1, selected, focus, request, path);
+    this.seed(run.id, areas.length + 1, { files: selected, focus, request, selection: path });
   }
   role(run: Run, task: string): Role | undefined {
     const record = this.db
       .query<{ root: string }, string[]>('SELECT root FROM board_review_runs WHERE run=?')
       .get(run.id);
-    if (!record) return;
+    if (!record) return undefined;
     if (record.root !== run.task) throw invalid();
     if (task === run.task) return { role: 'report', area: 0 };
     const step = this.db
@@ -159,38 +120,36 @@ export class ReviewScenario {
     return !!result && task.state === 'completed' && task.epoch === result.epoch && task.holder === 'swarm:' + result.worker;
   }
   private bound(step: Step) {
-    if (step.task) return this.board.boundTask(step.task, step.post, step.post);
+    return step.task ? this.board.boundTask(step.task, step.post, step.post) : undefined;
   }
-  gate(run: Run, task: Task): 'ready' | 'waiting' | 'lost' {
+  /** The steps a task waits for, or the gate it already reached. */
+  private dependencies(task: Task, role: Role, steps: Step[], root: Task): Array<Step | undefined> | Gate {
+    if (role.role === 'report') return steps;
+    if (endedBadly(root.state)) return 'lost';
+    if (root.state === 'waiting') return 'waiting';
+    const own = steps.find(s => s.task === task.id);
+    if (!own || !this.bound(own) || !expectedNeeds(task, own, steps)) return 'lost';
+    return role.role === 'verify' ? [steps[own.dependency]] : [];
+  }
+  private dependencyGate(run: Run, s: Step | undefined, steps: Step[]): Gate {
+    if (!s?.task) return 'waiting';
+    const t = this.bound(s);
+    if (!t || !expectedNeeds(t, s, steps) || endedBadly(t.state) || (t.state === 'completed' && !this.completed(run, t))) return 'lost';
+    return t.state === 'completed' ? 'ready' : 'waiting';
+  }
+  gate(run: Run, task: Task): Gate {
     const role = this.role(run, task.id);
     if (!role) return 'ready';
     const steps = this.steps(run.id);
     const root = this.board.boundTask(run.task, run.channel, run.boundary);
-    if (!root) return 'lost';
-    if (root.state === 'completed' && !this.completed(run, root)) return 'lost';
-    let dependencies: Array<Step | undefined> = steps;
-    if (role.role !== 'report') {
-      if (['failed', 'canceled'].includes(root.state)) return 'lost';
-      if (root.state === 'waiting') return 'waiting';
-      const own = steps.find(s => s.task === task.id);
-      if (!own || !this.bound(own) || !expectedNeeds(task, own, steps)) return 'lost';
-      dependencies = role.role === 'verify' ? [steps[own.dependency]] : [];
-    }
+    if (!root || (root.state === 'completed' && !this.completed(run, root))) return 'lost';
+    const dependencies = this.dependencies(task, role, steps, root);
+    if (typeof dependencies === 'string') return dependencies;
     let pending = false;
     for (const s of dependencies) {
-      if (!s?.task) {
-        pending = true;
-        continue;
-      }
-      const t = this.bound(s);
-      if (
-        !t ||
-        !expectedNeeds(t, s, steps) ||
-        ['failed', 'canceled'].includes(t.state) ||
-        (t.state === 'completed' && !this.completed(run, t))
-      )
-        {return 'lost';}
-      if (t.state !== 'completed') pending = true;
+      const gate = this.dependencyGate(run, s, steps);
+      if (gate === 'lost') return 'lost';
+      if (gate === 'waiting') pending = true;
     }
     return pending ? 'waiting' : 'ready';
   }
@@ -209,7 +168,7 @@ export class ReviewScenario {
       .query<Area, [string, number]>('SELECT * FROM board_review_areas WHERE run=? AND area=?')
       .get(run, n);
     if (!a) throw invalid();
-    return { ...a, files: JSON.parse(a.files) as TreeEntry[] };
+    return { ...a, files: storedFiles(a.files) };
   }
   private evidenceSource<T>(run: Run, step: Step | undefined, schema: z.ZodType<T>) {
     if (!step?.task) throw invalid();
@@ -218,26 +177,14 @@ export class ReviewScenario {
     const { worker, thread, turn, document } = result;
     return { source: { task: step.task, post: step.post, worker, thread, turn }, document: schema.parse(JSON.parse(document)) };
   }
-  private verified(run: Run) {
+  private verified(run: Run): VerifiedArea[] {
     const steps = this.steps(run.id);
     return this.areas(run.id).map((a) => {
-      const files = new Map((JSON.parse(a.files) as TreeEntry[]).map((f) => [f.id, f]));
+      const files = new Map(storedFiles(a.files).map((f) => [f.id, f]));
       const position = 2 * (a.area - 1);
       const origin = this.evidenceSource(run, steps[position], acceptedFindings);
       const checker = this.evidenceSource(run, steps[position + 1], acceptedVerdicts);
       if (origin.source.thread === checker.source.thread) throw invalid();
-      const verdicts = checker.document;
-      const entries: Evidence[] = origin.document.map((f, i) => ({
-        id: a.area + '.' + (i + 1),
-        path: files.get(f.file)!.path,
-        line: f.line,
-        severity: verdicts[i]!.severity ?? f.severity,
-        ...(verdicts[i]!.severity && verdicts[i]!.severity !== f.severity ? { originalSeverity: f.severity } : {}),
-        observation: f.observation,
-        evidence: f.evidence,
-        disposition: verdicts[i]!.disposition,
-        reason: verdicts[i]!.reason
-      }));
       return {
         area: a.area,
         files: files.size,
@@ -245,7 +192,7 @@ export class ReviewScenario {
         focus: a.focus,
         finder: origin.source,
         verifier: checker.source,
-        entries
+        entries: evidenceEntries(a.area, files, origin.document, checker.document)
       };
     });
   }
@@ -265,113 +212,55 @@ export class ReviewScenario {
       findings: document
     };
   }
-  async accept(
-    run: Run,
-    job: AcceptedWorker,
-    turn: string,
-    spec: WorkerSpec & { reviewFormat?: 2 },
-    output: Record<string, unknown>,
-    guard: () => Promise<void>
-  ) {
-    const role = this.role(run, job.task);
-    if (!role || !job.thread) throw invalid();
-    let document: unknown[] | ReviewReport;
-    if (role.role === 'find')
-      {document = await checkedFindings(output.findings, this.area(run.id, role.area).files, spec);}
-    else if (role.role === 'verify') {
+  private async checkedDocument(run: Run, role: Role, submission: ReviewSubmission & { thread: string }): Promise<ReviewDocument> {
+    const { spec, output, thread } = submission;
+    if (role.role === 'find') return checkedFindings(output.findings, this.area(run.id, role.area).files, spec);
+    if (role.role === 'verify') {
       const finder = this.evidenceSource(run, this.steps(run.id)[(role.area - 1) * 2], acceptedFindings);
-      if (finder.source.thread === job.thread) throw invalid();
-      document = checkedVerdicts(output.verdicts, finder.document.length, spec.reviewFormat);
-    } else {
-      const all = this.verified(run);
-      if (all.some((a) => a.finder.thread === job.thread || a.verifier.thread === job.thread)) throw invalid();
-      const confirmed = all.flatMap((a) => a.entries.filter((e) => e.disposition === 'confirmed'));
-      document = spec.reviewFormat
-        ? checkedReport(output.issues, output.summary, confirmed)
-        : checkedPriority(
-            output.priority,
-            confirmed.map((e) => e.id)
-          );
+      if (finder.source.thread === thread) throw invalid();
+      return checkedVerdicts(output.verdicts, finder.document.length, spec.reviewFormat);
     }
-    await guard();
-    const json = JSON.stringify(document);
-    if (
-      !this.db
-        .query(
-          `SELECT 1 FROM board_workers w JOIN board_run_workers l ON l.worker=w.id JOIN board_runs r ON r.id=l.run
+    const all = this.verified(run);
+    if (all.some((a) => a.finder.thread === thread || a.verifier.thread === thread)) throw invalid();
+    const confirmed = all.flatMap((a) => a.entries.filter((e) => e.disposition === 'confirmed'));
+    return spec.reviewFormat
+      ? checkedReport(output.issues, output.summary, confirmed)
+      : checkedPriority(output.priority, confirmed.map((e) => e.id));
+  }
+  private stillSent(run: Run, submission: ReviewSubmission & { thread: string }, role: Role) {
+    const { job, turn, thread } = submission;
+    return !!this.db
+      .query(
+        `SELECT 1 FROM board_workers w JOIN board_run_workers l ON l.worker=w.id JOIN board_runs r ON r.id=l.run
         WHERE l.run=? AND r.phase='active' AND r.deadline>? AND w.id=? AND w.task=? AND w.epoch=? AND w.thread=? AND w.turn=?
         AND w.stage='sent' AND w.stop IS NULL AND json_extract(w.spec,'$.reviewRole')=?`
-        )
-        .get(run.id, Date.now(), job.id, job.task, job.epoch, job.thread, turn, role.role)
-    )
-      {throw invalid();}
+      )
+      .get(run.id, Date.now(), job.id, job.task, job.epoch, thread, turn, role.role);
+  }
+  async accept(run: Run, submission: ReviewSubmission, guard: () => Promise<void>) {
+    const { job, turn } = submission;
+    const role = this.role(run, job.task);
+    const thread = job.thread;
+    if (!role || !thread) throw invalid();
+    const sent = { ...submission, thread };
+    const document = await this.checkedDocument(run, role, sent);
+    await guard();
+    const json = JSON.stringify(document);
+    if (!this.stillSent(run, sent, role)) throw invalid();
     this.db
       .query('INSERT OR IGNORE INTO board_review_results VALUES(?,?,?,?,?,?,?)')
-      .run(run.id, job.task, job.id, job.thread, turn, job.epoch, json);
+      .run(run.id, job.task, job.id, thread, turn, job.epoch, json);
     const saved = this.result(run, job.task);
     if (!saved || saved.worker !== job.id || saved.document !== json || saved.turn !== turn) throw invalid();
-    if (!Array.isArray(document))
-      {return 'Review complete. ' + document.issues.length + ' confirmed issues. Open Read report on the run card.';}
-    return role.role === 'find'
-      ? document.length + ' findings submitted for independent verification.'
-      : role.role === 'verify'
-        ? document.length + ' findings independently checked.'
-        : 'Review complete. ' + document.length + ' confirmed findings. Open Read report on the run card.';
+    return acceptSummary(role, document);
   }
   report(run: Run) {
     const root = this.board.inThread(run.channel);
-    if (
-      run.phase !== 'completed' ||
-      root?.id !== run.task ||
-      this.gate(run, root) !== 'ready' ||
-      !this.completed(run, root)
-    )
+    if (run.phase !== 'completed' || root?.id !== run.task || this.gate(run, root) !== 'ready' || !this.completed(run, root))
       {throw invalid();}
-    const reporter = this.result(run, root.id)!;
+    const reporter = this.result(run, root.id);
+    if (!reporter) throw invalid();
     const document = acceptedReport.parse(JSON.parse(reporter.document));
-    const grouped = Array.isArray(document) ? undefined : document;
-    const priority = Array.isArray(document) ? document : document.issues.flatMap((g) => g.findings);
-    const headings = new Map(
-      grouped?.issues.map((g, i) => [
-        g.findings[0]!,
-        [
-          'Issue ' + (i + 1) + ' · ' + g.findings.length + ' confirmed citation' + (g.findings.length === 1 ? '' : 's'),
-          'Suggested fix · ' + g.fix
-        ]
-      ])
-    );
-    const areas = this.verified(run);
-    const entries = areas.flatMap((a) => a.entries);
-      const byId = new Map(entries.map((e) => [e.id, e]));
-    const ordered = [...priority.map((id) => byId.get(id)!), ...entries.filter((e) => e.disposition !== 'confirmed')];
-    const lines = [
-      'Review report',
-      run.objective,
-      'Revision ' + run.revision,
-      'Run ' + run.id,
-      `Reporter · task ${root.id} · post ${run.channel} · worker ${reporter.worker} · session ${reporter.thread} · turn ${reporter.turn}`,
-      '',
-      ...(grouped ? [grouped.summary, ''] : []),
-      priority.length ? priority.length + ' confirmed findings' : 'No confirmed findings'
-    ];
-    for (const e of ordered)
-      {lines.push(
-        '',
-        ...(headings.get(e.id) ?? []),
-        '[' + e.disposition + '] ' + e.id + ' · ' + e.severity + ' · ' + JSON.stringify(e.path) + ':' + e.line,
-        ...(e.originalSeverity ? ['Finder severity · ' + e.originalSeverity] : []),
-        e.observation,
-        e.evidence,
-        'Verification · ' + e.reason
-      );}
-    for (const a of areas)
-      {lines.push(
-        '',
-        'Area ' + a.area + ' · ' + a.files + ' tracked entries · ' + a.entries.length + ' findings',
-        'Manifest SHA-256 ' + a.manifestSha256,
-        ...(a.focus ? ['Focus · ' + a.focus] : []),
-        ...[a.finder, a.verifier].map(s => `Task ${s.task} · post ${s.post} · worker ${s.worker} · session ${s.thread} · turn ${s.turn}`)
-      );}
-    return lines.join('\n') + '\n';
+    return reportText(run, { ...reporter, task: root.id }, document, this.verified(run));
   }
 }

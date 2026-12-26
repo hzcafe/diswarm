@@ -769,7 +769,7 @@ export class Swarm {
           read: () => this.board.readEvidence(ref.task, ref.entry, ref.hash)
         }));
         const packet = spec.reviewRole ? this.runs.reviews.packet(this.runs.ownerOf(j.id)!, j.task) : undefined;
-        spec.checkoutRevision = await prepareWorkerCheckout(spec, candidate, discussion, inputs, JSON.stringify(packet));
+        spec.checkoutRevision = await prepareWorkerCheckout(spec, { candidate, discussion, prerequisites: inputs, reviewInput: JSON.stringify(packet) });
         if (submission && spec.checkoutRevision !== (submission.base ?? submission.revision))
           {throw new Error('Unexpected candidate base');}
       } catch {
@@ -946,7 +946,7 @@ export class Swarm {
             {throw new Error('Review supervisor stopped or the task writer is parked.');}
           if (reason || this.stopping(j)) throw new InvalidReview('The Review worker lost access to its original evidence or task.');
         };
-        const summary = await this.runs.reviews.accept(run, j, turn.id, spec, report, guard);
+        const summary = await this.runs.reviews.accept(run, { job: j, turn: turn.id, spec, output: report }, guard);
         return this.finish(j, 'complete', summary);
       }
       if (spec.planner && report.status === 'completed') {
@@ -960,8 +960,8 @@ export class Swarm {
           if (!(await this.launcherAccess(j))) throw new InvalidPipelinePlan('The planner lost access to its goal or prerequisite post.');
           check();
         };
-        const complete = await this.runs.planner.expand(run,j.id,j.thread,turn.id,report.tasks,check,authorize,
-          child => this.runs.attachPlannedTask(run.id,child));
+        const complete = await this.runs.planner.expand(run,{ worker: j.id, thread: j.thread, turn: turn.id, tasks: report.tasks },
+          { check, authorize, attach: child => this.runs.attachPlannedTask(run.id,child) });
         if (!complete) { this.dirty.add(j.id); return; }
       }
     } catch (error) {

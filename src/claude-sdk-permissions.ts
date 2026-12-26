@@ -173,7 +173,7 @@ export class ClaudePermissions {
     return core.host.serial(async () => {
       const binding = core.binding(live);
       if (live.inbox.closed || !binding || signal.aborted) return { verdict: refused('The Discord session is unavailable.') };
-      const verdict = live.approvals.ask(binding, review(), signal, refused, () => { if (!live.inbox.closed) core.resumeWorking(live, binding); });
+      const verdict = live.approvals.ask(binding, review(), { signal, refused, cancelled: () => { if (!live.inbox.closed) core.resumeWorking(live, binding); } });
       const inputId = currentInput(live);
       if (inputId) core.publish(binding, inputId, { status: 'waiting', text: 'Waiting for your response…' });
       core.flush();

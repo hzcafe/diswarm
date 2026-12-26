@@ -1,7 +1,7 @@
 import { enrichApproval, offeredChoice, reviewedResponse } from './approvals.js';
 import { CodexPlanReviews } from './codex-plan-review.js';
 import { publishApprovalCard } from './permission-relay.js';
-import { approvalDelivery } from './render.js';
+import { approvalDelivery } from './approval-card.js';
 import type { ApprovalResponse } from './session-harness.js';
 import type { Approval, ApprovalChange, Store } from './store.js';
 import type { TurnCards } from './turns.js';

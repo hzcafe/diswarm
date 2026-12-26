@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { storedApproval } from '../src/types.js';
 import { Store } from '../src/store.js';
-import { approvalDelivery } from '../src/render.js';
+import { approvalDelivery } from '../src/approval-card.js';
 
 test('channel lookup skips subagents and follows the root when its Discord channel moves', () => {
   const store = new Store(':memory:');

@@ -60,7 +60,7 @@ async function planStep(root: Commit, patch: Evidence, parents: Evidence[], orde
   if (parents.length && parents.length === ordered.length && parents.every((p, i) => p.task === ordered[i]?.task))
     {return { ...patch, expectedBase: patch.base };}
   const base = parents.length ? await scratch(cwd =>
-    prepareWorkerCheckout({ ...root, cwd, id: patch.task }, undefined, undefined, parents)) : root.revision;
+    prepareWorkerCheckout({ ...root, cwd, id: patch.task }, { prerequisites: parents })) : root.revision;
   if (patch.base !== base) throw new Error('Prerequisite was reviewed on a different base.');
   return patch;
 }
@@ -121,7 +121,7 @@ function details(view: View) {
 async function build(cwd: string, { root, view, read, candidate }: Plan) {
   const inputs = await prerequisites(root, view.task.needs, read);
   const spec = { ...root, cwd, id: view.thread.id, reviewInMetadata: true as const };
-  const base = await prepareWorkerCheckout(spec, candidate, undefined, inputs);
+  const base = await prepareWorkerCheckout(spec, { candidate, prerequisites: inputs });
   const approved = view.task.approved;
   const expected = view.task.review?.base ?? approved?.base;
   if (expected && base !== expected) throw new Error('Patch was submitted against a different checkout.');

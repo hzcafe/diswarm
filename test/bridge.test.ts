@@ -18,7 +18,8 @@ import { Store } from '../src/store.js';
 import type { Config } from '../src/config.js';
 import type { Binding, ChatPort, CodexPort, Delivery, ApprovalRequest, JsonObject, RequestId, Thread, ThreadDescriptor, Turn } from '../src/types.js';
 import type { ButtonInteraction } from 'discord.js';
-import { approvalDelivery, message, turnDelivery } from '../src/render.js';
+import { approvalDelivery } from '../src/approval-card.js';
+import { message, turnDelivery } from '../src/render.js';
 import type { AccountRateLimits } from '../src/types.js';
 
 const config: Config = { guildId: '1', channelId: 'index', sessionForumId: '300000000000000001', allowedUserIds: ['alice', 'bob'], approverUserIds: ['alice'],

@@ -24,7 +24,7 @@ const view = (data: Uint8Array) => Buffer.from(data.buffer, data.byteOffset, dat
 export function detectMediaFormat(data: Uint8Array) {
   const bytes = view(data);
   const format = formats.find(f => f.header(bytes) && (f.original?.(bytes) ?? true));
-  if (format) return { extension: format.extension, mimeType: format.mimeType, video: format.mimeType.startsWith('video/') };
+  return format && { extension: format.extension, mimeType: format.mimeType, video: format.mimeType.startsWith('video/') };
 }
 
 export function nativeMimeType(data: Uint8Array) {

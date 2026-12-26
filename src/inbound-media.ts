@@ -3,7 +3,7 @@ export { detectMediaFormat } from './media-format.js';
 import { readBoundedStream } from './bounded-stream.js';
 import sharp from 'sharp';
 import type { Attachment } from 'discord.js';
-import { defaultInbound } from './config.js';
+import { defaultInbound, type InboundConfig } from './config.js';
 import { InboundMediaCache, type SavedMedia } from './inbound-cache.js';
 import type { InputImage } from './types.js';
 
@@ -30,10 +30,10 @@ class MediaRejected extends Error {}
 export function discordMediaURL(value: string): string | undefined {
   try {
     const url = new URL(value);
-    if (url.protocol !== 'https:' || url.username || url.password || url.port) return;
-    if (!['cdn.discordapp.com', 'media.discordapp.net'].includes(url.hostname)) return;
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return undefined;
+    if (!['cdn.discordapp.com', 'media.discordapp.net'].includes(url.hostname)) return undefined;
     return url.href;
-  } catch { return; }
+  } catch { return undefined; }
 }
 const label = (value: string) => JSON.stringify(value.replace(/[\r\n\x00-\x1f]/g, ' ').slice(0, 160));
 const sourceURL = (value: string) => {
@@ -70,84 +70,134 @@ export async function imagePreview(original: Buffer) {
   const decoder = sharp(original, { limitInputPixels: inboundLimits.pixels, pages: 1, failOn: 'error' });
   const metadata = await decoder.metadata();
   const animated = (metadata.pages ?? 1) > 1 || metadata.format === 'gif';
-  const resized = Math.max(metadata.width ?? 0, metadata.height ?? 0) > 2048;
+  const resized = Math.max(metadata.width, metadata.height) > 2048;
   const output = await decoder.rotate().resize({ width: 2048, height: 2048, fit: 'inside', withoutEnlargement: true }).png().toBuffer();
   const kind = animated ? 'first frame only; animation has not been viewed' : 'image';
   return { metadata, kind, resized, output };
 }
 
+type MediaFormat = NonNullable<ReturnType<typeof detectMediaFormat>>;
+type MediaContext = { cache: InboundMediaCache; inputId: string; cacheOnly?: boolean };
+interface MediaRun {
+  limits: InboundConfig;
+  fetcher: MediaFetch;
+  context?: MediaContext;
+  result: Required<IncomingMedia>;
+  downloaded: number;
+  encoded: number;
+  attempted: number;
+  retry: boolean;
+}
+interface MediaItem { file: InputAttachment; key: string; name: string; source: string; warn: (reason: string) => void }
+interface Original { bytes: Buffer; format: MediaFormat; saved?: SavedMedia }
+
+const supportedType = (file: InputAttachment) =>
+  /^(image\/(png|jpe?g|webp|gif|avif)|video\/(mp4|quicktime|webm))$/i.test(file.contentType?.split(';')[0] ?? '') ||
+  /\.(png|jpe?g|webp|gif|avif|mp4|mov|webm)$/i.test(file.name);
+
+function mediaItem(run: MediaRun, attachmentId: string, file: InputAttachment): MediaItem {
+  const name = label(file.name);
+  const link = sourceURL(file.url);
+  const source = link ? ` Source: ${link}` : '';
+  const warn = (reason: string) => { const text = `${name}: ${reason}.`; run.result.warnings.push(text); run.result.notes.push(`${text}${source}`); };
+  return { file, key: `attachment:${attachmentId}`, name, source, warn };
+}
+
+async function retainedOriginal(run: MediaRun, item: MediaItem, url: string) {
+  const { context } = run;
+  try {
+    // Older installations indexed staged uploads by CDN path. Only look up
+    // that legacy key for a file in the current attachment collection.
+    return await context?.cache.lookup(context.inputId, item.key, `discord:${new URL(url).pathname}`);
+  } catch {
+    item.warn('the previous local copy could not be read; trying the supplied media URL');
+    return undefined;
+  }
+}
+
+async function obtainOriginal(run: MediaRun, item: MediaItem, url: string): Promise<{ bytes: Buffer; saved?: SavedMedia }> {
+  const retained = await retainedOriginal(run, item, url);
+  const budget = Math.min(run.limits.maxFileBytes, run.limits.maxTotalBytes - run.downloaded);
+  if (retained) {
+    if (retained.bytes.length > budget) throw new MediaRejected(`saved original exceeds the remaining byte limit (${Math.max(0, budget)} bytes)`);
+    run.downloaded += retained.bytes.length;
+    return { bytes: retained.bytes, saved: retained.saved };
+  }
+  if (run.context?.cacheOnly) throw new MediaRejected('attachment unavailable after the download retry window');
+  if (budget <= 0 || item.file.size > budget) throw new MediaRejected(`exceeds the remaining byte limit (${Math.max(0, budget)} bytes)`);
+  return { bytes: await download(url, budget, run.fetcher, count => { run.downloaded += count; }) };
+}
+
+async function keepOriginal(run: MediaRun, item: MediaItem, original: Original): Promise<SavedMedia | undefined> {
+  const { context } = run;
+  if (!context) return original.saved;
+  try {
+    const saved = original.saved ?? await context.cache.save(context.inputId, item.key, original.bytes, original.format);
+    run.result.originals.push(saved);
+    run.result.notes.push(`Original ${item.name}: ${JSON.stringify(saved.path)} (${saved.mimeType}, ${saved.bytes} bytes; retained at least until ${new Date(saved.retainedUntil).toISOString()}).${item.source}`);
+    return saved;
+  } catch (error) {
+    item.warn(error instanceof Error ? `original could not be saved: ${error.message}` : 'original could not be saved');
+    return original.saved;
+  }
+}
+
+async function fetchOriginal(run: MediaRun, item: MediaItem): Promise<Original | undefined> {
+  try {
+    const url = discordMediaURL(item.file.url);
+    if (!url) throw new MediaRejected('no supported Discord attachment URL was supplied');
+    const { bytes, saved } = await obtainOriginal(run, item, url);
+    const format = detectMediaFormat(bytes);
+    if (!format) throw new MediaRejected('download was not the expected supported image or video');
+    return { bytes, format, saved: await keepOriginal(run, item, { bytes, format, saved }) };
+  } catch (error) {
+    if (error instanceof MediaRetryError) { run.retry = true; return undefined; }
+    if (!(error instanceof MediaRejected)) throw error;
+    item.warn(error.message);
+    return undefined;
+  }
+}
+
+function frameNote(name: string, metadata: Awaited<ReturnType<typeof imagePreview>>['metadata']) {
+  const cycle = metadata.delay ? `, ${metadata.delay.reduce((sum, ms) => sum + ms, 0)} ms per animation cycle` : '';
+  return `${name}: ${metadata.width}×${metadata.height}, ${metadata.pages ?? 1} frame(s)${cycle}.`;
+}
+
+async function addPreview(run: MediaRun, item: MediaItem, original: Original): Promise<void> {
+  const { previews, notes } = run.result;
+  try {
+    const { metadata, kind, resized, output } = await imagePreview(original.bytes);
+    if (output.length > inboundLimits.fileBytes || run.encoded + output.length > inboundLimits.totalBytes) throw new Error('decoded preview exceeds the image byte limit');
+    run.encoded += output.length;
+    previews.push({
+      image: { type: 'image', url: `data:image/png;base64,${output.toString('base64')}` },
+      caption: `Image ${previews.length + 1}: ${item.name} (${kind}${resized ? '; resized to fit 2048 pixels' : ''}).${item.source}`,
+    });
+    if (original.saved) notes.push(frameNote(item.name, metadata));
+  } catch (error) { item.warn(`preview unavailable${original.saved ? '; original is available locally' : ''}: ${error instanceof Error ? error.message : 'decoding failed'}`); }
+}
+
+async function prepareAttachment(run: MediaRun, attachmentId: string, file: InputAttachment): Promise<void> {
+  const item = mediaItem(run, attachmentId, file);
+  if (!supportedType(file)) { item.warn('sent as a link only; this attachment format is not supported'); return; }
+  if (++run.attempted > run.limits.maxFiles) { item.warn(`only ${run.limits.maxFiles} media files per message are supported`); return; }
+  const original = await fetchOriginal(run, item);
+  if (!original) return;
+  if (original.format.video) {
+    run.result.notes.push(`${item.name}: video has not been viewed.${original.saved ? ' Use the original file for frame extraction.' : ''}`);
+    return;
+  }
+  await addPreview(run, item, original);
+}
+
 /** Save original media before deriving optional native-image previews. */
 export async function prepareIncomingMedia(attachments: MessageAttachments, fetcher: MediaFetch = fetch,
-  context?: { cache: InboundMediaCache; inputId: string; cacheOnly?: boolean }): Promise<IncomingMedia> {
+  context?: MediaContext): Promise<IncomingMedia> {
   const limits = context?.cache.limits ?? { ...defaultInbound, maxFileBytes: inboundLimits.fileBytes, maxTotalBytes: inboundLimits.totalBytes };
-  const previews: IncomingMedia['previews'] = [];
-  const notes: string[] = []; const warnings: string[] = []; const originals: SavedMedia[] = [];
-  let downloaded = 0; let encoded = 0; let attempted = 0;
-  let retry = false;
-  for (const [attachmentId, file] of attachments) {
-    const key = `attachment:${attachmentId}`;
-    const name = label(file.name);
-    const link = sourceURL(file.url);
-    const source = link ? ` Source: ${link}` : '';
-    const warn = (reason: string) => { const text = `${name}: ${reason}.`; warnings.push(text); notes.push(`${text}${source}`); };
-    const supported = /^(image\/(png|jpe?g|webp|gif|avif)|video\/(mp4|quicktime|webm))$/i.test(file.contentType?.split(';')[0] ?? '') ||
-      /\.(png|jpe?g|webp|gif|avif|mp4|mov|webm)$/i.test(file.name);
-    if (!supported) { warn('sent as a link only; this attachment format is not supported'); continue; }
-    if (++attempted > limits.maxFiles) { warn(`only ${limits.maxFiles} media files per message are supported`); continue; }
-    let original: Buffer | undefined; let originalFormat: ReturnType<typeof detectMediaFormat>; let saved: SavedMedia | undefined;
-    try {
-      const url = discordMediaURL(file.url);
-      if (!url) throw new MediaRejected('no supported Discord attachment URL was supplied');
-      let retained: { saved: SavedMedia; bytes: Buffer } | undefined;
-      try {
-        // Older installations indexed staged uploads by CDN path. Only look up
-        // that legacy key for a file in the current attachment collection.
-        retained = await context?.cache.lookup(context.inputId, key, `discord:${new URL(url).pathname}`);
-      }
-      catch { warn('the previous local copy could not be read; trying the supplied media URL'); }
-      if (retained) {
-        const budget = Math.min(limits.maxFileBytes, limits.maxTotalBytes - downloaded);
-        if (retained.bytes.length > budget) throw new MediaRejected(`saved original exceeds the remaining byte limit (${Math.max(0, budget)} bytes)`);
-        original = retained.bytes; saved = retained.saved; downloaded += original.length;
-      }
-      else {
-        if (context?.cacheOnly) throw new MediaRejected('attachment unavailable after the download retry window');
-        const budget = Math.min(limits.maxFileBytes, limits.maxTotalBytes - downloaded);
-        if (budget <= 0 || file.size > budget) throw new MediaRejected(`exceeds the remaining byte limit (${Math.max(0, budget)} bytes)`);
-        original = await download(url, budget, fetcher, count => { downloaded += count; });
-      }
-      originalFormat = detectMediaFormat(original);
-      if (!originalFormat) {
-        original = undefined; throw new MediaRejected('download was not the expected supported image or video');
-      }
-      if (context) {
-        try {
-          saved ??= await context.cache.save(context.inputId, key, original, originalFormat);
-          originals.push(saved);
-          notes.push(`Original ${name}: ${JSON.stringify(saved.path)} (${saved.mimeType}, ${saved.bytes} bytes; retained at least until ${new Date(saved.retainedUntil).toISOString()}).${source}`);
-        } catch (error) { warn(error instanceof Error ? `original could not be saved: ${error.message}` : 'original could not be saved'); }
-      }
-    } catch (error) {
-      if (error instanceof MediaRetryError) { retry = true; continue; }
-      if (!(error instanceof MediaRejected)) throw error;
-      warn(error.message);
-    }
-    if (!original || !originalFormat) continue;
-    if (originalFormat.video) {
-      notes.push(`${name}: video has not been viewed.${saved ? ' Use the original file for frame extraction.' : ''}`);
-      continue;
-    }
-    try {
-      const { metadata, kind, resized, output } = await imagePreview(original);
-      if (output.length > inboundLimits.fileBytes || encoded + output.length > inboundLimits.totalBytes) throw new Error('decoded preview exceeds the image byte limit');
-      encoded += output.length;
-      previews.push({
-        image: { type: 'image', url: `data:image/png;base64,${output.toString('base64')}` },
-        caption: `Image ${previews.length + 1}: ${name} (${kind}${resized ? '; resized to fit 2048 pixels' : ''}).${source}`,
-      });
-      if (saved) notes.push(`${name}: ${metadata.width}×${metadata.height}, ${metadata.pages ?? 1} frame(s)${metadata.delay ? `, ${metadata.delay.reduce((sum, ms) => sum + ms, 0)} ms per animation cycle` : ''}.`);
-    } catch (error) { warn(`preview unavailable${saved ? '; original is available locally' : ''}: ${error instanceof Error ? error.message : 'decoding failed'}`); }
-  }
-  if (retry) throw new MediaRetryError();
+  const run: MediaRun = { limits, fetcher, context, result: { previews: [], notes: [], warnings: [], originals: [] },
+    downloaded: 0, encoded: 0, attempted: 0, retry: false };
+  for (const [attachmentId, file] of attachments) await prepareAttachment(run, attachmentId, file);
+  if (run.retry) throw new MediaRetryError();
+  const { previews, notes, warnings, originals } = run.result;
   return { previews, notes, warnings, ...(originals.length ? { originals } : {}) };
 }

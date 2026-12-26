@@ -23,6 +23,9 @@ type Receipt = {
   role: string;
 };
 
+export interface SteerRequest { id: string; interaction: string; member: string; digest: string; target: RunSteerTarget }
+const missingReceipt = (): never => { throw new Error('This steer has no receipt.'); };
+
 export class RunSteerHistory {
   constructor(
     private readonly store: Store,
@@ -39,7 +42,7 @@ export class RunSteerHistory {
     const row = this.store.db
       .query<Receipt, string[]>('SELECT * FROM board_run_steers WHERE forum=? AND id=?')
       .get(this.board.tasks.forum, id);
-    if (!row) return;
+    if (!row) return undefined;
     const { run, worker, thread, turn } = target;
     if (!matchesFields(row, { run, worker, thread, turn, actor: member, digest }))
       {throw new Error('This form already submitted a different steer.');}
@@ -47,13 +50,10 @@ export class RunSteerHistory {
   }
   // One transaction writes the run receipt and the daemon correlation.
   reserve(
-    id: string,
-    interaction: string,
-    member: string,
-    digest: string,
-    target: RunSteerTarget,
+    request: SteerRequest,
     checkTarget: () => { binding: Binding; post: string; boundary: string }
   ) {
+    const { id, interaction, member, digest, target } = request;
     return this.store.db
       .transaction(() => {
         const prior = this.prior(id, target, member, digest);
@@ -106,7 +106,7 @@ export class RunSteerHistory {
             { outcome: SteerOutcome },
             string[]
           >('UPDATE board_run_steers SET nextAttempt=0 WHERE id=? RETURNING outcome')
-          .get(id)!.outcome;
+          .get(id)?.outcome ?? missingReceipt();
       })
       .immediate();
   }
@@ -116,7 +116,7 @@ export class RunSteerHistory {
         { due: number | null },
         string[]
       >('SELECT MIN(nextAttempt) AS due FROM board_run_steers WHERE forum=? AND outcome IS NOT published')
-      .get(this.board.tasks.forum)!.due;
+      .get(this.board.tasks.forum)?.due ?? null;
   }
   async publish(allowed: (member: string) => boolean, closed: () => boolean) {
     const rows = this.store.db
@@ -156,7 +156,7 @@ export class RunSteerHistory {
         this.store.db
           .query('UPDATE board_run_steers SET nextAttempt=? WHERE id=? AND outcome=?')
           .run(Date.now() + 30000, row.id, row.outcome);
-        console.error('Run steering receipt', row.id, (error as Error).message);
+        console.error('Run steering receipt', row.id, error instanceof Error ? error.message : String(error));
       }
     }
   }

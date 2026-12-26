@@ -35,6 +35,7 @@ export async function reviewAreas(repository: string, revision: string, limit: n
       const tab = bytes.indexOf(9, start);
       if (tab < start || tab >= end) throw new InvalidReview('Git returned an invalid tree entry.');
       const [mode, , oid] = bytes.toString('ascii', start, tab).split(' ');
+      if (mode === undefined || oid === undefined) throw new InvalidReview('Git returned an invalid tree entry.');
       const name = bytes.subarray(tab + 1, end);
       let path: string; let rawPath: string | undefined;
       try {
@@ -43,7 +44,7 @@ export async function reviewAreas(repository: string, revision: string, limit: n
         rawPath = name.toString('hex');
         path = '[Git path bytes ' + rawPath + ']';
       }
-      files.push({ id: files.length + 1, path, oid: oid!, mode: mode!, ...(rawPath ? { rawPath } : {}) });
+      files.push({ id: files.length + 1, path, oid, mode, ...(rawPath ? { rawPath } : {}) });
       start = end + 1;
     }
     tail = Buffer.from(bytes.subarray(start));
@@ -74,14 +75,15 @@ export const acceptedFindings = finding.array();
 export const acceptedVerdicts = z.union([reviewedVerdict, verdict.extend({ severity: z.undefined().optional() })]).array();
 export const acceptedReport = z.union([report, z.string().array()]);
 
+const schemas: Record<ReviewRole, (format?: 2) => Record<string, unknown>> = {
+  find: () => outputSchema(workerReport.extend({ findings: acceptedFindings })),
+  verify: format => outputSchema(workerReport.extend({ verdicts: (format ? reviewedVerdict : verdict).array() })),
+  report: format => outputSchema(format
+    ? workerReport.extend({ issues: issue.array() })
+    : workerReport.extend({ priority: z.array(z.string()) })),
+};
 export function reviewSchema(role: ReviewRole, format?: 2): Record<string, unknown> {
-  switch (role) {
-    case 'find': return outputSchema(workerReport.extend({ findings: acceptedFindings }));
-    case 'verify': return outputSchema(workerReport.extend({ verdicts: (format ? reviewedVerdict : verdict).array() }));
-    case 'report': return outputSchema(format
-      ? workerReport.extend({ issues: issue.array() })
-      : workerReport.extend({ priority: z.array(z.string()) }));
-  }
+  return schemas[role](format);
 }
 export const roleName: Record<ReviewRole, string> = { find: 'Finder', verify: 'Verifier', report: 'Reporter' };
 const instructions: Record<ReviewRole, string> = {
@@ -119,7 +121,7 @@ export async function gitLineCount(repository: string, entry: TreeEntry) {
   let count = 0; let last = -1;
   await gitOutput(repository, ['cat-file', 'blob', entry.oid], (chunk) => {
     for (let at = chunk.indexOf(10); at !== -1; at = chunk.indexOf(10, at + 1)) count++;
-    if (chunk.length) last = chunk[chunk.length - 1]!;
+    last = chunk.at(-1) ?? last;
   });
   return count + (last >= 0 && last !== 10 ? 1 : 0);
 }
@@ -143,7 +145,7 @@ export function checkedVerdicts(input: unknown, count: number, format?: 2): Verd
     {throw new InvalidReview('The verifier must account for every finding.');}
   const rows = (format ? reviewedVerdict : verdict).array().safeParse(input);
   if (!rows.success) throw new InvalidReview('The verifier returned an invalid disposition, reason or severity.');
-  const sorted = rows.data.sort((a, b) => a.finding - b.finding);
+  const sorted = rows.data.toSorted((a, b) => a.finding - b.finding);
   if (sorted.some((v, i) => v.finding !== i + 1))
     {throw new InvalidReview('The verifier returned a missing or duplicate finding.');}
   return sorted;
@@ -171,6 +173,6 @@ export function checkedReport(
     issues.flatMap((g) => g.findings),
     confirmed.map((e) => e.id)
   );
-  const severity = (g: (typeof issues)[number]) => Math.min(...g.findings.map((id) => levels.get(id)!));
-  return { summary: title.data, issues: issues.sort((a, b) => severity(a) - severity(b)) };
+  const level = (g: (typeof issues)[number]) => Math.min(...g.findings.map((id) => levels.get(id) ?? rank.low));
+  return { summary: title.data, issues: issues.toSorted((a, b) => level(a) - level(b)) };
 }

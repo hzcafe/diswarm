@@ -220,7 +220,7 @@ export class Goals {
     const kept = keepsCard(previous, goal, options.created) ? previous : null;
     const state = this.nextState({ binding, goal, previous, kept, unavailable: options.unavailable });
     const retired = previous && previous.deliveryKey !== state.deliveryKey ? retiredCard(binding, previous, goal) : undefined;
-    this.store.publishGoal(binding, state, state.deliveryKey ? goalCard(binding, state) : null, retired);
+    this.store.publishGoal(binding, state, state.deliveryKey ? goalCard(binding, state) : null, { retired });
     return state;
   }
   private nextState({ binding, goal, previous, kept, unavailable }: {
@@ -242,7 +242,7 @@ export class Goals {
     const moved = !options.created && previous && sameGoal(previous.goal, goal);
     const retired = previous?.deliveryKey ? { key: previous.deliveryKey,
       delivery: moved ? movedGoal : goalCard(binding, previous, goal ? 'Replaced' : 'Cleared') } : undefined;
-    this.store.publishGoal(binding, state, delivery, retired, replyId);
+    this.store.publishGoal(binding, state, delivery, { retired, replyId });
   }
   async show(binding: Binding, reply: GoalReply): Promise<void> {
     const lastInteraction = this.store.goalCard(binding.threadId)?.interactionId;

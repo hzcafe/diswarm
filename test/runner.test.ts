@@ -8,13 +8,13 @@ function deferred() {
 }
 function fixture(prepare = async () => {}, login = async () => {}, failClose = false) {
   const calls: string[] = [];
-  const runner = bridgeRunner(
-    { start() { calls.push('codex.start'); }, stop() { calls.push('codex.stop'); } },
-    { async login() { calls.push('login'); await login(); calls.push('logged in'); }, async quiesce() { calls.push('discord.quiesce'); }, async close() { calls.push('discord.close'); if (failClose) throw new Error('close failed'); } },
-    { start() { calls.push('bridge.start'); }, async stop() { calls.push('bridge.stop'); } },
-    { close() { calls.push('store.close'); } },
-    prepare, () => { calls.push('connect'); },
-  );
+  const runner = bridgeRunner({
+    codex: { start() { calls.push('codex.start'); }, stop() { calls.push('codex.stop'); } },
+    discord: { async login() { calls.push('login'); await login(); calls.push('logged in'); }, async quiesce() { calls.push('discord.quiesce'); }, async close() { calls.push('discord.close'); if (failClose) throw new Error('close failed'); } },
+    bridge: { start() { calls.push('bridge.start'); }, async stop() { calls.push('bridge.stop'); } },
+    store: { close() { calls.push('store.close'); } },
+    prepare, connect: () => { calls.push('connect'); },
+  });
   return { calls, runner };
 }
 

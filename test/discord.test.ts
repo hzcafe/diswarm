@@ -13,7 +13,7 @@ import { MissingMessageError, MissingThreadError } from '../src/chat.js';
 import type { Config } from '../src/config.js';
 import type { Binding, CodexPort, Delivery, JsonObject, ThreadGoal } from '../src/types.js';
 import { defaultArtifacts } from '../src/config.js';
-import { approvalDelivery } from '../src/render.js';
+import { approvalDelivery } from '../src/approval-card.js';
 
 /** The parts of a built component or modal that these tests read back. */
 type Component = { type?: number; content?: string; value?: string; custom_id?: string; components: Component[] };
@@ -708,7 +708,7 @@ test('only specific Discord 404s trigger replacement; archived threads stay reus
 test('Discord attachment IDs survive adapter restart, text edits retain files, and missing attachments are reuploaded', async () => {
   const f = recoveryFixture();
   const data = Buffer.from('# Plan'); const hash = new Bun.CryptoHasher('sha256').update(data).digest('hex');
-  f.store.saveArtifact('artifact', 'reply', '{}', hash, data, 1000);
+  f.store.saveArtifact({ id: 'artifact', deliveryKey: 'reply', json: '{}', hash, data, maxBytes: 1000 });
   const delivery: Delivery = { content: '[Plan](/work/docs/plan.md)', artifacts: [{ hash, name: 'plan.md', kind: 'file', size: data.length,
     references: ['/work/docs/plan.md'] }] };
   let current = new Collection<string, Upload>();
@@ -814,7 +814,7 @@ test.each(['file', 'image', 'video'] as const)('V2 %s attachments survive edits 
   const name = kind === 'file' ? 'plan.md' : kind === 'image' ? 'shot.png' : 'demo.mp4';
   const data = Buffer.from('saved file');
   const hash = new Bun.CryptoHasher('sha256').update(data).digest('hex');
-  f.store.saveArtifact('artifact', 'reply', '{}', hash, data, 1000);
+  f.store.saveArtifact({ id: 'artifact', deliveryKey: 'reply', json: '{}', hash, data, maxBytes: 1000 });
   const delivery: Delivery = { content: 'Attached', artifacts: [{ hash, name, kind, size: data.length }] };
   const media = { attachment_id: '12345', url: 'https://cdn.discordapp.com/opaque-media?ex=expired' };
   const current = { id: 'reply', attachments: new Collection(), components: [new Container({ type: 17,
@@ -868,7 +868,7 @@ test('generic invalid form errors propagate without resending or editing away fi
 test('Discord upload-limit failures deliver text with a notice instead of blocking the outbox', async () => {
   const f = recoveryFixture();
   const data = Buffer.from('# Plan'); const hash = new Bun.CryptoHasher('sha256').update(data).digest('hex');
-  f.store.saveArtifact('artifact', 'reply', '{}', hash, data, 1000);
+  f.store.saveArtifact({ id: 'artifact', deliveryKey: 'reply', json: '{}', hash, data, maxBytes: 1000 });
   const sent: Payload[] = []; const edited: Payload[] = [];
   f.channels.set('thread', { isThread: () => true, guildId: 'guild', parentId: 'parent',
     send: async (payload: Payload) => { sent.push(payload); return rejectFiles(payload); },
@@ -982,7 +982,7 @@ test.each(['service', 'network'])('temporary %s upload failure recovers approval
 test('ordinary attachments retry on the same message and replace file references only after recovery', async () => {
   const f = recoveryFixture();
   const data = Buffer.from('# Original plan'); const hash = new Bun.CryptoHasher('sha256').update(data).digest('hex');
-  f.store.saveArtifact('artifact', 'reply', '{}', hash, data, 1000);
+  f.store.saveArtifact({ id: 'artifact', deliveryKey: 'reply', json: '{}', hash, data, maxBytes: 1000 });
   const delivery: Delivery = { content: '[Plan](/work/docs/plan.md)', artifacts: [
     { hash, name: 'plan.md', kind: 'file', size: data.length, references: ['/work/docs/plan.md'] },
   ] };

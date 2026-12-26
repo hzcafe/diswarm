@@ -2,7 +2,7 @@ import { mediaMimeTypes } from './media-format.js';
 import { limitConcurrency } from './keyed-queue.js';
 import { sha256Hex } from './digest.js';
 import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, type Stats } from 'node:fs';
 import { lstat, mkdir, open, opendir, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultInbound, type InboundConfig } from './config.js';
@@ -17,7 +17,25 @@ export class MediaCacheFull extends Error {
 
 const originalName = new RegExp('^[a-f0-9]{64}\\.(?:' + [...mediaMimeTypes.keys()].join('|') + ')$');
 const temporaryName = /^[a-f0-9]{64}\.[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.tmp$/;
-const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
+const errorCode = (error: unknown) => error instanceof Error && 'code' in error ? error.code : undefined;
+const missing = (error: unknown) => errorCode(error) === 'ENOENT';
+function serviceUid(): number {
+  if (!process.getuid) throw new Error('Original-media cache needs a platform with user IDs');
+  return process.getuid();
+}
+
+async function openOriginal(path: string) {
+  try {
+    return await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if (missing(error) || errorCode(error) === 'ELOOP') return undefined;
+    throw error;
+  }
+}
+
+function privateOriginal(stat: Stats, bytes: number): boolean {
+  return stat.isFile() && stat.size === bytes && stat.nlink === 1 && stat.uid === serviceUid() && (stat.mode & 0o777) === 0o400;
+}
 
 /** Immutable files usable by Codex tools; retention outlives queue consumption. */
 export class InboundMediaCache {
@@ -67,7 +85,7 @@ export class InboundMediaCache {
 
   private async checkDirectory(): Promise<void> {
     const dir = await lstat(this.directory);
-    if (!dir.isDirectory() || dir.uid !== process.getuid!() || (dir.mode & 0o077) !== 0 ||
+    if (!dir.isDirectory() || dir.uid !== serviceUid() || (dir.mode & 0o077) !== 0 ||
       (this.directoryInode !== undefined && (dir.ino !== this.directoryInode || dir.dev !== this.directoryDevice))) {
       throw new Error('Original-media cache must be a private directory owned by the service user');
     }
@@ -122,21 +140,18 @@ export class InboundMediaCache {
 
   private async verifiedBytes(row: CachedRow): Promise<Buffer | undefined> {
     const name = `${row.hash}.${row.extension}`;
-    if (!originalName.test(name) || row.bytes > this.limits.maxFileBytes) return;
-    const file = await open(join(this.directory, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-      .catch(error => { if (!missing(error) && error.code !== 'ELOOP') throw error; });
-    if (!file) return;
+    if (!originalName.test(name) || row.bytes > this.limits.maxFileBytes) return undefined;
+    const file = await openOriginal(join(this.directory, name));
+    if (!file) return undefined;
     try {
-      const stat = await file.stat();
-      if (!stat.isFile() || stat.size !== row.bytes || stat.nlink !== 1 ||
-        stat.uid !== process.getuid!() || (stat.mode & 0o777) !== 0o400) return;
+      if (!privateOriginal(await file.stat(), row.bytes)) return undefined;
       const bytes = await file.readFile();
-      if (bytes.length === row.bytes && sha256Hex(bytes) === row.hash) return bytes;
+      return bytes.length === row.bytes && sha256Hex(bytes) === row.hash ? bytes : undefined;
     } finally { await file.close(); }
   }
 
   private saved(row: CachedRow): SavedMedia {
-    return { extension: row.extension, mimeType: mediaMimeTypes.get(row.extension)!, hash: row.hash, bytes: row.bytes,
+    return { extension: row.extension, mimeType: mediaMimeTypes.get(row.extension) ?? 'application/octet-stream', hash: row.hash, bytes: row.bytes,
       path: join(this.directory, `${row.hash}.${row.extension}`), retainedUntil: row.retainedAt + this.limits.retentionDays * 86_400_000 };
   }
 
@@ -150,9 +165,9 @@ export class InboundMediaCache {
         if (row) {this.store.db.query('UPDATE inbound_media_refs SET sourceKey = ? WHERE inputId = ? AND sourceKey = ?')
           .run(sourceKey, inputId, legacyKey);}
       }
-      if (!row) return;
+      if (!row) return undefined;
       const bytes = await this.verifiedBytes(row);
-      if (!bytes) return;
+      if (!bytes) return undefined;
       row.retainedAt = Date.now();
       this.store.db.query('UPDATE inbound_media SET retainedAt = ? WHERE hash = ?').run(row.retainedAt, row.hash);
       return { saved: this.saved(row), bytes };
@@ -171,37 +186,45 @@ export class InboundMediaCache {
       const known = this.store.db.query<CachedRow, [string]>('SELECT * FROM inbound_media WHERE hash = ?').get(hash);
       if (known && known.extension !== format.extension) throw new Error('Original media has a conflicting file format');
       const row: CachedRow = { hash, extension: format.extension, bytes: bytes.length, retainedAt: Date.now() };
-      const name = `${hash}.${format.extension}`;
-      const path = join(this.directory, name);
       // An expired but correctly matched original can be renewed without rewriting it.
-      const existing = this.sizes.has(name) && await this.verifiedBytes(row);
-      if (!existing) {
-        await this.prune(row.retainedAt);
-        if (this.sizes.has(name)) await this.removeFile(name);
-        if (!this.hasRoom(bytes.length)) {
-          const mtime = (await lstat(this.directory, { bigint: true })).mtimeNs;
-          if (mtime !== this.pressureDirectoryMtime || await this.namesChanged()) {
-            await this.initialize();
-            this.pressureDirectoryMtime = mtime;
-          }
-          if (!this.hasRoom(bytes.length)) throw new MediaCacheFull();
-        }
-        const temporary = join(this.directory, `${hash}.${randomUUID()}.tmp`);
-        try {
-          await writeFile(temporary, bytes, { flag: 'wx', mode: 0o400 });
-          await rename(temporary, path);
-          this.sizes.set(name, bytes.length);
-          this.usedBytes += bytes.length;
-        } finally { await unlink(temporary).catch(error => { if (!missing(error)) throw error; }); }
-      }
-      try {
-        this.store.db.transaction(() => {
-          this.store.db.query(`INSERT INTO inbound_media(hash,extension,bytes,retainedAt) VALUES (?,?,?,?)
-            ON CONFLICT(hash) DO UPDATE SET retainedAt = excluded.retainedAt`).run(hash, format.extension, bytes.length, row.retainedAt);
-          this.store.db.query('INSERT OR IGNORE INTO inbound_media_refs(inputId,sourceKey,hash) VALUES (?,?,?)').run(inputId, sourceKey, hash);
-        })();
-      } catch (error) { this.initialized = false; throw error; }
+      const existing = this.sizes.has(`${hash}.${format.extension}`) && await this.verifiedBytes(row);
+      if (!existing) await this.writeOriginal(row, bytes);
+      this.record(inputId, sourceKey, row);
       return this.saved(row);
     });
+  }
+
+  private async writeOriginal(row: CachedRow, bytes: Buffer): Promise<void> {
+    const name = `${row.hash}.${row.extension}`;
+    await this.prune(row.retainedAt);
+    if (this.sizes.has(name)) await this.removeFile(name);
+    await this.makeRoom(bytes.length);
+    const temporary = join(this.directory, `${row.hash}.${randomUUID()}.tmp`);
+    try {
+      await writeFile(temporary, bytes, { flag: 'wx', mode: 0o400 });
+      await rename(temporary, join(this.directory, name));
+      this.sizes.set(name, bytes.length);
+      this.usedBytes += bytes.length;
+    } finally { await unlink(temporary).catch(error => { if (!missing(error)) throw error; }); }
+  }
+
+  private async makeRoom(bytes: number): Promise<void> {
+    if (this.hasRoom(bytes)) return;
+    const mtime = (await lstat(this.directory, { bigint: true })).mtimeNs;
+    if (mtime !== this.pressureDirectoryMtime || await this.namesChanged()) {
+      await this.initialize();
+      this.pressureDirectoryMtime = mtime;
+    }
+    if (!this.hasRoom(bytes)) throw new MediaCacheFull();
+  }
+
+  private record(inputId: string, sourceKey: string, row: CachedRow): void {
+    try {
+      this.store.db.transaction(() => {
+        this.store.db.query(`INSERT INTO inbound_media(hash,extension,bytes,retainedAt) VALUES (?,?,?,?)
+          ON CONFLICT(hash) DO UPDATE SET retainedAt = excluded.retainedAt`).run(row.hash, row.extension, row.bytes, row.retainedAt);
+        this.store.db.query('INSERT OR IGNORE INTO inbound_media_refs(inputId,sourceKey,hash) VALUES (?,?,?)').run(inputId, sourceKey, row.hash);
+      })();
+    } catch (error) { this.initialized = false; throw error; }
   }
 }

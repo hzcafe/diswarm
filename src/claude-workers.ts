@@ -245,7 +245,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
     try {
       // Cancel turn declines and ends the worker's turn, as it does on a Codex worker's request.
       const review = toolPermissionReview(tool, input, options, { turnId: run.turn, cancelled: () => { run.interrupting = true; } });
-      const verdict = run.approvals.ask(binding, review, options.signal, denyPermission, () => this.resume(run));
+      const verdict = run.approvals.ask(binding, review, { signal: options.signal, refused: denyPermission, cancelled: () => this.resume(run) });
       this.show(run, 'waiting', 'Waiting for approval…');
       void this.host.flush();
       return verdict;

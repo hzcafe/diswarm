@@ -50,12 +50,12 @@ async function start(): Promise<void> {
   const discord = new DiscordAdapter(config, store);
   const bridge = new Bridge({ config, codex, store, chat: discord });
   const codexEnabled = config.harnesses?.codex?.enabled !== false;
-  const runner = bridgeRunner({ start: () => { if (codexEnabled) codex.start(); }, stop: () => codex.stop() }, discord, bridge, store, async () => {
+  const runner = bridgeRunner({ codex: { start: () => { if (codexEnabled) codex.start(); }, stop: () => codex.stop() }, discord, bridge, store, prepare: async () => {
     if (codexEnabled && !existsSync(config.socketPath) && config.socketPath === defaultSocket()) {
       const daemon = Bun.spawn(['codex', 'app-server', 'daemon', 'start'], { stdout: 'inherit', stderr: 'inherit' });
       if (await daemon.exited !== 0) throw new Error('Could not start the shared Codex daemon');
     }
-  }, () => discord.connect(bridge));
+  }, connect: () => discord.connect(bridge) });
   const stop = () => { void runner.stop().catch(error => { console.error(error); process.exitCode = 1; }); };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);

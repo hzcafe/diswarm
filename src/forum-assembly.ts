@@ -62,7 +62,7 @@ export async function assemble(cwd: string, release: Release, source: Source) {
     return member;
   });
   const plan = gate.thread.id;
-  const combined = await prepareWorkerCheckout({ ...root, cwd, id:plan }, undefined, undefined, inputs);
+  const combined = await prepareWorkerCheckout({ ...root, cwd, id:plan }, { prerequisites: inputs });
   const patches = inputs.map(({ task, entry, hash }) => ({ task, message:entry, sha256:hash }));
   return { cwd, plan, release:release.release, publisher:release.publisher, base:source.commit, combined, patches, ...textResults.length && { textResults } };
 }

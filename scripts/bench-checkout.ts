@@ -13,7 +13,7 @@ const median = (xs: number[]) => xs.toSorted((a, b) => a - b)[Math.floor(xs.leng
 async function rebuild(d: Fixture, inputs: Input[]) {
   const cwd = join(d.dir, 'rebuild');
   const spec = { id: 'fixture', repository: d.second, revision: d.base, cwd };
-  const base = await prepareWorkerCheckout(spec, undefined, undefined, inputs);
+  const base = await prepareWorkerCheckout(spec, { prerequisites: inputs });
   return { base, cwd };
 }
 

@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import { ComponentType, MessageFlags, ButtonStyle } from 'discord.js';
 import { discordPayload, discordEditPayload } from '../src/components.js';
-import { approvalDelivery, card, taskReplyCard, textPages, turnDelivery } from '../src/render.js';
+import { approvalDelivery } from '../src/approval-card.js';
+import { card, taskReplyCard, textPages, turnDelivery } from '../src/render.js';
 import type { Approval } from '../src/store.js';
 import type { Binding, Item, UploadFile } from '../src/types.js';
 import { defaultArtifacts } from '../src/config.js';

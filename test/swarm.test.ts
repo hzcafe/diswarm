@@ -80,7 +80,7 @@ test('reviewed prerequisite checkouts preserve binary changes and reject conflic
     const image = change('image', 10, 'image.bin', pixels);
     const first = change('first', 11, 'name', 'one\n');
     const conflicting = change('conflict', 12, 'name', 'two\n');
-    const prepare = (id: string, inputs: Array<typeof image>) => prepareWorkerCheckout(spec(id), undefined, undefined, inputs);
+    const prepare = (id: string, inputs: Array<typeof image>) => prepareWorkerCheckout(spec(id), { prerequisites: inputs });
     const a = await prepare('A', [image, first]);
     expect(await prepare('B', [image, first])).toBe(a);
     expect(await prepare('B', [image, first])).toBe(a);
@@ -491,11 +491,11 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
       const row = store.db.query<{ spec: string }, [string]>('SELECT spec FROM board_workers WHERE task=?').get(task.id)!;
       const spec = JSON.parse(row.spec);
       const discussion = () => board.tasks.discussionLines(task.id, 'post', spec.discussion);
-      await prepareWorkerCheckout(spec, undefined, discussion());
+      await prepareWorkerCheckout(spec, { discussion: discussion() });
       const replaced = join(temp, 'changed-history');
       writeFileSync(replaced, 'Unexpected contents');
       renameSync(replaced, join(spec.cwd, discussionFile));
-      await expect(prepareWorkerCheckout(spec, undefined, discussion())).rejects.toThrow('discussion changed');
+      await expect(prepareWorkerCheckout(spec, { discussion: discussion() })).rejects.toThrow('discussion changed');
     }
     if (requestsCopy) {
       const cwd = codex.workers.get('owned')!.cwd;
